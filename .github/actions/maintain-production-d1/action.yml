@@ -1,0 +1,89 @@
+name: Maintain production D1
+description: Maintain production D1 for the evidence nightly workflow.
+runs:
+  using: composite
+  steps:
+    - name: Validate Cloudflare token secret
+      shell: bash
+      working-directory: .
+      run: |
+        set -uo pipefail
+        token="${CLOUDFLARE_API_TOKEN:-}"
+        if [ -z "$token" ]; then
+          echo "::error::CLOUDFLARE_API_TOKEN is required for production D1 maintenance"
+          exit 1
+        fi
+        if [ "$token" = "-" ]; then
+          echo "::error::CLOUDFLARE_API_TOKEN is still the repository placeholder"
+          exit 1
+        fi
+        case "$token" in
+          *[[:space:]]*|Bearer*|CLOUDFLARE_API_TOKEN=*|\"*)
+            echo "::error::CLOUDFLARE_API_TOKEN is malformed; refusing to rewrite credential bytes"
+            exit 1
+            ;;
+        esac
+
+    - name: Apply migrations and seed reviewed literature hypotheses
+      working-directory: glim-think
+      shell: bash -e {0}
+      run: |
+        set -euo pipefail
+        npx wrangler d1 migrations apply glim-ledger --remote
+        python - <<'PY'
+        import json
+        from pathlib import Path
+
+        statements = []
+        for path in sorted(Path('../examples/literature-hypotheses').glob('*.json')):
+            contract = json.loads(path.read_text())
+            canonical = json.dumps(contract, separators=(',', ':'), sort_keys=True)
+            statements.append(
+                "INSERT INTO literature_hypotheses "
+                "(literature_hypothesis_id, contract_json) "
+                f"VALUES ('lit-hypothesis.{path.stem}.v1', "
+                f"'{canonical.replace(chr(39), chr(39) * 2)}') "
+                "ON CONFLICT(literature_hypothesis_id) DO UPDATE SET "
+                "contract_json = excluded.contract_json;"
+            )
+        Path('../seed-production-hypotheses.sql').write_text(
+            '\n'.join(statements) + '\n', encoding='utf-8'
+        )
+        PY
+        npx wrangler d1 execute glim-ledger --remote \
+          --file ../seed-production-hypotheses.sql
+
+    - name: Verify protocol-offset sign-skew in production D1
+      working-directory: glim-think
+      shell: bash -e {0}
+      run: |
+        set -euo pipefail
+        npx wrangler d1 execute glim-ledger --remote --json \
+          --command "SELECT literature_hypothesis_id, contract_json, status, readiness, proposed_experiment_predicate FROM literature_hypotheses WHERE literature_hypothesis_id = 'lit-hypothesis.protocol-offset-sign-skew.v1'" \
+          > ../production-sign-skew-readback.json
+        python - <<'PY'
+        import json
+        from pathlib import Path
+
+        payload = json.loads(Path('../production-sign-skew-readback.json').read_text())
+        rows = [row for result in payload for row in result.get('results', [])]
+        expected_id = 'lit-hypothesis.protocol-offset-sign-skew.v1'
+        if len(rows) != 1 or rows[0].get('literature_hypothesis_id') != expected_id:
+            raise SystemExit(f'production D1 read-back failed: {rows!r}')
+        expected_contract = json.loads(
+            Path('../examples/literature-hypotheses/protocol-offset-sign-skew.json').read_text()
+        )
+        observed_contract = json.loads(rows[0].get('contract_json', 'null'))
+        if observed_contract != expected_contract:
+            raise SystemExit('production D1 sign-skew contract differs from reviewed source')
+        for column, contract_key in (
+            ('status', 'status'),
+            ('readiness', 'readiness'),
+        ):
+            if rows[0].get(column) != expected_contract[contract_key]:
+                raise SystemExit(f'production D1 generated {column} does not match contract')
+        expected_predicate = expected_contract['proposedExperiment']['predicate']
+        if rows[0].get('proposed_experiment_predicate') != expected_predicate:
+            raise SystemExit('production D1 generated predicate does not match contract')
+        print(json.dumps(rows[0], sort_keys=True))
+        PY

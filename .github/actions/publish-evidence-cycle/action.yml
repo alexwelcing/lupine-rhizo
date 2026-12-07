@@ -1,0 +1,34 @@
+name: Publish dated evidence cycle
+description: Publish dated evidence cycle for the evidence nightly workflow.
+runs:
+  using: composite
+  steps:
+    - name: Publish the dated production cycle
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        set -euo pipefail
+        if [[ "${{ github.event_name }}" == "schedule" ]]; then
+          cycle_date="$(date -u -d yesterday +%F)"
+        else
+          cycle_date="$(date -u +%F)"
+        fi
+        cycle_dir="production-cycle/$cycle_date"
+        # The producer derives tonight's campaigns from the repository's own
+        # registry (hash-bound row files whose bundles are already in the
+        # committed corpus), validates the cycle by running the consumer's
+        # own ingest over it (staged exactly where the consumer stages its
+        # dated download), and writes a self-describing dated directory.
+        # No hand-written cycle content lives in this workflow.
+        python tools/publish_nightly_cycle.py \
+          --output-dir "$cycle_dir" \
+          --cycle-date "$cycle_date" \
+          --validate
+        gcloud storage cp "$cycle_dir/cycle.json" \
+          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/cycle.json"
+        gcloud storage cp --recursive "$cycle_dir/campaigns" "$cycle_dir/rows" \
+          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/"
+        gcloud storage cp "$cycle_dir/producer-report.json" \
+          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/producer-report.json"
+        gcloud storage ls --recursive \
+          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/**"
