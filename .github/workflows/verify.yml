@@ -93,6 +93,40 @@ jobs:
       - name: Cargo test workspace
         run: cargo test --workspace --manifest-path distill/Cargo.toml
 
+  candidate-order:
+    name: Candidate-order CLI and report reader
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            distill/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('distill/Cargo.lock') }}
+      - name: Build the release Distill CLI
+        run: cargo build --release --locked --manifest-path distill/Cargo.toml -p lupine-distill --bin distill
+      - name: Install Node for candidate report acceptance
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: glim-think/package-lock.json
+      - name: Install locked report-reader dependencies
+        working-directory: glim-think
+        timeout-minutes: 3
+        run: npm ci
+      - name: Check public-source CLI reports through the application reader
+        working-directory: glim-think
+        timeout-minutes: 2
+        env:
+          DISTILL_BIN: ${{ github.workspace }}/distill/target/release/distill
+        run: node --test --test-concurrency=1 scripts/testing/candidate-order-cli.test.mjs scripts/testing/candidate-order-browser.test.mjs
+
   tasks-consumer:
     name: Tasks consumer fmt + clippy + test
     runs-on: ubuntu-latest
