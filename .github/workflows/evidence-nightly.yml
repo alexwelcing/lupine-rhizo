@@ -37,6 +37,7 @@ permissions:
   contents: read
 
 env:
+  # Preserve the legacy destination without requiring a new repository variable.
   EVIDENCE_CYCLE_ROOT: gs://shed-489901-atlas-outputs/evidence-nightly
 
 jobs:
