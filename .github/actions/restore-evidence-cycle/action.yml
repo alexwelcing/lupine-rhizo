@@ -1,0 +1,54 @@
+name: Restore dated cycle and durable corpus
+description: Restore dated cycle and durable corpus for the evidence nightly workflow.
+inputs:
+  publish_production_cycle:
+    description: Whether the caller requested publication of the current UTC cycle.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download the dated production cycle
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        # Scheduled runs consume yesterday's cycle (the producer wrote it
+        # this morning for the previous UTC day). A manual dispatch that
+        # published a cycle consumed today's — the same date the producer
+        # step above used — so both sides agree on which dated directory
+        # is authoritative.
+        if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish_production_cycle }}" == "true" ]]; then
+          cycle_date="$(date -u +%F)"
+        else
+          cycle_date="$(date -u -d yesterday +%F)"
+        fi
+        echo "CYCLE_DATE=$cycle_date" >> "$GITHUB_ENV"
+        mkdir -p nightly-input
+        gcloud storage cp --recursive \
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date" nightly-input/
+        cycle_file="$(find nightly-input -name cycle.json -type f -print -quit)"
+        test -n "$cycle_file"
+        echo "CYCLE_FILE=$cycle_file" >> "$GITHUB_ENV"
+
+    - name: Rehydrate durable ontology corpus
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        state_uri="$(
+          gcloud storage ls \
+            "$EVIDENCE_CYCLE_ROOT/ontology-state/*/corpus-*.tar.gz" \
+            2>/dev/null | sort | tail -n 1 || true
+        )"
+        if [ -n "$state_uri" ]; then
+          mkdir -p nightly-state/restored
+          gcloud storage cp "$state_uri" nightly-state/corpus.tar.gz
+          tar -xzf nightly-state/corpus.tar.gz -C nightly-state/restored \
+            --no-same-owner --no-same-permissions
+          test -d nightly-state/restored/registry/claims
+          test -d nightly-state/restored/evidence/v1/examples
+          # Merge, don't replace: the archive is the base state, but claims or
+          # evidence merged into the default branch since the last archive
+          # must survive (Codex P1 on PR #92). These dirs are append-only by
+          # design, so an ignore-existing overlay is the correct union.
+          rsync -a --ignore-existing nightly-state/restored/registry/claims/ registry/claims/
+          rsync -a --ignore-existing nightly-state/restored/evidence/v1/examples/ evidence/v1/examples/
+        fi

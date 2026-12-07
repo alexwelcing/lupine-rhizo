@@ -1,0 +1,93 @@
+name: Refresh and evaluate the evidence index
+description: Refresh and evaluate the evidence index for the evidence nightly workflow.
+runs:
+  using: composite
+  steps:
+    - name: Verify pinned embedding model is complete and offline-loadable
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: |
+        HF_HUB_OFFLINE=1 python - <<'PY'
+        import os
+        from pathlib import Path
+        from huggingface_hub import snapshot_download
+        from sentence_transformers import SentenceTransformer
+
+        revision = os.environ["EVIDENCE_EMBED_REVISION"]
+        model_path = snapshot_download(
+            repo_id=os.environ["EVIDENCE_EMBED_REPO"],
+            revision=revision,
+            local_files_only=True,
+        )
+        if Path(model_path).name != revision:
+            raise SystemExit("embedding cache did not resolve the pinned revision")
+        model = SentenceTransformer(model_path, local_files_only=True)
+        if model.get_sentence_embedding_dimension() != 384:
+            raise SystemExit("pinned embedding model has unexpected dimension")
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+            env_file.write(f"EVIDENCE_EMBED_MODEL={model_path}\n")
+        PY
+
+    - name: Collect live worker evidence (best-effort)
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: python ../scripts/evidence_activation.py collect --worker-url "$WORKER_URL" --out ./data || echo "::warning::worker collect failed; using existing/seed data"
+
+    - name: Seed fallback if no ledger evidence
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: test -f ./data/coordination_traces.jsonl || python seed_data.py
+
+    - name: Unit tests (gate)
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: python -m pytest test_pipeline.py -q
+
+    - name: Sync deployed Library + publication drift (best-effort)
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: python sync_ledger.py --drift || echo "::warning::ledger sync failed"
+
+    - name: Fetch live site guides (best-effort)
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: python fetch_site_content.py || echo "::warning::site-guide fetch failed"
+
+    - name: Fetch Phoenix agent traces (best-effort; skips without secrets)
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: python fetch_phoenix_traces.py || echo "::warning::phoenix fetch failed"
+
+    - name: Build index + sidecars
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: |
+        mkdir -p .cocoindex
+        python -m cocoindex.cli update main.py
+        python build_vec_index.py
+
+    - name: Retrieval eval
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: |
+        python eval_retrieval.py --json > eval_metrics.json
+        python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json
+        d = json.load(open("eval_metrics.json"))
+        print(f"### Evidence index eval — {d['gold_queries']} gold queries, "
+              f"real model: {d['real_embedding_model']}\n")
+        print("| mode | hit@1 | hit@3 | hit@5 | MRR |")
+        print("| --- | --- | --- | --- | --- |")
+        for m, s in d["modes"].items():
+            print(f"| {m} | {s['hit@1']:.2f} | {s['hit@3']:.2f} | "
+                  f"{s['hit@5']:.2f} | {s['mrr']:.2f} |")
+        PY
+
+    - name: Publication drift to summary
+      shell: bash -e {0}
+      working-directory: cocoindex
+      run: |
+        if [ -f ./data/publication_drift.jsonl ]; then
+          echo "### Publication drift" >> "$GITHUB_STEP_SUMMARY"
+          python -c "import json; r=json.load(open('./data/publication_drift.jsonl')); print(r['text'])" >> "$GITHUB_STEP_SUMMARY"
+        fi
