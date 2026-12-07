@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import sqlite3
 import tempfile
@@ -1504,22 +1503,31 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertEqual(count, 2)
 
     def _expanded_nightly_workflow(self) -> str:
+        import yaml
+
         workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
-        # Expand only actions actually called by this workflow, at the call site.
-        calls = re.compile(
-            r"^      - name: [^\n]+\n"
-            r"(?:^        (?:if|id): [^\n]+\n)*"
-            r"^        uses: (\./\.github/actions/[a-z0-9-]+)\n"
-            r"(?:^        with:\n(?:^          [^\n]+\n)+)?",
-            re.MULTILINE,
-        )
 
-        def expand(match: re.Match[str]) -> str:
-            action = (ROOT / match[1] / "action.yml").read_text()
-            _, steps = action.split("\nruns:\n  using: composite\n  steps:\n", 1)
-            return match[0] + steps
+        def fields(node):
+            return {key.value: value for key, value in node.value}
 
-        return calls.sub(expand, workflow)
+        # Locate calls structurally while preserving text for the assertions.
+        insertions = []
+        jobs = fields(yaml.compose(workflow))["jobs"]
+        for _, job in jobs.value:
+            for step in fields(job)["steps"].value:
+                uses = fields(step).get("uses")
+                if uses is None or not uses.value.startswith("./.github/actions/"):
+                    continue
+                action = (ROOT / uses.value / "action.yml").read_text()
+                runs = fields(fields(yaml.compose(action))["runs"])
+                self.assertEqual(runs["using"].value, "composite")
+                steps = runs["steps"]
+                start = action.rfind("\n", 0, steps.start_mark.index) + 1
+                insertions.append((step.start_mark.index, action[start:steps.end_mark.index]))
+        for index, steps in reversed(insertions):
+            index = workflow.rfind("\n", 0, index) + 1
+            workflow = workflow[:index] + steps.rstrip() + "\n" + workflow[index:]
+        return workflow
 
     def test_workflow_rehydrates_and_persists_the_complete_nightly_corpus(self) -> None:
         workflow = self._expanded_nightly_workflow()
@@ -1548,7 +1556,7 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertLess(producer, consumer)
         self.assertIn("needs: publish-production-cycle", workflow)
         self.assertIn(
-            'gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/cycle.json',
+            '"$EVIDENCE_CYCLE_ROOT/$cycle_date/cycle.json"',
             workflow,
         )
         # The cycle is produced by the registry-driven producer, never by

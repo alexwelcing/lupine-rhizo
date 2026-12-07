@@ -24,7 +24,7 @@ runs:
         echo "CYCLE_DATE=$cycle_date" >> "$GITHUB_ENV"
         mkdir -p nightly-input
         gcloud storage cp --recursive \
-          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date" nightly-input/
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date" nightly-input/
         cycle_file="$(find nightly-input -name cycle.json -type f -print -quit)"
         test -n "$cycle_file"
         echo "CYCLE_FILE=$cycle_file" >> "$GITHUB_ENV"
@@ -35,7 +35,7 @@ runs:
       run: |
         state_uri="$(
           gcloud storage ls \
-            'gs://shed-489901-atlas-outputs/evidence-nightly/ontology-state/*/corpus-*.tar.gz' \
+            "$EVIDENCE_CYCLE_ROOT/ontology-state/*/corpus-*.tar.gz" \
             2>/dev/null | sort | tail -n 1 || true
         )"
         if [ -n "$state_uri" ]; then

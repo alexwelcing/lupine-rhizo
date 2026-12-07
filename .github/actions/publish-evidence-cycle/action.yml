@@ -25,10 +25,10 @@ runs:
           --cycle-date "$cycle_date" \
           --validate
         gcloud storage cp "$cycle_dir/cycle.json" \
-          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/cycle.json"
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date/cycle.json"
         gcloud storage cp --recursive "$cycle_dir/campaigns" "$cycle_dir/rows" \
-          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/"
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date/"
         gcloud storage cp "$cycle_dir/producer-report.json" \
-          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/producer-report.json"
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date/producer-report.json"
         gcloud storage ls --recursive \
-          "gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/**"
+          "$EVIDENCE_CYCLE_ROOT/$cycle_date/**"

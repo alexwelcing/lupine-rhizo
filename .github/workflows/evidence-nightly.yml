@@ -36,6 +36,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  EVIDENCE_CYCLE_ROOT: gs://shed-489901-atlas-outputs/evidence-nightly
+
 jobs:
   publish-production-cycle:
     name: publish dated production cycle
@@ -219,7 +222,7 @@ jobs:
           run_attempt="$(printf '%04d' "$GITHUB_RUN_ATTEMPT")"
           tar -czf "$archive" registry/claims evidence/v1/examples
           gcloud storage cp "$archive" \
-            "gs://shed-489901-atlas-outputs/evidence-nightly/ontology-state/$CYCLE_DATE/corpus-$run_id-$run_attempt.tar.gz"
+            "$EVIDENCE_CYCLE_ROOT/ontology-state/$CYCLE_DATE/corpus-$run_id-$run_attempt.tar.gz"
 
       - name: Apply feedback to production D1
         if: ${{ steps.cf_token.outputs.present == 'true' && (github.event_name != 'workflow_dispatch' || !inputs.staging_fixture) }}
