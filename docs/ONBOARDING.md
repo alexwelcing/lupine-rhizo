@@ -8,7 +8,7 @@ You probably want to answer a concrete question: *Does this potential fail in a 
 
 ### 0. Linux / HPC quickstart
 
-On any Linux box (laptop or cluster login node):
+From a clean checkout on a Linux laptop or cluster login node:
 
 ```bash
 pip install -e "./python[test]"  # includes the nightly workflow fixture parser

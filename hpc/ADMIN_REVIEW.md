@@ -78,10 +78,10 @@ ASE. No MPI; one process per cell, optionally one GPU.
 
 ## Verification commands
 
-During environment provisioning, before moving to an offline node, install
-the test dependencies from the repository root with
-`python3 -m pip install -e "./python[test]"`. Use that prepared environment
-for the commands below.
+Run the full-suite check from a clean checkout in an environment provisioned
+for all suites it collects. For the Distill portion, include `./python[test]`
+during provisioning; it adds the nightly workflow fixture parser but does not
+provide dependencies for the separate GCP services or tools.
 
 ```bash
 # 1. Offline end-to-end, with network entry points forced to fail:

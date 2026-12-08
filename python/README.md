@@ -28,11 +28,12 @@ From `python/`:
 ```bash
 pip install -e ".[test]"
 python -m pytest -m unit -q
-python -m pytest tests/test_nightly_ontology_feedback.py -q
+python -m pytest tests/test_nightly_ontology_feedback.py -k 'test_workflow_ or test_scheduled_nightly_skips_remote_d1_for_placeholder_token' -q
 ```
 
-For the full collection (including integration tests that may need `torch_sim`,
-which can be installed alongside the test extra with `.[test,torchsim]`):
+Run the full collection from a fresh checkout without staged `nightly-input/`
+data. Some integration tests may need `torch_sim`; to install both extras, use
+`.[test,torchsim]`:
 
 ```bash
 python -m pytest -q
