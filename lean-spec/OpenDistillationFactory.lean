@@ -3,6 +3,7 @@ import OpenDistillationFactory.Materials.Distillation.Operator
 import OpenDistillationFactory.Materials.Distillation.ScalarBulkOperator
 import OpenDistillationFactory.Materials.Distillation.DirectionalCorrectionScheme
 import OpenDistillationFactory.Materials.Distillation.SubspaceCorrectionScheme
+import OpenDistillationFactory.Materials.Distillation.LicensedNoHarm
 import OpenDistillationFactory.Materials.Distillation.UniversalCorrectionScheme
 import OpenDistillationFactory.Materials.Distillation.Extracted
 import OpenDistillationFactory.Materials.Mechanics.HallPetch
@@ -51,6 +52,7 @@ import OpenDistillationFactory.Materials.Theory.EnvironmentField
 import OpenDistillationFactory.Materials.Theory.BarrierArrhenius
 import OpenDistillationFactory.Materials.Theory.RankingIntegrity
 import OpenDistillationFactory.Materials.Theory.ScalingVolcano
+import OpenDistillationFactory.Materials.Theory.CatalystVolcanoGate
 import OpenDistillationFactory.Materials.Theory.DefectStability
 import OpenDistillationFactory.Materials.Theory.SorptionStability
 import OpenDistillationFactory.Materials.Theory.AnchoredField
@@ -85,6 +87,7 @@ import OpenDistillationFactory.Materials.Validation.ClimateSeries
 import OpenDistillationFactory.Materials.Validation.AnchorBracketCertificates
 import OpenDistillationFactory.Materials.Validation.UniversalCorrectionCertificates
 import OpenDistillationFactory.Materials.Validation.EmpiricalBoundaryCertificates
+import OpenDistillationFactory.Materials.Validation.CatalystVolcanoCertificates
 
 -- Executable vision: the build-locking epistemic contract
 import OpenDistillationFactory.Materials.Vision

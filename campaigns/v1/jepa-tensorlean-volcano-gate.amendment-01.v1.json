@@ -1,0 +1,23 @@
+{
+  "amended_panel_selection_contract": {
+    "reaction_triplet": [
+      "0.5N2(g) + * -> N*",
+      "0.5H2(g) + 0.5N2(g) + * -> NH*",
+      "0.5H2(g) + * -> H*"
+    ],
+    "volcano_definition": {
+      "crossover_xpk": "(R.intercept - L.intercept) / (L.slope - R.slope) fitted strictly on train split",
+      "descriptor_x": "delta_E_N_star_ev",
+      "left_leg_lm": "delta_E_N_star_ev + delta_E_H_star_ev - delta_E_NH_star_ev (negative reaction energy of Langmuir-Hinshelwood hydrogenation N* + H* -> NH* + *)",
+      "limiting_potential_activity": "min(lm, rm)",
+      "right_leg_rm": "-delta_E_NH_star_ev (negative reaction energy of N2 proton-coupled fixation 0.5N2 + 0.5H2 + * -> NH*)"
+    }
+  },
+  "amendment_id": "amendment-01.volcano-gate.jepa-tensorlean.2026-12-08",
+  "amends_campaign_id": "discovery.volcano-gate.jepa-tensorlean.v1",
+  "amends_manifest_sha256": "b92a0181baeaa3360620cb2b22541ed53e3194dbc0bf62de5cefaf1281d6f171",
+  "content_hash": "sha256:01e5f2810006f7f74a17e5dab0dd581c190c80c5487a3c7846cf3988bc059e7f",
+  "pre_measurement_attestation": "Recorded prior to any candidate-surface MLIP energy evaluation (prior attempt exited at reaction-key lookup with 0 surfaces evaluated).",
+  "reason": "Direct schema audit of MamunHighT2019_adsorption.json confirmed that the published N/H intermediate set is (N*, NH*, H*) with exact reaction keys \"0.5N2(g) + * -> N*\", \"0.5H2(g) + 0.5N2(g) + * -> NH*\", and \"0.5H2(g) + * -> H*\" (NH2* is not present in MamunHighT2019).",
+  "recorded_at": "2026-12-08T08:56:30Z"
+}
