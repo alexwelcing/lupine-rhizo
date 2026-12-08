@@ -56,6 +56,7 @@ import OpenDistillationFactory.Materials.Theory.CatalystVolcanoGate
 import OpenDistillationFactory.Materials.Theory.DefectStability
 import OpenDistillationFactory.Materials.Theory.SorptionStability
 import OpenDistillationFactory.Materials.Theory.MofDacSorptionGate
+import OpenDistillationFactory.Materials.Theory.FormalGenHalideMorphism
 import OpenDistillationFactory.Materials.Theory.AnchoredField
 
 -- The anchor-identification laws: what the measured anchors do and do not
@@ -90,6 +91,7 @@ import OpenDistillationFactory.Materials.Validation.UniversalCorrectionCertifica
 import OpenDistillationFactory.Materials.Validation.EmpiricalBoundaryCertificates
 import OpenDistillationFactory.Materials.Validation.CatalystVolcanoCertificates
 import OpenDistillationFactory.Materials.Validation.MofDacSorptionCertificates
+import OpenDistillationFactory.Materials.Validation.HalideElectrolyteCertificates
 
 -- Executable vision: the build-locking epistemic contract
 import OpenDistillationFactory.Materials.Vision

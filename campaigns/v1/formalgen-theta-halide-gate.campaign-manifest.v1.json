@@ -1,0 +1,273 @@
+{
+  "acceptance_tests": [
+    {
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "lte",
+      "threshold": 0.12,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "gte",
+      "threshold": 0.15,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_overall_mae_improvement_vs_raw",
+      "operator": "gt",
+      "threshold": 0.0,
+      "unit": "eV"
+    },
+    {
+      "metric": "theta3b_train_cv_beats_shuffled_null_pvalue",
+      "operator": "lt",
+      "threshold": 0.01,
+      "unit": "p_value"
+    },
+    {
+      "metric": "tensorlean_ptx_verified_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    },
+    {
+      "metric": "lean_spec_build_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    }
+  ],
+  "campaign_id": "discovery.halide-gate.formalgen-theta3b-jepa-tensorlean.v1",
+  "content_hash": "sha256:f8f7f33733c6da5b4705481fcf9c213cebc79dc511bd8cacdab001a9ae5a1a13",
+  "formalgen_mechanism_contract": {
+    "hazard_counterexample_morphisms_excluded_by_design": [
+      "M1_fp32_buggy_readout (T4 mantissa cancellation > 1.5 meV on >=18 keV halide cells)",
+      "M4_unlicensed_global_shift (uncalibrated linear bias violating non-negativity and P1 per-case no-harm)",
+      "M6_raw_softened_passthrough (uncalibrated uMLIP saddle-softening false-positive conductor hazard)"
+    ],
+    "n_certified_no_harm_morphisms": 9,
+    "n_interface_objects": 16,
+    "n_total_morphisms": 12,
+    "pruning_fraction_vs_all_ordered_pairs": 0.9458333333333333,
+    "screen_artifact_path": "data/candidates/halide_gate/formalgen_compositional_screen.v1.json",
+    "screen_artifact_sha256": "15becd99adadac9d0b3f74c4a77d14609ac98f7349009a67d1183cb5baca0f2d",
+    "selected_genetic_substitution_lean_theorem": "OpenDistillationFactory.Materials.Theory.FormalGenHalideMorphism.genetic_substitution_eliminates_softening_false_positive"
+  },
+  "frozen_hypotheses": [
+    {
+      "frozen": true,
+      "hypothesis_id": "h.halide-gate.t4-fp32-unitcell-cancellation",
+      "statement": "Naive FP32 subtraction of fixed-stoichiometry halide unit-cell DFT/MLIP total energies (E_hop - E_basin at |E| in [18,225, 106,005] eV in ayqpn-1h711) incurs up to >6.0 meV worst-case T4 rounding error (breaching the 1.5 meV barrier gate and shifting 300 K Vineyard-Arrhenius hop rates by >25%), whereas TensorLean-verified sm_90 FP64 readout holds T4 barrier error <= 1e-9 eV up to +-131,072 eV."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.halide-gate.theta3b-hypersphere-micro-specialist",
+      "statement": "Optimizing an 8 -> 4 -> 1 ReLU residual micro-specialist strictly inside WeightSpace Labs Theta-3B's 128-D prior hypersphere (shell(z) = sqrt(128)*normalize(z), w = base + decode(z), projected to [-10, 10] in FP64 prior to conformal calibration) captures nonlinear Li-halide bottleneck softening residuals on train significantly better than a label-shuffled permutation null (p < 0.01) while embedding regime-specific specialists into coherent 128-D weight-space clusters."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.halide-gate.deployable-no-harm-alloy-disjoint",
+      "statement": "On strictly disjoint alloy-cluster confirmatory_test pairs (L1 halide sublattice jump >= 5 atoms or distinct non-halide cation framework, 0 shared clusters), the hybrid Cordero [3,6] coordination + 8-D Platonic-JEPA pocket gate + Theta-3B decoded FP64 MLP + 2-stratum Mondrian split-conformal P1 shrinkage achieves per-case harm rate <= 0.10 (finite-sample slack <= 0.12) inside {L=true} with licensed fraction >= 0.15 and positive overall MAE improvement across all 4 frozen foundation MLIPs."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.halide-gate.ptx-mlp-end-to-end-verification",
+      "statement": "Executing the entire decoded Theta-3B 8 -> 4 -> 1 ReLU MLP, Cordero coordination gate, 8-D Platonic-JEPA energy check, Mondrian conformal shrinkage, and max(0, raw_ea + step) clamp inside theta_mlp_halide_gate_fp64.sm90.ptx preserves multi-CTA data-race freedom, termination, exact zero-mutation refusal, and <= 1e-9 eV IEEE-754 FP64 equivalence to FormalGenHalideMorphism.thetaGatedBarrierMorphism (keeping Theta-3B completely outside the runtime certified TCB)."
+    }
+  ],
+  "kill_conditions": [
+    {
+      "action": "kill",
+      "condition_id": "kill.halide-gate.alloy-cluster-leakage",
+      "metric": "shared_alloy_clusters_across_splits",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "clusters"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.halide-gate.trivial-license",
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "lt",
+      "threshold": 0.05,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.halide-gate.conformal-harm-breach",
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "gt",
+      "threshold": 0.15,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.halide-gate.ptx-spec-tol-breach",
+      "metric": "ptx_vs_math_spec_tol_violations",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "rows"
+    }
+  ],
+  "locked_external_cineb_probe_contract": {
+    "calibration_permitted": false,
+    "conformal_coverage_claim_extended": false,
+    "convergence_and_lattice_parity": {
+      "linear_lattice_scale_delta_pct": -1.01,
+      "qe_pbesol_cl24li12y4_vol_per_y_ang3": 225.492,
+      "vasp_pbe_d3_cutoff_400_to_520_max_shift_mev": 1.73,
+      "vasp_pbe_d3_lyc_v24_vol_per_y_ang3": 218.747,
+      "volume_per_y_delta_pct": -2.99
+    },
+    "dataset_archive_sha256": "1b87b538f01283fb68ae42eabe12fd7d2740048fb62cf04e3a3a93d69ef4f316",
+    "dataset_id": "zenodo/24893186 (Li3YCl6 computational source data, Chen & Zhang, CC-BY-4.0)",
+    "non_inferiority_diagnostic_margin_ev": 0.05,
+    "paths_evaluated": [
+      "B_first (7-image 520 eV in-plane CI-NEB, E_span = 0.18925250 eV, E_fwd = 0.15917827 eV)",
+      "B_second (7-image 520 eV in-plane CI-NEB, E_span = 0.25868631 eV, E_fwd = 0.22861208 eV)",
+      "B_c (7-image 520 eV c-axis interlayer CI-NEB, E_span = 0.51890322 eV)",
+      "B_ab (5-image alternative in-plane NEB, E_span_520 = 0.13170686 eV)"
+    ],
+    "primary_metric": "migration_span_E_span_max_minus_min_image_eV (signed offset & absolute error reported as n=1 cross-code point observation, never image-averaged)",
+    "theory": "VASP PBE+D3(BJ), ENCUT=520 eV, PREC=Accurate, EDIFF=1e-6 eV, projected_fmax <= 0.0293 eV/A on 79-atom Li23Y8Cl48 single-vacancy supercell"
+  },
+  "panel_selection_contract": {
+    "cordero_2008_covalent_radii_angstrom": {
+      "Br": 1.2,
+      "Cl": 1.02,
+      "F": 0.57,
+      "I": 1.39,
+      "Li": 1.28
+    },
+    "cordero_cutoff_scale_s": 1.25,
+    "cordero_exact_mic_rule": "exact_27_image_lattice_translation_search_over_{-1,0,+1}^3_asserted_against_+-2_search; structure admitted iff round(median_Li(CN_Li_X)) in [3, 6] on both basin and hop frames",
+    "cordero_prelock_sensitivity": {
+      "admit_fraction_at_s_1p25": 0.9894086496028243,
+      "flip_fraction_s_1p20_vs_1p25": 0.00617828773168579,
+      "flip_fraction_s_1p30_vs_1p25": 0.00441306266548985
+    },
+    "deduplication_and_regime_filter": "fixed-stoichiometry pairs anchored to min-energy basin frame; 0.005 <= dE_dft <= 5.0 eV solid-state barrier window; intra-stoichiometry near-duplicate filter |dE_i - dE_j| >= 0.001 eV (1 meV)",
+    "exchangeability_unit": "connected_components_of_alloy_graph(identical non-halide cation counts AND L1 halide count difference <= 4, i.e. <= 2 atom swaps)",
+    "mondrian_conformal_strata": {
+      "alpha": 0.1,
+      "min_n_cal_per_stratum": 50,
+      "strata": {
+        "br_f_iodide_mixed": "br_f_dominant (n_cal=97) merged a priori with high_entropy_or_iodide (n_cal=15 < 50) -> n_cal = 112 >= 50",
+        "cl_dominant": "Cl count >= Br + F count and I == 0 and <= 2 halide species -> n_cal = 176 >= 50"
+      }
+    },
+    "pocket_representation": "top-K moving Li sites between hop and basin (exact 27-image MIC displacement + Cordero coordination histogram + local Li-anion/cation radial moments) -> train-fitted Procrustes 8-D Platonic-JEPA latent z clipped to [-100, 100]",
+    "prelock_split_table": {
+      "confirmatory_test": {
+        "dE_quantiles_0_50_90_100_eV": [
+          0.049,
+          0.6,
+          2.42,
+          4.909
+        ],
+        "n_clusters": 11,
+        "n_pairs": 208,
+        "regime_counts": {
+          "br_f_dominant": 98,
+          "cl_dominant": 92,
+          "high_entropy_or_iodide": 18
+        }
+      },
+      "conformal_cal": {
+        "dE_quantiles_0_50_90_100_eV": [
+          0.056,
+          0.579,
+          1.111,
+          4.919
+        ],
+        "n_clusters": 11,
+        "n_pairs": 288,
+        "regime_counts": {
+          "br_f_dominant": 97,
+          "cl_dominant": 176,
+          "high_entropy_or_iodide": 15
+        }
+      },
+      "shared_clusters_across_splits": 0,
+      "total_clusters": 33,
+      "total_deduplicated_pairs": 963,
+      "train": {
+        "dE_quantiles_0_50_90_100_eV": [
+          0.011,
+          0.516,
+          2.583,
+          4.949
+        ],
+        "n_clusters": 11,
+        "n_pairs": 467,
+        "regime_counts": {
+          "br_f_dominant": 195,
+          "cl_dominant": 181,
+          "high_entropy_or_iodide": 91
+        }
+      }
+    },
+    "split_assignment_rule": "deterministic snake round-robin [train, conformal_cal, confirmatory_test, confirmatory_test, conformal_cal, train] across alloy clusters sorted by (-n_pairs, cluster_id) within each primary anion regime"
+  },
+  "preregistration": {
+    "audit_artifact_path": "data/candidates/halide_gate/subq_preinference_audit.md",
+    "audit_artifact_sha256": "0a8dfd21c95473dbaee227147c0b386bc01d4c4066b19a61a1856bdf889a8049",
+    "audit_model": "subq/subq-savant-latest (4M-context design & exchangeability audit completed prior to lock)",
+    "frozen_before_execution": true,
+    "registered_at": "2026-12-08T16:39:00Z",
+    "scope_guards": {
+      "conformal_calibration_after_fp64_weight_box_projection": true,
+      "foundation_backbone_retraining_prohibited": true,
+      "label_shuffled_null_falsification_required": true,
+      "same_engine_tautology_prohibited": true,
+      "theta3b_outside_runtime_certified_tcb": true,
+      "tms2027_claim_freeze_untouched": true
+    }
+  },
+  "preregistration_id": "prereg.halide-gate.formalgen-theta3b-jepa-tensorlean.2026-12-08",
+  "ptx_dyest_numeric_contract": {
+    "kernel_barrier_buggy": "halide_barrier_readout_buggy_fp32 (sm_90 FP32, disproved against 1.5 meV gate)",
+    "kernel_barrier_certified": "halide_barrier_readout_fp64 (sm_90 FP64, |E| <= 131072 eV, atol <= 1e-9 eV)",
+    "kernel_theta_mlp_gate": "theta_mlp_halide_gate_fp64 (sm_90 FP64, 8 -> 4 -> 1 ReLU MLP + coord_ok + halideJepaEnergy + conformal shrinkage + max(0, raw_ea + step), atol <= 1e-9 eV)",
+    "mlp_input_box_abs_z_max": 100.0,
+    "mlp_weight_box_abs_max": 10.0,
+    "numeric_mode": "IEEE-754 binary64 (FP64) end-to-end inside PTX; decoded Theta-3B weights clipped to [-10, 10] and cast to exact FP64 on train BEFORE conformal_cal calibration",
+    "theoretical_output_envelope_ev": 32410.0
+  },
+  "reference_provenance": {
+    "archive_sha256": "055db60891b52d9f35704c7bbbe4c38faf9e29e1aa40a821242ceb5e8db4259e",
+    "collection": "Materials Cloud Archive (EPFL COSMO Lab)",
+    "dataset_id": "materialscloud:ayqpn-1h711 (MatCloud/dataset/dataset.extxyz, 2,279 frames)",
+    "license": "CC-BY-4.0",
+    "original_publication_doi": "10.48550/arXiv.2511.15402",
+    "theory": "Quantum ESPRESSO DFT-PBEsol, plane-wave ecutwfc=110 Ry, ecutrho=1320 Ry, SSSP 1.2.1 Efficiency pseudopotentials, single consistent DFT protocol across Li-Y-In-Al-B-F-Cl-Br-I halides"
+  },
+  "registered_models": [
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-small",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj+Alexandria PBE)",
+      "model_id": "mace-mpa-0-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "CHGNet invariant/3-body graph potential (MPtrj PBE/PBE+U)",
+      "model_id": "chgnet",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "WeightSpace Labs Theta Foundation Model for Neural Network Weights (MIT License)",
+      "model_id": "weightspacelabs/theta-3B",
+      "role": "offline_128d_hypersphere_micro_specialist_prior_and_zoo_encoder_outside_runtime_tcb"
+    }
+  ],
+  "version": 1
+}

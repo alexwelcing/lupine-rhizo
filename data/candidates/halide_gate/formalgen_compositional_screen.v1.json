@@ -1,0 +1,443 @@
+{
+  "all_chains_including_uncalibrated_by_length": {
+    "2": 11,
+    "3": 11,
+    "4": 9,
+    "5": 7,
+    "6": 5
+  },
+  "certified_no_harm_chains_by_length": {
+    "2": [
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate"
+      ],
+      [
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop"
+      ],
+      [
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk"
+      ],
+      [
+        "M7_vineyard_arrhenius_hop",
+        "M10_superionic_rate_screen"
+      ],
+      [
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond"
+      ],
+      [
+        "M9_nernst_einstein_cond",
+        "M11_superionic_sigma_screen"
+      ]
+    ],
+    "3": [
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop"
+      ],
+      [
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk"
+      ],
+      [
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M10_superionic_rate_screen"
+      ],
+      [
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond"
+      ],
+      [
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond",
+        "M11_superionic_sigma_screen"
+      ]
+    ],
+    "4": [
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M10_superionic_rate_screen"
+      ],
+      [
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond"
+      ],
+      [
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond",
+        "M11_superionic_sigma_screen"
+      ]
+    ],
+    "5": [
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M10_superionic_rate_screen"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond"
+      ],
+      [
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond",
+        "M11_superionic_sigma_screen"
+      ]
+    ],
+    "6": [
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk"
+      ],
+      [
+        "M0_fp64_barrier_readout",
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M10_superionic_rate_screen"
+      ],
+      [
+        "M2_halide_coord_jepa_embed",
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond"
+      ],
+      [
+        "M3_theta3b_shell_mlp_decode",
+        "M5_mondrian_conformal_ptx_gate",
+        "M7_vineyard_arrhenius_hop",
+        "M8_einstein_random_walk",
+        "M9_nernst_einstein_cond",
+        "M11_superionic_sigma_screen"
+      ]
+    ]
+  },
+  "reference_paper": "Marom & Buehler, FormalGen: Agentic formalization and verification of physical mechanisms for compositional design, arXiv:2611.41809v1 (2026)",
+  "registry_counts": {
+    "n_interface_objects": 16,
+    "n_mechanism_morphisms_no_harm_certified": 9,
+    "n_mechanism_morphisms_total": 12,
+    "n_ordered_object_pairs": 240
+  },
+  "rejected_hazard_examples": [
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": false,
+      "kg_shared_tags": 3,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O1_Fp32CorruptedBarrier",
+      "type_all_covered": false
+    },
+    {
+      "dst": "O4_PlatonicJepaPocket",
+      "formalgen_verified": false,
+      "kg_shared_tags": 2,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O3_OutOfDomainCoord",
+      "type_all_covered": false
+    },
+    {
+      "dst": "O4_PlatonicJepaPocket",
+      "formalgen_verified": false,
+      "kg_shared_tags": 3,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O5_HighJepaOodPocket",
+      "type_all_covered": false
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 2,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O7_UnlicensedLinearShift",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O10_ArrheniusHopRate",
+      "formalgen_verified": false,
+      "kg_shared_tags": 0,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O9_PerAtomEnergyMismatch",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O12_TracerDiffusivity",
+      "formalgen_verified": false,
+      "kg_shared_tags": 2,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O11_NegativeRateInvalid",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": false,
+      "kg_shared_tags": 0,
+      "rational_witness": null,
+      "sig_all_covered": false,
+      "src": "O15_StrainVolumeState",
+      "type_all_covered": true
+    }
+  ],
+  "schema": "lupine.formalgen.halide_compositional_screen.v1",
+  "screening_funnel": {
+    "kg_connectivity_candidates": 120,
+    "ordered_object_pairs": 240,
+    "pruning_fraction_vs_all_pairs": 0.9458333333333333,
+    "pruning_fraction_vs_kg_connectivity": 0.8916666666666666,
+    "pruning_fraction_vs_type_only": 0.9115646258503401,
+    "si_signature_matched_candidates": 19,
+    "type_only_candidates": 147,
+    "z3_and_exact_rational_verified_connections": 13
+  },
+  "selected_genetic_substitution": {
+    "failure_reason": "Raw frozen uMLIP transition-state softening underestimates Ea by up to >180 meV (>1000x 300 K Arrhenius rate inflation & false-positive conductor verdicts); linear global shifts breach non-negativity and >10% per-case harm.",
+    "lean_theorem": "OpenDistillationFactory.Materials.Theory.FormalGenHalideMorphism.genetic_substitution_eliminates_softening_false_positive",
+    "mutated_certified_chain": [
+      "M0_fp64_barrier_readout",
+      "M2_halide_coord_jepa_embed",
+      "M3_theta3b_shell_mlp_decode",
+      "M5_mondrian_conformal_ptx_gate",
+      "M7_vineyard_arrhenius_hop",
+      "M8_einstein_random_walk",
+      "M9_nernst_einstein_cond",
+      "M11_superionic_sigma_screen"
+    ],
+    "parent_invalidated_chain": [
+      "M0_fp64_barrier_readout",
+      "M6_raw_softened_passthrough",
+      "M7_vineyard_arrhenius_hop",
+      "M10_superionic_rate_screen"
+    ]
+  },
+  "verified_direct_transfers": [
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 2,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O2_Fp64RawMlipBarrier",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 3,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O2_Fp64RawMlipBarrier",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O3_OutOfDomainCoord",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O3_OutOfDomainCoord",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O2_Fp64RawMlipBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 2,
+      "rational_witness": {
+        "ea_raw": "0/1",
+        "li_cmin": "3/1"
+      },
+      "sig_all_covered": true,
+      "src": "O4_PlatonicJepaPocket",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O4_PlatonicJepaPocket",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O4_PlatonicJepaPocket",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O5_HighJepaOodPocket",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O5_HighJepaOodPocket",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O6_Theta3BShellResidual",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 1,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O6_Theta3BShellResidual",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O8_CertifiedBarrier",
+      "formalgen_verified": true,
+      "kg_shared_tags": 2,
+      "rational_witness": {
+        "ea_cert": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O7_UnlicensedLinearShift",
+      "type_all_covered": true
+    },
+    {
+      "dst": "O7_UnlicensedLinearShift",
+      "formalgen_verified": true,
+      "kg_shared_tags": 2,
+      "rational_witness": {
+        "ea_uncal": "0/1"
+      },
+      "sig_all_covered": true,
+      "src": "O8_CertifiedBarrier",
+      "type_all_covered": true
+    }
+  ],
+  "z3_version": "5.5.0"
+}
