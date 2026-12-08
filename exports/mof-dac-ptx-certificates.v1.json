@@ -1,0 +1,115 @@
+{
+  "schema": "lupine.mof_dac_gate.ptx_kernel_certificates.v1",
+  "verified_at": "2026-12-08T15:26:23Z",
+  "campaign_manifest_sha256": "e915ba9c8ae52dc91b80f3d1e4d7b3526257cf84d9a018253237c92f491faf7f",
+  "campaign_content_hash": "sha256:38db0ecdbde16ed49830d2b7cfb5ed7a040f33a90bdae8a2c5d930293ded10c9",
+  "execution_report_sha256": "a9c1956cbea49f3efc3ff8efdb166555a3057eeecc3696e4d1b22003017b0465",
+  "tensorlean_provenance": {
+    "arxiv": "2612.05654v1",
+    "upstream_commit": "2f70cfcd6bdf9ef804e23318dd339e2d5136addd",
+    "lean_toolchain": "leanprover/lean4:v4.34.1",
+    "workspace_path": "/var/lib/agentdata/workspaces/tensorlean-mlip",
+    "static_verifier_command": "python3 proofs/tools/verify.py",
+    "static_verifier_output": "Found 173 Goal.lean and 35 BugDisproof.lean modules. Static verification PASSED (0 forbidden imports/tokens, 0 unresolved local imports, 0 broken include_str).",
+    "lake_build_command": "lake -d proofs build Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Goal Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Goal",
+    "lake_build_output": "Build completed successfully (2843 jobs).",
+    "sorry_count": 0,
+    "admit_count": 0,
+    "smt_trust_count": 0,
+    "check_or_errorbound_imports": 0
+  },
+  "spec_and_lowering_modules": {
+    "kernel_spec_module": "specs/CUDA/lupine/mof_dac_gate.lean",
+    "lowered_sm90_module": "proofs/Lowered/CUDA/lupine/mof_dac_gate/sm90/mof_dac_gate.lean"
+  },
+  "verified_ptx_bundles": [
+    {
+      "kernel_name": "mof_porous_selectivity_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 2362,
+      "ptx_sha256": "29cf56d62a2918b95fc02cab4d4a481995f1583fd4af5c2f9f82c97c597596db",
+      "goal_module": "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "out_de_co2, out_de_h2o, out_dd_sel: Tolerance.allclose (1 / 1000000000) 0",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.DataRaceFree (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "StructuralSummary.AllStructural (Functional.all_structural)",
+        "AllFinalValues matching mof_porous_selectivity_fp64_spec.f_math (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 1e-9 eV across porous unit cells & 2x2x2 GCMC supercells up to +-65536 eV (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Termination.dlf_all_ctas",
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.DataRaceFree.drf_holds",
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Functional.sgrid_frame_and_footprint",
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Functional.all_structural",
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Functional.final_values",
+        "Lupine.mof_porous_selectivity_fp64.sm90_29cf56d62a.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "mof_porous_selectivity_buggy_fp32",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 2458,
+      "ptx_sha256": "99368b32d0db85a8b0e09dbb77f914607feb8808ce8430406ec974f5541b2bd3",
+      "goal_module": "Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof",
+      "verdict": "BUG_DISPROVED",
+      "tolerance_spec": "Tolerance.allclose (15 / 10000) 0",
+      "certified_properties": [
+        "Refutes lowered postcondition at 1.5 meV (3.90625 meV exact FP32 witness)",
+        "Refutes end-to-end Hoare triple (not_lowered_toProp_fp32)",
+        "Refutes existence of any fitting scalar FP32 DyEst error certificate (not_scalar_dyEst_fits_fp32)",
+        "Proves real ODAC25 2x2x2 porous supercell PIBPIA_ipen_25 (3,315 atoms, -22,799.26 eV) FP32 competitive selectivity cancellation incurs 1.8599 meV > 1.5 meV (7.51% 298 K Boltzmann shift)"
+      ],
+      "theorems": [
+        "Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof.not_lowered_post_fp32",
+        "Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof.not_lowered_toProp_fp32",
+        "Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof.not_scalar_dyEst_fits_fp32",
+        "Lupine.mof_porous_selectivity_buggy_fp32.sm90_99368b32d0.BugDisproof.pibpia_2x2x2_fp32_exceeds_1p5meV"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "platonic_jepa_mof_dac_gate_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 3789,
+      "ptx_sha256": "82f806d1d6e0be61524538ab6b9f5b071cd5be57e5d9bab909265cc36d922006",
+      "goal_module": "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "state.out_de: Tolerance.allclose (1 / 1000000000) 0; state.out_lic: exact u32",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.DataRaceFree (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "Zero-Mutation Refusal on coord_ok = 0 or tau_eff < pocketJepaEnergy or mondrianShrunkMag <= 0 (Functional.refused_row_not_written)",
+        "AllStructuralUnder AllLicensed (Functional.all_structural_when_all_licensed)",
+        "AllFinalValues matching platonic_jepa_mof_dac_gate_spec.f_machine (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 1e-9 eV with OutwardEnclosure non-boundary guard (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Termination.dlf_all_ctas",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.DataRaceFree.drf_holds",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Functional.sgrid_frame_and_footprint",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Functional.refused_row_not_written",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Functional.all_structural_when_all_licensed",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Functional.final_values",
+        "Lupine.platonic_jepa_mof_dac_gate_fp64.sm90_82f806d1d6.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "campaign_id": "discovery.mof-dac-gate.jepa-tensorlean.v1",
+  "execution_report_sha256": "a9c1956cbea49f3efc3ff8efdb166555a3057eeecc3696e4d1b22003017b0465",
+  "odac25_co0_sha256": "08237e612df8053250784e6ba5b69704f1f1d3f4314f753da7728659bfa2c6be",
+  "odac25_co1_sha256": "80758998bd0673374e8202c4d278ce3c761476279d3eb990e8734342270c1797",
+  "preregistration_manifest_sha256": "e915ba9c8ae52dc91b80f3d1e4d7b3526257cf84d9a018253237c92f491faf7f",
+  "ptx_artifacts": {
+    "mof_porous_selectivity_buggy_fp32": {
+      "bytes": 2458,
+      "ptx_file": "mof_porous_selectivity_buggy_fp32.sm90.ptx",
+      "sha256": "99368b32d0db85a8b0e09dbb77f914607feb8808ce8430406ec974f5541b2bd3"
+    },
+    "mof_porous_selectivity_fp64": {
+      "bytes": 2362,
+      "ptx_file": "mof_porous_selectivity_fp64.sm90.ptx",
+      "sha256": "29cf56d62a2918b95fc02cab4d4a481995f1583fd4af5c2f9f82c97c597596db"
+    },
+    "platonic_jepa_mof_dac_gate_fp64": {
+      "bytes": 3789,
+      "ptx_file": "platonic_jepa_mof_dac_gate_fp64.sm90.ptx",
+      "sha256": "82f806d1d6e0be61524538ab6b9f5b071cd5be57e5d9bab909265cc36d922006"
+    }
+  }
+}
