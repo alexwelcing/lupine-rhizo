@@ -78,6 +78,11 @@ ASE. No MPI; one process per cell, optionally one GPU.
 
 ## Verification commands
 
+Run the full-suite check from a clean checkout in an environment provisioned
+for all suites it collects. For the Distill portion, include `./python[test]`
+during provisioning; it adds the nightly workflow fixture parser but does not
+provide dependencies for the separate GCP services or tools.
+
 ```bash
 # 1. Offline end-to-end, with network entry points forced to fail:
 python3 -m pytest gcp/mlip-cell-runner/test_runner_offline.py -q

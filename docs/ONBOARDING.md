@@ -8,10 +8,10 @@ You probably want to answer a concrete question: *Does this potential fail in a 
 
 ### 0. Linux / HPC quickstart
 
-On any Linux box (laptop or cluster login node):
+From a clean checkout on a Linux laptop or cluster login node:
 
 ```bash
-pip install -e ./python          # deps come from python/pyproject.toml
+pip install -e "./python[test]"  # includes the nightly workflow fixture parser
 cd python && python -m pytest -q # full package suite, seconds, no GPU
 cd .. && python tools/fetch_potentials.py        # pinned NIST/OpenKIM potentials
 python -m pytest tools -q        # evidence/fixture suite against real data

@@ -56,14 +56,17 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install package and pytest
-        run: pip install . pytest
+      - name: Install package with test dependencies
+        run: pip install '.[test]'
 
       - name: Run unit tests
         run: python -m pytest -m unit -q
 
       - name: Test D1 migration contracts
         run: python -m pytest tests/test_d1_migrations.py -q
+
+      - name: Test nightly feedback fixtures
+        run: python -m pytest tests/test_nightly_ontology_feedback.py -q
 
       - name: Compile all Python files
         run: find . -name '*.py' -print0 | xargs -0 python -m py_compile
