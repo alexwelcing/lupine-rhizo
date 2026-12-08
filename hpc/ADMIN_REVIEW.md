@@ -89,5 +89,6 @@ grep -n "urlopen\|urllib\|requests\|gs://" gcp/mlip-cell-runner/mlip_cell_runner
 sed -n '15,25p' gcp/mlip-cell-runner/src/openinference_patcher.py
 
 # 4. Full test suite (no GPU, no network, no credentials):
+python3 -m pip install -e "./python[test]"
 python3 -m pytest gcp tools -q && (cd python && python3 -m pytest -q)
 ```

@@ -273,6 +273,7 @@ verify:
     git diff --check
 
 # Heavy gate: optional deps, Lean build, and (when configured) backend smoke matrix.
+# Install Python test dependencies first: python -m pip install -e './python[test]'.
 # This is intentionally not run in CI; use it before cloud bursts or releases.
 verify-heavy:
     #!/usr/bin/env bash
