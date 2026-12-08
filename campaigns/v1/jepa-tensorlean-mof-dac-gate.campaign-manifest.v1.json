@@ -1,0 +1,150 @@
+{
+  "acceptance_tests": [
+    {
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "lte",
+      "threshold": 0.12,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "gte",
+      "threshold": 0.2,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_overall_mae_improvement_vs_raw",
+      "operator": "gt",
+      "threshold": 0.0,
+      "unit": "eV"
+    },
+    {
+      "metric": "tensorlean_ptx_verified_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    },
+    {
+      "metric": "lean_spec_build_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    }
+  ],
+  "campaign_id": "discovery.mof-dac-gate.jepa-tensorlean.v1",
+  "content_hash": "sha256:38db0ecdbde16ed49830d2b7cfb5ed7a040f33a90bdae8a2c5d930293ded10c9",
+  "frozen_hypotheses": [
+    {
+      "frozen": true,
+      "hypothesis_id": "h.mof-dac.t4-fp32-porous-cancellation",
+      "statement": "Naive FP32 porous-MOF supercell energy subtraction ((E_mof_co2 - E_bare - E_gas_co2) - (E_mof_h2o - E_bare - E_gas_h2o)) incurs > 1.5 meV worst-case T4 rounding corruption at porous 2x2x2 supercell total energies |E_mof| >= 20,000 eV (exceeding the 0.1 meV = 1e-4 eV room-temperature Boltzmann affinity gate by >15x), whereas TensorLean-verified sm_90 FP64 readout holds T4 selectivity error <= 1e-9 eV."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.mof-dac.p3-dispersion-softening-blindness",
+      "statement": "MP-trained PBE/PBE+U foundation MLIPs share systematic D3(BJ) dispersion and open-metal/linker softening residuals across porous MOFs so cross-model scalar ensemble spread correlates weakly with |rho|, whereas the hybrid coordination + 8-D Platonic-JEPA binding-pocket transition energy isolates out-of-domain lanthanide/mixed-metal/defective sites."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.mof-dac.deployable-no-harm-p1-p4-p9",
+      "statement": "On CSD-root-disjoint confirmatory_test MOF frameworks, the hybrid FieldDomain coordination + Platonic-JEPA pocket gate with Mondrian species-stratified (CO2, H2O) split-conformal one-sided shrinkage achieves per-case harm rate <= 0.10 (within finite-sample conformal slack <= 0.12) inside {L=true} with licensed fraction >= 0.20 and positive overall MAE improvement across all 4 frozen foundation MLIPs."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.mof-dac.ptx-outward-enclosure",
+      "statement": "Executing the hybrid coordination + PTX-shifted threshold gate (coord_ok == 1 && E_ptx <= tau_E - eps_E) and outward-shrunk magnitude (max(0, m_ptx - (q + eps_m + eps_sub))) in sm_90 FP64 PTX guarantees zero false admissions, exact zero-mutation abstention on refused frameworks, and exact real-valued no-harm within 1e-9 eV."
+    }
+  ],
+  "kill_conditions": [
+    {
+      "action": "kill",
+      "condition_id": "kill.mof-dac.root-family-leakage",
+      "metric": "shared_csd_root_families_across_splits",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "families"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.mof-dac.trivial-license",
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "lt",
+      "threshold": 0.05,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.mof-dac.conformal-harm-breach",
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "gt",
+      "threshold": 0.15,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.mof-dac.ptx-spec-tol-breach",
+      "metric": "ptx_vs_math_spec_tol_violations",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "rows"
+    }
+  ],
+  "panel_selection_contract": {
+    "adsorbate_identification": "exact_element_count_difference_plus_periodic_minimum_image_matching_and_bond_length_validation(C-O in [1.10,1.35] A, O-H in [0.88,1.15] A)",
+    "bare_host_reference_rule": "lowest_energy_converged_bare_conformer_with_exact_framework_stoichiometry_excluding_COOH_reactive_bare_states (conformer delta logged in provenance)",
+    "chemistry_equivalence_class": "csd_root_family_prefix_regex_^([A-Za-z0-9]+_si_\\d+|[A-Za-z0-9]+)",
+    "convergence_filter": "fmax <= 0.055 eV/A, ns_bare + 3 == ns_ads, exact element diff ({C:1,O:2} or {H:2,O:1}), -5.0 <= adsorption_energy_dft <= 1.5 eV, framework has >=1 valid single-CO2 and >=1 valid single-H2O endpoint",
+    "pocket_cutoff_angstrom": 4.5,
+    "pocket_max_neighbors": 12,
+    "split_fractions_by_csd_root": {
+      "confirmatory_test": 0.35,
+      "conformal_cal": 0.3,
+      "train": 0.35
+    },
+    "split_hash_key": "sha256(\"mof-dac-split-v1:\" + csd_root_family)"
+  },
+  "preregistration": {
+    "audit_model": "subq/subq-savant-latest (4M-context design & exchangeability audit completed prior to lock)",
+    "frozen_before_execution": true,
+    "registered_at": "2026-12-08T13:23:00Z",
+    "scope_guards": {
+      "foundation_backbone_retraining_prohibited": true,
+      "rapid_retuning_micro_specialist_excluded": true,
+      "same_engine_tautology_prohibited": true,
+      "tms2027_claim_freeze_untouched": true
+    }
+  },
+  "preregistration_id": "prereg.mof-dac-gate.jepa-tensorlean.2026-12-08",
+  "reference_provenance": {
+    "collection": "ColabFit Exchange / Open Direct Air Capture 2025 (ODAC25)",
+    "dataset_id": "colabfit/Open_Direct_Air_Capture_ODAC2025_Val_Filtered (DS_efdsbceoo5gc_0)",
+    "dataset_sha512_colabfit": "d070994f810a22a08196773b0401bb4ffc7dd72360fbf76586b54de5dc78b8bcc515399fc2ac66abde9d0207c45f8d0d012744c186fd2737e4309d25badab6b0",
+    "license": "CC-BY-4.0",
+    "original_publication_doi": "10.48550/arXiv.2508.03162",
+    "problematic_mof_exclusion": "Jin et al. (2025), Zenodo 10.5281/zenodo.14802658 pre-excluded in Val_Filtered",
+    "theory": "VASP 6.3 DFT-PBE+D3(BJ), ENCUT=600 eV, ISPIN=2, EDIFF=1e-5 eV, EDIFFG=-0.05 eV/A, PREC=Accurate, 0 K electronic adsorption energies (not wet-gas cyclic breakthrough experiment)"
+  },
+  "registered_models": [
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-small",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj+Alexandria PBE)",
+      "model_id": "mace-mpa-0-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "CHGNet invariant/3-body graph potential (MPtrj PBE/PBE+U)",
+      "model_id": "chgnet",
+      "role": "frozen_backbone_and_target"
+    }
+  ],
+  "version": 1
+}
