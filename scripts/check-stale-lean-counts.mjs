@@ -53,8 +53,9 @@ for (const relative of new Set([...trackedFiles(), ...activeExportFiles()])) {
   const lines = fs.readFileSync(absolute, 'utf8').split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    const lineWithoutHexDigests = line.replace(/\b[0-9a-f]{40,64}\b/gi, '<digest>');
     const localContext = lines.slice(Math.max(0, index - 1), index + 2).join('\n');
-    if (!STALE_NUMBER.test(line) || !COUNT_CONTEXT.test(localContext)) continue;
+    if (!STALE_NUMBER.test(lineWithoutHexDigests) || !COUNT_CONTEXT.test(localContext)) continue;
     const context = lines.slice(Math.max(0, index - 10), index + 1).join('\n');
     if (/frozen (?:PP-2|historical) snapshot/i.test(context)) continue;
     failures.push(`${relative}:${index + 1}: ${line.trim()}`);

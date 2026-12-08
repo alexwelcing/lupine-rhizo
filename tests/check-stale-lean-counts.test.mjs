@@ -77,3 +77,28 @@ test('skips a tracked file that was deleted from the working tree', (t) => {
   assert.equal(result.status, 0, result.stdout || result.stderr);
   assert.doesNotMatch(result.stderr, /ENOENT/);
 });
+
+test('ignores hex SHA-256 digests containing 77/190/262 adjacent to theorem metadata', (t) => {
+  const root = createFixtureRepo(t);
+  const manifest = 'campaigns/v1/example.json';
+  fs.mkdirSync(path.join(root, 'campaigns', 'v1'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, manifest),
+    JSON.stringify(
+      {
+        screen_artifact_sha256: '15becd99adadac9d0b3f74c4a77d14609ac98f7349009a67d1183cb5baca0f2d',
+        selected_lean_theorem: 'OpenDistillationFactory.Example.main_theorem',
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+  execFileSync('git', ['add', 'scripts/check-stale-lean-counts.mjs', manifest], { cwd: root });
+
+  const result = spawnSync(process.execPath, ['scripts/check-stale-lean-counts.mjs'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+});

@@ -1,0 +1,116 @@
+{
+  "schema": "lupine.halide_theta_gate.ptx_kernel_certificates.v1",
+  "verified_at": "2026-12-08T17:50:56Z",
+  "campaign_manifest_sha256": "6c4efca8798f06541f3843200c6639ab0a273aa41ac7d10308d9b8dec16a0f87",
+  "campaign_content_hash": "sha256:f8f7f33733c6da5b4705481fcf9c213cebc79dc511bd8cacdab001a9ae5a1a13",
+  "execution_report_sha256": "13024eff0d248e9abd5e112d03e7dccb793307be49b0d40c87840926a28f9967",
+  "decoded_fp64_weights_sha256": "9931b801969f67f1030c90b1b391e59615af46ad182c475c9fd73d60739b23e7",
+  "tensorlean_provenance": {
+    "arxiv": "2612.05654v1",
+    "upstream_commit": "2f70cfcd6bdf9ef804e23318dd339e2d5136addd",
+    "lean_toolchain": "leanprover/lean4:v4.34.1",
+    "workspace_path": "/var/lib/agentdata/workspaces/tensorlean-mlip",
+    "static_verifier_command": "python3 proofs/tools/verify.py",
+    "static_verifier_output": "Found 175 Goal.lean and 36 BugDisproof.lean modules. Static verification PASSED (0 forbidden imports/tokens, 0 unresolved local imports, 0 broken include_str).",
+    "lake_build_command": "lake -d proofs build Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Goal Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Goal",
+    "lake_build_output": "Build completed successfully (2843 jobs).",
+    "sorry_count": 0,
+    "admit_count": 0,
+    "smt_trust_count": 0,
+    "check_or_errorbound_imports": 0
+  },
+  "spec_and_lowering_modules": {
+    "kernel_spec_module": "specs/CUDA/lupine/halide_theta_gate.lean",
+    "lowered_sm90_module": "proofs/Lowered/CUDA/lupine/halide_theta_gate/sm90/halide_theta_gate.lean"
+  },
+  "verified_ptx_bundles": [
+    {
+      "kernel_name": "halide_barrier_readout_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 1386,
+      "ptx_sha256": "37b0d887081e19ccd394687082b98c9690ccc620e66524705ae8de5da85661eb",
+      "goal_module": "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "out_ea: Tolerance.allclose (1 / 1000000000) 0",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.DataRaceFree (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "StructuralSummary.AllStructural (Functional.all_structural)",
+        "AllFinalValues matching halide_barrier_readout_fp64_spec.f_math (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 1e-9 eV across 40-120 atom mixed-halide unit cells up to +-131072 eV (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Termination.dlf_all_ctas",
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.DataRaceFree.drf_holds",
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.sgrid_frame_and_footprint",
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.all_structural",
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.final_values",
+        "Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "halide_barrier_readout_buggy_fp32",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 1439,
+      "ptx_sha256": "1af284f92adbb25cb78e14b6af29266e965f0db2823efc944bda62605ef8c6ac",
+      "goal_module": "Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof",
+      "verdict": "BUG_DISPROVED",
+      "tolerance_spec": "Tolerance.allclose (15 / 10000) 0",
+      "certified_properties": [
+        "Refutes lowered postcondition at 1.5 meV (3.90625 meV exact FP32 witness)",
+        "Refutes end-to-end Hoare triple (not_lowered_toProp_fp32)",
+        "Refutes existence of any fitting scalar FP32 DyEst error certificate (not_scalar_dyEst_fits_fp32)",
+        "Proves real ayqpn-1h711 120-atom mixed-halide unit cell (B6Br18Cl28F16I10Li36Y6, -99,163.24 eV) FP32 barrier cancellation incurs 6.4594 meV > 1.5 meV (28.4% 300 K Arrhenius hop-rate distortion)"
+      ],
+      "theorems": [
+        "Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_lowered_post_fp32",
+        "Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_lowered_toProp_fp32",
+        "Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_scalar_dyEst_fits_fp32",
+        "Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.ayqpn_halide_fp32_exceeds_1p5meV"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "theta_mlp_halide_gate_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 8159,
+      "ptx_sha256": "fd5b8293b2367d33bf5d453d0ab15d900e89f889917c5db589daf9070daf377d",
+      "goal_module": "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "state.out_ea: Tolerance.allclose (1 / 1000000000) 0 (worst-case 9.958965e-10 eV); state.out_lic: exact u32",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.DataRaceFree (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "Zero-Mutation Refusal on coord_ok = 0 or tau_eff < halideJepaEnergy or thetaShrunkMag <= 0 (Functional.refused_row_not_written)",
+        "AllStructuralUnder AllLicensed across 51 global memory loads & 2 stores (Functional.all_structural_when_all_licensed)",
+        "AllFinalValues matching decoded Theta-3B 8 -> 4 -> 1 ReLU MLP + continuous Donoho-Johnstone soft-thresholding + max(0, raw_ea + step) in theta_mlp_halide_gate_spec.f_machine (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 9.958965e-10 eV < 1e-9 eV across 18 FP64 stages keeping WeightSpace Labs Theta-3B strictly outside the runtime certified TCB (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Termination.dlf_all_ctas",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.DataRaceFree.drf_holds",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Functional.sgrid_frame_and_footprint",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Functional.refused_row_not_written",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Functional.all_structural_when_all_licensed",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Functional.final_values",
+        "Lupine.theta_mlp_halide_gate_fp64.sm90_fd5b8293b2.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    }
+  ]
+}
