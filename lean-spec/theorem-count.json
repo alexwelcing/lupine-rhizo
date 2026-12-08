@@ -1,20 +1,20 @@
 {
-  "count": 927,
-  "modules": 112,
+  "count": 962,
+  "modules": 115,
   "zero_sorry": true,
   "counted_at": "2026-11-12",
   "source": "lean-spec/OpenDistillationFactory{,.lean} (vendored packages excluded)",
-  "source_sha256": "93d829157cda5be1bfb2d01216b6dbc9486996519483f1112c733453d4009ff7",
+  "source_sha256": "5998827e1cffe49258f57310a0a127e95a9a505039e3479915778ec65b93ce7c",
   "rule": "theorem/lemma declarations after stripping nested comments and strings; supports attributes, whitespace, and declaration modifiers; every active sorry token fails; regenerate with lean-spec/scripts/generate-lean-count.mjs — never hand-edit",
   "breakdown": {
     "rule": "computed from the same stripped source as count. single_tactic_checks: counted declarations whose whole proof is one argument-free decide, native_decide, rfl or norm_num tactic, or the term rfl. native_decide: active native_decide tokens, and counted declarations whose proof uses one (it trusts the compiled evaluator). registry_grades: hand-assigned labels parsed from Registry.lean, null when it cannot be parsed. Lean checks arithmetic and stated inequalities; none of these numbers measures physics.",
     "single_tactic_checks": {
-      "total": 274,
+      "total": 276,
       "by_tactic": {
-        "decide": 128,
+        "decide": 129,
         "native_decide": 63,
         "rfl": 79,
-        "norm_num": 4
+        "norm_num": 5
       }
     },
     "native_decide": {

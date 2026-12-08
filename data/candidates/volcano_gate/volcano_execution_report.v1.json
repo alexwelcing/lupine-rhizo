@@ -1,0 +1,497 @@
+{
+  "chemistry_disjoint_split": {
+    "confirmatory_test_host_pairs": [
+      "Ag-Os",
+      "Al-Au",
+      "Al-Co",
+      "Al-Os",
+      "Al-Pt",
+      "Co-Ga",
+      "Co-Ir",
+      "Co-Pt",
+      "Co-Ru",
+      "Cu-Bi",
+      "Cu-Ir",
+      "Cu-Os",
+      "Cu-Pd",
+      "Cu-Pt",
+      "Cu-Sn",
+      "Fe-Au",
+      "Fe-Co",
+      "Fe-Cu",
+      "Fe-Ga",
+      "Fe-Ir",
+      "Fe-Ni",
+      "Fe-Pd",
+      "Fe-Pt",
+      "Fe-Sn",
+      "Ga-Ag",
+      "Ga-Au",
+      "Ga-Pd",
+      "Ni-Au",
+      "Ni-Rh",
+      "Ni-Sn",
+      "Pd-Ag",
+      "Pd-Bi",
+      "Pd-Sn",
+      "Pt-Au",
+      "Rh-Os",
+      "Rh-Pd",
+      "Rh-Sn",
+      "Ru-Bi",
+      "Ru-Pd",
+      "Sn-Au"
+    ],
+    "conformal_cal_host_pairs": [
+      "Ag-Au",
+      "Ag-Ir",
+      "Al-Bi",
+      "Al-Ga",
+      "Al-Ir",
+      "Al-Ni",
+      "Al-Pd",
+      "Al-Sn",
+      "Co-Ag",
+      "Co-Ni",
+      "Co-Os",
+      "Co-Rh",
+      "Cu-Ag",
+      "Fe-Ag",
+      "Fe-Rh",
+      "Ga-Bi",
+      "Ga-Os",
+      "Ga-Ru",
+      "Ir-Au",
+      "Ir-Pt",
+      "Ni-Ag",
+      "Ni-Ru",
+      "Os-Pt",
+      "Pt-Bi",
+      "Rh-Ag",
+      "Ru-Ag",
+      "Ru-Ir",
+      "Sn-Ir"
+    ],
+    "equivalence_class": "canonical_unordered_element_pair_{M1,M2}",
+    "row_counts": {
+      "confirmatory_test": 249,
+      "conformal_cal": 195,
+      "train": 276
+    },
+    "shared_host_pairs_across_splits": 0,
+    "total_host_pairs": 113,
+    "train_host_pairs": [
+      "Ag-Bi",
+      "Ag-Pt",
+      "Ag-Sn",
+      "Al-Ag",
+      "Al-Fe",
+      "Al-Rh",
+      "Al-Ru",
+      "Au-Bi",
+      "Co-Au",
+      "Co-Cu",
+      "Co-Pd",
+      "Co-Sn",
+      "Cu-Au",
+      "Cu-Ga",
+      "Cu-Rh",
+      "Cu-Ru",
+      "Fe-Os",
+      "Fe-Ru",
+      "Ga-Ir",
+      "Ga-Pt",
+      "Ga-Rh",
+      "Ga-Sn",
+      "Ni-Cu",
+      "Ni-Ga",
+      "Ni-Ir",
+      "Ni-Os",
+      "Ni-Pd",
+      "Ni-Pt",
+      "Os-Au",
+      "Os-Ir",
+      "Pd-Au",
+      "Pd-Ir",
+      "Pd-Os",
+      "Pd-Pt",
+      "Rh-Au",
+      "Rh-Bi",
+      "Rh-Ir",
+      "Rh-Pt",
+      "Ru-Au",
+      "Ru-Os",
+      "Ru-Pt",
+      "Ru-Rh",
+      "Ru-Sn",
+      "Sn-Os",
+      "Sn-Pt"
+    ]
+  },
+  "dataset_provenance": {
+    "denominator_funnel": {
+      "distinct_surfaces_with_any_N_rxn": 1890,
+      "excluded_incomplete_N_NH_NH2_triplet": 1566,
+      "excluded_non_bimetallic": 23,
+      "excluded_unsupported_element": 0,
+      "qualifying_complete_bimetallic_surfaces": 301,
+      "raw_json_entries": 45130,
+      "selected_bimetallic_surfaces": 240,
+      "selected_reaction_rows": 720,
+      "total_model_reaction_cells": 2880,
+      "unsupported_atomic_numbers": []
+    },
+    "md5": "8a208683009546b4d0f9821113ab1cc6",
+    "sha256": "25769776d1acab4cdd94f7e56d331898d080e2bb13f0959644cd93442d259e43",
+    "source_url": "https://zenodo.org/api/records/17157086/files/MamunHighT2019_adsorption.json/content"
+  },
+  "elapsed_seconds": 539.01,
+  "executed_at": "2026-12-08T09:15:19Z",
+  "hardware": {
+    "gpu_name": "NVIDIA A100-SXM4-80GB",
+    "native_cuda_arch": "sm_80",
+    "nvcc_version": "Build cuda_13.0.r13.0/compiler.36424714_0",
+    "torch_version": "2.11.0+cu130"
+  },
+  "per_model_confirmatory_results": {
+    "chgnet": {
+      "cal_admitted_count": 143,
+      "confirmatory_gated_mae_all_ev": 0.2557616331784319,
+      "confirmatory_gated_mae_on_licensed_ev": 0.21525317804824323,
+      "confirmatory_licensed_count": 208,
+      "confirmatory_licensed_fraction": 0.8353413654618473,
+      "confirmatory_licensed_harm_count": 12,
+      "confirmatory_licensed_harm_rate": 0.057692307692307696,
+      "confirmatory_raw_mae_all_ev": 0.5913972570663669,
+      "confirmatory_raw_mae_on_licensed_ev": 0.6170477470294731,
+      "confirmatory_test_n": 249,
+      "confirmatory_ungated_latent_harm_rate": 0.11244979919678715,
+      "confirmatory_ungated_latent_mae_ev": 0.17551558975234455,
+      "confirmatory_z3_global_const_mae_ev": 0.30668026071722987,
+      "confirmatory_z3_linear_harm_rate": 0.1566265060240964,
+      "confirmatory_z3_linear_mae_ev": 0.2604145418781597,
+      "margin_eff_ptx": 1e-09,
+      "ptx_parity": {
+        "max_abs_diff_gpu_vs_spec_math_ev": 0.0,
+        "spec_tol_violations": 0,
+        "zero_mutation_on_refuse_verified": true
+      },
+      "q_conformal_alpha_0_10": 0.0,
+      "tau_E": 13.149638825219345,
+      "tau_eff_ptx": 13.149638824219345,
+      "train_selected_hyperparams": {
+        "energy_quantile": 0.85,
+        "gamma": 0.8,
+        "lambda": 10.0
+      }
+    },
+    "mace-mp-medium": {
+      "cal_admitted_count": 143,
+      "confirmatory_gated_mae_all_ev": 0.35768853003602047,
+      "confirmatory_gated_mae_on_licensed_ev": 0.3069644378243269,
+      "confirmatory_licensed_count": 191,
+      "confirmatory_licensed_fraction": 0.7670682730923695,
+      "confirmatory_licensed_harm_count": 6,
+      "confirmatory_licensed_harm_rate": 0.031413612565445025,
+      "confirmatory_raw_mae_all_ev": 0.6009123635679258,
+      "confirmatory_raw_mae_on_licensed_ev": 0.62404681766435,
+      "confirmatory_test_n": 249,
+      "confirmatory_ungated_latent_harm_rate": 0.14056224899598393,
+      "confirmatory_ungated_latent_mae_ev": 0.16810132401448288,
+      "confirmatory_z3_global_const_mae_ev": 0.3479462284516047,
+      "confirmatory_z3_linear_harm_rate": 0.2289156626506024,
+      "confirmatory_z3_linear_mae_ev": 0.27238985856591574,
+      "margin_eff_ptx": 0.16101176833601763,
+      "ptx_parity": {
+        "max_abs_diff_gpu_vs_spec_math_ev": 0.0,
+        "spec_tol_violations": 0,
+        "zero_mutation_on_refuse_verified": true
+      },
+      "q_conformal_alpha_0_10": 0.16101176733601763,
+      "tau_E": 13.149638825219345,
+      "tau_eff_ptx": 13.149638824219345,
+      "train_selected_hyperparams": {
+        "energy_quantile": 0.85,
+        "gamma": 0.8,
+        "lambda": 10.0
+      }
+    },
+    "mace-mp-small": {
+      "cal_admitted_count": 143,
+      "confirmatory_gated_mae_all_ev": 0.3267163492663196,
+      "confirmatory_gated_mae_on_licensed_ev": 0.27226553642811085,
+      "confirmatory_licensed_count": 199,
+      "confirmatory_licensed_fraction": 0.7991967871485943,
+      "confirmatory_licensed_harm_count": 15,
+      "confirmatory_licensed_harm_rate": 0.07537688442211055,
+      "confirmatory_raw_mae_all_ev": 0.6636718869111377,
+      "confirmatory_raw_mae_on_licensed_ev": 0.693883269461074,
+      "confirmatory_test_n": 249,
+      "confirmatory_ungated_latent_harm_rate": 0.12449799196787148,
+      "confirmatory_ungated_latent_mae_ev": 0.18981641834205204,
+      "confirmatory_z3_global_const_mae_ev": 0.37006191521853504,
+      "confirmatory_z3_linear_harm_rate": 0.20883534136546184,
+      "confirmatory_z3_linear_mae_ev": 0.3027405847320303,
+      "margin_eff_ptx": 0.06013391975972612,
+      "ptx_parity": {
+        "max_abs_diff_gpu_vs_spec_math_ev": 0.0,
+        "spec_tol_violations": 0,
+        "zero_mutation_on_refuse_verified": true
+      },
+      "q_conformal_alpha_0_10": 0.060133918759726124,
+      "tau_E": 13.149638825219345,
+      "tau_eff_ptx": 13.149638824219345,
+      "train_selected_hyperparams": {
+        "energy_quantile": 0.85,
+        "gamma": 0.8,
+        "lambda": 10.0
+      }
+    },
+    "mace-mpa-0-medium": {
+      "cal_admitted_count": 129,
+      "confirmatory_gated_mae_all_ev": 0.21306761083495718,
+      "confirmatory_gated_mae_on_licensed_ev": 0.15437076932903973,
+      "confirmatory_licensed_count": 187,
+      "confirmatory_licensed_fraction": 0.751004016064257,
+      "confirmatory_licensed_harm_count": 8,
+      "confirmatory_licensed_harm_rate": 0.0427807486631016,
+      "confirmatory_raw_mae_all_ev": 0.42778265231593443,
+      "confirmatory_raw_mae_on_licensed_ev": 0.4402747550443517,
+      "confirmatory_test_n": 249,
+      "confirmatory_ungated_latent_harm_rate": 0.08032128514056225,
+      "confirmatory_ungated_latent_mae_ev": 0.1448196269682106,
+      "confirmatory_z3_global_const_mae_ev": 0.175334398604336,
+      "confirmatory_z3_linear_harm_rate": 0.09236947791164658,
+      "confirmatory_z3_linear_mae_ev": 0.15707169970393126,
+      "margin_eff_ptx": 1e-09,
+      "ptx_parity": {
+        "max_abs_diff_gpu_vs_spec_math_ev": 0.0,
+        "spec_tol_violations": 0,
+        "zero_mutation_on_refuse_verified": true
+      },
+      "q_conformal_alpha_0_10": 0.0,
+      "tau_E": 10.03598749852102,
+      "tau_eff_ptx": 10.03598749752102,
+      "train_selected_hyperparams": {
+        "energy_quantile": 0.75,
+        "gamma": 0.8,
+        "lambda": 10.0
+      }
+    }
+  },
+  "platonic_jepa_discovery": {
+    "anchor_chol_condition_number_fp64": 2251799813685248.0,
+    "anchor_cov_condition_number_fp64": 5.079649246205706e+29,
+    "chgnet_cov_condition_number_fp64": 1583508.4926065397,
+    "outward_enclosure_ptx_eps": {
+      "eps_E_ptx": 1e-09,
+      "eps_m_ptx": 1e-09
+    },
+    "p3_consensus_vs_jepa_audit": {
+      "chgnet": {
+        "train_corr_ensemble_spread_vs_abs_err": 0.23697106464500606,
+        "train_corr_jepa_energy_vs_abs_err": -0.14547684445277836
+      },
+      "mace-mp-medium": {
+        "train_corr_ensemble_spread_vs_abs_err": 0.4966224980321874,
+        "train_corr_jepa_energy_vs_abs_err": -0.04333803247121315
+      },
+      "mace-mp-small": {
+        "train_corr_ensemble_spread_vs_abs_err": 0.3703340071500807,
+        "train_corr_jepa_energy_vs_abs_err": -0.05839081251823866
+      },
+      "mace-mpa-0-medium": {
+        "train_corr_ensemble_spread_vs_abs_err": 0.07752170943320166,
+        "train_corr_jepa_energy_vs_abs_err": -0.15470479804006654
+      }
+    },
+    "procrustes_train_cosine_chgnet_vs_anchor": 0.9648699291453987,
+    "procrustes_train_cosine_mace_mpa_vs_anchor": 0.9728295681707059
+  },
+  "ptx_artifacts": {
+    "adsorption_readout_buggy_fp32": {
+      "bytes": 2172,
+      "ptx_file": "adsorption_readout_buggy_fp32.sm90.ptx",
+      "sha256": "544a240217a5b458c389f06fe7cf54a072fc3338eda0e4f69229c95f4169e6d8"
+    },
+    "adsorption_readout_fp64": {
+      "bytes": 2087,
+      "ptx_file": "adsorption_readout_fp64.sm90.ptx",
+      "sha256": "5c11aef48512ba430f8c28f82ef474e67b69828a016f494a7c4f2bcd8b05d460"
+    },
+    "platonic_jepa_volcano_gate_fp64": {
+      "bytes": 3417,
+      "ptx_file": "platonic_jepa_volcano_gate_fp64.sm90.ptx",
+      "sha256": "5a14545d86188add0a72b9f788e2fee4d96eb41bb229b3301d4193fa2eae63cb"
+    }
+  },
+  "sabatier_volcano_binding": {
+    "breaker_threshold_tau_ev": 0.25,
+    "constructive_crossover_xpk_ev": 0.07862497844873222,
+    "cross_peak_non_monotone_witness": {
+      "left_flank_surface": {
+        "act_ref": 1.4233628629699808,
+        "host_pair": "Al-Au",
+        "idx_H": 563,
+        "idx_N": 561,
+        "idx_NH": 562,
+        "lm_ref": 1.4233628629699808,
+        "rm_ref": 1.8689170282714258,
+        "split": "confirmatory_test",
+        "surface_id": "Al9Au3",
+        "x_ref": -1.2118535381732727
+      },
+      "right_flank_surface": {
+        "act_ref": -1.8145304516283431,
+        "host_pair": "Al-Au",
+        "idx_H": 650,
+        "idx_N": 648,
+        "idx_NH": 649,
+        "lm_ref": -0.13934840830003736,
+        "rm_ref": -1.8145304516283431,
+        "split": "confirmatory_test",
+        "surface_id": "Al3Au9",
+        "x_ref": 1.2887733174866298
+      }
+    },
+    "per_model_volcano_ranking": {
+      "chgnet": {
+        "pairwise_ranking_concordance_gated": 0.8871583896561858,
+        "pairwise_ranking_concordance_raw": 0.7584484278577726,
+        "repaired_inversion_witness": {
+          "gated_activity_A": -0.5560755464495941,
+          "gated_activity_B": -0.07088837156056188,
+          "raw_activity_A": 0.10772204399108887,
+          "raw_activity_B": -0.2951202392578125,
+          "ref_activity_A": -0.6688325497298138,
+          "ref_activity_B": -0.05368016903139505,
+          "surface_A": "Ag6Ga6",
+          "surface_B": "Co9Fe3"
+        },
+        "repaired_inverted_pairs_count": 518,
+        "test_surfaces_n": 83,
+        "volcano_activity_mae_gated_ev": 0.28183099406025763,
+        "volcano_activity_mae_raw_ev": 0.6184944658908632
+      },
+      "mace-mp-medium": {
+        "pairwise_ranking_concordance_gated": 0.8589479870702321,
+        "pairwise_ranking_concordance_raw": 0.8160446664707611,
+        "repaired_inversion_witness": {
+          "gated_activity_A": -0.41400551873519986,
+          "gated_activity_B": 0.1063518943309314,
+          "raw_activity_A": 0.1603456448164713,
+          "raw_activity_B": 0.14179908383006534,
+          "ref_activity_A": -0.6688325497298138,
+          "ref_activity_B": -0.36692061303529044,
+          "surface_A": "Ag6Ga6",
+          "surface_B": "Cu6Ir6"
+        },
+        "repaired_inverted_pairs_count": 244,
+        "test_surfaces_n": 83,
+        "volcano_activity_mae_gated_ev": 0.40125520628391703,
+        "volcano_activity_mae_raw_ev": 0.6988036735768675
+      },
+      "mace-mp-small": {
+        "pairwise_ranking_concordance_gated": 0.8574786952688804,
+        "pairwise_ranking_concordance_raw": 0.7161328239788421,
+        "repaired_inversion_witness": {
+          "gated_activity_A": -0.5376674172952087,
+          "gated_activity_B": 0.0019329272869187397,
+          "raw_activity_A": 0.2478086662175496,
+          "raw_activity_B": 0.10306527555107436,
+          "ref_activity_A": -0.6688325497298138,
+          "ref_activity_B": -0.05368016903139505,
+          "surface_A": "Ag6Ga6",
+          "surface_B": "Co9Fe3"
+        },
+        "repaired_inverted_pairs_count": 590,
+        "test_surfaces_n": 83,
+        "volcano_activity_mae_gated_ev": 0.3542658563330695,
+        "volcano_activity_mae_raw_ev": 0.7357663483619923
+      },
+      "mace-mpa-0-medium": {
+        "pairwise_ranking_concordance_gated": 0.9162503673229503,
+        "pairwise_ranking_concordance_raw": 0.8792242139288863,
+        "repaired_inversion_witness": {
+          "gated_activity_A": -0.6027084495893936,
+          "gated_activity_B": -0.5119720202364226,
+          "raw_activity_A": -0.0504228117184109,
+          "raw_activity_B": -0.44458756781509123,
+          "ref_activity_A": -0.6688325497298138,
+          "ref_activity_B": -0.2092341809911602,
+          "surface_A": "Ag6Ga6",
+          "surface_B": "Al3Co9"
+        },
+        "repaired_inverted_pairs_count": 209,
+        "test_surfaces_n": 83,
+        "volcano_activity_mae_gated_ev": 0.18690237659473172,
+        "volcano_activity_mae_raw_ev": 0.4024154230687601
+      }
+    },
+    "sabatier_peak_limiting_potential_ev": 0.07351267009604348,
+    "test_breakers_detected_count": 58,
+    "test_non_breakers_certified_count": 11,
+    "top_breaker_witness": {
+      "act_discrepancy": 2.7660491636000595,
+      "act_ref": -2.8609345583026595,
+      "act_scaling": -0.09488539470260024,
+      "host_pair": "Rh-Pd",
+      "idx_H": 413,
+      "idx_N": 411,
+      "idx_NH": 412,
+      "leg_err_L": 2.7660491636000595,
+      "leg_err_R": 2.6759116375173964,
+      "lm_ref": -2.8609345583026595,
+      "lp_scaling": -0.09488539470260024,
+      "rm_ref": -2.5355963411266202,
+      "rp_scaling": 0.14031529639077608,
+      "split": "confirmatory_test",
+      "surface_id": "Pd3Rh9",
+      "x_ref": -0.1260204086156591
+    },
+    "top_non_breaker_witness": {
+      "act_discrepancy": 0.2379578588761087,
+      "act_ref": 0.23070940517300187,
+      "act_scaling": -0.007248453703106825,
+      "host_pair": "Fe-Cu",
+      "idx_H": 128,
+      "idx_N": 126,
+      "idx_NH": 127,
+      "leg_err_L": 0.15902782267612015,
+      "leg_err_R": 0.2379578588761087,
+      "lm_ref": 0.4361255569092748,
+      "lp_scaling": 0.27709773423315465,
+      "rm_ref": 0.23070940517300187,
+      "rp_scaling": -0.007248453703106825,
+      "split": "confirmatory_test",
+      "surface_id": "Cu9Fe3",
+      "x_ref": 0.32603129098970385
+    },
+    "train_fitted_left_leg_L": {
+      "intercept": 0.008813951959604188,
+      "slope": 0.8228774037582267
+    },
+    "train_fitted_right_leg_R": {
+      "intercept": 0.09917831117442957,
+      "slope": -0.32643113657730904
+    }
+  },
+  "schema": "lupine.volcano_gate.jepa_tensorlean_execution_report.v1",
+  "t4_ptx_readout_audit": {
+    "max_abs_err_fp32_gpu_120atom_supercell_mev": 58.22697185612924,
+    "max_abs_err_fp32_gpu_12atom_slab_mev": 4.555689783046546,
+    "max_abs_err_fp64_gpu_vs_exact_mev": 1.0188117016696197e-07,
+    "mean_abs_err_fp32_gpu_120atom_supercell_mev": 11.362657089572142,
+    "mean_abs_err_fp32_gpu_12atom_slab_mev": 0.9712584637850025,
+    "worst_12atom_row_idx": 436,
+    "worst_12atom_witness": {
+      "abs_err_mev": 4.555689841026833,
+      "adsorbate": "NH",
+      "buggy_fp32_ads_ev": 0.674224853515625,
+      "e_ads_slab_ev": -66882.15082728883,
+      "e_clean_slab_ev": -66589.58377413158,
+      "exact_fp64_ads_ev": 0.6696691636745982,
+      "surface_id": "Cu9Ga3"
+    }
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "schema": "lupine.volcano_gate.ptx_kernel_certificates.v1",
+  "verified_at": "2026-12-08T11:51:06Z",
+  "campaign_manifest_sha256": "b92a0181d5c84a29c810574a57c6be31257ef72434df2d9b85978d4cb4b06b6a",
+  "execution_report_sha256": "2c8067cc8564631b36c2b864dcf708c41e3c1b66755df2bbcfda4c0c725ab659",
+  "tensorlean_provenance": {
+    "arxiv": "2612.05654v1",
+    "upstream_commit": "2f70cfcd6bdf9ef804e23318dd339e2d5136addd",
+    "lean_toolchain": "leanprover/lean4:v4.34.1",
+    "workspace_path": "/var/lib/agentdata/workspaces/tensorlean-mlip",
+    "static_verifier_command": "python3 proofs/tools/verify.py",
+    "static_verifier_output": "Found 171 Goal.lean and 34 BugDisproof.lean modules. Static verification PASSED (0 forbidden imports/tokens, 0 unresolved local imports, 0 broken include_str).",
+    "lake_build_command": "lake -d proofs build Lupine.adsorption_readout_fp64.sm90_5c11aef485.Goal Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Goal",
+    "lake_build_output": "Build completed successfully (2843 jobs).",
+    "sorry_count": 0,
+    "admit_count": 0,
+    "smt_trust_count": 0,
+    "check_or_errorbound_imports": 0
+  },
+  "spec_and_lowering_modules": {
+    "kernel_spec_module": "specs/CUDA/lupine/volcano_gate.lean",
+    "lowered_sm90_module": "proofs/Lowered/CUDA/lupine/volcano_gate/sm90/volcano_gate.lean"
+  },
+  "verified_ptx_bundles": [
+    {
+      "kernel_name": "adsorption_readout_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 2087,
+      "ptx_sha256": "5c11aef48512ba430f8c28f82ef474e67b69828a016f494a7c4f2bcd8b05d460",
+      "goal_module": "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "Tolerance.allclose (1 / 1000000000) 0",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.Holds (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "StructuralSummary.AllStructural (Functional.all_structural)",
+        "AllFinalValues (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 1e-9 eV (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Termination.dlf_all_ctas",
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.DataRaceFree.drf_holds",
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Functional.sgrid_frame_and_footprint",
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Functional.all_structural",
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Functional.final_values",
+        "Lupine.adsorption_readout_fp64.sm90_5c11aef485.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "adsorption_readout_buggy_fp32",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 2172,
+      "ptx_sha256": "544a240217a5b458c389f06fe7cf54a072fc3338eda0e4f69229c95f4169e6d8",
+      "goal_module": "Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof",
+      "verdict": "BUG_DISPROVED",
+      "tolerance_spec": "Tolerance.allclose (15 / 10000) 0",
+      "certified_properties": [
+        "Refutes lowered postcondition at 1.5 meV (3.90625 meV exact FP32 witness)",
+        "Refutes end-to-end Hoare triple (not_lowered_toProp_fp32)",
+        "Refutes existence of any fitting scalar FP32 DyEst error certificate (not_scalar_dyEst_fits_fp32)",
+        "Proves real MamunHighT2019 12-atom Cu9Ga3 NH* FP32 slab cancellation exceeds 4.45 meV > 1.5 meV (4.556 meV measured on NVIDIA A100-SXM4-80GB)"
+      ],
+      "theorems": [
+        "Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof.not_lowered_post_fp32",
+        "Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof.not_lowered_toProp_fp32",
+        "Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof.not_scalar_dyEst_fits_fp32",
+        "Lupine.adsorption_readout_buggy_fp32.sm90_544a240217.BugDisproof.cu9ga3_nh_fp32_exceeds_1p5meV"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "kernel_name": "platonic_jepa_volcano_gate_fp64",
+      "ptx_arch": "sm_90",
+      "ptx_bytes": 3417,
+      "ptx_sha256": "5a14545d86188add0a72b9f788e2fee4d96eb41bb229b3301d4193fa2eae63cb",
+      "goal_module": "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Goal",
+      "verdict": "CERTIFIED",
+      "tolerance_spec": "state.out_de: Tolerance.allclose (1 / 1000000000) 0; state.out_lic: exact u32",
+      "certified_properties": [
+        "AllCtasDeadlockFree (Termination.dlf_all_ctas)",
+        "DRFSummary.Holds (DataRaceFree.drf_holds)",
+        "Concrete Multi-CTA SGridStep* Frame & Footprint (Functional.sgrid_frame_and_footprint)",
+        "Zero-Mutation Refusal on tau_eff < jepaEnergy or shrunkMag <= 0 (Functional.refused_row_not_written)",
+        "AllStructuralUnder AllLicensed (Functional.all_structural_when_all_licensed)",
+        "AllFinalValues matching platonic_jepa_volcano_gate_spec.f_machine (Functional.final_values)",
+        "KernelNumericsSummary.WriteErrorsFit <= 1e-9 eV with OutwardEnclosure non-boundary guard (Tolerance.write_fits)"
+      ],
+      "theorems": [
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Termination.dlf_all_ctas",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.DataRaceFree.drf_holds",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Functional.sgrid_frame_and_footprint",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Functional.refused_row_not_written",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Functional.all_structural_when_all_licensed",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Functional.final_values",
+        "Lupine.platonic_jepa_volcano_gate_fp64.sm90_5a14545d86.Tolerance.write_fits"
+      ],
+      "axiom_footprint": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    }
+  ]
+}

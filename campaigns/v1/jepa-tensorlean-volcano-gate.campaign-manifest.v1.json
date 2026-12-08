@@ -1,0 +1,159 @@
+{
+  "acceptance_tests": [
+    {
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "lte",
+      "threshold": 0.12,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "gte",
+      "threshold": 0.2,
+      "unit": "fraction"
+    },
+    {
+      "metric": "confirmatory_overall_mae_improvement_vs_raw",
+      "operator": "gt",
+      "threshold": 0.0,
+      "unit": "eV"
+    },
+    {
+      "metric": "tensorlean_ptx_verified_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    },
+    {
+      "metric": "lean_spec_build_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    }
+  ],
+  "campaign_id": "discovery.volcano-gate.jepa-tensorlean.v1",
+  "content_hash": "sha256:2f02ab58146389e7c57c5d863ec336a299250f8647d14ffba930913b197acf9d",
+  "frozen_hypotheses": [
+    {
+      "frozen": true,
+      "hypothesis_id": "h.volcano.t4-fp32-cancellation",
+      "statement": "Naive FP32 extensive slab-energy subtraction (E_ads_slab - E_clean_slab - stoi*E_gas) incurs >1.5 meV worst-case T4 rounding drift at |E_slab| >= 20,000 eV, whereas TensorLean-verified FP64 readout holds T4 readout error <= 1e-6 eV."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.volcano.p3-consensus-blindness",
+      "statement": "Cross-model scalar ensemble spread correlates weakly with shared PBE->BEEF-vdW surface bias magnitude, whereas active-site 3D latent Platonic-JEPA energy separates sign-stable error basins from high-error/OOD configurations."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.volcano.deployable-no-harm-p1-p4-p9",
+      "statement": "On chemistry-disjoint confirmatory_test host pairs, the split-conformal Platonic-JEPA energy gate + one-sided conservative shrinkage achieves per-case harm rate <= 0.10 (plus finite-sample conformal slack) inside {L=true} with licensed fraction >= 0.20, while outperforming raw predictions and Z3-style scalar linear heuristics."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.volcano.ptx-outward-enclosure",
+      "statement": "Subtracting TensorLean-proved IEEE-754 PTX tolerances at the gate and shrinkage boundaries (E_ptx <= tau_E - eps_E and c_ptx = max(0, m_ptx - eps_m - eps_sub)) guarantees zero false admissions and preserves exact real-valued no-harm across 100% of test executions."
+    }
+  ],
+  "kill_conditions": [
+    {
+      "action": "kill",
+      "condition_id": "kill.volcano.host-pair-leakage",
+      "metric": "shared_host_pairs_across_splits",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "pairs"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.volcano.trivial-license",
+      "metric": "confirmatory_licensed_fraction",
+      "operator": "lt",
+      "threshold": 0.05,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.volcano.conformal-harm-breach",
+      "metric": "confirmatory_licensed_harm_rate",
+      "operator": "gt",
+      "threshold": 0.15,
+      "unit": "fraction"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.volcano.ptx-spec-tol-breach",
+      "metric": "ptx_vs_math_spec_tol_violations",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "rows"
+    }
+  ],
+  "panel_selection_contract": {
+    "chemistry_equivalence_class": "canonical_unordered_element_pair_{M1,M2}",
+    "ordering_seed": "sha256(surface_id)",
+    "reaction_triplet": [
+      "0.5N2(g) + * -> N*",
+      "0.5N2(g) + 0.5H2(g) + * -> NH*",
+      "0.5N2(g) + H2(g) + * -> NH2*"
+    ],
+    "split_fractions_by_host_pair": {
+      "confirmatory_test": 0.35,
+      "conformal_cal": 0.25,
+      "train": 0.4
+    },
+    "split_hash_key": "sha256(\"volcano-split-v1:\" + M1 + \"-\" + M2)",
+    "target_complete_bimetallic_surfaces": 240,
+    "target_reaction_rows": 720,
+    "volcano_definition": {
+      "crossover_xpk": "(R.intercept - L.intercept) / (L.slope - R.slope) fitted on train split only",
+      "descriptor_x": "delta_E_N_star_ev",
+      "left_leg_lm": "delta_E_NH_star_ev - delta_E_NH2_star_ev",
+      "limiting_potential_activity": "min(lm, rm)",
+      "right_leg_rm": "-delta_E_NH_star_ev"
+    }
+  },
+  "preregistration": {
+    "frozen_before_execution": true,
+    "registered_at": "2026-12-08T08:24:00Z",
+    "scope_guards": {
+      "foundation_backbone_retraining_prohibited": true,
+      "rapid_retuning_micro_specialist_excluded": true,
+      "same_engine_tautology_prohibited": true,
+      "tms2027_claim_freeze_untouched": true
+    }
+  },
+  "preregistration_id": "prereg.volcano-gate.jepa-tensorlean.2026-12-08",
+  "reference_provenance": {
+    "collection": "CatBench Benchmark Dataset Collection",
+    "collection_doi": "10.5281/zenodo.17157086",
+    "license": "CC BY 4.0",
+    "original_publication_doi": "10.1038/s41597-019-0080-z",
+    "source_artifact": "MamunHighT2019_adsorption.json",
+    "source_artifact_md5_published_by_zenodo": "8a208683009546b4d0f9821113ab1cc6",
+    "theory": "Quantum ESPRESSO DFT(BEEF-vdW), 500 eV plane-wave cutoff, 0 K electronic reaction energies (not VASP PBE, not experiment)"
+  },
+  "registered_models": [
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-small",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj PBE/PBE+U)",
+      "model_id": "mace-mp-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "MACE SO(3) equivariant (MPtrj+Alexandria PBE)",
+      "model_id": "mace-mpa-0-medium",
+      "role": "frozen_backbone_and_target"
+    },
+    {
+      "family": "CHGNet invariant/3-body graph potential (MPtrj PBE/PBE+U)",
+      "model_id": "chgnet",
+      "role": "frozen_backbone_and_target"
+    }
+  ],
+  "version": 1
+}
