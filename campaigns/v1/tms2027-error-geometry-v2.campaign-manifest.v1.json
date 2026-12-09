@@ -1,0 +1,268 @@
+{
+  "acceptance_tests": [
+    {
+      "metric": "shared_chemical_systems_across_splits",
+      "operator": "eq",
+      "threshold": 0,
+      "unit": "systems"
+    },
+    {
+      "metric": "ae_anchor_parabolic_r2_min",
+      "operator": "gte",
+      "threshold": 0.999,
+      "unit": "r2"
+    },
+    {
+      "metric": "post_gate_mouhat_born_violations",
+      "operator": "eq",
+      "threshold": 0,
+      "unit": "crystals"
+    },
+    {
+      "metric": "ptx_vs_fp64_spec_violations_1e6_gpa",
+      "operator": "eq",
+      "threshold": 0,
+      "unit": "cells"
+    },
+    {
+      "metric": "tensorlean_ptx_verified_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    },
+    {
+      "metric": "lean_spec_build_zero_sorry",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    }
+  ],
+  "campaign_id": "discovery.tms2027-error-geometry-v2.ae-fisher-theta3b-jepa-tensorlean.v1",
+  "content_hash": "sha256:e2093e8a9ad1818c3aa195df1797250d06ae635ab3ebb4dc6efdb5d3bcfd4ccc",
+  "formalgen_mechanism_contract": {
+    "hazard_counterexample_morphisms_excluded_by_design": [
+      "M1_voigt_fp32_buggy_second_diff (FP32 finite-strain curvature at delta=0.003 incurs >0.57 GPa T4 error on 4-atom W cell and multi-GPa drift at smaller delta)",
+      "M4_unlicensed_global_loo_pca (global rank-1 shift flips sign across opposite-sign electronic charts and exits Mouhat-Coudert Born cone)",
+      "M6_legacy_c11_gt_abs_c12_screen (admits negative bulk modulus K = -2 GPa on rational witness (C11,C12,C44) = (10,-8,5))"
+    ],
+    "n_domain_checked_morphisms": 9,
+    "n_interface_objects": 16,
+    "n_total_morphisms": 12,
+    "pruning_fraction_vs_all_ordered_pairs": 0.9625,
+    "screen_artifact_path": "data/candidates/tms2027_v2/formalgen_born_mechanism_screen.v1.json",
+    "screen_artifact_sha256": "ad04bd563ad24c985d29ba9be9b7ef573aad79fe243086d468876459f12c7a5d",
+    "selected_typed_side_input_gate_lean_module": "OpenDistillationFactory.Materials.Theory.BornConeVectorGate"
+  },
+  "frozen_hypotheses": [
+    {
+      "frozen": true,
+      "hypothesis_id": "h.tms2027-v2.ae-pbe-r2scan-closure",
+      "statement": "All-electron Elk FP-LAPW 0 K PBE and r2SCAN elastic anchors across the 17 union cubic metals resolve the R2-B primary test and decompose MLIP-to-experiment discrepancy into reference-matched MLIP residual, PBE-minus-r2SCAN XC functional shift, and 0 K anharmonic/ZPE offset."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.tms2027-v2.fp32-second-diff-t4-confounder",
+      "statement": "Default FP32 finite-strain stiffness evaluation amplifies total-energy rounding by 1/(V0 * delta^2), inducing >= 0.5 GPa to multi-GPa T4 stiffness noise and measurable Participation Ratio drift relative to certified FP64 evaluation."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.tms2027-v2.jacobian-gram-vs-ensemble-covariance",
+      "statement": "Across M >= 10 foundation MLIP checkpoints (>= 5 lineage blocks), single-model observable Jacobian Gram matrices G(theta) = J(theta) J(theta)^T and Theta-3B 128-D hypersphere perturbation spectra exhibit steeper anisotropy than lineage-averaged inter-model residual covariance C, empirically separating sloppy-model parameter ribbons from inter-model disagreement ellipsoids."
+    },
+    {
+      "frozen": true,
+      "hypothesis_id": "h.tms2027-v2.chart-local-vector-born-gate",
+      "statement": "On untouched confirmatory_test cubic compounds (148 crystals, 21 randomized disjoint clusters), the PTX-certified 8-D Platonic-JEPA + Theta-3B 8->4->3 vector MLP + cluster-exchangeable conformal shrinkage + Mouhat-Coudert Born-cone gate reduces 3-vector stiffness MAE relative to raw MLIPs and outperforms global LOO-PCA while guaranteeing 0 Born-stability violations and <= 10% cluster-level simultaneous exceedance."
+    }
+  ],
+  "kill_conditions": [
+    {
+      "action": "kill",
+      "condition_id": "kill.tms2027-v2.chemical-system-leakage",
+      "metric": "shared_chemical_systems_across_splits",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "systems"
+    },
+    {
+      "action": "kill_r2b_inherited_bias_claim",
+      "condition_id": "kill.tms2027-v2.r2b-primary-equivalence-null",
+      "metric": "r2b_fcc8_ci95_inside_pm0p20",
+      "operator": "eq",
+      "threshold": 1,
+      "unit": "boolean"
+    },
+    {
+      "action": "kill",
+      "condition_id": "kill.tms2027-v2.ptx-born-violation",
+      "metric": "post_gate_mouhat_born_violations",
+      "operator": "gt",
+      "threshold": 0,
+      "unit": "crystals"
+    }
+  ],
+  "preregistration": {
+    "audit_artifact_path": "data/candidates/tms2027_v2/subq_preinference_audit.md",
+    "audit_artifact_sha256": "9ebe3b973492b6647fbf78c5c13d4daad22d3229b50b73a36826519cf66625cb",
+    "audit_model": "chatgpt/gpt-6.2-astra via aledev-gateway :4000 (hostile pre-inference statistical, DFT, and DyEst audit)",
+    "frozen_before_execution": true,
+    "registered_at": "2026-12-08T19:12:00Z",
+    "scope_guards": {
+      "conformal_calibration_after_fp64_weight_box_projection": true,
+      "randomized_compound_cluster_exchangeability_seed": 20261208,
+      "sept9_historical_proceedings_draft_untouched": true,
+      "theta3b_outside_runtime_certified_tcb": true,
+      "unaries_and_ae17_labeled_strictly_ood_without_conformal_claim": true,
+      "zero_gemini_api_routes": true
+    }
+  },
+  "preregistration_id": "prereg.tms2027-error-geometry-v2.2026-12-08",
+  "track_a_all_electron_anchor_contract": {
+    "bcc_7metal_roster": [
+      "Fe",
+      "Cr",
+      "Mo",
+      "W",
+      "V",
+      "Nb",
+      "Ta"
+    ],
+    "extended_fcc_10metal_roster": [
+      "Al",
+      "Cu",
+      "Ni",
+      "Ag",
+      "Au",
+      "Pt",
+      "Pd",
+      "Pb",
+      "Ca",
+      "Sr"
+    ],
+    "magnetic_branch_protocol": {
+      "Cr": "both NM cubic and B2-commensurate collinear AFM ([0,0,0] +1.5 mu_B, [1/2,1/2,1/2] -1.5 mu_B, cubic symmetry preserved) computed and reported separately; AFM proxy flagged vs incommensurate SDW",
+      "Fe": "collinear FM (initial moment 2.4 mu_B, tracked continuous >1.5 mu_B across all strains)",
+      "Ni": "collinear FM (initial moment 0.7 mu_B, tracked continuous >0.3 mu_B across all strains)",
+      "V": "spin-polarized probe at a0 verifying collapse to NM (<0.02 mu_B), then locked NM across strain series",
+      "others": "non-magnetic (spinpol=false); scalar-relativistic core/valence IORA/ZORA noted explicitly for 5d/6p heavy elements Au, Pt, Pb, Ta, W"
+    },
+    "primary_fcc_8metal_roster": [
+      "Al",
+      "Cu",
+      "Ni",
+      "Ag",
+      "Au",
+      "Pt",
+      "Pd",
+      "Pb"
+    ],
+    "protocol_amendment_from_r2b_spec": "Replaces unavailable proprietary FHI-aims/WIEN2k binaries with open-source all-electron full-potential LAPW (`Elk 10.4.9` + `libxc` PBE 101/130 and self-consistent generalized-KS meta-GGA r2SCAN 497/498) across all 17 union cubic metals, plus independent `GPAW` PAW finite-strain PBE/r2SCAN sensitivity cross-check on >=3 metals (`Al, Cu, Mo`).",
+    "strain_and_curvature_gates": {
+      "modes": [
+        "isotropic_bulk_9K",
+        "volume_conserving_tetragonal_6Cprime",
+        "monoclinic_shear_4C44"
+      ],
+      "parabolic_r2_min": 0.999,
+      "primary_r2b_endpoint": "median FCC (8-metal primary) cosine between (AE_PBE/Exp - 1) and mean PBE-MLIP relative residual >= 0.50; symmetric kill if 95% bootstrap CI inside [-0.20, +0.20]",
+      "signed_pair_curvature_consistency_reported": true,
+      "strain_grid": [
+        -0.006,
+        -0.003,
+        0.0,
+        0.003,
+        0.006
+      ]
+    }
+  },
+  "track_b_mlip_panel_and_ribbons_contract": {
+    "minimum_checkpoints": 10,
+    "minimum_distinct_lineage_blocks": 5,
+    "null_models": {
+      "axis_concentration_null": "one random Haar O(3) rotation per lineage block mapped to GPa and conditioned on Mouhat-Coudert Born admissibility",
+      "sign_coherence_null": "one random +-1 sign flip per lineage block preserving within-lineage dependence and uncentered outer products"
+    },
+    "parameter_manifold_observables": [
+      "observable_space_jacobian_gram_G_theta_eq_J_JT (3x3 readout parameter sensitivity Gram spectrum per metal & checkpoint)",
+      "theta3b_128d_hypersphere_perturbation_gram (prior-restricted 128-D weight-manifold stiffness sensitivity spectrum)"
+    ],
+    "precision_audit": "evaluate every checkpoint through identical harness.py in BOTH float64 and float32 where supported by backend, quantifying real T4 finite-strain Cij and PR drift"
+  },
+  "track_c_prospective_vector_prediction_contract": {
+    "compound_split_counts": {
+      "confirmatory_test": {
+        "n_clusters": 21,
+        "n_crystals": 148,
+        "n_unaries": 0
+      },
+      "conformal_cal": {
+        "n_clusters": 21,
+        "n_crystals": 138,
+        "n_unaries": 0
+      },
+      "train": {
+        "n_clusters": 21,
+        "n_crystals": 138,
+        "n_unaries": 0
+      }
+    },
+    "dataset_lock_path": "data/candidates/tms2027_v2/dejong2015_cubic_452.lock.json",
+    "dataset_lock_sha256": "cc964423549f8bcfebb042a7b80834d66e5c2352711820b5c12503da0ea6b927",
+    "ood_transfer_evaluations": {
+      "ood_ae_17metal_anchor": {
+        "conformal_coverage_claimed": false,
+        "functionals": [
+          "PBE",
+          "r2SCAN"
+        ],
+        "n_metals": 17
+      },
+      "ood_unary_holdout": {
+        "conformal_coverage_claimed": false,
+        "n_clusters": 3,
+        "n_crystals": 28
+      }
+    },
+    "required_comparators": [
+      "raw_mlip",
+      "global_mean_shift_train",
+      "global_loo_pca_train_ridge_coeff",
+      "chart_linear_vector_ridge",
+      "random_3d_orthonormal_basis_shrinkage",
+      "pure_abstention"
+    ],
+    "simultaneous_3vector_conformal_rule": {
+      "coordinate_scales_s_k": "MAD of (r_ik - rhat_ik) on train only (floored at 1.0 GPa)",
+      "margin_formula": "q_eff_k = Q * s_k + 2e-6 GPa outward PTX guard band",
+      "primary_cluster_score_S_g": "0.90-quantile over crystals i in cluster g of max_{k in {C11,C12,C44}} |r_ik - rhat_ik| / s_k",
+      "secondary_strict_cluster_max_score": "max_{i in g} max_{k in {C11,C12,C44}} |r_ik - rhat_ik| / s_k",
+      "selected_order_statistic": "20th of 21 calibration clusters (marginal new-cluster coverage >= 20/22 = 90.91%)"
+    },
+    "source_figshare_sha256": "8c3b342f75da7e7baa1b769b59554485fd647f4cb1da9318d0d1ba3b3b838183"
+  },
+  "track_d_ptx_and_lean_contract": {
+    "dyest_input_boxes": {
+      "abs_mlp_weight_bias_max": 10.0,
+      "abs_z_max": 100.0,
+      "eps_born_gpa_interval": [
+        0.1,
+        100.0
+      ],
+      "guard_band_gpa": 1e-06,
+      "q_eff_gpa_interval": [
+        0.0,
+        1000.0
+      ],
+      "raw_c_gpa_interval": [
+        -500.0,
+        1500.0
+      ]
+    },
+    "ptx_kernels": {
+      "theta_born_elastic_vector_gate_fp64": "sm_90 FP64 8->4->3 ReLU vector MLP + coord_ok + Platonic-JEPA energy + 3-coordinate Donoho-Johnstone soft-thresholding + Mouhat-Coudert Born cone (c11-c12 > eps_born, c11+2*c12 > 3*eps_born, c44 > eps_born, eps_born >= 0.1 GPa) with bit-identical refused_row_not_written and <= 1e-6 GPa tolerance (Goal.lean)",
+      "voigt_finite_strain_buggy_fp32": "sm_90 FP32 centered second-difference stiffness disproved at 0.05 GPa tolerance (BugDisproof.lean)",
+      "voigt_finite_strain_fp64": "sm_90 FP64 centered second-difference stiffness certified within <= 1e-6 GPa on V0 in [10, 4096] A^3, |E| <= 65536 eV, delta = 3/1000 (Goal.lean)"
+    }
+  },
+  "version": 1
+}

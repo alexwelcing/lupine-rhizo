@@ -1,0 +1,175 @@
+{
+  "certified_morphisms": [
+    {
+      "dst_obj": "O1_RawVoigtCubicFP64",
+      "lean_ref": "Lupine.voigt_finite_strain_fp64.Goal",
+      "morph_id": "M0_voigt_fp64_extraction",
+      "origin": "derived",
+      "preserves_no_harm": true,
+      "src_obj": "O0_StrainedCellEnergies"
+    },
+    {
+      "dst_obj": "O4_DecomposedResidualTriad",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.ErrorGeometry.prBiasNoise_strictAnti",
+      "morph_id": "M2_all_electron_r2b_decomposition",
+      "origin": "published",
+      "preserves_no_harm": true,
+      "src_obj": "O3_AllElectronAnchorPair"
+    },
+    {
+      "dst_obj": "O6_FisherHyperRibbonSpectrum",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.ErrorGeometry.prSpectrum_rank_one",
+      "morph_id": "M3_autograd_fisher_ribbon",
+      "origin": "derived",
+      "preserves_no_harm": true,
+      "src_obj": "O5_ParameterJacobianMatrix"
+    },
+    {
+      "dst_obj": "O7_EnsembleCovarianceGauge",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.ErrorGeometry.one_le_prBiasNoise",
+      "morph_id": "M5_matched_gauge_born_covariance",
+      "origin": "published",
+      "preserves_no_harm": true,
+      "src_obj": "O1_RawVoigtCubicFP64"
+    },
+    {
+      "dst_obj": "O9_PlatonicJepaChart8D",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.MofDacSorptionGate.hybrid_domain_ptx_gate_sound",
+      "morph_id": "M7_platonic_jepa_chart_encoder",
+      "origin": "derived",
+      "preserves_no_harm": true,
+      "src_obj": "O8_CrystalCoordEnv"
+    },
+    {
+      "dst_obj": "O11_VectorResidualPred3D",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.BornConeVectorGate.thetaVectorMlpEval_abs_le",
+      "morph_id": "M8_theta3b_vector_mlp_eval",
+      "origin": "genetic_substitution",
+      "preserves_no_harm": true,
+      "src_obj": "O9_PlatonicJepaChart8D"
+    },
+    {
+      "dst_obj": "O12_ClusterConformalBox3D",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.BornConeVectorGate.vector3_soft_threshold_l2_no_harm",
+      "morph_id": "M9_cluster_hierarchical_conformal_shrink",
+      "origin": "derived",
+      "preserves_no_harm": true,
+      "src_obj": "O11_VectorResidualPred3D"
+    },
+    {
+      "dst_obj": "O15_CertifiedMouhatBornTensor",
+      "lean_ref": "Lupine.theta_born_elastic_vector_gate_fp64.Goal",
+      "morph_id": "M10_ptx_mouhat_born_vector_gate",
+      "origin": "genetic_substitution",
+      "preserves_no_harm": true,
+      "src_obj": "O1_RawVoigtCubicFP64_x_O12_ClusterConformalBox3D"
+    },
+    {
+      "dst_obj": "O11_VectorResidualPred3D",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.BornConeVectorGate.thetaVectorMlpEval",
+      "morph_id": "M11_theta3b_hypersphere_decode",
+      "origin": "published",
+      "preserves_no_harm": true,
+      "src_obj": "O10_Theta3BVectorWeights"
+    }
+  ],
+  "falsified_hazard_counterexamples": [
+    {
+      "dst_obj": "O2_CorruptedVoigtFP32",
+      "lean_ref": "Lupine.voigt_finite_strain_buggy_fp32.BugDisproof",
+      "morph_id": "M1_voigt_fp32_buggy_second_diff",
+      "origin": "uncalibrated_baseline",
+      "preserves_no_harm": false,
+      "src_obj": "O0_StrainedCellEnergies"
+    },
+    {
+      "dst_obj": "O13_UnlicensedGlobalShift",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.ErrorGeometry.axisSecondMoment_sign_blind",
+      "morph_id": "M4_unlicensed_global_loo_pca",
+      "origin": "uncalibrated_baseline",
+      "preserves_no_harm": false,
+      "src_obj": "O1_RawVoigtCubicFP64"
+    },
+    {
+      "dst_obj": "O14_LegacyBornAdmitted",
+      "lean_ref": "OpenDistillationFactory.Materials.Theory.BornConeVectorGate.legacy_born_negative_bulk_counterexample",
+      "morph_id": "M6_legacy_c11_gt_abs_c12_screen",
+      "origin": "uncalibrated_baseline",
+      "preserves_no_harm": false,
+      "src_obj": "O1_RawVoigtCubicFP64"
+    }
+  ],
+  "formalgen_reference": "Marom & Buehler, MIT, arXiv:2611.41809v1 (Nov 2026)",
+  "n_certified_domain_preserving_morphisms": 9,
+  "n_falsified_hazard_morphisms": 3,
+  "n_interface_objects": 16,
+  "n_ordered_object_pairs": 240,
+  "n_total_candidate_morphisms": 12,
+  "pruning_fraction_vs_all_ordered_pairs": 0.9625,
+  "schema": "lupine.tms2027_v2.formalgen_born_mechanism_screen.v1",
+  "selected_4stage_certified_vector_chain": [
+    "M7_platonic_jepa_chart_encoder",
+    "M8_theta3b_vector_mlp_eval",
+    "M9_cluster_hierarchical_conformal_shrink",
+    "M10_ptx_mouhat_born_vector_gate"
+  ],
+  "z3_machine_proofs": {
+    "m1_fp32_second_difference_t4_witnesses": {
+      "conventional_4atom_cell": {
+        "abs_t4_error_gpa": 0.576649,
+        "c44_fp32_gpa": 161.176649,
+        "c44_fp64_gpa": 160.6,
+        "e0_ev": -35.4123456789,
+        "ep_ev": -35.41177552153524,
+        "v0_ang3": 31.6
+      },
+      "delta_strain": 0.003,
+      "layer2_3x3x3_supercell_108atom": {
+        "abs_t4_error_gpa": 0.497066,
+        "c44_fp32_gpa": 161.097066,
+        "c44_fp64_gpa": 160.6,
+        "e0_ev": -956.1333333303,
+        "ep_ev": -956.1179390814515,
+        "v0_ang3": 853.2
+      }
+    },
+    "m4_global_pca_sign_flip_and_born_breach_witness": {
+      "born_violated": true,
+      "global_pca_shift_gpa": [
+        -25.0,
+        10.0,
+        -8.0
+      ],
+      "harm_incurred": true,
+      "raw_c_gpa": [
+        40.0,
+        32.0,
+        15.0
+      ],
+      "shifted_c_gpa": [
+        15.0,
+        42.0,
+        7.0
+      ],
+      "shifted_c_prime_gpa": -13.5,
+      "true_c_gpa": [
+        48.0,
+        30.0,
+        18.0
+      ]
+    },
+    "m6_legacy_born_negative_bulk_counterexample": {
+      "c11_gpa": "10",
+      "c12_gpa": "-8",
+      "c44_gpa": "5",
+      "k_bulk_gpa": "-2",
+      "legacy_born_passes": true,
+      "mouhat_coudert_born_passes": false
+    },
+    "mouhat_coudert_iff_eigenstiffness_pos_verified": true,
+    "z3_vector_3d_simultaneous_no_harm_verified": {
+      "componentwise_l1_no_harm_unsat": true,
+      "joint_vector_l2_no_harm_unsat": true
+    }
+  }
+}
