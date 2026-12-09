@@ -1541,8 +1541,11 @@ class NightlyFeedbackTests(unittest.TestCase):
         ):
             with self.subTest(event=event, manual_publish=manual_publish):
                 self._assert_storage_commands(event, manual_publish, day)
+        self._assert_storage_commands("workflow_dispatch", False, "2026-08-01", staging=True)
 
-    def _assert_storage_commands(self, event: str, manual_publish: bool, day: str) -> None:
+    def _assert_storage_commands(
+        self, event: str, manual_publish: bool, day: str, *, staging: bool = False,
+    ) -> None:
         import hashlib
         import os
         import subprocess
@@ -1581,9 +1584,14 @@ class NightlyFeedbackTests(unittest.TestCase):
             self.assertLess(list(steps).index(preflight), list(steps).index(auth))
             self.assertEqual(steps[preflight]["env"], {"EVIDENCE_CYCLE_ROOT": "${{ vars.EVIDENCE_CYCLE_ROOT }}"})
 
-        def action_commands(action):
-            config = yaml.safe_load((ROOT / f".github/actions/{action}/action.yml").read_text())
-            return [step["run"] for step in config["runs"]["steps"]]
+        def action_commands(call):
+            self.assertTrue(call["uses"].startswith("./.github/actions/"))
+            config = yaml.safe_load((ROOT / call["uses"] / "action.yml").read_text())
+            binding = call.get("with", {}).get("publish_production_cycle", "false")
+            publish_input = (str(manual_publish).lower()
+                             if binding == "${{ inputs.publish_production_cycle }}" else binding)
+            return [step["run"].replace("${{ inputs.publish_production_cycle }}", publish_input)
+                    for step in config["runs"]["steps"]]
 
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -1627,21 +1635,64 @@ class NightlyFeedbackTests(unittest.TestCase):
                 subprocess.run(["bash", "-eo", "pipefail", "-c", script],
                                cwd=work, env=step_env, check=True)
 
-            job_commands = [(feedback, action_commands("restore-evidence-cycle")
-                             + [feedback["Persist durable ontology corpus"]["run"]])]
             produces = event == "schedule" or manual_publish
+            job_commands = [(feedback, [
+                (online, feedback[preflight]["run"]),
+                (online, 'printf "auth\\n" >> "$COMMAND_RECEIPT"'),
+                (feedback["Select staging campaign rows"]["if"],
+                 feedback["Select staging campaign rows"]["run"]),
+                *((feedback["Restore dated cycle and durable corpus"]["if"], command)
+                  for command in action_commands(feedback["Restore dated cycle and durable corpus"])),
+                (feedback["Persist durable ontology corpus"]["if"],
+                 feedback["Persist durable ontology corpus"]["run"]),
+            ])]
             if produces:
-                job_commands.insert(0, (publish, action_commands("publish-evidence-cycle")))
-            for steps, commands in job_commands:
+                job_commands.insert(0, (publish, [
+                    (None, publish[preflight]["run"]),
+                    (None, 'printf "auth\\n" >> "$COMMAND_RECEIPT"'),
+                    *((None, command) for command in action_commands(publish["Publish dated evidence cycle"])),
+                ]))
+            conditions = {None: True, online: not staging,
+                          "${{ github.event_name == 'workflow_dispatch' && inputs.staging_fixture }}": staging}
+
+            def replay(steps, commands, value):
                 env_file.write_text("")
-                run(steps[preflight]["run"], {**env, "EVIDENCE_CYCLE_ROOT": root})
+                receipt.unlink(missing_ok=True)
                 step_env = env.copy()
-                for command in commands:
+                for condition, command in commands:
+                    if not conditions[condition]:
+                        continue
                     for line in env_file.read_text().splitlines():
-                        key, value = line.split("=", 1)
-                        step_env[key] = value
-                    run(command.replace("${{ github.event_name }}", event)
-                        .replace("${{ inputs.publish_production_cycle }}", str(manual_publish).lower()), step_env)
+                        key, exported = line.split("=", 1)
+                        step_env[key] = exported
+                    if command == steps[preflight]["run"]:
+                        preflight_env = step_env if value is None else {**step_env, "EVIDENCE_CYCLE_ROOT": value}
+                        result = subprocess.run(["bash", "-eo", "pipefail", "-c", command],
+                                                cwd=work, env=preflight_env, capture_output=True)
+                        if result.returncode and steps[preflight].get("continue-on-error", "false") == "false":
+                            return result.returncode
+                    else:
+                        run(command.replace("${{ github.event_name }}", event)
+                            .replace("${{ inputs.publish_production_cycle }}", str(manual_publish).lower()), step_env)
+                return 0
+
+            if staging:
+                for steps, commands in job_commands:
+                    self.assertEqual(replay(steps, commands, None), 0)
+                self.assertEqual(env_file.read_text(), "CYCLE_FILE=python/tests/fixtures/nightly_cycle/cycle.json\n")
+                self.assertFalse(receipt.exists())
+                return
+
+            recorded = []
+            for steps, commands in job_commands:
+                self.assertNotIn("continue-on-error", steps[preflight])
+                for bad in (None, "gs://fixture-output/other"):
+                    self.assertNotEqual(replay(steps, commands, bad), 0)
+                    self.assertFalse(receipt.exists())  # Neither auth nor GCS was reached.
+                self.assertEqual(replay(steps, commands, root), 0)
+                auth, *calls = receipt.read_text().splitlines()
+                self.assertEqual(auth, "auth")
+                recorded.extend(json.loads(line) for line in calls)
 
             local = f"production-cycle/{day}"
             dated = f"{root}/{day}"
@@ -1651,7 +1702,7 @@ class NightlyFeedbackTests(unittest.TestCase):
                 ["storage", "cp", f"{local}/producer-report.json", f"{dated}/producer-report.json"],
                 ["storage", "ls", "--recursive", f"{dated}/**"],
             ] if produces else []
-            self.assertEqual([json.loads(line) for line in receipt.read_text().splitlines()], writes + [
+            self.assertEqual(recorded, writes + [
                 ["storage", "cp", "--recursive", dated, "nightly-input/"],
                 ["storage", "ls", f"{root}/ontology-state/*/corpus-*.tar.gz"],
                 ["storage", "cp", env["ARCHIVE_URI"], "nightly-state/corpus.tar.gz"],

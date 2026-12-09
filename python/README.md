@@ -28,7 +28,7 @@ From `python/`:
 ```bash
 pip install -e ".[test]"
 python -m pytest -m unit -q
-python -m pytest tests/test_nightly_ontology_feedback.py -k 'test_workflow_ or test_scheduled_nightly_skips_remote_d1_for_placeholder_token' -q
+python -m pytest tests/test_nightly_ontology_feedback.py -k 'test_workflow_ or test_storage_ or test_scheduled_nightly_skips_remote_d1_for_placeholder_token' -q
 ```
 
 Run the full collection from a fresh checkout without staged `nightly-input/`
