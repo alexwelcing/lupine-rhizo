@@ -1579,9 +1579,14 @@ class NightlyFeedbackTests(unittest.TestCase):
             self.assertEqual(feedback[step]["if"], online)
         self.assertEqual(feedback["Select staging campaign rows"]["if"],
                          "${{ github.event_name == 'workflow_dispatch' && inputs.staging_fixture }}")
-        for steps in (publish, feedback):
+        for steps, storage_steps in (
+            (publish, ("Publish dated evidence cycle",)),
+            (feedback, ("Restore dated cycle and durable corpus", "Persist durable ontology corpus")),
+        ):
             auth = next(name for name in steps if name.startswith("Google Auth"))
-            self.assertLess(list(steps).index(preflight), list(steps).index(auth))
+            order = list(steps)
+            for downstream in (auth, "Set up Cloud SDK", *storage_steps):
+                self.assertLess(order.index(preflight), order.index(downstream), downstream)
             self.assertEqual(steps[preflight]["env"], {"EVIDENCE_CYCLE_ROOT": "${{ vars.EVIDENCE_CYCLE_ROOT }}"})
 
         def action_commands(call):
