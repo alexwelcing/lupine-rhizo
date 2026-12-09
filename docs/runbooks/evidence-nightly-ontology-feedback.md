@@ -5,11 +5,20 @@ repository's existing evidence/D1 loop. It does not introduce another database.
 
 ## Production input
 
-At 08:00 UTC the job reads the previous UTC day's directory from:
+At 08:00 UTC the job reads the previous UTC day's directory from
+`$EVIDENCE_CYCLE_ROOT/YYYY-MM-DD/`. Both the producer and consumer use the
+`EVIDENCE_CYCLE_ROOT` **repository Actions variable**. Do not include a trailing
+slash, spaces, or a newline.
 
-```text
-gs://shed-489901-atlas-outputs/evidence-nightly/YYYY-MM-DD/
-```
+Before merging the cutover, provision the variable from the exact existing
+workflow binding. Read it back from GitHub Actions settings and compare the
+whole value (bucket and prefix) byte-for-byte with the legacy binding. The
+workflow pins the reviewed URI's SHA-256 and rejects an unset or different value
+before Google authentication or any storage command. It has no fallback.
+Treat a root change as a storage migration: review the new destination and its
+pin together. If the variable drifts, restore the reviewed value rather than
+relaxing the check. For a workflow rollback, revert the cutover and leave the
+variable in place; the previous workflow does not read it.
 
 That directory must contain `cycle.json` and every manifest, JSONL row file, and
 artifact named by those rows. `cycle.json` is:

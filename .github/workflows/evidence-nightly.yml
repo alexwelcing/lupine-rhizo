@@ -37,8 +37,8 @@ permissions:
   contents: read
 
 env:
-  # Preserve the legacy destination without requiring a new repository variable.
-  EVIDENCE_CYCLE_ROOT: gs://shed-489901-atlas-outputs/evidence-nightly
+  # Pin the reviewed URI bytes, not the infrastructure identifier.
+  EVIDENCE_CYCLE_ROOT_SHA256: bf93af382ce1d2ffc828a590ddb09644c19957dacab2c7e920a624abf9a04cbb
 
 jobs:
   publish-production-cycle:
@@ -59,6 +59,11 @@ jobs:
 
       - name: Install cycle validation dependencies
         run: python -m pip install jsonschema rfc8785
+
+      - name: Validate evidence cycle storage configuration
+        env:
+          EVIDENCE_CYCLE_ROOT: ${{ vars.EVIDENCE_CYCLE_ROOT }}
+        run: bash tools/validate_evidence_cycle_root.sh "$EVIDENCE_CYCLE_ROOT_SHA256"
 
       - name: Google Auth for production cycle
         uses: google-github-actions/auth@v2
@@ -179,6 +184,12 @@ jobs:
 
       - name: Install feedback dependencies
         run: python -m pip install jsonschema rfc8785
+
+      - name: Validate evidence cycle storage configuration
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.staging_fixture }}
+        env:
+          EVIDENCE_CYCLE_ROOT: ${{ vars.EVIDENCE_CYCLE_ROOT }}
+        run: bash tools/validate_evidence_cycle_root.sh "$EVIDENCE_CYCLE_ROOT_SHA256"
 
       - name: Google Auth for daily campaign rows
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.staging_fixture }}
