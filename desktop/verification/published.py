@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.metadata
 import os
 from pathlib import Path
 import platform
@@ -26,7 +27,11 @@ BASE = "https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0
 MAC = "Lupine-0.2.0-macos-universal-experimental.zip"
 WIN = "Lupine-0.2.0-windows-x86_64.zip"
 SETUP = "Lupine-0.2.0-windows-x86_64-setup.exe"
+# Microsoft.msmpi 10.1.12498.52 from Microsoft's WinGet manifest.
+MPI = "msmpisetup.exe"
+MPI_URL = "https://download.microsoft.com/download/7/2/7/72731ebb-b63c-4170-ade7-836966263a8f/"
 PINS = {
+    MPI: "47443829114d8d8670f77af98939fe876d33eceb35d0ce4e0e85efeec4d87213",
     MAC: "b40751b7e0172504f90bc298c0a47f41307b0f7518b553f2bc1d7bdc77924d72",
     WIN: "56494af8a043112e89ea805e6035eeb93c8ca2885caf742e551ebfe1fe8cb133",
     SETUP: "dc6f6320038907ef48e1cce60fab498b392da3aa0c05ade9eaf6f4874be116f4",
@@ -35,7 +40,8 @@ PINS = {
 
 def download(root, name):
     path = root / name
-    with urllib.request.urlopen(BASE + name, timeout=90) as response:
+    origin = MPI_URL if name == MPI else BASE
+    with urllib.request.urlopen(origin + name, timeout=90) as response:
         data = response.read(32 * 1024 * 1024)
     digest = hashlib.sha256(data).hexdigest()
     require(digest == PINS[name], f"Unexpected bytes for {name}")
@@ -235,9 +241,43 @@ def window_check(binary, output):
                 child.kill()
 
 
+def check_engine(binary, option, executable):
+    result = subprocess.run([binary, option, executable], capture_output=True,
+                            encoding="utf-8", errors="replace", timeout=150)
+    print(result.stdout, result.stderr, flush=True)
+    require(result.returncode == 0 and result.stdout.startswith("PASS")
+            and "81 samples" in result.stdout, f"{option} did not validate a complete dimer run")
+    if option == "--check-pytorch":
+        require("Replayed 1238 pairs. 174 vs 0" in result.stdout, "PyTorch precision replay failed")
+
+
+def live_checks(binary, root):
+    """Run the same CPU adapters as the app. Never load model weights or user data."""
+    win = sys.platform == "win32"
+    intel_mac = sys.platform == "darwin" and platform.machine() == "x86_64"
+    # The Intel Mac test exercises an older torch wheel using only the built-in dimer.
+    versions = ["torch==2.2.2", "numpy==1.26.4"] if intel_mac else ["torch==2.15.0", "numpy==2.3.3"]
+    pip = [sys.executable, "-m", "pip", "install", "--only-binary=:all:", "--disable-pip-version-check"]
+    run(*pip, *versions, timeout=360)
+    check_engine(binary, "--check-pytorch", sys.executable)
+    if win:
+        mpi = Path(os.environ["SystemRoot"]) / "System32" / "msmpi.dll"
+        if not mpi.exists():
+            run(download(root, MPI), "-unattend", timeout=180)
+        require(mpi.is_file(), "Microsoft MPI is unavailable")
+    run(*pip, "lammps==2025.7.22.4.0", *([] if win else ["mpich==5.0.2"]), timeout=240)
+    # Select the native binary in the wheel, not a shell launcher.
+    name = "lammps/lmp.exe" if win else "lammps/lmp"
+    lmp = importlib.metadata.distribution("lammps").locate_file(name)
+    require(lmp.is_file(), "Native LAMMPS executable missing")
+    check_engine(binary, "--check-lammps", lmp)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--engines", action="store_true",
+                        help="Install solvers on the disposable test runner and run both adapters")
     args = parser.parse_args()
     require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_ACTIONS") == "true", "Disposable hosted runner required")
@@ -263,6 +303,8 @@ def main():
         if os.name == "nt":
             windows_install(root, binary)
         window_check(binary, args.image)
+        if args.engines:
+            live_checks(binary, root)
 
 
 if __name__ == "__main__":
