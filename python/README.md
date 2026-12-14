@@ -33,6 +33,13 @@ For the full collection (including integration tests that may need `torch_sim`):
 python -m pytest -q
 ```
 
+From the repository root, `just path-replay` checks the [barrier path
+examples](../glim-think/docs/anchored-barrier-evidence.md#replaying-the-handoff-14-december-2026)
+using tracked inputs. `just shear-replay` also requires Lean. The runtime
+smoke tests in `just verify` and `just verify-heavy` use Cargo to build the
+locked Distill binary once per test module. They use the executable path
+reported by Cargo, including when `CARGO_TARGET_DIR` is set.
+
 ## Package layout
 
 ```

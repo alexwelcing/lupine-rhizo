@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sys
+import subprocess
 
 import numpy as np
 import pytest
@@ -71,9 +71,26 @@ def manifest(structure_id: str, offset: float = 0.0):
     }
 
 
-def distill_bin() -> pathlib.Path:
-    exe = "distill.exe" if sys.platform.startswith("win") else "distill"
-    return pathlib.Path(__file__).resolve().parents[2] / "distill" / "target" / "debug" / exe
+@pytest.fixture(scope="module")
+def distill() -> pathlib.Path:
+    """Ask Cargo for this checkout's executable, including custom target directories."""
+    cargo_manifest = pathlib.Path(__file__).resolve().parents[2] / "distill" / "Cargo.toml"
+    build = subprocess.run(
+        [
+            "cargo", "build", "--locked", "--manifest-path", str(cargo_manifest),
+            "--bin", "distill", "--message-format=json-render-diagnostics",
+        ],
+        check=True, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    (binary,) = (
+        pathlib.Path(event["executable"])
+        for event in map(json.loads, build.stdout.splitlines())
+        if event["reason"] == "compiler-artifact"
+        and event["target"]["name"] == "distill"
+        and event.get("executable")
+    )
+    assert binary.is_file(), f"Missing Cargo output: {binary}"
+    return binary
 
 
 def test_leakage_guard_rejects_structural_overlap():
@@ -287,10 +304,7 @@ def test_support_model_emits_per_prediction_ribbon_distance():
     assert model.diagnostics["ribbon_feature_distance_proxy"] == pytest.approx(distance)
 
 
-def test_distill_session_can_delegate_policy_to_rust():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_distill_session_can_delegate_policy_to_rust(distill):
     session = DistillSession(
         profile="accuracy",
         run_id="run",
@@ -317,10 +331,7 @@ def test_distill_session_can_delegate_policy_to_rust():
     assert not any(action["action"].startswith("delta_correct") for action in prediction["distill"]["interventions"])
 
 
-def test_distill_session_forwards_selected_policy_limits_to_rust(tmp_path):
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_distill_session_forwards_selected_policy_limits_to_rust(distill, tmp_path):
     limits_path = tmp_path / "policy_limits.json"
     limits_path.write_text(json.dumps({
         "max_energy_bias_ev_per_atom": 2.0,
@@ -354,10 +365,7 @@ def test_distill_session_forwards_selected_policy_limits_to_rust(tmp_path):
     assert session.summary()["policy_limits_path"] == str(limits_path)
 
 
-def test_rust_policy_engine_batches_decisions():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_rust_policy_engine_batches_decisions(distill):
     engine = RustPolicyEngine(distill_bin=str(distill), ribbon_version="hyperribbon-v1")
     model = DistillSupportModel(
         row_id="energy_volume",
@@ -381,10 +389,7 @@ def test_rust_policy_engine_batches_decisions():
     assert all(decision.decision_id for decision in decisions)
 
 
-def test_rust_policy_bridge_does_not_apply_ungated_candidate_correction():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_rust_policy_bridge_does_not_apply_ungated_candidate_correction(distill):
     engine = RustPolicyEngine(distill_bin=str(distill), ribbon_version="hyperribbon-v1")
     model = DistillSupportModel(
         row_id="forces",

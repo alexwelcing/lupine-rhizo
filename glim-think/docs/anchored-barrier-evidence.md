@@ -280,6 +280,48 @@ silently relabel historical strong-win bundles or infer completed path
 coverage from T1 alone. This check does not provide end-to-end acceptance for
 the newer separately selected-path theorem, nor measured user benefit.
 
+## Replaying the handoff (14 December 2026)
+
+Run `just path-replay` at the repository root with the Python test
+dependencies installed. The four synthetic cases above now pass through
+the producer's planner and assembler and the converter's selection and
+gate calculations. On path 16 the test also runs `union_pilot.py
+--assemble-only` with five existing receipts, converts its fresh campaign
+and reads the result back with `build_visualization_bundle.py --verify`.
+No calculator or network access is needed.
+
+The checked-in campaign and the archived one use the same campaign schema
+name. The converter checks the thresholds, guided counts, errors and
+summary flags before selecting a bundle version. A sparse versus dense
+GPAW error of at most 15 meV now gives `self_consistency_check` in v2.
+Values above 15 through 40 meV give `win` under the producer's existing
+terminology. Neither result establishes agreement with VASP. The original
+`strong_win` label belongs to v1. There is no automatic upgrade of a
+frozen manifest.
+
+| Path | What the replay can support |
+| --- | --- |
+| 16 | Sparse and dense GPAW agree. Offset wander of 117.272 meV exceeds the 40 meV limit, despite a 32.730 meV barrier difference from VASP. |
+| 14 | All guides failed. Dense extension supplies seven values and the result remains `no_guidance`. |
+| 27 | The same-engine check passes and offset wander of 33.468 meV is within the limit. |
+| 0 | The reviewed v1 evidence still verifies. Producing a different scientific identity remains blocked. |
+
+The new builds use the archived receipts and one prediction per model
+and path, including failure records. They compare the coordinates,
+selection, series and measured asset digests with the reviewed originals.
+Set `LUPINE_Z1_SOURCES` to a local directory containing `anchors/` and
+`inputs/` to exercise full path-16 inputs in addition to these excerpts.
+Replaying one path does not reproduce the whole campaign, validate an
+independent physical model or test an external viewer.
+
+The checked-in campaign's embedded ID still identifies the payload before
+the vocabulary change. Bundle v2 records it as `campaign_reported_sha256`
+and records the recomputed producer payload ID in `campaign_sha256`.
+Only the exact pair of archived and migrated payload digests is accepted
+with a warning. The whole source file has its own digest in
+`source_artifacts`. A missing optional source checksum gets a warning.
+A mismatched checksum fails. Frozen bundle checksums are mandatory.
+
 ## Verification scope
 
 The existing pinned Lean workflow explicitly builds the barrier module, then
