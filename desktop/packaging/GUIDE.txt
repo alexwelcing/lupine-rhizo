@@ -1,0 +1,42 @@
+Lupine
+
+Start with the halide study. It runs without a network connection, Python
+or LAMMPS. Compare rounding the stored energies first with subtracting
+first. At the reference settings, 174 of 1,238 pairs exceed 1.5 meV in
+the first calculation and none in the second.
+
+RESEARCH.md describes the source, credit, units and limits of the
+experiment. The accompanying halides.csv contains the selected pairs.
+The application uses its own embedded copy. NOTICES.txt includes
+third-party credits and the engine notes.
+
+Local experiments
+
+Choose LAMMPS for a local molecular dynamics executable. Choose PyTorch +
+TensorLean for a Python interpreter with CPU-capable PyTorch. The optional
+TensorLean files provide evidence for comparison. A local run does not
+execute a new proof. Both environments use your own installations.
+Use absolute paths to executables you trust, particularly if the program
+starts from a desktop launcher with a different PATH.
+
+Installation
+
+Linux archive    Run ./lupine directly, or run python3 install.py as
+                 your own user. To remove the per-user install, run
+                 python3 ~/.local/opt/dev.lupine.Lupine/install.py --uninstall
+Debian package   Open Lupine from Applications. The command is
+                 lupine-desktop. Remove the package with your package manager.
+Windows          Use the setup program, or extract the ZIP and run
+                 Lupine.exe. Use Installed apps to remove the setup copy.
+macOS            Open the disk image and drag Lupine to Applications.
+                 To remove it, quit Lupine and move the app to the Trash.
+
+Keep study exports outside the application directory. Removing the app
+leaves engine installations and files you saved elsewhere in place.
+
+Offline checks
+
+Pass --self-test to the executable to check the embedded study and the
+archived dimer samples. Pass --save-study followed by a new JSON path to
+save the reference study. Pass --verify followed by that path to repeat
+the calculation and check the saved document.

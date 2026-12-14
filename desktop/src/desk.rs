@@ -1,0 +1,628 @@
+//! State and operations scoped to the whole native window. Tasks outlive a
+//! change of tab or layout. No external program runs merely by opening a file,
+//! selecting an environment, or starting Lupine.
+
+use crate::{
+    record,
+    study::{Analysis, EXAMPLE_FRAME, Order, Settings},
+    validation::{self, Checks},
+};
+use lupine_engines::{Config, Engine, Probe, Progress, Receipt, Sample, Status};
+use nsh_core::{
+    file_dialog::{FileFilter, OpenDialog, SaveDialog},
+    prelude::*,
+    storage::Storage,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Study,
+    Lab,
+    Methods,
+}
+
+impl Page {
+    pub const ALL: [Self; 3] = [Self::Study, Self::Lab, Self::Methods];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Study => "Precision study",
+            Self::Lab => "Dynamics lab",
+            Self::Methods => "Methods",
+        }
+    }
+}
+
+pub fn engine_name(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Lammps => "LAMMPS",
+        Engine::PyTorch => "PyTorch + TensorLean",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Lammps,
+    Python,
+    TensorLean,
+}
+
+impl Field {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lammps => "LAMMPS executable",
+            Self::Python => "Python executable",
+            Self::TensorLean => "Local proof checkout (optional)",
+        }
+    }
+
+    pub fn engine(self) -> Engine {
+        match self {
+            Self::Lammps => Engine::Lammps,
+            Self::Python | Self::TensorLean => Engine::PyTorch,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Preferences {
+    engine: Engine,
+    lammps: String,
+    python: String,
+    tensorlean: String,
+}
+
+const PREFERENCES: &str = "lupine.environments.v1";
+
+impl Preferences {
+    fn executable_path(&mut self, field: Field) -> &mut String {
+        match field {
+            Field::Lammps => &mut self.lammps,
+            Field::Python => &mut self.python,
+            Field::TensorLean => &mut self.tensorlean,
+        }
+    }
+
+    fn config(&self) -> Config {
+        let path = |text: &str| (!text.is_empty()).then(|| PathBuf::from(text));
+        match self.engine {
+            Engine::Lammps => Config {
+                engine: self.engine,
+                executable: path(&self.lammps),
+                tensorlean: None,
+            },
+            Engine::PyTorch => Config {
+                engine: self.engine,
+                executable: path(&self.python),
+                tensorlean: path(&self.tensorlean),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    Idle,
+    Checking,
+    Running(Progress),
+    Cancelling,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Completed {
+    pub receipt: Receipt,
+    pub checks: Checks,
+}
+
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub probe: Signal<Option<Probe>>,
+    pub status: Signal<Option<(Status, String)>>,
+    pub result: Signal<Option<Arc<Completed>>>,
+}
+
+impl Slot {
+    fn new() -> Self {
+        Self {
+            probe: signal(None),
+            status: signal(None),
+            result: signal(None),
+        }
+    }
+
+    fn reset(self) {
+        self.probe.set(None);
+        self.status.set(None);
+        self.result.set(None);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Series {
+    Separation,
+    Energy,
+}
+
+#[derive(Clone, Copy)]
+pub struct Desk {
+    owner: Owner,
+    pub page: Signal<Page>,
+    pub analysis: Signal<Arc<Analysis>>,
+    pub selected: Signal<usize>,
+    pub magnify: Signal<bool>,
+    pub phase: Signal<Phase>,
+    pub file_busy: Signal<bool>,
+    pub notice: Signal<Option<(bool, String)>>,
+    prefs: Signal<Preferences>,
+    lammps: Slot,
+    torch: Slot,
+    cancel: Stored<Arc<AtomicBool>>,
+    pub baseline: Stored<Vec<Sample>>,
+    pub series: Signal<Series>,
+    pub step: Signal<usize>,
+    pub playing: Signal<bool>,
+    pub checkout_visible: Signal<bool>,
+}
+
+impl Desk {
+    pub fn new() -> Result<Self, String> {
+        let study = Analysis::evaluate(Settings::default())?;
+        study.reference_check()?;
+        let selected = study
+            .index_of(EXAMPLE_FRAME)
+            .ok_or("Missing reference frame")?;
+        let prefs: Preferences = Storage::get_item(PREFERENCES)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let visible = !prefs.tensorlean.is_empty();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = cancel.clone();
+        cleanup(move || token.store(true, Ordering::SeqCst));
+        let baseline = validation::reference();
+        let desk = Self {
+            owner: Owner::current(),
+            page: signal(Page::Study),
+            analysis: signal(Arc::new(study)),
+            selected: signal(selected),
+            magnify: signal(false),
+            phase: signal(Phase::Idle),
+            file_busy: signal(false),
+            notice: signal(baseline.as_ref().err().map(|e| (true, e.clone()))),
+            prefs: signal(prefs),
+            lammps: Slot::new(),
+            torch: Slot::new(),
+            cancel: stored(cancel),
+            baseline: stored(baseline.unwrap_or_default()),
+            series: signal(Series::Separation),
+            step: signal(0),
+            playing: signal(false),
+            checkout_visible: signal(visible),
+        };
+        desk.bind_shortcuts();
+        effect(move || {
+            if desk.playing.get() {
+                set_interval(Duration::from_millis(80), move || desk.advance(1));
+            }
+        });
+        Ok(desk)
+    }
+
+    pub fn owner_task(self, task: impl std::future::Future<Output = ()> + 'static) {
+        self.owner.run(|| {
+            spawn(task);
+        });
+    }
+
+    fn bind_shortcuts(self) {
+        for (key, page) in ["mod+1", "mod+2", "mod+3"].into_iter().zip(Page::ALL) {
+            on_key(key, move |_| self.go(page));
+        }
+        // A native picker may take focus before the window receives key-up.
+        // Accept the next press even if the OS classifies it as a repeat.
+        // Both operations gate on file_busy while a dialog is outstanding.
+        let picker = KeyOptions {
+            repeat: true,
+            ..Default::default()
+        };
+        on_key_with("mod+o", picker, move |_| self.open_study());
+        on_key_with("mod+s", picker, move |_| self.save());
+        on_key("escape", move |_| {
+            self.playing.set(false);
+            self.notice.set(None);
+        });
+        for (key, shift) in [("left", -1), ("right", 1)] {
+            on_key(key, move |_| match self.page.get_untracked() {
+                Page::Study => self.step_frame(shift),
+                Page::Lab => self.move_sample(shift),
+                Page::Methods => {}
+            });
+        }
+    }
+
+    pub fn go(self, page: Page) {
+        self.playing.set(false);
+        self.notice.set(None);
+        self.page.set(page);
+    }
+
+    pub fn configure(self, f: impl FnOnce(&mut Settings)) {
+        let mut settings = self.analysis.with_untracked(|s| s.settings);
+        f(&mut settings);
+        match Analysis::evaluate(settings) {
+            Ok(v) => {
+                self.analysis.set(Arc::new(v));
+                self.magnify.set(false);
+                self.notice.set(None);
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
+    pub fn reset(self) {
+        self.configure(|s| *s = Settings::default());
+        self.selected.set(
+            self.analysis
+                .with_untracked(|s| s.index_of(EXAMPLE_FRAME).unwrap_or_default()),
+        );
+    }
+
+    pub fn step_frame(self, delta: isize) {
+        self.selected.set(
+            self.analysis
+                .with_untracked(|s| s.step(self.selected.get_untracked(), delta)),
+        );
+    }
+
+    pub fn order(self) -> Order {
+        self.analysis.with(|s| s.settings.order)
+    }
+
+    pub fn info(self, text: impl Into<String>) {
+        self.notice.set(Some((false, text.into())));
+    }
+
+    pub fn error(self, text: impl Into<String>) {
+        self.notice.set(Some((true, text.into())));
+    }
+
+    pub fn open_study(self) {
+        if self.file_busy.get_untracked() {
+            return;
+        }
+        self.file_busy.set(true);
+        let chosen = pick_paths(
+            OpenDialog::files()
+                .title("Verify and open a study")
+                .filter(FileFilter::new("Lupine study", ["json"]))
+                .button_label("Verify and open"),
+        );
+        self.owner.run(|| {
+            spawn(async move {
+                let result: Result<_, String> = async {
+                    let Some(path) = chosen.await?.and_then(|mut v| v.pop()) else {
+                        return Ok(None);
+                    };
+                    let data = blocking(move || {
+                        let data = record::read(&path)?;
+                        let (study, index) = record::replay(&data)?;
+                        Ok::<_, String>((study, index, record::digest(&data)))
+                    })
+                    .await
+                    .map_err(|_| "Replay task stopped unexpectedly.")??;
+                    Ok(Some(data))
+                }
+                .await;
+                self.file_busy.set(false);
+                match result {
+                    Ok(Some((study, index, hash))) => {
+                        self.go(Page::Study);
+                        self.analysis.set(Arc::new(study));
+                        self.selected.set(index);
+                        self.magnify.set(false);
+                        self.info(format!(
+                            "Replay matched all 1,238 pairs. File SHA-256 {}…",
+                            &hash[..16]
+                        ));
+                    }
+                    Ok(None) => {}
+                    Err(err) => self.error(err),
+                }
+            });
+        });
+    }
+
+    pub fn save(self) {
+        if self.file_busy.get_untracked() {
+            return;
+        }
+        let lab = self.page.get_untracked() == Page::Lab;
+        let run = self.slot().result.get_untracked();
+        if lab && run.is_none() {
+            self.error("Complete a local run before saving a receipt.");
+            return;
+        }
+        let study = self.analysis.get_untracked();
+        let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
+        let name = if lab {
+            "lupine-run.json"
+        } else {
+            "halides.lupine.json"
+        };
+        self.file_busy.set(true);
+        let chosen = pick_save_path(
+            SaveDialog::new()
+                .file_name(name)
+                .filter(FileFilter::new("JSON", ["json"]))
+                .button_label("Save"),
+        );
+        self.owner.run(|| {
+            spawn(async move {
+                let result: Result<_, String> = async {
+                    let Some(path) = chosen.await? else { return Ok(None) };
+                    let hash = blocking(move || {
+                        let bytes = if lab {
+                            let valid = run.ok_or("Missing run.")?;
+                            // Environment evidence stays in the receipt. Omit the machine's path.
+                            let mut receipt = valid.receipt.clone();
+                            receipt.probe.executable = None;
+                            record::serialize(&serde_json::json!({
+                                "format": "dev.lupine.dimer-run/v1",
+                                "app_version": env!("CARGO_PKG_VERSION"),
+                                "system": "Lennard-Jones dimer, NVE, reduced units (mass, epsilon and sigma all 1)",
+                                "reference": "LAMMPS 10 Dec 2025",
+                                "dt": lupine_engines::DT,
+                                "steps": lupine_engines::STEPS,
+                                "sample_stride": lupine_engines::STRIDE,
+                                "checks": valid.checks,
+                                "run": receipt,
+                            }))?
+                        } else {
+                            record::document(&study, frame)?
+                        };
+                        record::write(&path, &bytes, true)?;
+                        Ok::<_, String>(record::digest(&bytes))
+                    }).await.map_err(|_| "Save task stopped unexpectedly.")??;
+                    Ok(Some(hash))
+                }.await;
+                self.file_busy.set(false);
+                match result {
+                    Ok(Some(hash)) => self.info(format!("Saved {}. File SHA-256 {}…", if lab { "run receipt" } else { "study" }, &hash[..16])),
+                    Ok(None) => {}
+                    Err(error) => self.error(error),
+                }
+            });
+        });
+    }
+
+    pub fn engine(self) -> Engine {
+        self.prefs.with(|p| p.engine)
+    }
+
+    fn slot_for(self, engine: Engine) -> Slot {
+        match engine {
+            Engine::Lammps => self.lammps,
+            Engine::PyTorch => self.torch,
+        }
+    }
+
+    pub fn slot(self) -> Slot {
+        self.slot_for(self.engine())
+    }
+
+    pub fn busy(self) -> bool {
+        self.phase.get() != Phase::Idle
+    }
+
+    pub fn choose(self, engine: Engine) {
+        if self.busy() {
+            return;
+        }
+        self.playing.set(false);
+        self.step.set(0);
+        self.prefs.update(|p| p.engine = engine);
+        self.persist();
+    }
+
+    pub fn path(self, field: Field) -> String {
+        self.prefs.get().executable_path(field).clone()
+    }
+
+    pub fn update_path(self, field: Field, path: String) {
+        if self.busy() || self.path(field) == path {
+            return;
+        }
+        self.slot_for(field.engine()).reset();
+        self.prefs.update(|p| *p.executable_path(field) = path);
+    }
+
+    pub fn persist(self) {
+        if let Ok(value) = serde_json::to_string(&self.prefs.get_untracked())
+            && Storage::set_item(PREFERENCES, value).is_err()
+        {
+            self.error("Environment preferences could not be saved on this device.");
+        }
+    }
+
+    pub fn browse(self, field: Field) {
+        if self.busy() || self.file_busy.get_untracked() {
+            return;
+        }
+        self.file_busy.set(true);
+        let dialog = if field == Field::TensorLean {
+            OpenDialog::folders()
+        } else {
+            OpenDialog::files()
+        };
+        let chosen = pick_paths(dialog.title(field.label()).button_label("Select"));
+        self.owner.run(|| {
+            spawn(async move {
+                let result = chosen.await;
+                self.file_busy.set(false);
+                match result {
+                    Ok(Some(paths)) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            match path.into_os_string().into_string() {
+                                Ok(path) => {
+                                    self.update_path(field, path);
+                                    self.persist();
+                                }
+                                Err(_) => self.error("Choose an executable with a Unicode path."),
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => self.error(format!("Enter the full path manually. {error}")),
+                }
+            });
+        });
+    }
+
+    pub fn probe(self) {
+        if self.busy() || self.file_busy.get_untracked() {
+            return;
+        }
+        self.notice.set(None);
+        self.persist();
+        let cfg = self.prefs.get_untracked().config();
+        let slot = self.slot_for(cfg.engine);
+        slot.reset();
+        self.phase.set(Phase::Checking);
+        let cancel = self.cancel.get();
+        cancel.store(false, Ordering::SeqCst);
+        self.owner.run(|| {
+            spawn(async move {
+                let result =
+                    blocking(move || lupine_engines::probe_with_cancel(&cfg, &cancel)).await;
+                if self.phase.get_untracked() == Phase::Cancelling {
+                    slot.status.set(Some((
+                        Status::Cancelled,
+                        "Environment check cancelled.".into(),
+                    )));
+                } else {
+                    match result {
+                        Ok(probe) => slot.probe.set(Some(probe)),
+                        Err(_) => {
+                            self.error("Environment check failed. Verify the executable and retry.")
+                        }
+                    }
+                }
+                self.phase.set(Phase::Idle);
+            });
+        });
+    }
+
+    pub fn run(self) {
+        if self.busy() || self.file_busy.get_untracked() {
+            return;
+        }
+        let slot = self.slot();
+        let Some(probe) = slot.probe.get_untracked().filter(|p| p.ready) else {
+            self.error("Check the selected environment before running it.");
+            return;
+        };
+        let mut config = self.prefs.get_untracked().config();
+        if let Some(path) = probe.executable {
+            config.executable = Some(path);
+        }
+        self.notice.set(None);
+        self.playing.set(false);
+        self.step.set(0);
+        slot.status.set(None);
+        slot.result.set(None);
+        self.phase.set(Phase::Running(Progress {
+            fraction: 0.0,
+            stage: "Starting local run".into(),
+        }));
+        let cancel = self.cancel.get();
+        cancel.store(false, Ordering::SeqCst);
+        self.owner.run(|| {
+            spawn(async move {
+                let (tx, rx) = mpsc::channel();
+                let job = blocking(move || {
+                    let receipt = lupine_engines::run(&config, &cancel, |progress| {
+                        let _ = tx.send(progress);
+                    });
+                    let valid = validation::accept(&receipt, config.engine);
+                    (receipt, valid)
+                });
+                while !job.is_finished() {
+                    if let Some(stage) = rx.try_iter().last()
+                        && matches!(self.phase.get_untracked(), Phase::Running(_))
+                    {
+                        self.phase.set(Phase::Running(stage));
+                    }
+                    timer(Duration::from_millis(66)).await;
+                }
+                match job.await {
+                    Ok((receipt, valid)) => {
+                        if receipt.status == Status::Completed {
+                            match valid {
+                                Ok(checks) => {
+                                    slot.probe.set(Some(receipt.probe.clone()));
+                                    slot.result
+                                        .set(Some(Arc::new(Completed { receipt, checks })));
+                                }
+                                Err(error) => slot.status.set(Some((Status::Failed, error))),
+                            }
+                        } else {
+                            if receipt.status == Status::Failed {
+                                slot.probe.set(Some(receipt.probe));
+                            }
+                            slot.status.set(Some((receipt.status, receipt.detail)));
+                        }
+                    }
+                    Err(_) => slot.status.set(Some((
+                        Status::Failed,
+                        "The local worker stopped unexpectedly.".into(),
+                    ))),
+                }
+                self.phase.set(Phase::Idle);
+            });
+        });
+    }
+
+    pub fn stop(self) {
+        if matches!(
+            self.phase.get_untracked(),
+            Phase::Running(_) | Phase::Checking
+        ) {
+            self.cancel.with(|flag| flag.store(true, Ordering::SeqCst));
+            self.phase.set(Phase::Cancelling);
+        }
+    }
+
+    pub fn with_samples<T>(self, f: impl FnOnce(&[Sample]) -> T) -> T {
+        if let Some(result) = self.slot().result.get() {
+            f(&result.receipt.samples)
+        } else {
+            self.baseline.with(|samples| f(samples))
+        }
+    }
+
+    pub fn move_sample(self, by: isize) {
+        self.playing.set(false);
+        self.advance(by);
+    }
+
+    fn advance(self, by: isize) {
+        let n = self.with_samples(|s| s.len());
+        if n > 0 {
+            self.step
+                .update(|i| *i = (*i as isize + by).rem_euclid(n as isize) as usize);
+        }
+    }
+
+    pub fn toggle_play(self) {
+        self.playing.update(|v| *v = !*v);
+    }
+}

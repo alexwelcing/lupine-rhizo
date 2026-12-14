@@ -1,0 +1,453 @@
+//! Native Canvas drawings. Point picking uses the exact plot transformation.
+//! Axes are fixed across rounding orders unless the user asks to magnify.
+
+use super::*;
+use crate::{
+    desk::Series,
+    study::{Analysis, Measurement, Order},
+};
+use lupine_engines::Sample;
+use nsh_core::canvas::{CanvasTextAlign as Align, CanvasTextBaseline as Baseline};
+use std::f32::consts::TAU;
+
+const GRID: Rgba = rgb(0x285055);
+const GRID_ZERO: Rgba = rgb(0x538080);
+const AXIS: Rgba = rgb(0xbdd5d2);
+
+fn stroke(p: Painter, a: (f32, f32), b: (f32, f32), color: Rgba, width: f32) -> Painter {
+    p.stroke_color(color)
+        .line_width(width)
+        .begin_path()
+        .move_to(a.0, a.1)
+        .line_to(b.0, b.1)
+        .stroke()
+}
+
+fn grid(p: Painter, a: (f32, f32), b: (f32, f32)) -> Painter {
+    stroke(p, a, b, GRID, 1.0)
+}
+
+fn label(p: Painter, text: &str, x: f32, y: f32, align: Align) -> Painter {
+    p.font("500 13px system-ui")
+        .fill_color(AXIS)
+        .text_align(align)
+        .text_baseline(Baseline::Middle)
+        .fill_text(text, x, y)
+}
+
+fn dot(p: Painter, x: f32, y: f32, radius: f32, color: Rgba) -> Painter {
+    p.fill_color(color)
+        .begin_path()
+        .arc(x, y, radius, 0.0, TAU)
+        .fill()
+}
+
+fn ring(p: Painter, x: f32, y: f32, color: Rgba) -> Painter {
+    let p = dot(p, x, y, 7.0, NIGHT);
+    let p = dot(p, x, y, 3.5, color);
+    p.stroke_color(ON_NIGHT)
+        .line_width(1.8)
+        .begin_path()
+        .arc(x, y, 7.0, 0.0, TAU)
+        .stroke()
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Scatter {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    range: f64,
+    order: Order,
+}
+
+impl Scatter {
+    fn new(width: f32, height: f32, study: &Analysis, zoom: bool) -> Self {
+        let order = study.settings.order;
+        let zoom = zoom && order == Order::SubtractFirst;
+        Self {
+            left: if zoom { 60.0 } else { 36.0 },
+            right: width - 19.0,
+            top: 14.0,
+            bottom: height - 56.0,
+            range: if zoom {
+                0.002
+            } else if study.round_first.max_abs_error_mev > 8.0 {
+                16.0
+            } else {
+                8.0
+            },
+            order,
+        }
+    }
+
+    fn y(self, v: f64) -> f32 {
+        self.top + (self.bottom - self.top) * (0.5 - 0.5 * (v / self.range) as f32)
+    }
+
+    fn point(self, r: Measurement) -> (f32, f32) {
+        let x = self.left + (self.right - self.left) * (r.reference_gap_mev.log10() / 5.0) as f32;
+        (x, self.y(r.estimate(self.order).error_mev))
+    }
+
+    fn nearest(self, study: &Analysis, x: f32, y: f32) -> Option<usize> {
+        if x < self.left - 5.0
+            || x > self.right + 5.0
+            || y < self.top - 5.0
+            || y > self.bottom + 5.0
+        {
+            return None;
+        }
+        let distance = |m: &Measurement| {
+            let (px, py) = self.point(*m);
+            (px - x).powi(2) + (py - y).powi(2)
+        };
+        study
+            .rows
+            .iter()
+            .enumerate()
+            .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
+            .map(|(i, _)| i)
+    }
+
+    /// Keep the frame label off the data whenever a nearby space is free.
+    /// In particular the unmagnified subtract-first points all appear on zero.
+    fn label_position(self, x: f32, y: f32, points: &[(f32, f32, bool)]) -> (f32, f32) {
+        let mut best = (usize::MAX, x, y - 23.0);
+        for dy in [0.0, -24.0, 24.0, -47.0, 47.0] {
+            for dx in [39.0, -39.0] {
+                let (cx, cy) = (x + dx, y + dy);
+                if cx - 27.0 < self.left
+                    || cx + 27.0 > self.right
+                    || cy - 11.0 < self.top
+                    || cy + 11.0 > self.bottom
+                {
+                    continue;
+                }
+                let covered = points
+                    .iter()
+                    .filter(|(px, py, _)| (px - cx).abs() <= 31.0 && (py - cy).abs() <= 15.0)
+                    .count();
+                if covered == 0 {
+                    return (cx, cy);
+                }
+                if covered < best.0 {
+                    best = (covered, cx, cy);
+                }
+            }
+        }
+        (best.1, best.2)
+    }
+
+    fn draw(self, study: &Analysis, selected: usize) -> Painter {
+        let mut p = Painter::new();
+        if self.right <= self.left {
+            return p;
+        }
+        let tolerance = study.settings.tolerance_mev;
+        let inside = tolerance.min(self.range);
+        p = p.fill_color(rgb(0x103e41)).fill_rect(
+            self.left,
+            self.y(inside),
+            self.right - self.left,
+            self.y(-inside) - self.y(inside),
+        );
+        for i in -2..=2 {
+            let val = f64::from(i) * self.range / 2.0;
+            let y = self.y(val);
+            p = stroke(
+                p,
+                (self.left, y),
+                (self.right, y),
+                if i == 0 { GRID_ZERO } else { GRID },
+                1.0,
+            );
+            p = label(
+                p,
+                &val.to_string().replace('-', "−"),
+                self.left - 10.0,
+                y,
+                Align::Right,
+            );
+        }
+        for (i, tick) in ["0.001", "0.01", "0.1", "1", "10", "100"]
+            .iter()
+            .enumerate()
+        {
+            let x = self.left + (self.right - self.left) * (i as f32 / 5.0);
+            p = grid(p, (x, self.top), (x, self.bottom));
+            p = label(p, tick, x, self.bottom + 18.0, Align::Center);
+        }
+        p = label(
+            p,
+            "Energy gap (eV per cell, log scale)",
+            (self.right + self.left) * 0.5,
+            self.bottom + 44.0,
+            Align::Center,
+        );
+        if tolerance < self.range {
+            p = p.save().line_dash(&[px(4.0), px(4.0)]);
+            for y in [self.y(tolerance), self.y(-tolerance)] {
+                p = stroke(p, (self.left, y), (self.right, y), rgb(0x81a9a3), 1.0);
+            }
+            p = p.restore();
+        }
+        let points: Vec<_> = study
+            .rows
+            .iter()
+            .map(|m| {
+                let (x, y) = self.point(*m);
+                (x, y, m.estimate(self.order).error_mev.abs() > tolerance)
+            })
+            .collect();
+        // Batch paths by class. Rhombi remain distinguishable without color.
+        for over in [false, true] {
+            p = p.fill_color(if over { APRICOT } else { AQUA }).begin_path();
+            for &(x, y, outside) in &points {
+                if outside != over {
+                    continue;
+                }
+                p = if over {
+                    p.move_to(x, y - 3.35)
+                        .line_to(x + 3.35, y)
+                        .line_to(x, y + 3.35)
+                        .line_to(x - 3.35, y)
+                        .close_path()
+                } else {
+                    p.move_to(x + 2.05, y)
+                        .arc(x, y, 2.05, 0.0, TAU)
+                        .close_path()
+                };
+            }
+            p = p.fill();
+        }
+        let (x, y, outside) = points[selected];
+        let color = if outside { APRICOT } else { AQUA };
+        let (tx, ty) = self.label_position(x, y, &points);
+        if ty != y {
+            p = stroke(p, (x, y), (tx, ty), AXIS, 1.0);
+        }
+        let p = p
+            .fill_color(NIGHT)
+            .fill_rect(tx - 27.0, ty - 11.0, 54.0, 22.0)
+            .font("600 13px system-ui")
+            .fill_color(ON_NIGHT)
+            .text_align(Align::Center)
+            .fill_text(&format!("#{}", study.rows[selected].pair.frame_id), tx, ty);
+        ring(p, x, y, color)
+    }
+}
+
+pub fn study(desk: Desk) -> CanvasView {
+    let size = signal((0.0_f32, 0.0_f32));
+    let geometry = move |study: &Analysis| {
+        let (w, h) = size.get();
+        Scatter::new(w, h, study, desk.magnify.get())
+    };
+    canvas(move || {
+        desk.analysis.with(|study| geometry(study).draw(study, desk.selected.get()))
+    })
+        .h(move || px((window().height.0 - 495.0).clamp(265.0,435.0)))
+        .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0,b.size.height.0)))
+        .cursor(Cursor::Crosshair)
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
+        .role(AccessibilityRole::Adjustable)
+        .label(move || desk.analysis.with(|study| {
+            let m = study.rows[desk.selected.get()];
+            format!("Energy error plot. {}. Frame {}, signed error {:.7} millielectronvolts. Left and right arrows select other pairs.",
+                study.settings.order.name(),m.pair.frame_id,m.estimate(study.settings.order).error_mev)
+        }))
+        .on_press(move |e: &PressEvent| {
+            if e.clicks == 0 { desk.step_frame(1); return; }
+            let nearest = desk.analysis.with_untracked(|study| {
+                geometry(study).nearest(study,e.position.x.0,e.position.y.0)
+            });
+            if let Some(i) = nearest { desk.selected.set(i); }
+        })
+}
+
+const MD_LEFT: f32 = 51.0;
+const MD_RIGHT: f32 = 20.0;
+
+fn trace(width: f32, height: f32, data: &[Sample], selected: usize, kind: Series) -> Painter {
+    let mut p = Painter::new();
+    if data.len() < 2 || width <= 90.0 {
+        return p;
+    }
+    let top = 12.0;
+    let bottom = height - 42.0;
+    let left = MD_LEFT;
+    let right = width - MD_RIGHT;
+    let (low, high) = match kind {
+        Series::Separation => (1.04, 1.20),
+        Series::Energy => (-80.0, 80.0),
+    };
+    let x = |t: f64| left + (right - left) * (t / 2.0) as f32;
+    let y = |v: f64| bottom - (bottom - top) * ((v - low) / (high - low)) as f32;
+    let at = |m: &Sample| {
+        (
+            x(m.time),
+            y(match kind {
+                Series::Separation => m.separation,
+                Series::Energy => (m.total - data[0].total) * 1e6,
+            }),
+        )
+    };
+    for i in 0..=4 {
+        let t = f64::from(i) * 0.5;
+        let v = low + (high - low) * (f64::from(i) / 4.0);
+        p = grid(p, (x(t), top), (x(t), bottom));
+        p = grid(p, (left, y(v)), (right, y(v)));
+        p = label(p, &format!("{t:.1}"), x(t), bottom + 20.0, Align::Center);
+        let name = if kind == Series::Separation {
+            format!("{v:.2}")
+        } else {
+            format!("{v:.0}")
+        };
+        p = label(p, &name, left - 14.0, y(v), Align::Right);
+    }
+    let (sx, sy) = at(&data[0]);
+    p = p.begin_path().move_to(sx, sy);
+    for m in &data[1..] {
+        let (x, y) = at(m);
+        p = p.line_to(x, y);
+    }
+    p = p.stroke_color(AQUA).line_width(2.5).stroke();
+    let (x, y) = at(&data[selected.min(data.len() - 1)]);
+    p = stroke(p, (x, top), (x, bottom), rgb(0x7fae9e), 1.0);
+    ring(p, x, y, LIME)
+}
+
+pub fn trajectory(desk: Desk) -> CanvasView {
+    let size = signal((0.0_f32, 0.0_f32));
+    canvas(move || {
+        let (w, h) = size.get();
+        desk.with_samples(|series| trace(w, h, series, desk.step.get(), desk.series.get()))
+    })
+    .h(px(175.0))
+    .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
+    .role(AccessibilityRole::Adjustable)
+    .label(move || {
+        format!(
+            "Trajectory, sample {} of 81. Arrow keys move through samples.",
+            desk.step.get() + 1
+        )
+    })
+    .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
+    .cursor(Cursor::Crosshair)
+    .on_press(move |e: &PressEvent| {
+        if e.clicks == 0 {
+            desk.move_sample(1);
+            return;
+        }
+        let range = (size.get_untracked().0 - MD_LEFT - MD_RIGHT).max(1.0);
+        let portion = ((e.position.x.0 - MD_LEFT) / range).clamp(0.0, 1.0);
+        desk.playing.set(false);
+        desk.step.set(
+            desk.with_samples(|s| (s.len().saturating_sub(1) as f32 * portion).round() as usize),
+        );
+    })
+}
+
+/// The centers are placed using sampled separation. The two circles use the
+/// same scale, with a diameter of one reduced length unit.
+pub fn dimer(desk: Desk) -> CanvasView {
+    let width = signal(0.0_f32);
+    canvas(move || {
+        let mut p = Painter::new();
+        let width = width.get();
+        let Some(m) = desk.with_samples(|s| s.get(desk.step.get()).copied()) else {
+            return p;
+        };
+        let scale = (width / 3.0).min(94.0);
+        let (cx, cy) = (width * 0.5, 55.0);
+        let dx = 0.5 * scale * m.separation as f32;
+        for a in -10..=10 {
+            let x = cx + a as f32 * scale / 5.0;
+            let len = if a % 5 == 0 { 7.0 } else { 3.0 };
+            p = stroke(p, (x, cy - len), (x, cy + len), GRID_ZERO, 1.0);
+        }
+        for x in [cx - dx, cx + dx] {
+            p = dot(p, x, cy, scale * 0.5, rgb(0x1a5556));
+            p = p
+                .stroke_color(AQUA)
+                .line_width(1.6)
+                .begin_path()
+                .arc(x, cy, scale * 0.5, 0.0, TAU)
+                .stroke();
+            p = p
+                .stroke_color(rgb(0x337776))
+                .line_width(1.0)
+                .begin_path()
+                .arc(x, cy, scale * 0.41, 0.0, TAU)
+                .stroke();
+            p = dot(p, x, cy, 4.0, LIME);
+        }
+        stroke(p, (cx - dx, cy), (cx + dx, cy), LIME, 1.2)
+    })
+    .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+    .h(px(110.0))
+    .role(AccessibilityRole::Image)
+    .label("Two identical particles at the sampled separation, each drawn one sigma across")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::study::{EXAMPLE_FRAME, OFFSETS, Settings};
+
+    #[test]
+    fn selection_label_leaves_a_flat_trace_visible() {
+        let a = Analysis::evaluate(Settings {
+            order: Order::SubtractFirst,
+            ..Settings::default()
+        })
+        .unwrap();
+        let plot = Scatter::new(361.0, 270.0, &a, false);
+        let points: Vec<_> = a
+            .rows
+            .iter()
+            .map(|m| {
+                let (x, y) = plot.point(*m);
+                (x, y, false)
+            })
+            .collect();
+        for &(x, y, _) in &points {
+            let (tx, ty) = plot.label_position(x, y, &points);
+            assert!(
+                points
+                    .iter()
+                    .all(|(px, py, _)| (px - tx).abs() > 31.0 || (py - ty).abs() > 15.0)
+            );
+        }
+    }
+
+    #[test]
+    fn transforms_keep_data_in_bounds_and_allow_point_selection() {
+        for offset_ev in OFFSETS {
+            for order in Order::BOTH {
+                let analysis = Analysis::evaluate(Settings {
+                    offset_ev,
+                    order,
+                    ..Settings::default()
+                })
+                .unwrap();
+                for zoom in [false, true] {
+                    let plot = Scatter::new(563.0, 290.0, &analysis, zoom);
+                    for m in &analysis.rows {
+                        let (x, y) = plot.point(*m);
+                        assert!(
+                            (plot.left..=plot.right).contains(&x)
+                                && (plot.top..=plot.bottom).contains(&y)
+                        );
+                    }
+                    let i = analysis.index_of(EXAMPLE_FRAME).unwrap();
+                    let (x, y) = plot.point(analysis.rows[i]);
+                    assert_eq!(plot.nearest(&analysis, x, y), Some(i));
+                    assert!(plot.nearest(&analysis, 0.0, 0.0).is_none());
+                }
+            }
+        }
+    }
+}

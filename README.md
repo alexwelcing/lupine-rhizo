@@ -1,3 +1,13 @@
+# Lupine Desktop
+
+This branch holds the Native Shell desktop application. [Download the Linux and experimental Mac preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.1.0) or [build it from source](desktop/README.md). The [research branch](https://github.com/alexwelcing/lupine-rhizo/tree/main) continues separately.
+
+Run the precision study offline. In Dynamics lab, choose LAMMPS or PyTorch + TensorLean for a local two-particle check. The [environment guide](desktop/engines/README.md) lists the inputs and limits. The app starts a selected executable only when you ask it to check or run.
+
+For test reports, include the desktop version, operating system, processor architecture, steps, expected result and what happened. Exclude private simulations, local paths and credentials from public reports.
+
+---
+
 # Lupine Rhizo
 
 Lupine Science measures where machine-learned models of atoms go wrong, against

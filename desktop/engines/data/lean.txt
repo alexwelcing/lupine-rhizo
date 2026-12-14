@@ -1,0 +1,119 @@
+Lean (version 4.34.1, x86_64-unknown-linux-gnu, commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)
+recheck CUDA/lupine/halide_theta_gate
+recheck Lowered/CUDA/lupine/halide_theta_gate/sm90/halide_theta_gate
+recheck Lupine/halide_barrier_readout_fp64/sm90_37b0d88708/DataRaceFree
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.DataRaceFree.drf_holds' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+recheck Lupine/halide_barrier_readout_fp64/sm90_37b0d88708/Termination
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Termination.dlf_all_ctas' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+recheck Lupine/halide_barrier_readout_fp64/sm90_37b0d88708/Tolerance
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.write_fits' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+recheck Lupine/halide_barrier_readout_fp64/sm90_37b0d88708/Functional
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.sgrid_frame_and_footprint' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.all_structural' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.final_values' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+recheck Lupine/halide_barrier_readout_fp64/sm90_37b0d88708/Goal
+Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.DataRaceFree.drf_holds : Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.DataRaceFree.summary.DataRaceFree
+  halide_barrier_readout_fp64.memSpec halide_barrier_readout_fp64.params halide_barrier_readout_fp64.binding
+Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Termination.dlf_all_ctas : Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Termination.summary.AllCtasDeadlockFree
+  halide_barrier_readout_fp64.memSpec halide_barrier_readout_fp64.params halide_barrier_readout_fp64.binding
+@Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.sgrid_frame_and_footprint : ∀ {𝕜 : Type} [inst : Field 𝕜]
+  [inst_1 : LinearOrder 𝕜] [inst_2 : IsStrictOrderedRing 𝕜] [inst_3 : FloorRing 𝕜] [inst_4 : Spec.Transcendental 𝕜]
+  {L : PtxSem.Semantics.Launch 𝕜} {regs : Fin L.nctaid.size → Fin 256 → PtxSem.Semantics.RegFile 𝕜}
+  {M₀ : PtxSem.Semantics.Mem 𝕜},
+  PtxSem.Symbolic.Reconstruct.StructuralCert.CudaLaunchFits halide_barrier_readout_fp64.memSpec L →
+    halide_barrier_readout_fp64.memSpec.pre L M₀ →
+      M₀.CellsLe8 →
+        (∀ (a : PtxSem.Semantics.Addr),
+            (∀ (sz : halide_barrier_readout_fp64.memSpec.Sizes) (s : halide_barrier_readout_fp64.memSpec.State sz)
+                (i : halide_barrier_readout_fp64.memSpec.In sz),
+                (Spec.Lowering.LoweredSpec.of (halide_barrier_readout_fp64.memSpec.spec sz)
+                        halide_barrier_readout_fp64.params halide_barrier_readout_fp64.binding L).pre
+                    s i M₀ →
+                  ∀ (p : ℤ) (w : PtxSem.Semantics.Width),
+                    Spec.Lowering.OutputCell (halide_barrier_readout_fp64.memSpec.spec sz)
+                          halide_barrier_readout_fp64.params halide_barrier_readout_fp64.binding L M₀ p w ∨
+                        Spec.Lowering.OutputBufferCell (halide_barrier_readout_fp64.memSpec.spec sz)
+                          halide_barrier_readout_fp64.params halide_barrier_readout_fp64.binding L p w →
+                      ↑a + 8 ≤ p ∨ p + ↑w.bytes ≤ ↑a) →
+              ∀ (base : PtxSem.Semantics.Addr) (d : PtxSem.Semantics.Width) (lo hi : PtxSem.Semantics.Val 𝕜),
+                base < a → a < base + d.bytes → M₀.rd base ≠ some { w := d, v := lo.pair hi }) →
+          ∀ {g : PtxSem.Semantics.SGridConfig 𝕜 L.nctaid.size 256},
+            Relation.ReflTransGen (PtxSem.Semantics.SGridStep L)
+                (PtxSem.Semantics.SGridConfig.init Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.body L
+                  regs M₀)
+                g →
+              halide_barrier_readout_fp64.memSpec.frame L M₀ (PtxSem.Semantics.CellFnMem.of g.global) ∧
+                ∀ (c : Fin L.nctaid.size),
+                  ∀ op ∈ (g.ctas c).sh.inflight,
+                    PtxSem.Symbolic.Reconstruct.FootprintCert.AsyncOpAllowed
+                      (Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.OutputCellOf L M₀)
+                      (fun x x_1 => True)
+                      (PtxSem.Symbolic.Reconstruct.FootprintCert.stmtAsyncDsts
+                        Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.body)
+                      op
+@Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.all_structural : ∀ {𝕜 : Type} [inst : Field 𝕜]
+  [inst_1 : LinearOrder 𝕜] [IsStrictOrderedRing 𝕜] [inst_3 : FloorRing 𝕜] [inst_4 : Spec.Transcendental 𝕜],
+  PtxSem.Symbolic.Reconstruct.StructuralCert.StructuralSummary.AllStructural halide_barrier_readout_fp64.memSpec
+    Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.summary
+@Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.final_values : ∀ {𝕜 : Type} [inst : Field 𝕜]
+  [inst_1 : LinearOrder 𝕜] [IsStrictOrderedRing 𝕜] [inst_3 : FloorRing 𝕜] [inst_4 : Spec.Transcendental 𝕜],
+  PtxSem.Symbolic.Reconstruct.FinalValue.AllFinalValues halide_barrier_readout_fp64.memSpec
+    Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.summary
+    Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.summary
+Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.write_fits : PtxSem.Symbolic.Reconstruct.Numerics.KernelNumericsSummary.WriteErrorsFit
+  ℝ Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.summary
+recheck Lupine/halide_barrier_readout_buggy_fp32/sm90_1af284f92a/BugDisproof
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_lowered_post_fp32' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_lowered_toProp_fp32' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_scalar_dyEst_fits_fp32' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.ayqpn_halide_fp32_exceeds_1p5meV' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.HalideTargets.l4_body' does not depend on any axioms
+'Lupine.HalideTargets.l4_control' does not depend on any axioms
+'Lupine.HalideTargets.transfer' does not depend on any axioms
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.sgrid_frame_and_footprint' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.all_structural' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Functional.final_values' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Tolerance.write_fits' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.Termination.dlf_all_ctas' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_fp64.sm90_37b0d88708.DataRaceFree.drf_holds' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.bug_pre_holds' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.bug_ptxValue_exact_and_hw' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'Lupine.halide_barrier_readout_buggy_fp32.sm90_1af284f92a.BugDisproof.not_lowered_post_fp32' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]

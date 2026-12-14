@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Lupine
+GenericName=Materials research
+Comment=Explore energy precision and run a molecular dynamics experiment
+Exec=/usr/bin/lupine-desktop
+Icon=dev.lupine.Lupine
+Terminal=false
+Categories=Science;Physics;Chemistry;
+Keywords=LAMMPS;PyTorch;TensorLean;energy;materials;molecular dynamics;
+StartupWMClass=dev.lupine.Lupine

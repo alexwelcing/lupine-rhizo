@@ -1,0 +1,37 @@
+//! Lupine's native desktop surface.
+
+pub mod cli;
+mod desk;
+mod record;
+mod study;
+mod ui;
+mod validation;
+
+use nsh_core::{desktop::WindowAttributes, element::desktop, prelude::*};
+
+#[native_module("lupine/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+#[component]
+pub fn App() -> impl IntoElement {
+    let mut attrs = WindowAttributes::default();
+    attrs.min_size = Some(Some(size(px(490.0), px(460.0))));
+    desktop::set_quit_mode(nsh_core::desktop::QuitMode::LastWindowClosed);
+    desktop::window()
+        .id("main")
+        .title("Lupine".to_owned())
+        .default_size(size(px(1180.0), px(790.0)))
+        .attributes(attrs)
+        .restore_bounds(true)
+        .content(|| match desk::Desk::new() {
+            Ok(desk) => ui::root(desk),
+            Err(error) => view()
+                .flex_1()
+                .p_8()
+                .gap_4()
+                .child(text("Lupine could not verify the study").text_size(px(24.0)))
+                .child(text(error).role(AccessibilityRole::Alert)),
+        })
+}
