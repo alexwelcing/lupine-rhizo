@@ -51,35 +51,33 @@ python/
 │   ├── leakage.py          # LeakageGuard
 │   ├── policy_engine.py    # Rust distill bridge
 │   └── events.py           # OpenInference / OTLP event log
-└── scripts/
-    ├── run_ni_gpu_loop.py              # end-to-end Ni FCC benchmark
-    ├── run_cross_material_transfer.py  # cross-material negative-transfer demo
-    └── neural_symbolic/                # GPU → Lean neural-symbolic loop
+├── scripts/                # elastic, transfer, discovery and defect studies
+└── tests/neural_symbolic/  # runtime decisions and checks against Lean declarations
 ```
 
-## Key entry points
+From the repository root, run `just shear-replay` to check the recorded Ni shear
+values, the current direction gate and local event log. This requires the
+[Lean toolchain](../lean-spec/lean-toolchain). See the
+[comparison and its limits](../docs/neural-symbolic-curvature-loop.md).
+
+## Run the synthetic smoke test
+
+The mock backend exercises the API. Its output is synthetic and cannot support
+a scientific claim or model promotion.
 
 ```python
-# Run a mock benchmark
-from lupine_distill.benchmark import run_suite
 from lupine_distill.backends.mock import MockBenchmarkBackend
-
-backend = MockBenchmarkBackend(model_id="mace-mp-0", distill_version=0)
-result = run_suite(backend)
-
-# Compute uplift between two versions
+from lupine_distill.runner import run_suite
 from lupine_distill.uplift import distill_v_uplift
-uplift = distill_v_uplift(baseline_result, distilled_result)
 
-# Run the promotion gate
-from lupine_distill.odf.promotion_gate import evaluate_promotion
-gate_result = evaluate_promotion({
-    "model_id": "mace-mp-0",
-    "distill_version": 1,
-    "overall_uplift_pct": uplift.overall_uplift_pct,
-    "theorem_refs": ["OpenDistillationFactory.Materials.Theory.ContextSpecificProof"],
-    "formal_properties": {"scope_invariant": True},
-})
+def smoke(version):
+    return run_suite(
+        backend=MockBenchmarkBackend(model_id="example", distill_version=version),
+        model_id="example", distill_version=version, suite="smoke",
+    )
+
+report = distill_v_uplift("example", smoke(0), smoke(1), version=1)
+print(report["benchmarks_compared"])
 ```
 
 ## How it connects to the rest of the repo
