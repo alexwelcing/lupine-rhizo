@@ -201,26 +201,37 @@ impl Scatter {
                 (x, y, m.estimate(self.order).error_mev.abs() > tolerance)
             })
             .collect();
-        // Batch paths by class. Rhombi remain distinguishable without color.
+        // Bound the cost of tessellating overlapping markers in Direct2D.
+        // Draw by class so diamonds remain on top regardless of point order.
+        let batch_size = if cfg!(target_os = "windows") {
+            8
+        } else {
+            usize::MAX
+        };
         for over in [false, true] {
-            p = p.fill_color(if over { APRICOT } else { AQUA }).begin_path();
-            for &(x, y, outside) in &points {
-                if outside != over {
+            for batch in points.chunks(batch_size) {
+                if !batch.iter().any(|&(_, _, outside)| outside == over) {
                     continue;
                 }
-                p = if over {
-                    p.move_to(x, y - 3.35)
-                        .line_to(x + 3.35, y)
-                        .line_to(x, y + 3.35)
-                        .line_to(x - 3.35, y)
-                        .close_path()
-                } else {
-                    p.move_to(x + 2.05, y)
-                        .arc(x, y, 2.05, 0.0, TAU)
-                        .close_path()
-                };
+                p = p.fill_color(if over { APRICOT } else { AQUA }).begin_path();
+                for &(x, y, outside) in batch {
+                    if outside != over {
+                        continue;
+                    }
+                    p = if over {
+                        p.move_to(x, y - 3.35)
+                            .line_to(x + 3.35, y)
+                            .line_to(x, y + 3.35)
+                            .line_to(x - 3.35, y)
+                            .close_path()
+                    } else {
+                        p.move_to(x + 2.05, y)
+                            .arc(x, y, 2.05, 0.0, TAU)
+                            .close_path()
+                    };
+                }
+                p = p.fill();
             }
-            p = p.fill();
         }
         let (x, y, outside) = points[selected];
         let color = if outside { APRICOT } else { AQUA };
@@ -396,6 +407,52 @@ pub fn dimer(desk: Desk) -> CanvasView {
 mod tests {
     use super::*;
     use crate::study::{EXAMPLE_FRAME, OFFSETS, Settings};
+
+    #[test]
+    fn scatter_draws_every_marker_in_order_and_bounds_windows_path_size() {
+        use nsh_core::canvas::{CanvasOp, PathOp};
+
+        for order in Order::BOTH {
+            let study = Analysis::evaluate(Settings {
+                order,
+                ..Settings::default()
+            })
+            .unwrap();
+            let plot = Scatter::new(600.0, 300.0, &study, true);
+            let drawing = plot.draw(&study, 0).finish();
+            let (mut circles, mut diamonds) = (0, 0);
+            let (mut closed, mut arcs) = (0, 0);
+            for op in drawing.ops {
+                match op {
+                    CanvasOp::BeginPath => (closed, arcs) = (0, 0),
+                    CanvasOp::Path(PathOp::Arc { .. }) => arcs += 1,
+                    CanvasOp::Path(PathOp::Close) => closed += 1,
+                    CanvasOp::Fill(..) if closed != 0 => {
+                        if cfg!(target_os = "windows") {
+                            assert!(closed <= 8, "Direct2D path contains {closed} markers");
+                        }
+                        if arcs == 0 {
+                            diamonds += closed;
+                        } else {
+                            assert_eq!(diamonds, 0, "circles must precede diamonds");
+                            assert_eq!(arcs, closed);
+                            circles += closed;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(circles + diamonds, 1_238);
+            assert_eq!(
+                diamonds,
+                if order == Order::SubtractFirst {
+                    0
+                } else {
+                    174
+                }
+            );
+        }
+    }
 
     #[test]
     fn selection_label_leaves_a_flat_trace_visible() {

@@ -1,6 +1,6 @@
 # Lupine Desktop
 
-This branch holds the Native Shell desktop application. [Download the Linux and experimental Mac preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.1.0) or [build it from source](desktop/README.md). The [research branch](https://github.com/alexwelcing/lupine-rhizo/tree/main) continues separately.
+This branch holds the Native Shell desktop application. [Windows 0.1.1](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.1.1) · [Linux and experimental Mac 0.1.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.1.0) or [build it from source](desktop/README.md). The [research branch](https://github.com/alexwelcing/lupine-rhizo/tree/main) continues separately.
 
 Run the precision study offline. In Dynamics lab, choose LAMMPS or PyTorch + TensorLean for a local two-particle check. The [environment guide](desktop/engines/README.md) lists the inputs and limits. The app starts a selected executable only when you ask it to check or run.
 

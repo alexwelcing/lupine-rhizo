@@ -15,6 +15,8 @@ The separate Lupine research archive includes `Lupine.Precision.checked` in `met
 
 ## Install
 
+The 0.1.1 Windows update splits the precision plot into smaller drawing paths to keep overlapping markers responsive. The study file format and numerical calculations are unchanged.
+
 | Platform | Local packages and requirements |
 | --- | --- |
 | Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. |
