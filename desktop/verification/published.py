@@ -7,7 +7,6 @@ public reference window belonging to the test child is eligible for capture.
 from __future__ import annotations
 
 import argparse
-import ctypes
 import hashlib
 import os
 from pathlib import Path
@@ -88,31 +87,54 @@ def windows_install(root, portable):
 
 
 def windows_window(pid):
-    from ctypes import wintypes
+    import win32gui
+    import win32process
 
-    user = ctypes.windll.user32
     handles = []
-    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user.IsWindowVisible.argtypes = [wintypes.HWND]
-    user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 
-    @callback
     def visit(hwnd, param):
-        owner = wintypes.DWORD()
-        rect = wintypes.RECT()
-        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if (owner.value == pid and user.IsWindowVisible(hwnd)
-                and user.GetClientRect(hwnd, ctypes.byref(rect)) and rect.right > 500):
-            handles.append((rect.right * rect.bottom, hwnd))
-        return True
+        if win32gui.IsWindowVisible(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1] == pid:
+            _, _, width, height = win32gui.GetClientRect(hwnd)
+            if width > 500:
+                handles.append((width * height, hwnd))
 
     for _ in range(40):
-        user.EnumWindows(visit, 0)
+        win32gui.EnumWindows(visit, None)
         if handles:
             return max(handles)[1]
         time.sleep(0.5)
     raise RuntimeError("The native process did not present a window")
+
+
+def windows_client(handle, pid):
+    """Read the composited client pixels when PrintWindow misses Direct2D."""
+    import win32con
+    import win32gui
+    import win32process
+    import win32ui
+    from PIL import Image
+
+    win32gui.ShowWindow(handle, win32con.SW_MAXIMIZE)
+    win32gui.SetWindowPos(handle, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                          win32con.SWP_NOMOVE | win32con.SWP_NOSIZE)
+    time.sleep(3)
+    require(win32process.GetWindowThreadProcessId(handle)[1] == pid, "Lost window owner")
+    _, _, width, height = win32gui.GetClientRect(handle)
+    require(width > 500 and height > 380, "Client too small")
+    raw = win32gui.GetDC(handle)
+    src = win32ui.CreateDCFromHandle(raw)
+    dest = src.CreateCompatibleDC()
+    bitmap = win32ui.CreateBitmap()
+    bitmap.CreateCompatibleBitmap(src, width, height)
+    previous = dest.SelectObject(bitmap)
+    try:
+        dest.BitBlt((0, 0), (width, height), src, (0, 0), win32con.SRCCOPY)
+        return Image.frombytes("RGB", (width, height), bitmap.GetBitmapBits(True), "raw", "BGRX")
+    finally:
+        dest.SelectObject(previous)
+        dest.DeleteDC()
+        win32gui.ReleaseDC(handle, raw)
+        win32gui.DeleteObject(bitmap.GetHandle())
 
 
 def mac_window(pid):
@@ -148,6 +170,8 @@ def check_chart(image):
     rgb = image.convert("RGB")
     width, height = rgb.size
     require(width > 500 and height > 380, "Unexpected window dimensions")
+    print("Client size", rgb.size, "dominant colors",
+          sorted(rgb.getcolors(width * height), reverse=True)[:6])
     pixels = rgb.load()
     for name, (red, green, blue) in (
         ("within", (121, 230, 194)), ("outside", (255, 177, 111)),
@@ -179,7 +203,14 @@ def window_check(binary, output):
             # Never fall back to capturing the full screen.
             view = ImageGrab.grab(window=handle)
             require(child.poll() is None, "Process exited during capture")
-            check_chart(view)
+            try:
+                check_chart(view)
+            except ValueError:
+                if os.name != "nt":
+                    raise
+                print("Checking the visible Windows client surface separately.")
+                view = windows_client(handle, child.pid)
+                check_chart(view)
             with output.open("xb") as dest:
                 view.save(dest, format="PNG")
             print("Default window contains both marker classes.")

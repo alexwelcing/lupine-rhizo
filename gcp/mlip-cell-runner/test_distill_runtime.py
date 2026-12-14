@@ -19,6 +19,12 @@ from lupine_distill_runtime import (
 from lupine_distill_runtime.events import RuntimeEventLog  # noqa: E402
 
 
+# The production runner passes a mounted report explicitly. A wheel has no
+# repository data directory relative to its installed policy_engine module.
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BINDING_REPORT = ROOT / "data" / "y_matrix_runs" / "env_field_binding_report.json"
+
+
 class MockCalculator(Calculator):
     implemented_properties = ["energy", "forces", "stress"]
 
@@ -74,7 +80,7 @@ def manifest(structure_id: str, offset: float = 0.0):
 @pytest.fixture(scope="module")
 def distill() -> pathlib.Path:
     """Ask Cargo for this checkout's executable, including custom target directories."""
-    cargo_manifest = pathlib.Path(__file__).resolve().parents[2] / "distill" / "Cargo.toml"
+    cargo_manifest = ROOT / "distill" / "Cargo.toml"
     build = subprocess.run(
         [
             "cargo", "build", "--locked", "--manifest-path", str(cargo_manifest),
@@ -312,6 +318,7 @@ def test_distill_session_can_delegate_policy_to_rust(distill):
         row_id="energy_volume",
         mlip_id="chgnet",
         policy_engine_name="rust",
+        env_field_report_path=str(BINDING_REPORT),
         distill_bin=str(distill),
         ribbon_version="hyperribbon-v1",
     )
@@ -347,6 +354,7 @@ def test_distill_session_forwards_selected_policy_limits_to_rust(distill, tmp_pa
         row_id="energy_volume",
         mlip_id="chgnet",
         policy_engine_name="rust",
+        env_field_report_path=str(BINDING_REPORT),
         distill_bin=str(distill),
         ribbon_version="hyperribbon-v2-local",
         policy_limits_path=str(limits_path),
@@ -358,8 +366,17 @@ def test_distill_session_forwards_selected_policy_limits_to_rust(distill, tmp_pa
         diagnostics={"energy_bias_candidate_ev_per_atom": -1.4},
     )
 
-    [prediction] = session.apply_row_policy([{"structure_id": "s", "energy_ev_per_atom": 1.0}])
+    prediction, blocked = session.apply_row_policy([
+        {"material_id": "Ni-fcc-conventional", "energy_ev_per_atom": 1.0},
+        {"material_id": "Pt-fcc-conventional", "energy_ev_per_atom": 1.0},
+    ])
 
+    # A generous numeric limit cannot overrule a material-specific refusal.
+    assert blocked["energy_ev_per_atom"] == 1.0
+    actions = blocked["distill"]["interventions"]
+    assert not any(a["action"].startswith("delta_correct") for a in actions)
+    reasons = [a["theorem_ref"] for a in actions if a["action"] == "skip_correction"]
+    assert len(reasons) == 1 and reasons[0].endswith(".field_refused_chgnet_Pt")
     assert prediction["energy_ev_per_atom"] == pytest.approx(-0.4)
     assert any(action["action"] == "delta_correct" for action in prediction["distill"]["interventions"])
     assert session.summary()["policy_limits_path"] == str(limits_path)
