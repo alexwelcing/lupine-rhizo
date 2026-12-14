@@ -121,19 +121,28 @@ def windows_client(handle, pid):
     require(win32process.GetWindowThreadProcessId(handle)[1] == pid, "Lost window owner")
     _, _, width, height = win32gui.GetClientRect(handle)
     require(width > 500 and height > 380, "Client too small")
-    raw = win32gui.GetDC(handle)
+    # A DC from the HWND can be entirely white for a DXGI swap chain.
+    # Copy only the client rectangle from the composed desktop. Verify that
+    # its centre and inset corners still belong to the child first.
+    x0, y0 = win32gui.ClientToScreen(handle, (0, 0))
+    for x, y in ((10, 10), (10, height-10), (width-10, 10), (width-10, height-10),
+                 (width//2, height//2)):
+        owner = win32gui.WindowFromPoint((x0 + x, y0 + y))
+        require(owner and win32process.GetWindowThreadProcessId(owner)[1] == pid,
+                "Another process covers the chart window")
+    raw = win32gui.GetDC(0)
     src = win32ui.CreateDCFromHandle(raw)
     dest = src.CreateCompatibleDC()
     bitmap = win32ui.CreateBitmap()
     bitmap.CreateCompatibleBitmap(src, width, height)
     previous = dest.SelectObject(bitmap)
     try:
-        dest.BitBlt((0, 0), (width, height), src, (0, 0), win32con.SRCCOPY)
+        dest.BitBlt((0, 0), (width, height), src, (x0, y0), win32con.SRCCOPY | 0x40000000)
         return Image.frombytes("RGB", (width, height), bitmap.GetBitmapBits(True), "raw", "BGRX")
     finally:
         dest.SelectObject(previous)
         dest.DeleteDC()
-        win32gui.ReleaseDC(handle, raw)
+        win32gui.ReleaseDC(0, raw)
         win32gui.DeleteObject(bitmap.GetHandle())
 
 
@@ -191,6 +200,9 @@ def check_chart(image):
 def window_check(binary, output):
     from PIL import ImageGrab
 
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
     with subprocess.Popen([binary]) as child:
         try:
             handle = windows_window(child.pid) if os.name == "nt" else mac_window(child.pid)
@@ -208,7 +220,7 @@ def window_check(binary, output):
             except ValueError:
                 if os.name != "nt":
                     raise
-                print("Checking the visible Windows client surface separately.")
+                print("Checking the composed Windows client rectangle separately.")
                 view = windows_client(handle, child.pid)
                 check_chart(view)
             with output.open("xb") as dest:
