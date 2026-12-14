@@ -30,7 +30,7 @@ Get-FileHash -Algorithm SHA256 .\Lupine-0.2.0-windows-x86_64.zip
 
 ## Build from source
 
-Use Rust 1.97 or later with Cargo, Python 3.9 or later, and the platform tools below. Rust 1.98.1 is the reference toolchain. The first build needs access to crates.io or a populated Cargo cache. From the repository root, run
+Use Rust 1.97 or later with Cargo, Python 3.9 or later, and the platform tools below. Rust 1.98.1 is the reference toolchain. The first build needs access to crates.io or a populated Cargo cache. From the `desktop` directory, run
 
 ```sh
 python3 packaging/build.py --preflight
@@ -81,7 +81,7 @@ The script uses a 14.0 deployment target. It checks both universal slices, valid
 
 ### Experimental Mac archive built on Linux
 
-The separate `macos-universal-experimental.zip` is for testing. It contains `Lupine.app` and [Read me first.txt](macos/Read%20me%20first.txt). This route uses open-source link declarations and has no access to the Apple SDK. It cannot validate framework availability at runtime, Gatekeeper acceptance or the macOS interface. Use the Mac build above for normal installation.
+The separate `macos-universal-experimental.zip` is for testing. It contains `Lupine.app` and [Read me first.txt](macos/Read%20me%20first.txt). This route uses open-source link declarations and has no access to the Apple SDK. The [subsequent native tests](../verification/README.md#platform-status-for-020) checked Apple signature validation, both CPU slices, the chart, file replay and both engines on macOS 15.8.3. The readme inside the original ZIP records the earlier packaging status. Gatekeeper handling of downloaded apps remains untested. Use the Mac build above for normal installation.
 
 To reproduce the experiment on Linux, use Python 3.11+, Rust 1.98.1 with both Apple target libraries, Clang 21, llvm-ar and llvm-lipo 21, [rcodesign 0.29.0](https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_rcodesign_signing.html) and the unmodified `libSystem.tbd` from [Zig 0.16.0](https://ziglang.org/download/0.16.0/release-notes.html). With these tools available, run
 

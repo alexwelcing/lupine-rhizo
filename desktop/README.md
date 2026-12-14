@@ -54,7 +54,7 @@ Download the [0.2.0 preview](https://github.com/alexwelcing/lupine-rhizo/release
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
 | macOS 14+ | On a Mac with Rust and Xcode command line tools, open `packaging/Build Lupine.command`. Open the resulting disk image and drag Lupine to Applications. |
 
-Windows packages are unsigned and the experimental Mac build uses ad hoc signing. Keep system protections enabled. Windows tests used Wine on Linux. Wine left the charts and some icons blank. An independent signature check with `rcodesign` reported CMS errors on the ad hoc Mac bundle. Native Windows and Mac testing remains open. Read the [platform results](verification/README.md#platform-status-for-020) before installing. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
+The [published packages and both live CPU engines](verification/README.md#platform-status-for-020) passed on Ubuntu x64, Windows Server x64, Apple silicon and Intel Mac. Windows is unsigned. The experimental universal Mac ZIP is ad hoc signed and lacks notarization. Keep system protections enabled. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
 
 If you received an experimental macOS archive built on Linux, read the [Mac testing notes](packaging/macos/Read%20me%20first.txt). Launch and interface behavior remain unverified on a Mac. For everyday use, build the disk image on macOS as described above.
 
