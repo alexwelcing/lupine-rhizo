@@ -1,0 +1,226 @@
+"""Exercise the actual 0.2.0 packages on disposable Windows and macOS runners.
+
+The install test writes the runner account's Windows Start menu and uninstall
+key. It refuses developer machines and any existing installation. Only the
+public reference window belonging to the test child is eligible for capture.
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import hashlib
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from desktop import exercise, require
+
+BASE = "https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/"
+MAC = "Lupine-0.2.0-macos-universal-experimental.zip"
+WIN = "Lupine-0.2.0-windows-x86_64.zip"
+SETUP = "Lupine-0.2.0-windows-x86_64-setup.exe"
+PINS = {
+    MAC: "b40751b7e0172504f90bc298c0a47f41307b0f7518b553f2bc1d7bdc77924d72",
+    WIN: "56494af8a043112e89ea805e6035eeb93c8ca2885caf742e551ebfe1fe8cb133",
+    SETUP: "dc6f6320038907ef48e1cce60fab498b392da3aa0c05ade9eaf6f4874be116f4",
+}
+
+
+def download(root, name):
+    path = root / name
+    with urllib.request.urlopen(BASE + name, timeout=90) as response:
+        data = response.read(32 * 1024 * 1024)
+    digest = hashlib.sha256(data).hexdigest()
+    require(digest == PINS[name], f"Unexpected bytes for {name}")
+    print(f"Checked {name}  {digest}", flush=True)
+    path.write_bytes(data)
+    return path
+
+
+def run(*command, timeout=90):
+    subprocess.run(list(command), check=True, timeout=timeout)
+
+
+def windows_install(root, portable):
+    import winreg
+
+    home = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Lupine"
+    shortcut = Path(os.environ["APPDATA"]) / r"Microsoft\Windows\Start Menu\Programs\Lupine.lnk"
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\dev.lupine.Lupine"
+
+    def registration():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as uninstall:
+                return Path(winreg.QueryValueEx(uninstall, "InstallLocation")[0])
+        except FileNotFoundError:
+            return None
+
+    require(not home.exists() and not shortcut.exists() and registration() is None,
+            "Existing Lupine installation or shortcut")
+    setup = download(root, SETUP)
+    run(setup, "/S")
+    exe = home / "Lupine.exe"
+    require(registration() == home and shortcut.is_file(), "Missing registration or shortcut")
+    require(exe.read_bytes() == portable.read_bytes(), "Setup and portable executables differ")
+    keep = home / "custom.csv"
+    keep.write_bytes(b"base_ev,frame_ev\n-5,-4\n")
+    run(setup, "/S")
+    require(exe.read_bytes() == portable.read_bytes(), "Reinstall changed the executable")
+    run(exe, "--self-test")
+    uninstaller = home / "Uninstall.exe"
+    run(uninstaller, "/S")
+    for _ in range(60):
+        if not any(p.exists() for p in (exe, shortcut, uninstaller)) and registration() is None:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("Windows removal left the program, shortcut or registry entry behind")
+    require(keep.read_bytes() == b"base_ev,frame_ev\n-5,-4\n", "The user's file changed")
+    print("Install, registration, reinstall, removal and preservation of a user file passed.")
+
+
+def windows_window(pid):
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    handles = []
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+
+    @callback
+    def visit(hwnd, param):
+        owner = wintypes.DWORD()
+        rect = wintypes.RECT()
+        user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if (owner.value == pid and user.IsWindowVisible(hwnd)
+                and user.GetClientRect(hwnd, ctypes.byref(rect)) and rect.right > 500):
+            handles.append((rect.right * rect.bottom, hwnd))
+        return True
+
+    for _ in range(40):
+        user.EnumWindows(visit, 0)
+        if handles:
+            return max(handles)[1]
+        time.sleep(0.5)
+    raise RuntimeError("The native process did not present a window")
+
+
+def mac_window(pid):
+    script = r"""
+import Foundation
+import CoreGraphics
+let owner = Int(CommandLine.arguments.last!)!
+for _ in 0..<40 {
+    if let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                               kCGNullWindowID) as? [[String: Any]] {
+        for row in rows where row[kCGWindowOwnerPID as String] as? Int == owner
+            && row[kCGWindowLayer as String] as? Int == 0 {
+            let bounds = row[kCGWindowBounds as String] as! [String: Any]
+            if let width = bounds["Width"] as? Double, width > 500 {
+                print(row[kCGWindowNumber as String] as! Int, CGPreflightScreenCaptureAccess())
+                exit(0)
+            }
+        }
+    }
+    Thread.sleep(forTimeInterval: 0.5)
+}
+exit(1)
+"""
+    handle, permission = subprocess.check_output(
+        ["xcrun", "swift", "-e", script, str(pid)], text=True, timeout=90
+    ).split()
+    print("Visible native Mac window. Screen capture available:", permission)
+    return int(handle) if permission == "true" else None
+
+
+def check_chart(image):
+    """A missing scatter plot can leave its two legend dots intact."""
+    rgb = image.convert("RGB")
+    width, height = rgb.size
+    require(width > 500 and height > 380, "Unexpected window dimensions")
+    pixels = rgb.load()
+    for name, (red, green, blue) in (
+        ("within", (121, 230, 194)), ("outside", (255, 177, 111)),
+    ):
+        columns = set()
+        count = 0
+        for y in range(height):
+            for x in range(width):
+                r, g, b = pixels[x, y]
+                if abs(r - red) <= 21 and abs(g - green) <= 21 and abs(b - blue) <= 21:
+                    columns.add(x * 50 // width)
+                    count += 1
+        print(name, count, "pixels across", len(columns), "of 50 column groups")
+        require(count > 350 and len(columns) >= 8, f"Missing or collapsed {name} point cloud")
+
+
+def window_check(binary, output):
+    from PIL import ImageGrab
+
+    with subprocess.Popen([binary]) as child:
+        try:
+            handle = windows_window(child.pid) if os.name == "nt" else mac_window(child.pid)
+            time.sleep(3)
+            require(child.poll() is None, "Process exited during the launch test")
+            if handle is None:
+                print("No pixel verdict. Screen capture is disabled on this runner.")
+                return
+            require(handle > 0, "No window handle")
+            # Never fall back to capturing the full screen.
+            view = ImageGrab.grab(window=handle)
+            require(child.poll() is None, "Process exited during capture")
+            check_chart(view)
+            with output.open("xb") as dest:
+                view.save(dest, format="PNG")
+            print("Default window contains both marker classes.")
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True)
+    args = parser.parse_args()
+    require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_ACTIONS") == "true", "Disposable hosted runner required")
+    print(platform.system(), platform.release(), platform.machine(), flush=True)
+    with tempfile.TemporaryDirectory(prefix="lupine-native-") as folder:
+        root = Path(folder)
+        if sys.platform == "darwin":
+            run("ditto", "-x", "-k", download(root, MAC), root)
+            app = root / "Lupine.app"
+            binary = app / "Contents" / "MacOS" / "Lupine"
+            run("lipo", binary, "-verify_arch", "x86_64", "arm64")
+            run("codesign", "--verify", "--strict", "--all-architectures", "--verbose=2", app)
+            print("Apple codesign verified both slices. This does not test notarization.")
+        elif os.name == "nt":
+            with zipfile.ZipFile(download(root, WIN)) as archive:
+                archive.extractall(root)
+            binary = root / "Lupine" / "Lupine.exe"
+        else:
+            raise RuntimeError("This test exercises the Windows and Mac packages")
+        check_root = root / "round trip"
+        check_root.mkdir()
+        exercise(binary, check_root)
+        if os.name == "nt":
+            windows_install(root, binary)
+        window_check(binary, args.image)
+
+
+if __name__ == "__main__":
+    main()
