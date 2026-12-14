@@ -2,20 +2,51 @@
 
 **Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens directly on 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
 
-## Try the finding
+**[Download 0.2.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.2.0)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
+
+## Find the gap the tolerance missed
+
+1. Select **Inspect 1 erased gap**. Frame 24 and reference 277 differ by 1.179750 meV per cell. Rounding their total energies to 32 bits first makes them equal. The amber label **Erased · within limit** marks a real loss of information inside the 1.5 meV tolerance.
+2. Choose **Subtract first**. Keep the totals in double precision until they have been subtracted, then store the gap in single precision. Frame 24 keeps its gap. Across the full set, **174 → 0** shows how many errors exceed the tolerance. **Magnify errors** reveals the small errors that remain.
+3. Choose **Verify all pairs**. A second implementation checks the reference and both rounded gaps using integer arithmetic. At the default settings all 3,714 values should agree. The banner reports the number of nonzero gaps lost separately from the number outside tolerance.
+4. Select **Try five pairs** and **Largest error**. Row 5 is a constructed counterexample. Both orders miss by 3.906250 meV because even the difference is too large to store to this precision. Choose **Halide study** to return.
+
+[![Frame 24 marked Erased within limit, alongside the gaps for both rounding orders](verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
+
+## Check your own energies
+
+Choose **Open CSV or study**. Use a UTF-8 CSV with either header shown below. The [five examples](research/try.csv) also work as a template.
+
+```csv
+base_ev,frame_ev
+-100000,-99999.998
+```
+
+```csv
+label,base_ev,frame_ev
+Reversed pair,-99999.998,-100000
+Equal totals,-37.875,-37.875
+```
+
+* Each row is an independent pair of total energies in eV per cell. The sign convention is `frame_ev − base_ev`. Use compatible cells, units and energy references. Lupine cannot infer those from the numbers.
+* Use up to 2,048 pairs, 256 KiB and 28 characters per optional label. Provide finite values in the single-precision range. The chart uses row numbers so negative gaps and true zeros are visible. A true zero does not count as erased.
+* **Save study** embeds the full CSV. It stays local. Check the contents before sharing a study. Opening a study recalculates it first. The simulation environments do not receive your pairs.
+* The exact [halide CSV](research/halides.csv) reopens the reference study. Its extra provenance columns are specific to this dataset.
+
+## Explore the reference study
 
 1. In **Precision study**, start on frame 1402 and reference 120. The 64-bit energy gap is 717.366638 meV per cell. Rounding both totals to 32 bits first yields 710.937500 meV.
 2. Select **Subtract first**. The stored gap is now 717.366636 meV. Use **Magnify errors** to see the remaining deviations. At the reference settings, rounding first puts **174 of 1,238** pairs outside the 1.5 meV tolerance. Subtracting first puts **zero** outside.
 3. Click a point or use the arrow keys to inspect other frames. Diamonds mark absolute errors strictly above tolerance. Change **Offset** to add the same energy to both totals. The gap stays constant in exact arithmetic while the rounding errors change. **Reset** restores the example.
-4. Choose **Save study**. The JSON file contains the settings, selected frame, attribution, input fingerprint, both calculations and all the energy pairs. **Open study** recalculates everything from the embedded source before restoring the view. A changed value, a different source or even reformatting the file prevents a match. This is a reproducibility check. It cannot establish who created a document.
+4. Choose **Save study**. The JSON file contains the settings, selected frame, attribution, input fingerprint, both calculations and all the energy pairs. **Open CSV or study** recalculates everything from the embedded source before restoring the view. A changed value, a different source or even reformatting the file prevents a match. This is a reproducibility check. It cannot establish who created a document.
 
-The numerical comparison is against the difference of the two stored 64-bit energies. It gives no estimate of the accuracy of the original calculations or the material's ion migration barrier. See [study design, data and attribution](research/README.md).
+The numerical comparison is against the difference of the two stored 64-bit energies. A difference between widely separated inputs may itself round in 64 bits. The exactness flag checks the subtraction of the two rounded operands separately. It gives no estimate of the accuracy of the original calculations or the material's ion migration barrier. See [study design, data and attribution](research/README.md).
 
-The separate Lupine research archive includes `Lupine.Precision.checked` in `method/generated/Panel.lean`, an axiom-free Lean check of both rounding orders for these 1,238 encoded pairs at the reference settings. Its scope is the finite arithmetic on the supplied integer inputs. The app, input conversion and hardware remain outside that proof.
+The [independent replay](verification/README.md) generates a Lean check of both rounding orders on the encoded reference pairs. Its scope is the finite arithmetic on the supplied integer inputs. Input conversion, the app, hardware and arbitrary CSVs are outside this proof.
 
 ## Install
 
-The 0.1.1 Windows update splits the precision plot into smaller drawing paths to keep overlapping markers responsive. The study file format and numerical calculations are unchanged.
+Download the [0.2.0 preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.2.0) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/SHA256SUMS). Studies saved in 0.1.x remain readable.
 
 | Platform | Local packages and requirements |
 | --- | --- |
@@ -23,7 +54,7 @@ The 0.1.1 Windows update splits the precision plot into smaller drawing paths to
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
 | macOS 14+ | On a Mac with Rust and Xcode command line tools, open `packaging/Build Lupine.command`. Open the resulting disk image and drag Lupine to Applications. |
 
-These are local builds. The Windows package is unsigned. The Mac build uses ad hoc signing. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
+Windows packages are unsigned and the experimental Mac build uses ad hoc signing. Keep system protections enabled. Windows tests used Wine on Linux. Wine left the charts and some icons blank. An independent signature check with `rcodesign` reported CMS errors on the ad hoc Mac bundle. Native Windows and Mac testing remains open. Read the [platform results](verification/README.md#platform-status-for-020) before installing. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
 
 If you received an experimental macOS archive built on Linux, read the [Mac testing notes](packaging/macos/Read%20me%20first.txt). Launch and interface behavior remain unverified on a Mac. For everyday use, build the disk image on macOS as described above.
 
@@ -48,12 +79,16 @@ cargo test --release --workspace --locked
 cargo run --release --locked
 ```
 
-A display is unnecessary for the command-line checks. The first three commands below work offline without external engines. Use a new path when saving. The last two commands run local programs you supply.
+A display is unnecessary for the command-line checks. All commands except the last two work offline without external engines. Use a new path when saving. The last two commands run local programs you supply.
 
 ```sh
 ./target/release/lupine --self-test
 ./target/release/lupine --save-study reference.lupine.json
 ./target/release/lupine --verify reference.lupine.json
+./target/release/lupine --save-example pairs.csv
+./target/release/lupine --check-csv pairs.csv
+./target/release/lupine --import-csv pairs.csv local.lupine.json
+./target/release/lupine --verify local.lupine.json
 ./target/release/lupine --check-lammps /absolute/path/to/lmp
 ./target/release/lupine --check-pytorch /absolute/path/to/venv/bin/python
 ```

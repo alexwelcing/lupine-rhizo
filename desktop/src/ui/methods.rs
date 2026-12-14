@@ -101,8 +101,12 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(arithmetic())
         .child(paragraph("Where the error enters",
             "On all 1,238 pairs, subtraction of the two rounded inputs was exact. Rounding each large total before subtracting had already discarded information. The largest discrepancy fell from 6.45938 to 0.0017824 meV when only the gap was rounded."))
+        .child(paragraph("Bring your own pairs",
+            "Open a UTF-8 CSV with the header base_ev,frame_ev or label,base_ev,frame_ev. Use eV per cell. The first energy is subtracted from the second. Labels may have up to 28 characters. Compare up to 2,048 pairs and 256 KiB at a time. An imported chart uses row numbers so it can show negative and zero gaps."))
+        .child(paragraph("Verify all pairs",
+            "A second implementation uses integers to calculate each gap from the stored 64-bit inputs. It checks rounding, the result fingerprint and the counts at your current settings. Both calculations share the parsed inputs. A matching result cannot detect a wrong unit or an inaccurate simulation."))
         .child(paragraph("How to read the plot",
-            "Each point is a pair of frames with identical element counts. The vertical axis shows the stored difference minus the original 64-bit gap. Diamonds have absolute error strictly greater than the tolerance. Arrow keys move in order of absolute error, largest first."))
+            "Each point in the halide study pairs frames with identical element counts. The vertical axis shows the stored difference minus the original 64-bit gap. Diamonds have absolute error strictly greater than the tolerance. Arrow keys move in order of absolute error, largest first."))
         .child(paragraph("What the offset changes",
             "Add an equal offset to each total before rounding. In exact arithmetic the gap stays constant. Large totals can have coarser 32-bit spacing. The comparison always uses the original unshifted 64-bit gap. Reset returns to 1.5 meV and zero offset."))
         .child(line())
@@ -116,11 +120,11 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(paragraph("Acceptance criteria",
             "A scalar implementation checks the distance and three energy values every five steps to 10⁻⁸ in reduced units. The maximum sampled energy drift must stay below 0.0001 ε. Lupine also compares the 81 samples to an archived LAMMPS run. This dimer is a separate test system from the halides."))
         .child(paragraph("PyTorch and TensorLean",
-            "PyTorch computes the dimer forces and replays the zero-offset study at 1.5 meV on CPU. Lupine compares the hash of all three gaps per pair with its own calculation. It checks the recorded Lean evidence for specific subtraction kernels by hash. The optional folder compares proof sources with that record. No Lean compiler runs here. The complete simulation has no formal proof."));
+            "PyTorch computes the dimer forces and replays the built-in halide study at zero offset and 1.5 meV on CPU. Your imported data stays out of the simulator. Lupine compares the hash of all three gaps per pair with its own calculation. It checks the recorded Lean evidence for specific subtraction kernels by hash. The optional folder compares proof sources with that record. No Lean compiler runs here. The complete simulation has no formal proof."));
     let side = view().gap(px(21.0))
         .child(sources(desk))
         .child(paragraph("Save and verify",
-            "Save study records the source, selection, settings and every result. Open study recomputes the entire file offline. Even a formatting change causes a mismatch. A match shows reproducibility, without authenticating the author."))
+            "Save study includes your entire CSV, selection, settings and results. Opening a study recomputes it offline. Even a formatting change causes a mismatch. A match shows reproducibility, without authenticating the author."))
         .child(paragraph("Local files",
             "The lab remembers your environment and paths on this computer. Save run exports a separate JSON receipt of a successful local run. Only study files can be reopened."))
         .child(line()).child(shortcuts()).child(line())
@@ -137,7 +141,9 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .when(!narrow, |v| v.flex_row().items_start())
                 .child(methods.when(!narrow, |v| v.flex_1().min_w(px(0.0))))
                 .child(side.when(!narrow, |v| {
-                    v.w(move || px((window().width.0 * 0.318).clamp(340.0, 430.0)))
+                    // Allocate 31.8% of the window to the reference column.
+                    let side_fraction = 31.8 / 100.0;
+                    v.w(move || px((window().width.0 * side_fraction).clamp(340.0, 430.0)))
                 })),
         )
 }

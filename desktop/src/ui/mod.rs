@@ -111,7 +111,7 @@ fn press(label: impl IntoReactive<SharedString>, action: impl Fn() + 'static) ->
         .cursor(Cursor::Pointer)
         .justify_center()
         .gap(px(8.0))
-        .on_press(move || action())
+        .on_press(action)
         .active(|s| s.opacity(0.76))
         .focus_visible(|s| {
             s.outline(px(2.0))
@@ -269,12 +269,12 @@ fn header(desk: Desk, compact: bool) -> View {
                         .gap(px(10.0))
                         .child(
                             action(
-                                if compact { "Open" } else { "Open study" },
+                                if compact { "Open" } else { "Open CSV or study" },
                                 false,
                                 Some(Glyph::Open),
                                 move || desk.open_study(),
                             )
-                            .label("Open and verify a saved study")
+                            .label("Open an energy CSV or verify a saved study")
                             .disabled(move || desk.file_busy.get()),
                         )
                         .child(
@@ -315,7 +315,7 @@ fn banner(desk: Desk) -> AnyElement {
     })
 }
 
-fn title(name: &'static str, note: &'static str) -> View {
+fn title(name: impl IntoReactive<SharedString>, note: impl IntoReactive<SharedString>) -> View {
     view()
         .gap(px(4.0))
         .child(
@@ -328,7 +328,7 @@ fn title(name: &'static str, note: &'static str) -> View {
 }
 
 pub fn root(desk: Desk) -> View {
-    let compact = computed(|| window().width.0 < 920.0);
+    let compact = computed(|| window().width.0 < 1000.0);
     let narrow = computed(|| window().width.0 < 1000.0);
     view()
         .flex_1()

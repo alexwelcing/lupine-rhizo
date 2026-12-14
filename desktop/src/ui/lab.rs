@@ -192,7 +192,7 @@ fn environment(desk: Desk) -> View {
             view().gap(px(12.0))
                 .child(body("Run the dimer and replay all 1,238 halide pairs on CPU. TensorLean evidence is checked by hash. Lean does not run here.",14.0,MUTED))
                 .child(field(desk,Field::Python))
-                .child(view().items_start().child(press("Toggle proof folder", move || desk.checkout_visible.update(|x| *x=!*x))
+                .child(view().items_start().child(press("Toggle proof folder", move || desk.checkout_visible.update(|x| *x = !*x))
                     .disabled(move || desk.busy()).min_h(px(30.0))
                     .accessibility_state(move || AccessibilityState { expanded:Some(desk.checkout_visible.get()), ..Default::default() })
                     .child(glyph(Glyph::Open,TEAL,16.0))

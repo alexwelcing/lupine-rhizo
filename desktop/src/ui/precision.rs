@@ -1,6 +1,30 @@
 use super::*;
 use crate::study::{Measurement, OFFSETS, Order, TOLERANCES};
-use lupine_engines::Engine;
+fn number(value: usize) -> String {
+    if value < 1000 {
+        value.to_string()
+    } else {
+        format!("{},{:03}", value / 1000, value % 1000)
+    }
+}
+
+fn display(value: f64, decimals: usize) -> String {
+    if value != 0.0 && (value.abs() < 10.0_f64.powi(-(decimals as i32)) || value.abs() >= 1e9) {
+        format!("{value:.5e}")
+    } else {
+        format!("{value:.decimals$}")
+    }
+    .replace('-', "−")
+}
+
+fn row_label(desk: Desk) -> String {
+    let n = pair(desk).pair.frame_id;
+    if desk.local_study() {
+        format!("Row {n}")
+    } else {
+        format!("Frame {n}")
+    }
+}
 
 fn formula(s: &str) -> String {
     const NUMS: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
@@ -40,17 +64,29 @@ fn comparison(desk: Desk) -> View {
                 .gap(px(12.0))
                 .items_baseline()
                 .child(
-                    strong(move || counts(Order::RoundFirst).to_string(), 31.0, RUST)
+                    strong(move || number(counts(Order::RoundFirst)), 31.0, RUST)
                         .line_height(px(38.0))
                         .tabular_nums(),
                 )
                 .child(body("→", 25.0, MUTED))
                 .child(
-                    strong(move || counts(Order::SubtractFirst).to_string(), 31.0, TEAL)
+                    strong(move || number(counts(Order::SubtractFirst)), 31.0, TEAL)
                         .line_height(px(38.0))
                         .tabular_nums(),
                 )
-                .child(body("of 1,238 pairs", 15.0, MUTED)),
+                .child(body(
+                    move || {
+                        desk.analysis.with(|s| {
+                            if s.rows.len() == 1 {
+                                "of 1 pair".to_string()
+                            } else {
+                                format!("of {} pairs", number(s.rows.len()))
+                            }
+                        })
+                    },
+                    15.0,
+                    MUTED,
+                )),
         )
         .child(body(
             move || {
@@ -97,11 +133,7 @@ fn legend(desk: Desk, over: bool) -> View {
                         } else {
                             s.rows.len() - failures
                         };
-                        let count = if count >= 1000 {
-                            format!("1,{:03}", count - 1000)
-                        } else {
-                            count.to_string()
-                        };
+                        let count = number(count);
                         format!("{count} {}", if over { "outside" } else { "within" })
                     })
                 },
@@ -139,7 +171,7 @@ fn plot(desk: Desk) -> View {
                         move || {
                             desk.analysis.with(|s| {
                                 let value = s.summary(s.settings.order).max_abs_error_mev;
-                                format!("Peak error  {value:.5} meV")
+                                format!("Peak error  {} meV", display(value, 5))
                             })
                         },
                         14.0,
@@ -167,7 +199,41 @@ fn plot(desk: Desk) -> View {
                 .justify_between()
                 .gap(px(10.0))
                 .flex_wrap()
-                .child(body("Select a point or use the arrow keys.", 13.0, FAINT))
+                .child(
+                    when(
+                        move || desk.analysis.with(|s| s.erased_count(s.settings.order) > 0),
+                        move || {
+                            press("Inspect a nonzero gap rounded to zero", move || {
+                                let current = desk.selected.get_untracked();
+                                if let Some(index) =
+                                    desk.analysis.with_untracked(|s| s.next_erased(current))
+                                {
+                                    desk.selected.set(index);
+                                }
+                            })
+                            .min_h(px(28.0))
+                            .px(px(8.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x214a50))
+                            .hover(|s| s.bg(rgb(0x335b5e)))
+                            .child(strong(
+                                move || {
+                                    desk.analysis
+                                        .with(|s| match s.erased_count(s.settings.order) {
+                                            1 => "Inspect 1 erased gap".to_string(),
+                                            n => format!("Inspect {n} erased gaps"),
+                                        })
+                                },
+                                13.0,
+                                APRICOT,
+                            ))
+                            .child(glyph(Glyph::Next, APRICOT, 14.0))
+                        },
+                    )
+                    .otherwise(move || {
+                        row().child(body("No nonzero gaps rounded to zero.", 13.0, FAINT))
+                    }),
+                )
                 .child(
                     when(
                         move || desk.order() == Order::SubtractFirst,
@@ -290,7 +356,8 @@ fn controls(desk: Desk) -> View {
 }
 
 fn pair(desk: Desk) -> Measurement {
-    desk.analysis.with(|s| s.rows[desk.selected.get()])
+    desk.analysis
+        .with(|s| s.rows[desk.selected.get().min(s.rows.len() - 1)].clone())
 }
 
 fn value_line(
@@ -312,9 +379,16 @@ fn result_row(desk: Desk, order: Order) -> View {
             .with(|s| error().abs() > s.settings.tolerance_mev)
     };
     let active = move || desk.order() == order;
+    let lost = move || pair(desk).erased(order);
+    let status = move || match (lost(), outside()) {
+        (true, false) => "Erased · within limit",
+        (true, true) => "Erased · over limit",
+        (false, true) => "Outside tolerance",
+        (false, false) => "Within tolerance",
+    };
     let signed = move || {
         let v = error();
-        if v != 0.0 && v.abs() < 1e-6 {
+        if v != 0.0 && !(1e-6..1e5).contains(&v.abs()) {
             format!("{v:+.2e}")
         } else {
             format!("{v:+.6}")
@@ -332,11 +406,7 @@ fn result_row(desk: Desk, order: Order) -> View {
                 order.name(),
                 pair(desk).estimate(order).gap_mev,
                 signed(),
-                if outside() {
-                    "Outside tolerance"
-                } else {
-                    "Within tolerance"
-                }
+                status()
             )
         })
         .justify_between()
@@ -345,7 +415,7 @@ fn result_row(desk: Desk, order: Order) -> View {
         .rounded(px(9.0))
         .bg(move || {
             if active() {
-                if outside() { PEACH } else { WASH }
+                if outside() || lost() { PEACH } else { WASH }
             } else {
                 PAPER
             }
@@ -357,7 +427,7 @@ fn result_row(desk: Desk, order: Order) -> View {
                 .child(strong(order.name(), 14.0, INK))
                 .child(
                     body(
-                        move || format!("{:.6}", pair(desk).estimate(order).gap_mev),
+                        move || display(pair(desk).estimate(order).gap_mev, 6),
                         14.0,
                         MUTED,
                     )
@@ -371,19 +441,9 @@ fn result_row(desk: Desk, order: Order) -> View {
                 .child(
                     strong(signed, 17.0, INK)
                         .tabular_nums()
-                        .text_color(move || if outside() { RUST } else { TEAL }),
+                        .text_color(move || if outside() || lost() { RUST } else { TEAL }),
                 )
-                .child(body(
-                    move || {
-                        if outside() {
-                            "Outside tolerance"
-                        } else {
-                            "Within tolerance"
-                        }
-                    },
-                    12.0,
-                    MUTED,
-                )),
+                .child(body(status, 12.0, MUTED)),
         )
 }
 
@@ -400,13 +460,9 @@ fn inspector(desk: Desk) -> View {
                     row()
                         .justify_between()
                         .child(
-                            strong(
-                                move || format!("Frame {}", pair(desk).pair.frame_id),
-                                23.0,
-                                INK,
-                            )
-                            .letter_spacing(px(-0.45))
-                            .role(AccessibilityRole::Header),
+                            strong(move || row_label(desk), 23.0, INK)
+                                .letter_spacing(px(-0.45))
+                                .role(AccessibilityRole::Header),
                         )
                         .child(
                             row()
@@ -427,10 +483,22 @@ fn inspector(desk: Desk) -> View {
                                 ),
                         ),
                 )
-                .child(
-                    body(move || formula(&pair(desk).pair.formula), 19.0, TEAL)
-                        .label(move || pair(desk).pair.formula.clone()),
-                ),
+                .child(body(
+                    move || {
+                        let label = pair(desk).pair.formula;
+                        if desk.local_study() {
+                            if label.is_empty() {
+                                "Imported energies".to_owned()
+                            } else {
+                                label
+                            }
+                        } else {
+                            formula(&label)
+                        }
+                    },
+                    18.0,
+                    TEAL,
+                )),
         )
         .child(line())
         .child(
@@ -447,18 +515,24 @@ fn inspector(desk: Desk) -> View {
                     MUTED,
                 ))
                 .child(value_line(
-                    move || format!("Frame {}", pair(desk).pair.frame_id),
                     move || {
-                        format!("{:.10}", pair(desk).pair.frame_ev + f64::from(delta()))
-                            .replace('-', "−")
+                        if desk.local_study() {
+                            "frame_ev".to_string()
+                        } else {
+                            row_label(desk)
+                        }
                     },
+                    move || display(pair(desk).pair.frame_ev + f64::from(delta()), 10),
                 ))
                 .child(value_line(
-                    move || format!("Reference {}", pair(desk).pair.reference_id),
                     move || {
-                        format!("{:.10}", pair(desk).pair.base_ev + f64::from(delta()))
-                            .replace('-', "−")
+                        if desk.local_study() {
+                            "base_ev".to_string()
+                        } else {
+                            format!("Reference {}", pair(desk).pair.reference_id)
+                        }
                     },
+                    move || display(pair(desk).pair.base_ev + f64::from(delta()), 10),
                 ))
                 .child(
                     row()
@@ -468,7 +542,7 @@ fn inspector(desk: Desk) -> View {
                         .child(strong("64-bit gap", 15.0, INK))
                         .child(
                             strong(
-                                move || format!("{:.6} meV", pair(desk).reference_gap_mev),
+                                move || format!("{} meV", display(pair(desk).reference_gap_mev, 6)),
                                 16.0,
                                 INK,
                             )
@@ -490,10 +564,38 @@ fn inspector(desk: Desk) -> View {
         )
         .child(body(
             move || {
-                if delta() == 0 {
-                    "Both paths store 32-bit values. Only the order of rounding changes."
+                let m = pair(desk);
+                let limit = desk.analysis.with(|s| s.settings.tolerance_mev);
+                let before = m.round_first.error_mev.abs() > limit;
+                let after = m.subtract_first.error_mev.abs() > limit;
+                if !m.reference_is_exact() && !before && !after {
+                    "The 64-bit reference also rounded. A small error here does not establish an exact difference."
+                } else if m.erased(desk.order()) && m.estimate(desk.order()).error_mev.abs() <= limit {
+                    if desk.order() == Order::RoundFirst && !m.erased(Order::SubtractFirst) {
+                        "The gap vanished within tolerance. Select Subtract first to recover the difference."
+                    } else {
+                        "The gap vanished within tolerance. A zero gap makes these energies look equal."
+                    }
+                } else if m.erased(desk.order()) {
+                    if m.erased(Order::SubtractFirst) {
+                        "The nonzero gap vanished. Use a smaller offset or keep more precision."
+                    } else {
+                        "The two totals round to the same value. Select Subtract first to keep the gap."
+                    }
+                } else if desk.order()==Order::SubtractFirst && m.erased(Order::RoundFirst) && !after {
+                    "The gap is visible again. Rounding both totals first made these two energies look equal."
+                } else if delta() != 0 {
+                    "Both totals shifted equally. The reference uses the original 64-bit gap."
+                } else if before && after {
+                    "Both orders miss the target here. Keep more precision for this gap."
+                } else if after {
+                    "Rounding only the gap misses this target. Keep the original precision."
+                } else if !before {
+                    "Both orders meet the tolerance for this pair. Try a tighter tolerance."
+                } else if desk.order() == Order::RoundFirst {
+                    "Rounding both totals loses precision. Select Subtract first to compare."
                 } else {
-                    "The same offset is added to both totals. Compare with the original 64-bit gap."
+                    "This gap is within tolerance. Verify all pairs with the integer check."
                 }
             },
             14.0,
@@ -511,8 +613,12 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .when(!narrow, |v| v.flex_row().items_center().justify_between())
                 .child(
                     title(
-                        "Subtract before compressing",
-                        "How much of a small energy difference survives 32-bit storage?",
+                        move || desk.analysis.with(|s| match s.input_csv.as_deref() {
+                            Some(csv) if csv.as_bytes() == crate::study::EXAMPLE_CSV => "Five test pairs",
+                            Some(_) => "Your energy pairs",
+                            None => "When to round an energy gap",
+                        }),
+                        move || if desk.local_study() { "Each row compares frame_ev minus base_ev, in eV per cell." } else { "Round both totals to 32 bits, or subtract first and round only the gap." },
                     )
                     .when(!narrow, |v| v.flex_1()),
                 )
@@ -536,17 +642,19 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .flex_wrap()
                 .gap(px(10.0))
                 .child(body(
-                    "Mixed lithium halides   ·   Tisi et al.   ·   Materials Cloud   ·   CC BY 4.0",
+                    move || desk.analysis.with(|s| match s.input_csv.as_deref() {
+                        Some(value) if value.as_bytes() == crate::study::EXAMPLE_CSV => "Constructed example   ·   Row 5 exceeds tolerance in both orders at 1.5 meV",
+                        Some(_) => "Local CSV   ·   Saved studies include your input data",
+                        None => "Lithium halides   ·   Tisi et al.   ·   Materials Cloud   ·   CC BY 4.0",
+                    }),
                     13.0,
                     MUTED,
                 ))
-                .child(
-                    link("Verify with PyTorch", move || {
-                        desk.choose(Engine::PyTorch);
-                        desk.go(Page::Lab);
-                    })
-                    .disabled(move || desk.busy()),
-                ),
+                .child(row().gap(px(16.0)).flex_wrap()
+                    .child(when(move || desk.local_study(),
+                        move || link("Halide study", move || desk.example(false)))
+                        .otherwise(move || link("Try five pairs", move || desk.example(true))))
+                    .child(action("Verify all pairs", true, Some(Glyph::Check),move || desk.verify()))),
         )
 }
 

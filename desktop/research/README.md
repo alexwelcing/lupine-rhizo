@@ -12,6 +12,20 @@ For each pair compute `frame − reference` in double precision. Compare that re
 
 The original T4 and L4 runs agreed bit for bit for the single- and double-precision subtractions. The variant which stores only the final difference was evaluated on CPU. This sample is an offline calculation. It does not inspect the computer's GPU. The configurations share composition. No pathway, saddle point or migration rate is known from these pairs.
 
+## The tolerance can hide an erased gap
+
+At zero offset, frame 24 and reference 277 have a stored binary64 difference of 1.1797495535574853 meV. Their rounded totals agree, so the round-first gap is zero. Its absolute discrepancy is below 1.5 meV. Subtracting first and rounding the gap gives 1.1797496117651463 meV. This is the only nonzero gap erased in the full reference set at zero offset. It is outside the separate 963-pair subset.
+
+**Verify all pairs** compares each displayed calculation to a second implementation using integer significands and nearest-even rounding. Both take the parsed stored numbers as inputs. The source distribution also has a Python and Lean replay of the full reference table under `verification/`. Lean checks the encoded finite arithmetic. It cannot validate the source observations, decimal parser, application, compiler or hardware.
+
+## Five constructed pairs
+
+The CSV example is a separate numerical test. It includes a reversed pair, a true zero and one exact difference too large to store within the 1.5 meV tolerance in binary32. In that last case, 16383.99609375 − (−65536) = 81919.99609375 eV lies halfway between two binary32 values. Both orders yield 81920 eV, an error of 3.90625 meV. These five rows are illustrative numbers and have no Materials Cloud attribution.
+
+## When both precisions lose the same information
+
+For an extreme input, compare 2⁶⁴ eV with 1 eV. The integer difference is 18,446,744,073,709,551,615 eV. Even binary64 rounds that difference to 2⁶⁴. Agreement with the binary64 reference can therefore mean zero *reported* error alongside an inexact subtraction. The field `subtraction_of_rounded_values_exact` checks the mathematical difference of the two binary32 totals. The main calculation tries to recover the smaller operand. The integer replay checks the number of bits needed by the aligned difference. The [acceptance test](../verification/desktop.py) uses exact integers as a third check for these constructed inputs.
+
 ## Source identifiers
 
 * [Original record](https://archive.materialscloud.org/records/ayqpn-1h711) and `MatCloud.zip` SHA-256 `055db60891b52d9f35704c7bbbe4c38faf9e29e1aa40a821242ceb5e8db4259e`.

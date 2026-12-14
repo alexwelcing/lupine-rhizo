@@ -59,6 +59,7 @@ struct Scatter {
     top: f32,
     bottom: f32,
     range: f64,
+    csv_rows: Option<usize>,
     order: Order,
 }
 
@@ -66,12 +67,30 @@ impl Scatter {
     fn new(width: f32, height: f32, study: &Analysis, zoom: bool) -> Self {
         let order = study.settings.order;
         let zoom = zoom && order == Order::SubtractFirst;
+        let csv_rows = study.local().then_some(study.rows.len());
         Self {
-            left: if zoom { 60.0 } else { 36.0 },
+            left: if study.local() {
+                73.0
+            } else if zoom {
+                60.0
+            } else {
+                36.0
+            },
             right: width - 19.0,
             top: 14.0,
             bottom: height - 56.0,
-            range: if zoom {
+            csv_rows,
+            range: if study.local() {
+                let peak = study.subtract_first.max_abs_error_mev;
+                let span = if zoom {
+                    peak.max(0.000002)
+                } else {
+                    peak.max(study.round_first.max_abs_error_mev)
+                        .max(study.settings.tolerance_mev)
+                };
+                let decade = 10.0_f64.powf(span.log10().floor());
+                (span * 1.12 / decade).ceil() * decade
+            } else if zoom {
                 0.002
             } else if study.round_first.max_abs_error_mev > 8.0 {
                 16.0
@@ -86,8 +105,21 @@ impl Scatter {
         self.top + (self.bottom - self.top) * (0.5 - 0.5 * (v / self.range) as f32)
     }
 
-    fn point(self, r: Measurement) -> (f32, f32) {
-        let x = self.left + (self.right - self.left) * (r.reference_gap_mev.log10() / 5.0) as f32;
+    fn x(self, row: usize, count: usize) -> f32 {
+        let t = if count == 1 {
+            0.5
+        } else {
+            (row - 1) as f32 / (count - 1) as f32
+        };
+        self.left + (self.right - self.left) * t
+    }
+
+    fn point(self, r: &Measurement) -> (f32, f32) {
+        let x = if let Some(count) = self.csv_rows {
+            self.x(r.pair.frame_id as usize, count)
+        } else {
+            self.left + (self.right - self.left) * (r.reference_gap_mev.log10() / 5.0) as f32
+        };
         (x, self.y(r.estimate(self.order).error_mev))
     }
 
@@ -100,7 +132,7 @@ impl Scatter {
             return None;
         }
         let distance = |m: &Measurement| {
-            let (px, py) = self.point(*m);
+            let (px, py) = self.point(m);
             (px - x).powi(2) + (py - y).powi(2)
         };
         study
@@ -163,25 +195,49 @@ impl Scatter {
                 if i == 0 { GRID_ZERO } else { GRID },
                 1.0,
             );
+            let text = if val == 0.0 {
+                "0".into()
+            } else if self.csv_rows.is_some() && !(0.001..10_000.0).contains(&val.abs()) {
+                format!("{val:.1e}")
+            } else {
+                format!("{val:.6}")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string()
+            };
             p = label(
                 p,
-                &val.to_string().replace('-', "−"),
+                &text.replace('-', "−"),
                 self.left - 10.0,
                 y,
                 Align::Right,
             );
         }
-        for (i, tick) in ["0.001", "0.01", "0.1", "1", "10", "100"]
-            .iter()
-            .enumerate()
-        {
-            let x = self.left + (self.right - self.left) * (i as f32 / 5.0);
-            p = grid(p, (x, self.top), (x, self.bottom));
-            p = label(p, tick, x, self.bottom + 18.0, Align::Center);
+        if let Some(n) = self.csv_rows {
+            let divisions = n.saturating_sub(1).min(5);
+            for i in 0..=divisions {
+                let row = 1 + (n - 1) * i / divisions.max(1);
+                let x = self.x(row, n);
+                p = grid(p, (x, self.top), (x, self.bottom));
+                p = label(p, &row.to_string(), x, self.bottom + 18.0, Align::Center);
+            }
+        } else {
+            for (i, tick) in ["0.001", "0.01", "0.1", "1", "10", "100"]
+                .iter()
+                .enumerate()
+            {
+                let x = self.left + (self.right - self.left) * (i as f32 / 5.0);
+                p = grid(p, (x, self.top), (x, self.bottom));
+                p = label(p, tick, x, self.bottom + 18.0, Align::Center);
+            }
         }
         p = label(
             p,
-            "Energy gap (eV per cell, log scale)",
+            if self.csv_rows.is_some() {
+                "Data row in CSV"
+            } else {
+                "Energy gap (eV per cell, log scale)"
+            },
             (self.right + self.left) * 0.5,
             self.bottom + 44.0,
             Align::Center,
@@ -197,7 +253,7 @@ impl Scatter {
             .rows
             .iter()
             .map(|m| {
-                let (x, y) = self.point(*m);
+                let (x, y) = self.point(m);
                 (x, y, m.estimate(self.order).error_mev.abs() > tolerance)
             })
             .collect();
@@ -233,6 +289,7 @@ impl Scatter {
                 p = p.fill();
             }
         }
+        let selected = selected.min(points.len() - 1);
         let (x, y, outside) = points[selected];
         let color = if outside { APRICOT } else { AQUA };
         let (tx, ty) = self.label_position(x, y, &points);
@@ -250,6 +307,13 @@ impl Scatter {
     }
 }
 
+// Keep the footer actions in view when the verification banner opens.
+// Shorter windows and wrapped messages can scroll without shrinking the axes further.
+fn plot_height(window_height: f32, has_notice: bool) -> f32 {
+    let banner = if has_notice { 44.0 } else { 0.0 };
+    (window_height - 495.0 - banner).clamp(245.0, 435.0)
+}
+
 pub fn study(desk: Desk) -> CanvasView {
     let size = signal((0.0_f32, 0.0_f32));
     let geometry = move |study: &Analysis| {
@@ -259,15 +323,15 @@ pub fn study(desk: Desk) -> CanvasView {
     canvas(move || {
         desk.analysis.with(|study| geometry(study).draw(study, desk.selected.get()))
     })
-        .h(move || px((window().height.0 - 495.0).clamp(265.0,435.0)))
+        .h(move || px(plot_height(window().height.0, desk.notice.with(Option::is_some))))
         .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0,b.size.height.0)))
         .cursor(Cursor::Crosshair)
         .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
         .role(AccessibilityRole::Adjustable)
         .label(move || desk.analysis.with(|study| {
-            let m = study.rows[desk.selected.get()];
-            format!("Energy error plot. {}. Frame {}, signed error {:.7} millielectronvolts. Left and right arrows select other pairs.",
-                study.settings.order.name(),m.pair.frame_id,m.estimate(study.settings.order).error_mev)
+            let m = &study.rows[desk.selected.get().min(study.rows.len()-1)];
+            format!("Energy error plot. {}. {} {}, signed error {:.7} millielectronvolts. Left and right arrows select other pairs.",
+                study.settings.order.name(), if study.local() {"Row"} else {"Frame"}, m.pair.frame_id,m.estimate(study.settings.order).error_mev)
         }))
         .on_press(move |e: &PressEvent| {
             if e.clicks == 0 { desk.step_frame(1); return; }
@@ -405,6 +469,15 @@ pub fn dimer(desk: Desk) -> CanvasView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verification_preserves_action_positions_on_a_laptop() {
+        for height in [790.0, 846.0, 900.0] {
+            assert_eq!(plot_height(height, true) + 44.0, plot_height(height, false));
+        }
+        assert_eq!(plot_height(500.0, true), 245.0);
+        assert_eq!(plot_height(1200.0, false), 435.0);
+    }
+
     use super::*;
     use crate::study::{EXAMPLE_FRAME, OFFSETS, Settings};
 
@@ -466,7 +539,7 @@ mod tests {
             .rows
             .iter()
             .map(|m| {
-                let (x, y) = plot.point(*m);
+                let (x, y) = plot.point(m);
                 (x, y, false)
             })
             .collect();
@@ -477,6 +550,35 @@ mod tests {
                     .iter()
                     .all(|(px, py, _)| (px - tx).abs() > 31.0 || (py - ty).abs() > 15.0)
             );
+        }
+    }
+
+    #[test]
+    fn every_csv_row_is_selectable_even_with_negative_and_zero_gaps() {
+        for input in [
+            crate::study::EXAMPLE_CSV,
+            b"base_ev,frame_ev\n0,0",
+            b"base_ev,frame_ev\n1e-34,-1e-34\n1e28,1.01e28",
+        ] {
+            for order in Order::BOTH {
+                let study = Analysis::from_csv(
+                    input,
+                    Settings {
+                        order,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                for zoom in [false, true] {
+                    let plot = Scatter::new(400.0, 270.0, &study, zoom);
+                    for (i, row) in study.rows.iter().enumerate() {
+                        let (x, y) = plot.point(row);
+                        assert!((plot.left..=plot.right).contains(&x));
+                        assert!((plot.top..=plot.bottom).contains(&y));
+                        assert_eq!(plot.nearest(&study, x, y), Some(i));
+                    }
+                }
+            }
         }
     }
 
@@ -493,14 +595,14 @@ mod tests {
                 for zoom in [false, true] {
                     let plot = Scatter::new(563.0, 290.0, &analysis, zoom);
                     for m in &analysis.rows {
-                        let (x, y) = plot.point(*m);
+                        let (x, y) = plot.point(m);
                         assert!(
                             (plot.left..=plot.right).contains(&x)
                                 && (plot.top..=plot.bottom).contains(&y)
                         );
                     }
                     let i = analysis.index_of(EXAMPLE_FRAME).unwrap();
-                    let (x, y) = plot.point(analysis.rows[i]);
+                    let (x, y) = plot.point(&analysis.rows[i]);
                     assert_eq!(plot.nearest(&analysis, x, y), Some(i));
                     assert!(plot.nearest(&analysis, 0.0, 0.0).is_none());
                 }

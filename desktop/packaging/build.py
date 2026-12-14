@@ -200,6 +200,17 @@ def offline_test(binary, version):
         study = Path(home) / "reference study.json"
         invoke("--save-study", study)
         require(invoke("--verify", study).startswith("PASS"), "Saved study could not be verified")
+        pairs = Path(home) / "five pairs.csv"
+        local = Path(home) / "local study.json"
+        invoke("--save-example", pairs)
+        require(sha(pairs) == sha(ROOT / "research/try.csv"), "Unexpected example pairs")
+        invoke("--import-csv", pairs, local)
+        require(invoke("--verify", local).startswith("PASS"), "CSV study replay failed")
+        values = json.loads(local.read_bytes())
+        require(values["round_first"]["outside_tolerance"] == 3 and
+                values["subtract_first"]["outside_tolerance"] == 1 and
+                values["erased_nonzero_gaps"] == {"round_first": 2, "subtract_first": 0},
+                "Unexpected result on the five pairs")
 
 
 def docs(directory, target):

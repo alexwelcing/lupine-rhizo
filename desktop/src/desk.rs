@@ -4,7 +4,7 @@
 
 use crate::{
     record,
-    study::{Analysis, EXAMPLE_FRAME, Order, Settings},
+    study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Order, Settings},
     validation::{self, Checks},
 };
 use lupine_engines::{Config, Engine, Probe, Progress, Receipt, Sample, Status};
@@ -258,7 +258,7 @@ impl Desk {
     pub fn configure(self, f: impl FnOnce(&mut Settings)) {
         let mut settings = self.analysis.with_untracked(|s| s.settings);
         f(&mut settings);
-        match Analysis::evaluate(settings) {
+        match self.analysis.with_untracked(|s| s.reconfigure(settings)) {
             Ok(v) => {
                 self.analysis.set(Arc::new(v));
                 self.magnify.set(false);
@@ -270,10 +270,13 @@ impl Desk {
 
     pub fn reset(self) {
         self.configure(|s| *s = Settings::default());
-        self.selected.set(
-            self.analysis
-                .with_untracked(|s| s.index_of(EXAMPLE_FRAME).unwrap_or_default()),
-        );
+        self.selected.set(self.analysis.with_untracked(|s| {
+            if s.local() {
+                0
+            } else {
+                s.index_of(EXAMPLE_FRAME).unwrap_or_default()
+            }
+        }));
     }
 
     pub fn step_frame(self, delta: isize) {
@@ -295,6 +298,40 @@ impl Desk {
         self.notice.set(Some((true, text.into())));
     }
 
+    pub fn local_study(self) -> bool {
+        self.analysis.with(|s| s.local())
+    }
+
+    fn load(self, study: Analysis, index: usize) {
+        self.go(Page::Study);
+        self.selected.set(0);
+        self.analysis.set(Arc::new(study));
+        self.selected.set(index);
+        self.magnify.set(false);
+    }
+
+    pub fn example(self, custom: bool) {
+        let result = if custom {
+            Analysis::from_csv(EXAMPLE_CSV, Settings::default())
+        } else {
+            Analysis::evaluate(Settings::default())
+        };
+        match result {
+            Ok(study) => {
+                let index = study.index_of(EXAMPLE_FRAME).unwrap_or(0);
+                self.load(study, index);
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn verify(self) {
+        match self.analysis.with_untracked(|s| crate::exact::verify(s)) {
+            Ok(message) => self.info(message),
+            Err(e) => self.error(e),
+        }
+    }
+
     pub fn open_study(self) {
         if self.file_busy.get_untracked() {
             return;
@@ -302,9 +339,9 @@ impl Desk {
         self.file_busy.set(true);
         let chosen = pick_paths(
             OpenDialog::files()
-                .title("Verify and open a study")
-                .filter(FileFilter::new("Lupine study", ["json"]))
-                .button_label("Verify and open"),
+                .title("Open energy pairs in eV or a saved study")
+                .filter(FileFilter::new("Energy pairs or study", ["csv", "json"]))
+                .button_label("Open"),
         );
         self.owner.run(|| {
             spawn(async move {
@@ -314,8 +351,22 @@ impl Desk {
                     };
                     let data = blocking(move || {
                         let data = record::read(&path)?;
-                        let (study, index) = record::replay(&data)?;
-                        Ok::<_, String>((study, index, record::digest(&data)))
+                        let csv = path
+                            .extension()
+                            .and_then(|x| x.to_str())
+                            .is_some_and(|v| v.eq_ignore_ascii_case("csv"));
+                        let (study, index) = if csv {
+                            let study = Analysis::from_csv(&data, Settings::default())?;
+                            let index = if study.local() {
+                                0
+                            } else {
+                                study.index_of(EXAMPLE_FRAME).unwrap_or(0)
+                            };
+                            (study, index)
+                        } else {
+                            record::replay(&data)?
+                        };
+                        Ok::<_, String>((study, index, record::digest(&data), csv))
                     })
                     .await
                     .map_err(|_| "Replay task stopped unexpectedly.")??;
@@ -324,15 +375,25 @@ impl Desk {
                 .await;
                 self.file_busy.set(false);
                 match result {
-                    Ok(Some((study, index, hash))) => {
-                        self.go(Page::Study);
-                        self.analysis.set(Arc::new(study));
-                        self.selected.set(index);
-                        self.magnify.set(false);
-                        self.info(format!(
-                            "Replay matched all 1,238 pairs. File SHA-256 {}…",
-                            &hash[..16]
-                        ));
+                    Ok(Some((study, index, hash, csv))) => {
+                        let n = study.rows.len();
+                        let bundled = !study.local();
+                        self.load(study, index);
+                        self.info(if csv && bundled {
+                            "The CSV matches the bundled halide study. Opened the reference data."
+                                .to_string()
+                        } else if csv {
+                            format!(
+                                "Imported {n} {} in eV. If you save a study, it includes your CSV.",
+                                if n == 1 { "pair" } else { "pairs" }
+                            )
+                        } else {
+                            format!(
+                                "Replay matched {n} {}. File SHA-256 {}…",
+                                if n == 1 { "pair" } else { "pairs" },
+                                &hash[..16]
+                            )
+                        });
                     }
                     Ok(None) => {}
                     Err(err) => self.error(err),
@@ -355,6 +416,8 @@ impl Desk {
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
         let name = if lab {
             "lupine-run.json"
+        } else if study.local() {
+            "energy-pairs.lupine.json"
         } else {
             "halides.lupine.json"
         };

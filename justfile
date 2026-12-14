@@ -272,6 +272,13 @@ verify:
     echo "==> Diff hygiene"
     git diff --check
 
+# Requires the desktop platform libraries and Rust from desktop/README.md.
+# Compile and run the actual desktop against its independent reference checks.
+desktop-verify:
+    cd desktop && cargo test --release --workspace --locked
+    cd desktop && cargo build --release --locked --bin lupine
+    cd desktop && python -I -B verification/desktop.py --lean
+
 # Bind recorded Ni comparisons to their Lean inputs and exercise the current direction gate.
 shear-replay:
     cd python && LUPINE_REQUIRE_LEAN=1 python -m pytest tests/neural_symbolic -q

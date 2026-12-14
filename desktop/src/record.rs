@@ -1,5 +1,5 @@
 //! A compact, replayable study document. Open a document by reading only its
-//! control values and recomputing the payload against our bundled CSV. No paths,
+//! settings and recomputing from bundled inputs or the embedded CSV. No paths,
 //! commands, or URLs from a document are interpreted.
 
 use crate::study::{AUTHORS, Analysis, DATA_SHA256, DATA_TITLE, DOI, LICENSE, Settings};
@@ -11,6 +11,7 @@ use std::{
     path::Path,
 };
 
+const LOCAL: &str = "dev.lupine.local-energies/v1";
 pub const FORMAT: &str = "dev.lupine.precision-study/v1";
 /// Default study at frame 1402. Keep v1 stable across OSes and release builds.
 pub const REFERENCE_SHA256: &str =
@@ -24,6 +25,7 @@ struct Header {
     format: String,
     settings: Settings,
     selected_frame: u32,
+    input_csv: Option<String>,
 }
 
 pub fn digest(bytes: &[u8]) -> String {
@@ -33,6 +35,44 @@ pub fn digest(bytes: &[u8]) -> String {
 pub fn document(analysis: &Analysis, selected_frame: u32) -> Result<Vec<u8>, String> {
     if analysis.index_of(selected_frame).is_none() {
         return Err("This frame is absent from the study.".into());
+    }
+    if let Some(input) = &analysis.input_csv {
+        let measurements: Vec<_> = analysis
+            .rows
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "row": row.pair.frame_id,
+                    "reference_gap_mev": row.reference_gap_mev,
+                    "round_first": row.round_first,
+                    "subtract_first": row.subtract_first,
+                    "subtraction_of_rounded_values_exact": row.subtraction_of_rounded_values_exact,
+                })
+            })
+            .collect();
+        let bytes = serialize(&serde_json::json!({
+            "format": LOCAL,
+            "input_csv": input.as_ref(),
+            "csv_sha256": digest(input.as_bytes()),
+            "erased_nonzero_gaps": {
+                "round_first": analysis.erased_count(crate::study::Order::RoundFirst),
+                "subtract_first": analysis.erased_count(crate::study::Order::SubtractFirst),
+            },
+            "method": "Each row is independent. The reference is frame_ev minus base_ev in binary64. Add the common offset to each energy in binary64. Compare rounding both shifted energies to binary32 before subtraction with rounding only their difference. Count absolute errors strictly above tolerance. Row numbers start at one.",
+            "scope": LIMIT,
+            "settings": analysis.settings,
+            "selected_frame": selected_frame,
+            "pairs": analysis.rows.len(),
+            "round_first": analysis.round_first,
+            "subtract_first": analysis.subtract_first,
+            "exact_subtractions_of_rounded_totals": analysis.exact_subtractions,
+            "output_sha256": analysis.output_sha256,
+            "measurements": measurements,
+        }))?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err("The saved study would exceed 2 MiB. Import fewer rows.".into());
+        }
+        return Ok(bytes);
     }
     let payload = serde_json::json!({
         "format": FORMAT,
@@ -80,13 +120,18 @@ pub fn replay(bytes: &[u8]) -> Result<(Analysis, usize), String> {
     }
     let header: Header = serde_json::from_slice(bytes)
         .map_err(|_| "Select a complete Lupine study JSON file.".to_string())?;
-    if header.format != FORMAT {
-        return Err("Unsupported study format. Open a Lupine v1 study.".into());
-    }
-    let analysis = Analysis::evaluate(header.settings)?;
+    let analysis =
+        match (header.format.as_str(), header.input_csv.as_deref()) {
+            (FORMAT, None) => Analysis::evaluate(header.settings)?,
+            (LOCAL, Some(csv)) => Analysis::from_csv(csv.as_bytes(), header.settings)?,
+            _ => return Err(
+                "Unsupported study. Choose a Lupine energy study JSON or a CSV of energy pairs."
+                    .into(),
+            ),
+        };
     let index = analysis
         .index_of(header.selected_frame)
-        .ok_or("The selected frame is absent from the embedded study.")?;
+        .ok_or("The selected pair is absent from this study.")?;
     let expected = document(&analysis, header.selected_frame)?;
     if bytes != expected.as_slice() {
         return Err("Replay mismatch. The results, source or JSON formatting have changed.".into());
@@ -175,6 +220,40 @@ mod tests {
         assert!(replay(&serialize(&j).unwrap()).is_err());
         assert!(replay(&bytes[..bytes.len() / 2]).is_err());
         assert!(replay(&vec![0; MAX_BYTES as usize + 1]).is_err());
+    }
+
+    #[test]
+    fn a_local_study_keeps_its_input_and_cannot_impersonate_the_reference() {
+        let source = b"\xef\xbb\xbflabel,base_ev,frame_ev\r\n\"A, B\",-0.7,1.2\r\nY,0.0,-3.2\r\n";
+        let mut study = Analysis::from_csv(source, Settings::default()).unwrap();
+        assert_eq!(study.rows[0].pair.formula, "A, B");
+        study = study
+            .reconfigure(Settings {
+                order: Order::SubtractFirst,
+                tolerance_mev: 0.5,
+                offset_ev: -100_000,
+            })
+            .unwrap();
+        let bytes = document(&study, 2).unwrap();
+        let (copy, index) = replay(&bytes).unwrap();
+        assert_eq!(copy, study);
+        assert_eq!(index, 1);
+        assert_eq!(copy.input_csv.unwrap().as_bytes(), source);
+        let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(original.get("source").is_none());
+        for (key, value) in [
+            ("input_csv", "base_ev,frame_ev\n0,1\n1,2\n"),
+            ("format", FORMAT),
+            ("csv_sha256", "wrong"),
+            ("output_sha256", "wrong"),
+        ] {
+            let mut changed = original.clone();
+            changed[key] = value.into();
+            assert!(replay(&serialize(&changed).unwrap()).is_err());
+        }
+        let mut changed = original;
+        changed["measurements"][1]["subtract_first"]["error_mev"] = 10.0.into();
+        assert!(replay(&serialize(&changed).unwrap()).is_err());
     }
 
     #[test]

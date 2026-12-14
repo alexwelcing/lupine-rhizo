@@ -5,6 +5,30 @@ or LAMMPS. Compare rounding the stored energies first with subtracting
 first. At the reference settings, 174 of 1,238 pairs exceed 1.5 meV in
 the first calculation and none in the second.
 
+Select Inspect 1 erased gap. The two totals of frame 24 and its reference
+round to the same number. Their 1.179750 meV difference vanishes even
+though the error is within tolerance. Choose Subtract first. Verify all
+pairs uses integer arithmetic to recheck the gaps at your settings.
+
+Try five pairs includes a constructed example where both orders fail.
+Select Largest error to see it. Use Halide study to return.
+
+Open CSV or study accepts a local UTF-8 CSV in eV per cell. Each row
+stands alone. Use either of these exact headers, up to 2,048 pairs and
+256 KiB. Optional labels can have up to 28 characters.
+
+    base_ev,frame_ev
+    label,base_ev,frame_ev
+
+Lupine subtracts base_ev from frame_ev. The chart uses row numbers, so
+negative and zero gaps are allowed. A saved local study contains the
+entire CSV. Review your data before sharing it. Input files do not go to
+the engines. The supplied halides.csv reopens the built-in study.
+
+The baseline is a 64-bit subtraction. Even that operation can lose
+precision for very different magnitudes. The exactness field separately
+tests whether the difference of the rounded totals fits in 32 bits.
+
 RESEARCH.md describes the source, credit, units and limits of the
 experiment. The accompanying halides.csv contains the selected pairs.
 The application uses its own embedded copy. NOTICES.txt includes
@@ -40,3 +64,7 @@ Pass --self-test to the executable to check the embedded study and the
 archived dimer samples. Pass --save-study followed by a new JSON path to
 save the reference study. Pass --verify followed by that path to repeat
 the calculation and check the saved document.
+
+Use --save-example pairs.csv to write the five examples to a new file.
+Use --check-csv pairs.csv to compare the gaps. To save your own study,
+run --import-csv pairs.csv study.json with a new destination.

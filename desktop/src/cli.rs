@@ -2,7 +2,7 @@
 
 use crate::{
     record,
-    study::{Analysis, EXAMPLE_FRAME, Settings},
+    study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Settings},
     validation,
 };
 use std::{ffi::OsString, path::Path};
@@ -11,6 +11,9 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine                      Start the desktop application
   lupine --self-test          Check bundled data and arithmetic offline
   lupine --save-study PATH    Save the reference study to a new JSON file
+  lupine --save-example PATH  Save five example energy pairs as CSV
+  lupine --check-csv PATH     Compare local energy gaps in eV
+  lupine --import-csv IN OUT  Save a replayable JSON study from a CSV
   lupine --verify PATH        Recalculate a saved study and compare its bytes
   lupine --check-lammps [EXE] Run a trusted local LAMMPS dimer test
   lupine --check-pytorch [PYTHON] [PROOF_DIR]
@@ -25,6 +28,8 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         ("--self-test", 1) => {
             let analysis = Analysis::evaluate(Settings::default())?;
             analysis.reference_check()?;
+            crate::exact::verify(&analysis)?;
+            crate::exact::verify(&Analysis::from_csv(EXAMPLE_CSV, Settings::default())?)?;
             let data = validation::reference()?;
             let bytes = record::document(&analysis, EXAMPLE_FRAME)?;
             if record::digest(&bytes) != record::REFERENCE_SHA256 {
@@ -38,6 +43,29 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 analysis.subtract_first.outside_tolerance,
                 data.len()
             ))
+        }
+        ("--save-example", 2) => {
+            record::write(Path::new(&args[1]), EXAMPLE_CSV, false)?;
+            Ok("Saved five constructed energy pairs, in eV per cell.".into())
+        }
+        ("--check-csv", 2) | ("--import-csv", 3) => {
+            let study =
+                Analysis::from_csv(&record::read(Path::new(&args[1]))?, Settings::default())?;
+            let check = crate::exact::verify(&study)?;
+            let mut result = format!(
+                "{check} Tolerance ±1.5 meV. Output SHA-256 {}",
+                study.output_sha256,
+            );
+            if command == "--import-csv" {
+                let bytes =
+                    record::document(&study, if study.local() { 1 } else { EXAMPLE_FRAME })?;
+                record::write(Path::new(&args[2]), &bytes, false)?;
+                result.push_str(&format!(
+                    " Saved study. File SHA-256 {}",
+                    record::digest(&bytes)
+                ));
+            }
+            Ok(result)
         }
         ("--save-study", 2) => {
             let study = Analysis::evaluate(Settings::default())?;
@@ -53,13 +81,15 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         ("--verify", 2) => {
             let bytes = record::read(Path::new(&args[1]))?;
             let (study, index) = record::replay(&bytes)?;
+            crate::exact::verify(&study)?;
             Ok(format!(
-                "PASS  Recomputed {} pairs. {} vs {} above {} meV at offset {} eV. Selected frame {}. SHA-256 {}",
+                "PASS  Recomputed {} pairs. {} vs {} above {} meV at offset {} eV. Selected {} {}. SHA-256 {}",
                 study.rows.len(),
                 study.round_first.outside_tolerance,
                 study.subtract_first.outside_tolerance,
                 study.settings.tolerance_mev,
                 study.settings.offset_ev,
+                if study.local() { "row" } else { "frame" },
                 study.rows[index].pair.frame_id,
                 record::digest(&bytes)
             ))
