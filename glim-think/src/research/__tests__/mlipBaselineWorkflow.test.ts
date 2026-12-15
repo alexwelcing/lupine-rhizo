@@ -1,18 +1,33 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  WorkflowEntrypoint: class WorkflowEntrypointMock<EnvType = unknown> {
+    protected env!: EnvType;
+  },
+}));
+
+import { ensureAgendaSchema } from "../../agenda";
 import { checkAccess, isGatedRoute } from "../../middleware/access";
+import { ensureResourceFabricSchema } from "../../resource-fabric";
 import { handleResearchWorkflowRoute } from "../workflows";
+import { MlipBaselineGridWorkflow } from "../mlipBaselineCloudflareWorkflow";
 import {
   buildMlipBaselineGrid,
+  ensureMlipBaselineSchema,
   estimateMlipBaselineCost,
+  getMlipBaselineRun,
   MLIP_BASELINE_WORKFLOW_ID,
   recordMlipBaselineBeat,
   type MlipBaselineCellRecord,
   type MlipBaselineRunRecord,
 } from "../mlipBaselineGrid";
-import { buildStubEnv, stubLedger } from "../../testing/envStub";
+import { buildStubEnv, stubConfig, stubLedger, stubQueue } from "../../testing/envStub";
+import { createMemoryR2, createSqliteD1 } from "../../testing/sqliteD1";
 import type { Env } from "../../types";
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -535,5 +550,646 @@ describe("mlip baseline grid workflow", () => {
     expect(maintain).toMatchObject({ retired: 1, dry_run: true });
     expect(maintain.cell_ids).toEqual([stale.cell_id]);
     expect(prepared.some((entry) => entry.sql.includes("UPDATE mlip_baseline_cells"))).toBe(false);
+  });
+});
+
+interface SqliteBaselineFixtureOptions {
+  run?: Partial<MlipBaselineRunRecord>;
+  cells?: MlipBaselineCellRecord[];
+  envOverrides?: Partial<Env>;
+}
+
+async function buildInitializedSqliteBaselineFixture(options: SqliteBaselineFixtureOptions = {}) {
+  const d1 = createSqliteD1();
+  const r2 = createMemoryR2();
+  const queue = stubQueue();
+  const config = stubConfig();
+  const fetchSpy = vi.fn(async () => {
+    throw new Error("unexpected network fetch during baseline test");
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  const devDispatchLogs: unknown[][] = [];
+  const originalConsoleLog = console.log;
+  vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    if (args[0] === "[dispatchDistillJob dev-mode]") {
+      devDispatchLogs.push(args);
+      return;
+    }
+    originalConsoleLog(...args);
+  });
+
+  const env: Env = buildStubEnv({
+    LEDGER: d1.db,
+    ARTIFACTS: r2.bucket,
+    CONFIG: config,
+    RESEARCH_QUEUE: queue,
+    TASKS_CONSUMER_URL: "https://tasks.example.run.app",
+    GCP_PROJECT_ID: "test-project-placeholder",
+    MLIP_BASELINE_GRID: {
+      create: vi.fn(async ({ id }: { id?: string }) => ({ id: id ?? "wf-1" })),
+      get: vi.fn(),
+      createBatch: vi.fn(),
+    } as never,
+    ...options.envOverrides,
+  });
+
+  await ensureMlipBaselineSchema(env);
+  await ensureAgendaSchema(env);
+  await ensureResourceFabricSchema(env);
+
+  const seededRun = run({
+    status: "queued",
+    started_at: null,
+    finished_at: null,
+    created_at: "2026-05-22T00:00:00.000Z",
+    updated_at: "2026-05-22T00:00:00.000Z",
+    ...options.run,
+  });
+  const seededCells = options.cells ?? [cell()];
+
+  await env.LEDGER.prepare(
+    `INSERT INTO mlip_baseline_runs
+      (run_id, workflow_instance_id, hypothesis_id, title, status, profile, fixture_id,
+       manifest_url, artifact_prefix, max_dollars_per_hour, requested_max_active_gpu_cells,
+       max_active_gpu_cells, max_poll_waves, rows_json, mlips_json, cost_estimate_json,
+       report_r2_key, error, created_at, updated_at, started_at, finished_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+       ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)`,
+  ).bind(
+    seededRun.run_id,
+    seededRun.workflow_instance_id,
+    seededRun.hypothesis_id,
+    seededRun.title,
+    seededRun.status,
+    seededRun.profile,
+    seededRun.fixture_id,
+    seededRun.manifest_url,
+    seededRun.artifact_prefix,
+    seededRun.max_dollars_per_hour,
+    seededRun.requested_max_active_gpu_cells,
+    seededRun.max_active_gpu_cells,
+    seededRun.max_poll_waves,
+    seededRun.rows_json,
+    seededRun.mlips_json,
+    seededRun.cost_estimate_json,
+    seededRun.report_r2_key,
+    seededRun.error,
+    seededRun.created_at,
+    seededRun.updated_at,
+    seededRun.started_at,
+    seededRun.finished_at,
+  ).run();
+
+  for (const c of seededCells) {
+    await env.LEDGER.prepare(
+      `INSERT INTO mlip_baseline_cells
+        (cell_id, run_id, row_id, mlip_id, status, target_job, manifest_url,
+         task_name, operation_name, accuracy_score, accuracy_unit, speed_score, speed_unit,
+         metrics_json, artifact_uri, trace_id, span_id, retry_count, error,
+         created_at, updated_at, enqueued_at, completed_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+         ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)`,
+    ).bind(
+      c.cell_id,
+      c.run_id,
+      c.row_id,
+      c.mlip_id,
+      c.status,
+      c.target_job,
+      c.manifest_url,
+      c.task_name,
+      c.operation_name,
+      c.accuracy_score,
+      c.accuracy_unit,
+      c.speed_score,
+      c.speed_unit,
+      c.metrics_json,
+      c.artifact_uri,
+      c.trace_id,
+      c.span_id,
+      c.retry_count,
+      c.error,
+      c.created_at,
+      c.updated_at,
+      c.enqueued_at,
+      c.completed_at,
+    ).run();
+  }
+
+  const snapshotLedger = () => ({
+    runs: d1.raw.prepare("SELECT * FROM mlip_baseline_runs ORDER BY run_id").all(),
+    cells: d1.raw.prepare("SELECT * FROM mlip_baseline_cells ORDER BY cell_id").all(),
+    evals: d1.raw.prepare("SELECT * FROM evaluations ORDER BY id").all(),
+    agenda: d1.raw.prepare("SELECT * FROM intelligence_tasks ORDER BY task_id").all(),
+    resources: d1.raw.prepare("SELECT * FROM execution_resources ORDER BY resource_id").all(),
+  });
+
+  d1.resetQueryLog();
+  r2.resetCallLog();
+
+  const assertZeroMutationsAndCalls = (beforeSnapshot: ReturnType<typeof snapshotLedger>) => {
+    const afterSnapshot = snapshotLedger();
+    expect(d1.businessWrites()).toEqual([]);
+    expect(d1.ddlQueries()).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(devDispatchLogs).toEqual([]);
+    expect(r2.puts).toEqual([]);
+    expect(r2.deletes).toEqual([]);
+    expect(queue.sent).toEqual([]);
+    expect(env.MLIP_BASELINE_GRID?.create).not.toHaveBeenCalled();
+    expect(afterSnapshot).toEqual(beforeSnapshot);
+  };
+
+  return {
+    d1,
+    r2,
+    queue,
+    env,
+    fetchSpy,
+    devDispatchLogs,
+    snapshotLedger,
+    assertZeroMutationsAndCalls,
+  };
+}
+
+describe("mlip baseline read-only preview invariants", () => {
+  it("case 1: campaign preview with two eligible cells and capacity one matches real selection with zero mutations", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const runningCell = cell({
+      cell_id: "baseline-run:baseline:elastic_constants:mace-mp-0",
+      row_id: "elastic_constants",
+      mlip_id: "mace-mp-0",
+      status: "running",
+      target_job: "mlip-cell-mace",
+      task_name: "projects/test-project-placeholder/locations/us-central1/queues/atlas-distill-jobs/tasks/existing-1",
+      trace_id: "trace-existing",
+      span_id: "span-existing",
+      retry_count: 1,
+      enqueued_at: "2026-05-22T00:05:00.000Z",
+    });
+    const eligibleA = cell({
+      cell_id: "baseline-run:baseline:forces:chgnet",
+      row_id: "forces",
+      mlip_id: "chgnet",
+      status: "queued",
+      target_job: "mlip-cell-chgnet",
+    });
+    const eligibleB = cell({
+      cell_id: "baseline-run:baseline:phonons:orb-v3",
+      row_id: "phonons",
+      mlip_id: "orb-v3",
+      status: "queued",
+      target_job: "mlip-cell-orb",
+    });
+
+    const previewFixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 2, status: "awaiting_results", started_at: "2026-05-22T00:05:00.000Z" },
+      cells: [runningCell, eligibleA, eligibleB],
+      envOverrides: { DEV_MODE: "true" },
+    });
+    const before = previewFixture.snapshotLedger();
+
+    const previewRes = await handleResearchWorkflowRoute(
+      previewFixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: true, limit: 5 }),
+    );
+    const previewBody = await previewRes?.json() as {
+      dispatched: Array<{ cell_id: string; target_job: string; dry_run?: boolean }>;
+      skipped: unknown[];
+      active: number;
+      capacity: number;
+    };
+
+    expect(previewRes?.status).toBe(200);
+    previewFixture.assertZeroMutationsAndCalls(before);
+    expect(previewBody.active).toBe(1);
+    expect(previewBody.capacity).toBe(1);
+    expect(previewBody.dispatched).toEqual([
+      {
+        cell_id: eligibleA.cell_id,
+        target_job: "mlip-cell-chgnet",
+        dry_run: true,
+      },
+    ]);
+
+    // Compare against real selection on an identical fresh copy
+    const realFixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 2, status: "awaiting_results", started_at: "2026-05-22T00:05:00.000Z" },
+      cells: [runningCell, eligibleA, eligibleB],
+      envOverrides: { DEV_MODE: "true" },
+    });
+    const realRes = await handleResearchWorkflowRoute(
+      realFixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: false, limit: 5 }),
+    );
+    const realBody = await realRes?.json() as {
+      dispatched: Array<{ cell_id: string; target_job: string }>;
+    };
+
+    expect(realRes?.status).toBe(200);
+    expect(realBody.dispatched.map((d) => ({ cell_id: d.cell_id, target_job: d.target_job }))).toEqual(
+      previewBody.dispatched.map((d) => ({ cell_id: d.cell_id, target_job: d.target_job })),
+    );
+  });
+
+  it("case 2: full capacity preview selects nothing and preserves run status and error", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const activeCell = cell({
+      cell_id: "baseline-run:baseline:elastic_constants:mace-mp-0",
+      status: "running",
+      retry_count: 1,
+      enqueued_at: "2026-05-22T00:02:00.000Z",
+    });
+    const waitingCell = cell({
+      cell_id: "baseline-run:baseline:forces:chgnet",
+      row_id: "forces",
+      mlip_id: "chgnet",
+      status: "queued",
+      target_job: "mlip-cell-chgnet",
+    });
+
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: {
+        max_active_gpu_cells: 1,
+        status: "awaiting_results",
+        error: "prior transient warning",
+        started_at: "2026-05-22T00:02:00.000Z",
+      },
+      cells: [activeCell, waitingCell],
+      envOverrides: { DEV_MODE: "true" },
+    });
+    const before = fixture.snapshotLedger();
+
+    const response = await handleResearchWorkflowRoute(
+      fixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: true }),
+    );
+    const body = await response?.json() as {
+      dispatched: unknown[];
+      skipped: Array<{ reason: string; active: number; capacity: number }>;
+      active: number;
+      capacity: number;
+    };
+
+    expect(response?.status).toBe(200);
+    expect(body.dispatched).toEqual([]);
+    expect(body.active).toBe(1);
+    expect(body.capacity).toBe(0);
+    expect(body.skipped).toEqual([{ reason: "active_capacity_reached", active: 1, capacity: 1 }]);
+    fixture.assertZeroMutationsAndCalls(before);
+
+    const stateAfter = await getMlipBaselineRun(fixture.env, "baseline-run");
+    expect(stateAfter?.run.status).toBe("awaiting_results");
+    expect(stateAfter?.run.error).toBe("prior transient warning");
+  });
+
+  it("case 3: missing target or configuration preview surfaces explicit blocker without persisting failed_preflight", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    // 3a: Missing TASKS_CONSUMER_URL configuration
+    const missingConfigFixture = await buildInitializedSqliteBaselineFixture({
+      run: { status: "created" },
+      cells: [cell()],
+      envOverrides: { TASKS_CONSUMER_URL: "" },
+    });
+    const beforeConfig = missingConfigFixture.snapshotLedger();
+
+    const configRes = await handleResearchWorkflowRoute(
+      missingConfigFixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: true }),
+    );
+    const configBody = await configRes?.json() as { error: string };
+
+    expect(configRes?.status).toBe(400);
+    expect(configBody.error).toContain("TASKS_CONSUMER_URL");
+    missingConfigFixture.assertZeroMutationsAndCalls(beforeConfig);
+
+    // 3b: Missing cell target_job
+    const missingTargetFixture = await buildInitializedSqliteBaselineFixture({
+      run: { status: "created" },
+      cells: [cell({ target_job: null })],
+    });
+    const beforeTarget = missingTargetFixture.snapshotLedger();
+
+    const targetRes = await handleResearchWorkflowRoute(
+      missingTargetFixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: true }),
+    );
+    const targetBody = await targetRes?.json() as { error: string };
+
+    expect(targetRes?.status).toBe(400);
+    expect(targetBody.error).toContain("target_job:mace-mp-0");
+    missingTargetFixture.assertZeroMutationsAndCalls(beforeTarget);
+  });
+
+  it("case 4: smoke preview produces no synthetic completion, result, report or success claim", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const smokeCells = buildMlipBaselineGrid(
+      "smoke-run",
+      "gs://inputs/canonical-structures-v2/manifest.json",
+      "smoke",
+    ).map((entry) =>
+      cell({
+        ...entry,
+        run_id: "smoke-run",
+        target_job: null,
+      }),
+    );
+
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: {
+        run_id: "smoke-run",
+        profile: "smoke",
+        status: "created",
+        max_active_gpu_cells: 0,
+        cost_estimate_json: JSON.stringify(estimateMlipBaselineCost("smoke", 1, 0)),
+      },
+      cells: smokeCells,
+    });
+    const before = fixture.snapshotLedger();
+
+    const response = await handleResearchWorkflowRoute(
+      fixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/smoke-run/enqueue`),
+      "POST",
+      JSON.stringify({ dry_run: true }),
+    );
+    const body = await response?.json() as {
+      dispatched: Array<Record<string, unknown>>;
+      skipped: Array<Record<string, unknown>>;
+    };
+
+    expect(response?.status).toBe(200);
+    expect(body.dispatched).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain("smoke_completed");
+    expect(JSON.stringify(body)).not.toContain("\"completed\"");
+    fixture.assertZeroMutationsAndCalls(before);
+  });
+
+  it("case 5: single-unit preview of a failed cell respects both retry_failed flags and consumes no retry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const failedCell = cell({
+      cell_id: "baseline-run:baseline:forces:chgnet",
+      row_id: "forces",
+      mlip_id: "chgnet",
+      status: "failed",
+      target_job: "mlip-cell-chgnet",
+      retry_count: 2,
+      error: "worker OOM in previous run",
+      artifact_uri: "gs://outputs/baseline-run/forces/chgnet/attempt2-log.json",
+      trace_id: "trace-failed-2",
+      span_id: "span-failed-2",
+      completed_at: "2026-05-22T00:10:00.000Z",
+    });
+
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { status: "partial", max_active_gpu_cells: 2 },
+      cells: [failedCell],
+      envOverrides: { DEV_MODE: "true" },
+    });
+    const before = fixture.snapshotLedger();
+
+    const noRetryRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      new URL(
+        `https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/units/${encodeURIComponent(failedCell.cell_id)}/enqueue`,
+      ),
+      "POST",
+      JSON.stringify({ dry_run: true, retry_failed: false }),
+    );
+    const noRetryBody = await noRetryRes?.json() as { dispatched: unknown[] };
+
+    expect(noRetryRes?.status).toBe(200);
+    expect(noRetryBody.dispatched).toEqual([]);
+    fixture.assertZeroMutationsAndCalls(before);
+
+    fixture.d1.resetQueryLog();
+    const allowRetryRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      new URL(
+        `https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/units/${encodeURIComponent(failedCell.cell_id)}/enqueue`,
+      ),
+      "POST",
+      JSON.stringify({ dry_run: true, retry_failed: true }),
+    );
+    const allowRetryBody = await allowRetryRes?.json() as {
+      dispatched: Array<{ cell_id: string; target_job: string; dry_run: boolean }>;
+    };
+
+    expect(allowRetryRes?.status).toBe(200);
+    expect(allowRetryBody.dispatched).toEqual([
+      {
+        cell_id: failedCell.cell_id,
+        target_job: "mlip-cell-chgnet",
+        dry_run: true,
+      },
+    ]);
+    fixture.assertZeroMutationsAndCalls(before);
+  });
+
+  it("case 6: repair dispatch preview twice returns the identical plan with zero side effects", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const cellA = cell({
+      cell_id: "baseline-run:baseline:elastic_constants:mace-mp-0",
+      row_id: "elastic_constants",
+      mlip_id: "mace-mp-0",
+      status: "queued",
+      target_job: "mlip-cell-mace",
+    });
+    const cellB = cell({
+      cell_id: "baseline-run:baseline:forces:chgnet",
+      row_id: "forces",
+      mlip_id: "chgnet",
+      status: "queued",
+      target_job: "mlip-cell-chgnet",
+    });
+
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 2, status: "queued" },
+      cells: [cellA, cellB],
+      envOverrides: { DEV_MODE: "true" },
+    });
+    const before = fixture.snapshotLedger();
+    const maintainUrl = new URL(
+      `https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/maintain`,
+    );
+
+    const firstRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      maintainUrl,
+      "POST",
+      JSON.stringify({ mode: "dispatch", dry_run: true, limit: 1 }),
+    );
+    const firstPlan = await firstRes?.json() as Record<string, unknown>;
+    expect(firstRes?.status).toBe(200);
+    fixture.assertZeroMutationsAndCalls(before);
+
+    vi.setSystemTime(new Date("2026-06-01T12:05:00.000Z"));
+    fixture.d1.resetQueryLog();
+
+    const secondRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      maintainUrl,
+      "POST",
+      JSON.stringify({ mode: "dispatch", dry_run: true, limit: 1 }),
+    );
+    const secondPlan = await secondRes?.json() as Record<string, unknown>;
+    expect(secondRes?.status).toBe(200);
+    expect(secondPlan).toEqual(firstPlan);
+    fixture.assertZeroMutationsAndCalls(before);
+
+    // Also verify maintain agenda dry_run writes zero intelligence_tasks
+    fixture.d1.resetQueryLog();
+    const agendaPreviewRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      maintainUrl,
+      "POST",
+      JSON.stringify({ mode: "agenda", dry_run: true, limit: 2 }),
+    );
+    expect(agendaPreviewRes?.status).toBe(200);
+    fixture.assertZeroMutationsAndCalls(before);
+  });
+
+  it("case 7: real execution control dispatches once, transitions state normally, and does not silently requeue failures", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+
+    const cellA = cell({
+      cell_id: "baseline-run:baseline:elastic_constants:mace-mp-0",
+      row_id: "elastic_constants",
+      mlip_id: "mace-mp-0",
+      status: "queued",
+      target_job: "mlip-cell-mace",
+    });
+    const cellB = cell({
+      cell_id: "baseline-run:baseline:forces:chgnet",
+      row_id: "forces",
+      mlip_id: "chgnet",
+      status: "queued",
+      target_job: "mlip-cell-chgnet",
+    });
+
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 1, status: "queued", started_at: null },
+      cells: [cellA, cellB],
+      envOverrides: { DEV_MODE: "true" },
+    });
+
+    const execRes = await handleResearchWorkflowRoute(
+      fixture.env,
+      new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/enqueue`),
+      "POST",
+      JSON.stringify({ limit: 5 }),
+    );
+    const execBody = await execRes?.json() as {
+      dispatched: Array<{ cell_id: string; target_job: string; task_name: string; dev_mode: boolean }>;
+    };
+
+    expect(execRes?.status).toBe(200);
+    expect(fixture.devDispatchLogs).toHaveLength(1);
+    expect(execBody.dispatched).toHaveLength(1);
+    expect(execBody.dispatched[0]).toMatchObject({
+      cell_id: cellA.cell_id,
+      target_job: "mlip-cell-mace",
+      dev_mode: true,
+    });
+
+    const stateAfter = await getMlipBaselineRun(fixture.env, "baseline-run");
+    expect(stateAfter?.run.status).toBe("awaiting_results");
+    expect(stateAfter?.run.started_at).toBe("2026-06-01T12:00:00.000Z");
+    const updatedCellA = stateAfter?.cells.find((c) => c.cell_id === cellA.cell_id);
+    const updatedCellB = stateAfter?.cells.find((c) => c.cell_id === cellB.cell_id);
+    expect(updatedCellA?.status).toBe("enqueued");
+    expect(updatedCellA?.retry_count).toBe(1);
+    expect(updatedCellB?.status).toBe("queued");
+    expect(updatedCellB?.retry_count).toBe(0);
+    expect(fixture.snapshotLedger().evals).toHaveLength(1);
+
+    // Simulated dispatcher failure must fail explicitly and never silently requeue
+    const failFixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 1, status: "queued" },
+      cells: [cellA],
+      envOverrides: {
+        DEV_MODE: "false",
+        GCP_PROJECT_ID: "test-project-placeholder",
+        // Missing GCP_SA_KEY triggers dispatchDistillJob failure after preflight passes
+        GCP_SA_KEY: "",
+      },
+    });
+
+    let dispatchAttempts = 0;
+    const stepConfigs: Array<{ name: string; retriesLimit: number | undefined }> = [];
+    const fakeWorkflowStep = {
+      do: async (
+        name: string,
+        configOrCb: unknown,
+        maybeCb?: () => Promise<unknown>,
+      ) => {
+        const cb = typeof configOrCb === "function" ? configOrCb as () => Promise<unknown> : maybeCb!;
+        const cfg = typeof configOrCb === "object" && configOrCb !== null
+          ? configOrCb as { retries?: { limit?: number } }
+          : undefined;
+        stepConfigs.push({ name, retriesLimit: cfg?.retries?.limit });
+        if (name.startsWith("dispatch-wave-")) {
+          dispatchAttempts += 1;
+        }
+        return cb();
+      },
+      sleep: async () => undefined,
+    };
+
+    const wfInstance = Object.create(MlipBaselineGridWorkflow.prototype) as MlipBaselineGridWorkflow & { env: Env };
+    Object.defineProperty(wfInstance, "env", { value: failFixture.env });
+
+    await expect(
+      wfInstance.run(
+        { payload: { run_id: "baseline-run" }, timestamp: new Date(), instanceId: "wf-1" } as never,
+        fakeWorkflowStep as never,
+      ),
+    ).rejects.toThrow(/GCP_SA_KEY/);
+
+    expect(dispatchAttempts).toBe(1);
+    expect(stepConfigs.find((entry) => entry.name.startsWith("dispatch-wave-"))?.retriesLimit).toBe(0);
+    const failedDispatchState = await getMlipBaselineRun(failFixture.env, "baseline-run");
+    expect(failedDispatchState?.cells[0].status).toBe("queued");
+    expect(failedDispatchState?.cells[0].retry_count).toBe(0);
+    expect(failFixture.queue.sent).toEqual([]);
+  });
+
+  it("negative control: reintroducing even a value-preserving write trips the read-only preview invariant", async () => {
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { status: "queued" },
+      cells: [cell()],
+    });
+    const before = fixture.snapshotLedger();
+
+    // Execute a no-op write whose persisted column values match the pre-existing snapshot
+    await fixture.env.LEDGER.prepare(
+      `UPDATE mlip_baseline_runs SET status = status WHERE run_id = ?1`,
+    ).bind("baseline-run").run();
+
+    expect(fixture.snapshotLedger()).toEqual(before);
+    expect(() => fixture.assertZeroMutationsAndCalls(before)).toThrow();
   });
 });

@@ -66,20 +66,26 @@ export async function insertWorkflowAgendaTasks(
   env: Env,
   snapshot: WorkflowOpsSnapshot,
   limit = 10,
-): Promise<{ attempted: number; task_ids: string[] }> {
-  await ensureAgendaSchema(env);
+  opts: { dryRun?: boolean } = {},
+): Promise<{ attempted: number; dry_run?: boolean; task_ids: string[] }> {
   const actions = snapshot.next_actions
     .filter((action) => action.can_auto_execute)
     .slice(0, Math.max(1, Math.trunc(limit)));
-  const taskIds: string[] = [];
+  const taskIds = actions.map((action) => [
+    "workflow",
+    snapshot.workflow_id,
+    snapshot.campaign_id,
+    action.action_id,
+  ].join(":"));
 
-  for (const action of actions) {
-    const taskId = [
-      "workflow",
-      snapshot.workflow_id,
-      snapshot.campaign_id,
-      action.action_id,
-    ].join(":");
+  if (opts.dryRun) {
+    return { attempted: 0, dry_run: true, task_ids: taskIds };
+  }
+
+  await ensureAgendaSchema(env);
+  for (let index = 0; index < actions.length; index += 1) {
+    const action = actions[index];
+    const taskId = taskIds[index];
     await env.LEDGER.prepare(`
       INSERT OR IGNORE INTO intelligence_tasks
       (task_id, title, domain, specialty, horizon, priority, payload, due_at)
@@ -98,7 +104,6 @@ export async function insertWorkflowAgendaTasks(
         cloudflare: snapshot.cloudflare,
       }),
     ).run();
-    taskIds.push(taskId);
   }
 
   return { attempted: taskIds.length, task_ids: taskIds };

@@ -343,7 +343,9 @@ export async function maintainMlipBaselineCampaign(
   if (mode !== "agenda") return workflowError("Unsupported MLIP baseline maintenance mode", 400);
   const snapshot = await inspectMlipBaselineCampaign(env, runId);
   if (snapshot instanceof Response) return snapshot;
-  const agenda = await insertWorkflowAgendaTasks(env, snapshot, body.limit ?? 10);
+  const agenda = await insertWorkflowAgendaTasks(env, snapshot, body.limit ?? 10, {
+    dryRun: body.dry_run,
+  });
   return workflowJson({
     workflow_id: MLIP_BASELINE_WORKFLOW_ID,
     run_id: runId,
