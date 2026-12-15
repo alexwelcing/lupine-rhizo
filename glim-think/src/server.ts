@@ -2254,7 +2254,10 @@ ${narrative}
           url,
           request.method,
           bodyText,
-          { authorization: request.headers.get("Authorization") ?? undefined },
+          {
+            authorization: request.headers.get("Authorization") ?? undefined,
+            operatorId: request.headers.get("Cf-Access-Authenticated-User-Email") ?? undefined,
+          },
         );
         if (workflowResponse) return workflowResponse;
 

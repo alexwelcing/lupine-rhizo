@@ -169,6 +169,8 @@ export interface Env {
   PROOF_ADMIN_EMAIL?: string;
   PROOF_JOBS_ENABLED?: string;
   PROOF_API_MAX_TOKENS?: string;
+  /** Disabled by default; set to "true" to enable the opt-in pull path for bounded experiment sessions. */
+  SESSION_PULL_ENABLED?: string;
   /** Anthropic model. Default claude-sonnet-5-5. */
   ANTHROPIC_MODEL?: string;
   GOOGLE_API_KEY?: string;

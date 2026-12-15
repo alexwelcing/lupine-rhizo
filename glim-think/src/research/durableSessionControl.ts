@@ -1,0 +1,2674 @@
+/**
+ * Durable experiment session control plane (opt-in pull path).
+ *
+ * Keeps Cloudflare D1 authoritative for immutable run specifications, per-part
+ * leases, active attempt ownership, accepted content-addressed R2 pointers,
+ * and append-only reason-coded decisions. Preserves existing GCP Cloud Tasks
+ * routes unchanged and defaults the pull backend to disabled.
+ */
+
+import type { Env } from "../types";
+import { workflowError, workflowJson } from "./workflowTypes";
+
+export interface AllowlistedDurableTask {
+  task_id: string;
+  entrypoint: string;
+  category: "pipeline_check";
+  bytes_per_row: number;
+  packing: string;
+  units: string;
+}
+
+export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurableTask>> = {
+  "halide-rounding-audit@v1": {
+    task_id: "halide-rounding-audit@v1",
+    entrypoint: "lupine.pipeline_checks.halide_rounding_audit_v1",
+    category: "pipeline_check",
+    bytes_per_row: 16,
+    packing: "little endian <dff in eV per cell, no header, original CSV order",
+    units: "eV_per_cell",
+  },
+};
+
+export type DurableRunStatus =
+  | "pending"
+  | "active"
+  | "on_hold"
+  | "completed"
+  | "cancelled"
+  | "rolled_back";
+
+export type DurablePartStatus =
+  | "pending"
+  | "claimed"
+  | "on_hold"
+  | "completed"
+  | "cancelled";
+
+export type DurableAttemptStatus =
+  | "active"
+  | "expired_hold"
+  | "superseded"
+  | "completed"
+  | "rejected"
+  | "closed_rollback"
+  | "cancelled";
+
+export interface DurablePartDefinitionInput {
+  part_id: string;
+  part_index: number;
+  start_row: number;
+  end_row: number;
+}
+
+export interface DurableExperimentSpecInput {
+  task_id: string;
+  entrypoint: string;
+  fixture_id: string;
+  source_commit: string;
+  input_sha256: string;
+  transformation: string;
+  packing: string;
+  units: string;
+  code_version: string;
+  dependency_lock_sha256: string;
+  precision: string;
+  split: string;
+  seed: number;
+  parts: DurablePartDefinitionInput[];
+}
+
+export interface RegisterDurableRunInput {
+  run_id: string;
+  owner_id: string;
+  max_concurrent_claims: number;
+  spec: DurableExperimentSpecInput;
+  input_bytes: Uint8Array;
+}
+
+export interface DurableRunRecord {
+  run_id: string;
+  owner_id: string;
+  task_id: string;
+  entrypoint: string;
+  category: string;
+  spec_json: string;
+  spec_sha256: string;
+  input_sha256: string;
+  input_r2_key: string;
+  expected_runner_revision: string;
+  max_concurrent_claims: number;
+  total_parts_count: number;
+  status: DurableRunStatus;
+  rollback_active: number;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+export interface DurablePartRecord {
+  run_id: string;
+  part_id: string;
+  part_index: number;
+  start_row: number;
+  end_row: number;
+  expected_bytes: number;
+  input_sha256: string;
+  status: DurablePartStatus;
+  active_attempt_id: string | null;
+  lease_expires_at: string | null;
+  accepted_attempt_id: string | null;
+  accepted_output_sha256: string | null;
+  accepted_r2_key: string | null;
+  accepted_receipt_id: string | null;
+  accepted_at: string | null;
+  attempt_count: number;
+  replacement_authorized_generation: number;
+  updated_at: string;
+}
+
+export interface DurableGrantRecord {
+  grant_id: string;
+  token_sha256: string;
+  run_id: string;
+  owner_id: string;
+  session_id: string;
+  runner_revision: string;
+  environment_digest: string;
+  device_json: string;
+  issued_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  revoke_reason: string | null;
+}
+
+export interface DurableAttemptRecord {
+  attempt_id: string;
+  run_id: string;
+  part_id: string;
+  generation: number;
+  session_id: string;
+  grant_id: string;
+  owner_id: string;
+  runner_revision: string;
+  environment_digest: string;
+  device_json: string;
+  status: DurableAttemptStatus;
+  claimed_at: string;
+  heartbeat_at: string;
+  lease_expires_at: string;
+  staged_r2_key: string | null;
+  output_sha256: string | null;
+  receipt_id: string | null;
+  close_reason: string | null;
+  updated_at: string;
+}
+
+export interface DurableDecisionRecord {
+  seq: number;
+  decision_id: string;
+  run_id: string;
+  part_id: string | null;
+  attempt_id: string | null;
+  actor_kind: "operator" | "worker" | "session" | "workflow";
+  actor_id: string;
+  decision: string;
+  reason_code: string;
+  detail_json: string;
+  created_at: string;
+}
+
+export class DurableControlError extends Error {
+  readonly statusCode: number;
+  readonly reasonCode: string;
+
+  constructor(message: string, reasonCode: string, statusCode = 409) {
+    super(message);
+    this.name = "DurableControlError";
+    this.reasonCode = reasonCode;
+    this.statusCode = statusCode;
+  }
+}
+
+export type ClockFn = () => Date;
+
+const DEFAULT_CLOCK: ClockFn = () => new Date();
+
+const DURABLE_SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS durable_experiment_runs (
+    run_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    entrypoint TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'pipeline_check',
+    spec_json TEXT NOT NULL,
+    spec_sha256 TEXT NOT NULL,
+    input_sha256 TEXT NOT NULL,
+    input_r2_key TEXT NOT NULL,
+    expected_runner_revision TEXT NOT NULL,
+    max_concurrent_claims INTEGER NOT NULL CHECK (max_concurrent_claims >= 1),
+    total_parts_count INTEGER NOT NULL CHECK (total_parts_count >= 1),
+    status TEXT NOT NULL
+      CHECK (status IN ('pending', 'active', 'on_hold', 'completed', 'cancelled', 'rolled_back')),
+    rollback_active INTEGER NOT NULL DEFAULT 0 CHECK (rollback_active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT
+  )`,
+  `CREATE TRIGGER IF NOT EXISTS durable_experiment_runs_immutable_spec
+   BEFORE UPDATE ON durable_experiment_runs
+   WHEN NEW.owner_id <> OLD.owner_id
+     OR NEW.task_id <> OLD.task_id
+     OR NEW.entrypoint <> OLD.entrypoint
+     OR NEW.category <> OLD.category
+     OR NEW.spec_json <> OLD.spec_json
+     OR NEW.spec_sha256 <> OLD.spec_sha256
+     OR NEW.input_sha256 <> OLD.input_sha256
+     OR NEW.input_r2_key <> OLD.input_r2_key
+     OR NEW.expected_runner_revision <> OLD.expected_runner_revision
+     OR NEW.max_concurrent_claims <> OLD.max_concurrent_claims
+     OR NEW.total_parts_count <> OLD.total_parts_count
+   BEGIN
+     SELECT RAISE(ABORT, 'durable_experiment_runs specification is immutable');
+   END`,
+  `CREATE TABLE IF NOT EXISTS durable_experiment_parts (
+    run_id TEXT NOT NULL REFERENCES durable_experiment_runs(run_id),
+    part_id TEXT NOT NULL,
+    part_index INTEGER NOT NULL,
+    start_row INTEGER NOT NULL,
+    end_row INTEGER NOT NULL,
+    expected_bytes INTEGER NOT NULL CHECK (expected_bytes >= 0),
+    input_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL
+      CHECK (status IN ('pending', 'claimed', 'on_hold', 'completed', 'cancelled')),
+    active_attempt_id TEXT,
+    lease_expires_at TEXT,
+    accepted_attempt_id TEXT,
+    accepted_output_sha256 TEXT,
+    accepted_r2_key TEXT,
+    accepted_receipt_id TEXT,
+    accepted_at TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    replacement_authorized_generation INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, part_id),
+    UNIQUE (run_id, part_index)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_durable_experiment_parts_run_status
+   ON durable_experiment_parts(run_id, status, lease_expires_at)`,
+  `CREATE TRIGGER IF NOT EXISTS durable_experiment_parts_single_accepted_result
+   BEFORE UPDATE ON durable_experiment_parts
+   WHEN OLD.accepted_attempt_id IS NOT NULL
+     AND (
+       NEW.accepted_attempt_id IS NOT OLD.accepted_attempt_id
+       OR NEW.accepted_output_sha256 IS NOT OLD.accepted_output_sha256
+       OR NEW.accepted_r2_key IS NOT OLD.accepted_r2_key
+       OR NEW.accepted_receipt_id IS NOT OLD.accepted_receipt_id
+       OR NEW.status <> 'completed'
+     )
+   BEGIN
+     SELECT RAISE(ABORT, 'durable_experiment_parts accepted result is immutable');
+   END`,
+  `CREATE TABLE IF NOT EXISTS durable_session_grants (
+    grant_id TEXT PRIMARY KEY,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL REFERENCES durable_experiment_runs(run_id),
+    owner_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    runner_revision TEXT NOT NULL,
+    environment_digest TEXT NOT NULL,
+    device_json TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_durable_session_grants_run
+   ON durable_session_grants(run_id, revoked_at, expires_at)`,
+  `CREATE TABLE IF NOT EXISTS durable_experiment_attempts (
+    attempt_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    part_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL REFERENCES durable_session_grants(grant_id),
+    owner_id TEXT NOT NULL,
+    runner_revision TEXT NOT NULL,
+    environment_digest TEXT NOT NULL,
+    device_json TEXT NOT NULL,
+    status TEXT NOT NULL
+      CHECK (status IN ('active', 'expired_hold', 'superseded', 'completed', 'rejected', 'closed_rollback', 'cancelled')),
+    claimed_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
+    lease_expires_at TEXT NOT NULL,
+    staged_r2_key TEXT,
+    output_sha256 TEXT,
+    receipt_id TEXT,
+    close_reason TEXT,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (run_id, part_id) REFERENCES durable_experiment_parts(run_id, part_id),
+    UNIQUE (run_id, part_id, generation)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_durable_experiment_attempts_run_part
+   ON durable_experiment_attempts(run_id, part_id, generation)`,
+  `CREATE TABLE IF NOT EXISTS durable_experiment_decisions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    decision_id TEXT NOT NULL UNIQUE,
+    run_id TEXT NOT NULL,
+    part_id TEXT,
+    attempt_id TEXT,
+    actor_kind TEXT NOT NULL CHECK (actor_kind IN ('operator', 'worker', 'session', 'workflow')),
+    actor_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_durable_experiment_decisions_run_seq
+   ON durable_experiment_decisions(run_id, seq)`,
+  `CREATE TRIGGER IF NOT EXISTS durable_experiment_decisions_no_update
+   BEFORE UPDATE ON durable_experiment_decisions
+   BEGIN
+     SELECT RAISE(ABORT, 'durable_experiment_decisions is append-only');
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS durable_experiment_decisions_no_delete
+   BEFORE DELETE ON durable_experiment_decisions
+   BEGIN
+     SELECT RAISE(ABORT, 'durable_experiment_decisions is append-only');
+   END`,
+] as const;
+
+export function isDurableSessionPullEnabled(env: Pick<Env, "SESSION_PULL_ENABLED">): boolean {
+  const flag = env.SESSION_PULL_ENABLED?.trim().toLowerCase();
+  return flag === "true" || flag === "1";
+}
+
+function requirePullBackendEnabled(env: Pick<Env, "SESSION_PULL_ENABLED">): void {
+  if (!isDurableSessionPullEnabled(env)) {
+    throw new DurableControlError(
+      "Durable session pull backend is disabled by default",
+      "disabled_backend",
+      403,
+    );
+  }
+}
+
+export async function ensureDurableSessionSchema(env: Pick<Env, "LEDGER">): Promise<void> {
+  for (const sql of DURABLE_SCHEMA_STATEMENTS) {
+    await env.LEDGER.prepare(sql).run();
+  }
+}
+
+export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const buf = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buf).set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export async function sha256HexText(value: string): Promise<string> {
+  return sha256HexBytes(new TextEncoder().encode(value));
+}
+
+function canonicalizeJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalizeJson(v)}`).join(",")}}`;
+}
+
+export async function computeCanonicalSpecSha256(
+  spec: DurableExperimentSpecInput,
+  category: string,
+): Promise<{ canonicalJson: string; specSha256: string }> {
+  const normalizedParts = [...spec.parts]
+    .sort((a, b) => a.part_index - b.part_index)
+    .map((part) => ({
+      part_id: part.part_id.trim(),
+      part_index: Math.trunc(part.part_index),
+      start_row: Math.trunc(part.start_row),
+      end_row: Math.trunc(part.end_row),
+    }));
+  const canonicalPayload = {
+    category,
+    code_version: spec.code_version.trim(),
+    dependency_lock_sha256: spec.dependency_lock_sha256.trim().toLowerCase(),
+    entrypoint: spec.entrypoint.trim(),
+    fixture_id: spec.fixture_id.trim(),
+    input_sha256: spec.input_sha256.trim().toLowerCase(),
+    packing: spec.packing.trim(),
+    parts: normalizedParts,
+    precision: spec.precision.trim(),
+    seed: Math.trunc(spec.seed),
+    source_commit: spec.source_commit.trim().toLowerCase(),
+    split: spec.split.trim(),
+    task_id: spec.task_id.trim(),
+    transformation: spec.transformation.trim(),
+    units: spec.units.trim(),
+  };
+  const canonicalJson = canonicalizeJson(canonicalPayload);
+  const specSha256 = await sha256HexText(canonicalJson);
+  return { canonicalJson, specSha256 };
+}
+
+async function appendDecision(
+  env: Pick<Env, "LEDGER">,
+  entry: {
+    run_id: string;
+    part_id?: string | null;
+    attempt_id?: string | null;
+    actor_kind: "operator" | "worker" | "session" | "workflow";
+    actor_id: string;
+    decision: string;
+    reason_code: string;
+    detail?: Record<string, unknown>;
+    created_at: string;
+  },
+): Promise<void> {
+  const decisionId = `dec:${entry.run_id}:${crypto.randomUUID()}`;
+  await env.LEDGER.prepare(
+    `INSERT INTO durable_experiment_decisions
+      (decision_id, run_id, part_id, attempt_id, actor_kind, actor_id, decision, reason_code, detail_json, created_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+  ).bind(
+    decisionId,
+    entry.run_id,
+    entry.part_id ?? null,
+    entry.attempt_id ?? null,
+    entry.actor_kind,
+    entry.actor_id,
+    entry.decision,
+    entry.reason_code,
+    JSON.stringify(entry.detail ?? {}),
+    entry.created_at,
+  ).run();
+}
+
+async function putCreateOnlyContentAddressedR2(
+  bucket: R2Bucket,
+  key: string,
+  bytes: Uint8Array,
+  expectedSha256: string,
+  contentType = "application/octet-stream",
+): Promise<void> {
+  const actualSha = await sha256HexBytes(bytes);
+  if (actualSha !== expectedSha256) {
+    throw new DurableControlError(
+      `Content SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha}`,
+      "corrupted_blob",
+      422,
+    );
+  }
+  const existing = await bucket.get(key);
+  if (existing) {
+    const existingBuf = new Uint8Array(await existing.arrayBuffer());
+    const existingSha = await sha256HexBytes(existingBuf);
+    if (existingSha !== expectedSha256 || existingBuf.byteLength !== bytes.byteLength) {
+      throw new DurableControlError(
+        `Immutable R2 object '${key}' disagrees with expected digest`,
+        "r2_integrity_conflict",
+        409,
+      );
+    }
+    return;
+  }
+  const created = await bucket.put(key, bytes, {
+    onlyIf: { etagDoesNotMatch: "*" },
+    httpMetadata: { contentType },
+    customMetadata: { sha256: expectedSha256 },
+  });
+  if (!created) {
+    // Concurrent create-only writer beat us to the identical content-addressed key; verify bytes.
+    const checkObj = await bucket.get(key);
+    if (!checkObj) {
+      throw new DurableControlError(`Failed create-only R2 write for '${key}'`, "r2_write_failed", 502);
+    }
+    const checkBytes = new Uint8Array(await checkObj.arrayBuffer());
+    if ((await sha256HexBytes(checkBytes)) !== expectedSha256) {
+      throw new DurableControlError(`Concurrent R2 object '${key}' failed digest verification`, "r2_integrity_conflict", 409);
+    }
+  }
+}
+
+function validateAllowlistedTask(spec: DurableExperimentSpecInput): AllowlistedDurableTask {
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[spec.task_id];
+  if (!allowlisted) {
+    throw new DurableControlError(
+      `Task '${spec.task_id}' is not allowlisted`,
+      "unallowlisted_task",
+      403,
+    );
+  }
+  if (spec.entrypoint !== allowlisted.entrypoint) {
+    throw new DurableControlError(
+      `Entrypoint '${spec.entrypoint}' does not match fixed allowlisted entrypoint '${allowlisted.entrypoint}'`,
+      "invalid_entrypoint",
+      403,
+    );
+  }
+  if (!Array.isArray(spec.parts) || spec.parts.length === 0) {
+    throw new DurableControlError("Run specification requires at least one part", "invalid_spec", 400);
+  }
+  for (const part of spec.parts) {
+    if (!part.part_id.trim()) {
+      throw new DurableControlError("Part ID must be non-empty", "invalid_spec", 400);
+    }
+    if (!Number.isInteger(part.start_row) || !Number.isInteger(part.end_row) || part.end_row <= part.start_row || part.start_row < 0) {
+      throw new DurableControlError(`Invalid row bounds for part '${part.part_id}'`, "invalid_spec", 400);
+    }
+  }
+  return allowlisted;
+}
+
+export async function registerDurableExperimentRun(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  input: RegisterDurableRunInput,
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  run: DurableRunRecord;
+  parts: DurablePartRecord[];
+  idempotent_replay: boolean;
+}> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const runId = input.run_id.trim();
+  const ownerId = input.owner_id.trim();
+  if (!runId || !ownerId) {
+    throw new DurableControlError("run_id and owner_id are required", "invalid_spec", 400);
+  }
+  const allowlisted = validateAllowlistedTask(input.spec);
+  const expectedInputSha = input.spec.input_sha256.trim().toLowerCase();
+  const actualInputSha = await sha256HexBytes(input.input_bytes);
+  if (actualInputSha !== expectedInputSha) {
+    throw new DurableControlError(
+      `Input bytes SHA-256 '${actualInputSha}' does not match pinned input_sha256 '${expectedInputSha}'`,
+      "input_sha256_mismatch",
+      422,
+    );
+  }
+
+  const { canonicalJson, specSha256 } = await computeCanonicalSpecSha256(
+    input.spec,
+    allowlisted.category,
+  );
+
+  const existingRun = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<DurableRunRecord>();
+
+  if (existingRun) {
+    if (existingRun.owner_id !== ownerId) {
+      await appendDecision(env, {
+        run_id: runId,
+        actor_kind: "operator",
+        actor_id: ownerId,
+        decision: "run_registration_rejected",
+        reason_code: "wrong_owner",
+        created_at: nowIso,
+      });
+      throw new DurableControlError("Run belongs to a different owner", "wrong_owner", 403);
+    }
+    if (existingRun.spec_sha256 !== specSha256) {
+      await appendDecision(env, {
+        run_id: runId,
+        actor_kind: "operator",
+        actor_id: ownerId,
+        decision: "run_registration_rejected",
+        reason_code: "spec_conflict",
+        detail: { existing_spec_sha256: existingRun.spec_sha256, attempted_spec_sha256: specSha256 },
+        created_at: nowIso,
+      });
+      throw new DurableControlError(
+        "Changing a scientific specification requires a new run_id",
+        "spec_conflict",
+        409,
+      );
+    }
+    await appendDecision(env, {
+      run_id: runId,
+      actor_kind: "operator",
+      actor_id: ownerId,
+      decision: "duplicate_run_submission_noop",
+      reason_code: "idempotent_run_replay",
+      detail: { spec_sha256: specSha256 },
+      created_at: nowIso,
+    });
+    const partsRows = await env.LEDGER.prepare(
+      `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+    ).bind(runId).all<DurablePartRecord>();
+    return {
+      run: existingRun,
+      parts: partsRows.results ?? [],
+      idempotent_replay: true,
+    };
+  }
+
+  const inputR2Key = `durable-runs/inputs/sha256/${expectedInputSha}`;
+  await putCreateOnlyContentAddressedR2(
+    env.ARTIFACTS,
+    inputR2Key,
+    input.input_bytes,
+    expectedInputSha,
+    "text/csv; charset=utf-8",
+  );
+
+  const sortedParts = [...input.spec.parts].sort((a, b) => a.part_index - b.part_index);
+  const maxConcurrent = Math.max(1, Math.trunc(input.max_concurrent_claims));
+
+  const statements: D1PreparedStatement[] = [
+    env.LEDGER.prepare(
+      `INSERT INTO durable_experiment_runs
+        (run_id, owner_id, task_id, entrypoint, category, spec_json, spec_sha256,
+         input_sha256, input_r2_key, expected_runner_revision, max_concurrent_claims,
+         total_parts_count, status, rollback_active, created_at, updated_at, finished_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'pending', 0, ?13, ?13, NULL)`,
+    ).bind(
+      runId,
+      ownerId,
+      allowlisted.task_id,
+      allowlisted.entrypoint,
+      allowlisted.category,
+      canonicalJson,
+      specSha256,
+      expectedInputSha,
+      inputR2Key,
+      input.spec.code_version.trim(),
+      maxConcurrent,
+      sortedParts.length,
+      nowIso,
+    ),
+  ];
+
+  for (const part of sortedParts) {
+    const expectedBytes = (part.end_row - part.start_row) * allowlisted.bytes_per_row;
+    statements.push(
+      env.LEDGER.prepare(
+        `INSERT INTO durable_experiment_parts
+          (run_id, part_id, part_index, start_row, end_row, expected_bytes, input_sha256,
+           status, active_attempt_id, lease_expires_at, accepted_attempt_id, accepted_output_sha256,
+           accepted_r2_key, accepted_receipt_id, accepted_at, attempt_count,
+           replacement_authorized_generation, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, ?8)`,
+      ).bind(
+        runId,
+        part.part_id.trim(),
+        Math.trunc(part.part_index),
+        Math.trunc(part.start_row),
+        Math.trunc(part.end_row),
+        expectedBytes,
+        expectedInputSha,
+        nowIso,
+      ),
+    );
+  }
+
+  statements.push(
+    env.LEDGER.prepare(
+      `INSERT INTO durable_experiment_decisions
+        (decision_id, run_id, part_id, attempt_id, actor_kind, actor_id, decision, reason_code, detail_json, created_at)
+       VALUES (?1, ?2, NULL, NULL, 'operator', ?3, 'run_registered', 'immutable_spec_created', ?4, ?5)`,
+    ).bind(
+      `dec:${runId}:${crypto.randomUUID()}`,
+      runId,
+      ownerId,
+      JSON.stringify({ spec_sha256: specSha256, total_parts: sortedParts.length, max_concurrent_claims: maxConcurrent }),
+      nowIso,
+    ),
+  );
+
+  await env.LEDGER.batch(statements);
+
+  const createdRun = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<DurableRunRecord>();
+  const createdParts = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+  ).bind(runId).all<DurablePartRecord>();
+
+  return {
+    run: createdRun!,
+    parts: createdParts.results ?? [],
+    idempotent_replay: false,
+  };
+}
+
+export interface IssueSessionGrantInput {
+  run_id: string;
+  owner_id: string;
+  session_id: string;
+  runner_revision: string;
+  environment_digest: string;
+  device: Record<string, unknown>;
+  ttl_seconds: number;
+}
+
+export async function issueDurableSessionGrant(
+  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED">,
+  input: IssueSessionGrantInput,
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  grant_id: string;
+  session_token: string;
+  expires_at: string;
+  run_id: string;
+  session_id: string;
+}> {
+  requirePullBackendEnabled(env);
+  await ensureDurableSessionSchema(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(input.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${input.run_id}' not found`, "run_not_found", 404);
+  }
+  if (run.owner_id !== input.owner_id) {
+    await appendDecision(env, {
+      run_id: run.run_id,
+      actor_kind: "operator",
+      actor_id: input.owner_id,
+      decision: "grant_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back") {
+    await appendDecision(env, {
+      run_id: run.run_id,
+      actor_kind: "operator",
+      actor_id: input.owner_id,
+      decision: "grant_rejected",
+      reason_code: "run_rolled_back",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is rolled back; new session grants are disabled", "run_rolled_back", 409);
+  }
+  if (run.status === "cancelled") {
+    throw new DurableControlError("Run is cancelled", "run_cancelled", 409);
+  }
+  if (input.runner_revision.trim() !== run.expected_runner_revision) {
+    await appendDecision(env, {
+      run_id: run.run_id,
+      actor_kind: "operator",
+      actor_id: input.owner_id,
+      decision: "grant_rejected",
+      reason_code: "wrong_runner_revision",
+      detail: { expected: run.expected_runner_revision, actual: input.runner_revision },
+      created_at: nowIso,
+    });
+    throw new DurableControlError(
+      `Runner revision '${input.runner_revision}' disagrees with pinned '${run.expected_runner_revision}'`,
+      "wrong_runner_revision",
+      409,
+    );
+  }
+
+  const ttlMs = Math.max(1, Math.min(3600, Math.trunc(input.ttl_seconds))) * 1000;
+  const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
+  const grantId = `grant:${run.run_id}:${crypto.randomUUID()}`;
+  const rawRandom = `${crypto.randomUUID().replace(/-/g, "")}${crypto.randomUUID().replace(/-/g, "")}`;
+  const sessionToken = `lpsess_${rawRandom}`;
+  const tokenSha256 = await sha256HexText(sessionToken);
+
+  await env.LEDGER.prepare(
+    `INSERT INTO durable_session_grants
+      (grant_id, token_sha256, run_id, owner_id, session_id, runner_revision,
+       environment_digest, device_json, issued_at, expires_at, revoked_at, revoke_reason)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, NULL)`,
+  ).bind(
+    grantId,
+    tokenSha256,
+    run.run_id,
+    run.owner_id,
+    input.session_id.trim(),
+    input.runner_revision.trim(),
+    input.environment_digest.trim(),
+    JSON.stringify(input.device ?? {}),
+    nowIso,
+    expiresAt,
+  ).run();
+
+  await appendDecision(env, {
+    run_id: run.run_id,
+    actor_kind: "operator",
+    actor_id: input.owner_id,
+    decision: "session_grant_issued",
+    reason_code: "short_lived_grant_created",
+    detail: { grant_id: grantId, session_id: input.session_id, expires_at: expiresAt },
+    created_at: nowIso,
+  });
+
+  return {
+    grant_id: grantId,
+    session_token: sessionToken,
+    expires_at: expiresAt,
+    run_id: run.run_id,
+    session_id: input.session_id.trim(),
+  };
+}
+
+async function lookupGrantByToken(
+  env: Pick<Env, "LEDGER">,
+  sessionToken: string,
+): Promise<DurableGrantRecord> {
+  const trimmed = sessionToken.trim();
+  if (!trimmed.startsWith("lpsess_")) {
+    throw new DurableControlError("Malformed or missing session token", "invalid_session_token", 403);
+  }
+  const tokenSha = await sha256HexText(trimmed);
+  const grant = await env.LEDGER.prepare(
+    `SELECT * FROM durable_session_grants WHERE token_sha256 = ?1`,
+  ).bind(tokenSha).first<DurableGrantRecord>();
+  if (!grant) {
+    throw new DurableControlError("Unknown session token", "invalid_session_token", 403);
+  }
+  return grant;
+}
+
+export async function readDurableRunInputForSession(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: { run_id: string; session_token: string },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ bytes: Uint8Array; input_sha256: string; spec_sha256: string }> {
+  requirePullBackendEnabled(env);
+  const now = clock();
+  const grant = await lookupGrantByToken(env, params.session_token);
+  if (grant.run_id !== params.run_id) {
+    throw new DurableControlError("Session token is scoped to a different run", "foreign_run", 403);
+  }
+  if (grant.revoked_at) {
+    throw new DurableControlError("Session grant has been revoked", "revoked_grant", 403);
+  }
+  if (Date.parse(grant.expires_at) <= now.getTime()) {
+    throw new DurableControlError("Session grant has expired", "expired_grant", 403);
+  }
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back") {
+    throw new DurableControlError("Run is rolled back", "run_rolled_back", 409);
+  }
+  const obj = await env.ARTIFACTS.get(run.input_r2_key);
+  if (!obj) {
+    throw new DurableControlError("Pinned input manifest missing from R2", "missing_input_object", 502);
+  }
+  const bytes = new Uint8Array(await obj.arrayBuffer());
+  const actualSha = await sha256HexBytes(bytes);
+  if (actualSha !== run.input_sha256) {
+    throw new DurableControlError("R2 input bytes failed SHA-256 verification", "corrupted_input_blob", 502);
+  }
+  return { bytes, input_sha256: run.input_sha256, spec_sha256: run.spec_sha256 };
+}
+
+export async function claimDurableExperimentPart(
+  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    session_token: string;
+    lease_seconds: number;
+    runner_revision?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  attempt: DurableAttemptRecord;
+  part: DurablePartRecord;
+  spec_sha256: string;
+}> {
+  requirePullBackendEnabled(env);
+  await ensureDurableSessionSchema(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+
+  const grant = await lookupGrantByToken(env, params.session_token);
+  const targetRun = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!targetRun) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+
+  if (grant.run_id !== params.run_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "foreign_run",
+      detail: { grant_run_id: grant.run_id },
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
+  }
+  if (grant.owner_id !== targetRun.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Grant owner mismatch", "wrong_owner", 403);
+  }
+  if (grant.revoked_at) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "revoked_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant is revoked", "revoked_grant", 403);
+  }
+  if (Date.parse(grant.expires_at) <= now.getTime()) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "expired_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant is expired", "expired_grant", 403);
+  }
+  const reportedRevision = (params.runner_revision ?? grant.runner_revision).trim();
+  if (reportedRevision !== targetRun.expected_runner_revision || grant.runner_revision !== targetRun.expected_runner_revision) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "wrong_runner_revision",
+      detail: { expected: targetRun.expected_runner_revision, actual: reportedRevision },
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Runner code revision mismatch", "wrong_runner_revision", 409);
+  }
+  if (targetRun.rollback_active === 1 || targetRun.status === "rolled_back") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "run_rolled_back",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is rolled back; claims are disabled", "run_rolled_back", 409);
+  }
+  if (targetRun.status === "cancelled") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: "run_cancelled",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is cancelled", "run_cancelled", 409);
+  }
+
+  const leaseMs = Math.max(1, Math.min(3600, Math.trunc(params.lease_seconds))) * 1000;
+  const leaseExpiresAt = new Date(now.getTime() + leaseMs).toISOString();
+  const attemptId = `att:${params.run_id}:${params.part_id}:${crypto.randomUUID()}`;
+
+  // Atomic conditional batch enforcing ownership, part eligibility, and run-wide concurrency capacity together.
+  const batchResults = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET status = 'claimed',
+              active_attempt_id = ?3,
+              lease_expires_at = ?4,
+              attempt_count = attempt_count + 1,
+              updated_at = ?5
+        WHERE run_id = ?1
+          AND part_id = ?2
+          AND accepted_attempt_id IS NULL
+          AND (
+            status = 'pending'
+            OR (status = 'on_hold' AND replacement_authorized_generation = attempt_count + 1)
+          )
+          AND EXISTS (
+            SELECT 1 FROM durable_experiment_runs r
+             WHERE r.run_id = ?1
+               AND r.owner_id = ?6
+               AND r.rollback_active = 0
+               AND r.status IN ('pending', 'active')
+               AND (
+                 SELECT COUNT(*) FROM durable_experiment_parts p2
+                  WHERE p2.run_id = ?1
+                    AND p2.status = 'claimed'
+                    AND p2.lease_expires_at > ?5
+               ) < r.max_concurrent_claims
+          )`,
+    ).bind(params.run_id, params.part_id, attemptId, leaseExpiresAt, nowIso, grant.owner_id),
+    env.LEDGER.prepare(
+      `INSERT INTO durable_experiment_attempts
+        (attempt_id, run_id, part_id, generation, session_id, grant_id, owner_id,
+         runner_revision, environment_digest, device_json, status, claimed_at,
+         heartbeat_at, lease_expires_at, staged_r2_key, output_sha256, receipt_id,
+         close_reason, updated_at)
+       SELECT ?3, p.run_id, p.part_id, p.attempt_count, ?4, ?5, ?6,
+              ?7, ?8, ?9, 'active', ?10, ?10, ?11, NULL, NULL, NULL, NULL, ?10
+         FROM durable_experiment_parts p
+        WHERE p.run_id = ?1 AND p.part_id = ?2 AND p.active_attempt_id = ?3`,
+    ).bind(
+      params.run_id,
+      params.part_id,
+      attemptId,
+      grant.session_id,
+      grant.grant_id,
+      grant.owner_id,
+      grant.runner_revision,
+      grant.environment_digest,
+      grant.device_json,
+      nowIso,
+      leaseExpiresAt,
+    ),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_runs
+          SET status = 'active', updated_at = ?2
+        WHERE run_id = ?1
+          AND status = 'pending'
+          AND EXISTS (
+            SELECT 1 FROM durable_experiment_parts p
+             WHERE p.run_id = ?1 AND p.active_attempt_id = ?3
+          )`,
+    ).bind(params.run_id, nowIso, attemptId),
+  ]);
+
+  const partClaimChanges = Number(batchResults[0]?.meta?.changes ?? 0);
+  if (partClaimChanges !== 1) {
+    const currentPart = await env.LEDGER.prepare(
+      `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+    ).bind(params.run_id, params.part_id).first<DurablePartRecord>();
+    if (!currentPart) {
+      throw new DurableControlError(`Part '${params.part_id}' not found`, "part_not_found", 404);
+    }
+    const activeCountRow = await env.LEDGER.prepare(
+      `SELECT COUNT(*) AS active_claims FROM durable_experiment_parts
+        WHERE run_id = ?1 AND status = 'claimed' AND lease_expires_at > ?2`,
+    ).bind(params.run_id, nowIso).first<{ active_claims: number }>();
+    const activeClaims = Number(activeCountRow?.active_claims ?? 0);
+    const reasonCode =
+      currentPart.accepted_attempt_id !== null
+        ? "part_already_completed"
+        : currentPart.status === "claimed"
+          ? "part_already_claimed"
+          : currentPart.status === "on_hold" &&
+              currentPart.replacement_authorized_generation !== currentPart.attempt_count + 1
+            ? "part_on_hold_awaiting_operator_decision"
+            : activeClaims >= targetRun.max_concurrent_claims
+              ? "capacity_exhausted"
+              : "part_not_claimable";
+
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "claim_rejected",
+      reason_code: reasonCode,
+      detail: { active_claims: activeClaims, max_concurrent_claims: targetRun.max_concurrent_claims },
+      created_at: nowIso,
+    });
+    throw new DurableControlError(`Part '${params.part_id}' could not be claimed (${reasonCode})`, reasonCode, 409);
+  }
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    part_id: params.part_id,
+    attempt_id: attemptId,
+    actor_kind: "session",
+    actor_id: grant.session_id,
+    decision: "part_claimed",
+    reason_code: "lease_granted",
+    detail: { lease_expires_at: leaseExpiresAt },
+    created_at: nowIso,
+  });
+
+  const claimedPart = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+  ).bind(params.run_id, params.part_id).first<DurablePartRecord>();
+  const attempt = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_attempts WHERE attempt_id = ?1`,
+  ).bind(attemptId).first<DurableAttemptRecord>();
+
+  return {
+    attempt: attempt!,
+    part: claimedPart!,
+    spec_sha256: targetRun.spec_sha256,
+  };
+}
+
+export async function heartbeatDurableAttempt(
+  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    lease_seconds: number;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ lease_expires_at: string }> {
+  requirePullBackendEnabled(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+  const grant = await lookupGrantByToken(env, params.session_token);
+  if (grant.run_id !== params.run_id) {
+    throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
+  }
+  if (grant.revoked_at || Date.parse(grant.expires_at) <= now.getTime()) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "heartbeat_rejected",
+      reason_code: grant.revoked_at ? "revoked_grant" : "expired_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant is no longer active", "stale_heartbeat", 409);
+  }
+
+  const leaseMs = Math.max(1, Math.min(3600, Math.trunc(params.lease_seconds))) * 1000;
+  const nextExpiry = new Date(now.getTime() + leaseMs).toISOString();
+
+  const batchResults = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET lease_expires_at = ?5, updated_at = ?4
+        WHERE run_id = ?1
+          AND part_id = ?2
+          AND status = 'claimed'
+          AND active_attempt_id = ?3
+          AND accepted_attempt_id IS NULL
+          AND lease_expires_at > ?4
+          AND EXISTS (
+            SELECT 1 FROM durable_experiment_runs r
+             WHERE r.run_id = ?1 AND r.rollback_active = 0 AND r.status = 'active'
+          )`,
+    ).bind(params.run_id, params.part_id, params.attempt_id, nowIso, nextExpiry),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts
+          SET heartbeat_at = ?4, lease_expires_at = ?5, updated_at = ?4
+        WHERE attempt_id = ?1
+          AND run_id = ?2
+          AND part_id = ?3
+          AND grant_id = ?6
+          AND status = 'active'
+          AND lease_expires_at > ?4`,
+    ).bind(params.attempt_id, params.run_id, params.part_id, nowIso, nextExpiry, grant.grant_id),
+  ]);
+
+  if (Number(batchResults[0]?.meta?.changes ?? 0) !== 1 || Number(batchResults[1]?.meta?.changes ?? 0) !== 1) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "heartbeat_rejected",
+      reason_code: "stale_heartbeat",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Rejected stale or superseded heartbeat", "stale_heartbeat", 409);
+  }
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    part_id: params.part_id,
+    attempt_id: params.attempt_id,
+    actor_kind: "session",
+    actor_id: grant.session_id,
+    decision: "heartbeat_accepted",
+    reason_code: "lease_extended",
+    detail: { lease_expires_at: nextExpiry },
+    created_at: nowIso,
+  });
+
+  return { lease_expires_at: nextExpiry };
+}
+
+export async function stageDurablePartArtifact(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    output_sha256: string;
+    bytes: Uint8Array;
+    runner_revision?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ staged_r2_key: string; output_sha256: string; bytes: number }> {
+  requirePullBackendEnabled(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+  const grant = await lookupGrantByToken(env, params.session_token);
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (grant.run_id !== params.run_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "foreign_run",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
+  }
+  if (grant.owner_id !== run.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Wrong owner", "wrong_owner", 403);
+  }
+  if (run.status === "cancelled") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "run_cancelled",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is cancelled", "run_cancelled", 409);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "run_rolled_back",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is rolled back; upload grants are disabled", "run_rolled_back", 409);
+  }
+  const reportedRevision = (params.runner_revision ?? grant.runner_revision).trim();
+  if (reportedRevision !== run.expected_runner_revision || grant.runner_revision !== run.expected_runner_revision) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "wrong_runner_revision",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Runner revision mismatch", "wrong_runner_revision", 409);
+  }
+
+  const part = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+  ).bind(params.run_id, params.part_id).first<DurablePartRecord>();
+  const attempt = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_attempts WHERE attempt_id = ?1 AND run_id = ?2 AND part_id = ?3`,
+  ).bind(params.attempt_id, params.run_id, params.part_id).first<DurableAttemptRecord>();
+  if (!part || !attempt || attempt.grant_id !== grant.grant_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "unowned_attempt",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Attempt does not belong to this session grant", "unowned_attempt", 403);
+  }
+
+  const declaredSha = params.output_sha256.trim().toLowerCase();
+  const actualSha = await sha256HexBytes(params.bytes);
+  if (actualSha !== declaredSha) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "corrupted_blob",
+      detail: { declared_sha256: declaredSha, actual_sha256: actualSha },
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Uploaded bytes disagree with declared output_sha256", "corrupted_blob", 422);
+  }
+
+  // If this exact attempt was already accepted (dropped acknowledgement retry), do not require an unexpired lease to replay the identical hash.
+  if (part.accepted_attempt_id === attempt.attempt_id) {
+    if (part.accepted_output_sha256 !== declaredSha) {
+      await appendDecision(env, {
+        run_id: params.run_id,
+        part_id: params.part_id,
+        attempt_id: params.attempt_id,
+        actor_kind: "session",
+        actor_id: grant.session_id,
+        decision: "result_rejected",
+        reason_code: "conflicting_digest",
+        detail: { accepted_sha256: part.accepted_output_sha256, attempted_sha256: declaredSha },
+        created_at: nowIso,
+      });
+      throw new DurableControlError("Accepted attempt resubmitted a conflicting output digest", "conflicting_digest", 409);
+    }
+    return {
+      staged_r2_key: attempt.staged_r2_key ?? part.accepted_r2_key!,
+      output_sha256: declaredSha,
+      bytes: params.bytes.byteLength,
+    };
+  }
+
+  if (part.accepted_attempt_id !== null) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "part_already_accepted",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Part already has an accepted result from another attempt", "part_already_accepted", 409);
+  }
+
+  if (
+    grant.revoked_at !== null ||
+    Date.parse(grant.expires_at) <= now.getTime() ||
+    part.status !== "claimed" ||
+    part.active_attempt_id !== attempt.attempt_id ||
+    attempt.status !== "active" ||
+    !part.lease_expires_at ||
+    Date.parse(part.lease_expires_at) <= now.getTime() ||
+    Date.parse(attempt.lease_expires_at) <= now.getTime()
+  ) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "stale_or_expired_attempt",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Attempt is expired, superseded, or revoked", "stale_or_expired_attempt", 409);
+  }
+
+  if (params.bytes.byteLength !== part.expected_bytes) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "unexpected_byte_length",
+      detail: { expected_bytes: part.expected_bytes, actual_bytes: params.bytes.byteLength },
+      created_at: nowIso,
+    });
+    throw new DurableControlError(
+      `Expected ${part.expected_bytes} packed bytes for part '${part.part_id}', got ${params.bytes.byteLength}`,
+      "unexpected_byte_length",
+      422,
+    );
+  }
+
+  const stagedKey = `durable-runs/${params.run_id}/staged/${params.attempt_id}/sha256/${actualSha}.bin`;
+  await putCreateOnlyContentAddressedR2(env.ARTIFACTS, stagedKey, params.bytes, actualSha);
+
+  return {
+    staged_r2_key: stagedKey,
+    output_sha256: actualSha,
+    bytes: params.bytes.byteLength,
+  };
+}
+
+export interface CommitPartResultResponse {
+  receipt_id: string;
+  run_id: string;
+  part_id: string;
+  attempt_id: string;
+  output_sha256: string;
+  verified_r2_key: string;
+  idempotent_replay: boolean;
+  run_status: DurableRunStatus;
+}
+
+export async function commitDurablePartResult(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    output_sha256: string;
+    staged_r2_key?: string;
+    runner_revision?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<CommitPartResultResponse> {
+  requirePullBackendEnabled(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+  const grant = await lookupGrantByToken(env, params.session_token);
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (grant.run_id !== params.run_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "foreign_run",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
+  }
+  if (grant.owner_id !== run.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Wrong owner", "wrong_owner", 403);
+  }
+  if (run.status === "cancelled") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "run_cancelled",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is cancelled", "run_cancelled", 409);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back") {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "run_rolled_back",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Run is rolled back", "run_rolled_back", 409);
+  }
+  const reportedRevision = (params.runner_revision ?? grant.runner_revision).trim();
+  if (reportedRevision !== run.expected_runner_revision || grant.runner_revision !== run.expected_runner_revision) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "wrong_runner_revision",
+      detail: { expected: run.expected_runner_revision, actual: reportedRevision },
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Runner revision mismatch", "wrong_runner_revision", 409);
+  }
+
+  const part = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+  ).bind(params.run_id, params.part_id).first<DurablePartRecord>();
+  const attempt = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_attempts WHERE attempt_id = ?1 AND run_id = ?2 AND part_id = ?3`,
+  ).bind(params.attempt_id, params.run_id, params.part_id).first<DurableAttemptRecord>();
+  if (!part || !attempt || attempt.grant_id !== grant.grant_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "unowned_attempt",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Unowned or unknown attempt", "unowned_attempt", 403);
+  }
+
+  const declaredSha = params.output_sha256.trim().toLowerCase();
+
+  // Case A: Same accepted attempt retrying after a lost acknowledgement.
+  if (part.accepted_attempt_id === attempt.attempt_id) {
+    if (part.accepted_output_sha256 !== declaredSha) {
+      await appendDecision(env, {
+        run_id: params.run_id,
+        part_id: params.part_id,
+        attempt_id: params.attempt_id,
+        actor_kind: "session",
+        actor_id: grant.session_id,
+        decision: "result_rejected",
+        reason_code: "conflicting_digest",
+        detail: { accepted_sha256: part.accepted_output_sha256, attempted_sha256: declaredSha },
+        created_at: nowIso,
+      });
+      throw new DurableControlError("Conflicting output digest for accepted attempt", "conflicting_digest", 409);
+    }
+    const verifiedObj = part.accepted_r2_key ? await env.ARTIFACTS.get(part.accepted_r2_key) : null;
+    if (!verifiedObj) {
+      throw new DurableControlError("Accepted R2 object missing during receipt replay", "missing_verified_object", 502);
+    }
+    const verifiedBytes = new Uint8Array(await verifiedObj.arrayBuffer());
+    if ((await sha256HexBytes(verifiedBytes)) !== declaredSha) {
+      throw new DurableControlError("Accepted R2 object failed integrity check", "r2_integrity_conflict", 502);
+    }
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_idempotent_replay",
+      reason_code: "duplicate_ack_recovery",
+      detail: { receipt_id: part.accepted_receipt_id },
+      created_at: nowIso,
+    });
+    return {
+      receipt_id: part.accepted_receipt_id!,
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      output_sha256: declaredSha,
+      verified_r2_key: part.accepted_r2_key!,
+      idempotent_replay: true,
+      run_status: run.status,
+    };
+  }
+
+  // Case B: Already accepted by a different attempt (e.g. late answer after replacement succeeded).
+  if (part.accepted_attempt_id !== null) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "part_already_accepted",
+      detail: { accepted_attempt_id: part.accepted_attempt_id },
+      created_at: nowIso,
+    });
+    throw new DurableControlError(
+      "Part was already completed by another authorized attempt",
+      "part_already_accepted",
+      409,
+    );
+  }
+
+  // Case C: Stale, expired, or superseded attempt (e.g. late answer before replacement finishes).
+  if (
+    grant.revoked_at !== null ||
+    Date.parse(grant.expires_at) <= now.getTime() ||
+    part.status !== "claimed" ||
+    part.active_attempt_id !== attempt.attempt_id ||
+    attempt.status !== "active" ||
+    !part.lease_expires_at ||
+    Date.parse(part.lease_expires_at) <= now.getTime() ||
+    Date.parse(attempt.lease_expires_at) <= now.getTime()
+  ) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "stale_or_expired_attempt",
+      detail: {
+        part_status: part.status,
+        active_attempt_id: part.active_attempt_id,
+        attempt_status: attempt.status,
+      },
+      created_at: nowIso,
+    });
+    throw new DurableControlError(
+      "Cannot commit result from expired, revoked, or superseded attempt",
+      "stale_or_expired_attempt",
+      409,
+    );
+  }
+
+  // Verify staged bytes independently in R2 and promote to a protected verified key outside writer scope.
+  const stagedKey =
+    params.staged_r2_key ??
+    `durable-runs/${params.run_id}/staged/${params.attempt_id}/sha256/${declaredSha}.bin`;
+  const stagedObj = await env.ARTIFACTS.get(stagedKey);
+  if (!stagedObj) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "missing_staged_blob",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Staged R2 artifact not found", "missing_staged_blob", 404);
+  }
+  const stagedBytes = new Uint8Array(await stagedObj.arrayBuffer());
+  const actualSha = await sha256HexBytes(stagedBytes);
+  if (actualSha !== declaredSha) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "corrupted_blob",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Staged R2 bytes failed SHA-256 verification", "corrupted_blob", 422);
+  }
+  if (stagedBytes.byteLength !== part.expected_bytes) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "unexpected_byte_length",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Staged R2 bytes have wrong byte length", "unexpected_byte_length", 422);
+  }
+
+  const verifiedKey = `durable-runs/${params.run_id}/verified/${params.part_id}/sha256/${actualSha}.bin`;
+  await putCreateOnlyContentAddressedR2(env.ARTIFACTS, verifiedKey, stagedBytes, actualSha);
+
+  const receiptId = `rcpt:${params.run_id}:${params.part_id}:gen-${attempt.generation}:${actualSha.slice(0, 16)}`;
+
+  // Conditional D1 commit matching active run, part, attempt, expiry, and state.
+  const commitResults = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET status = 'completed',
+              active_attempt_id = NULL,
+              lease_expires_at = NULL,
+              accepted_attempt_id = ?3,
+              accepted_output_sha256 = ?5,
+              accepted_r2_key = ?6,
+              accepted_receipt_id = ?7,
+              accepted_at = ?4,
+              updated_at = ?4
+        WHERE run_id = ?1
+          AND part_id = ?2
+          AND status = 'claimed'
+          AND active_attempt_id = ?3
+          AND accepted_attempt_id IS NULL
+          AND lease_expires_at > ?4
+          AND EXISTS (
+            SELECT 1 FROM durable_experiment_runs r
+             WHERE r.run_id = ?1
+               AND r.owner_id = ?8
+               AND r.rollback_active = 0
+               AND r.status = 'active'
+          )`,
+    ).bind(
+      params.run_id,
+      params.part_id,
+      attempt.attempt_id,
+      nowIso,
+      actualSha,
+      verifiedKey,
+      receiptId,
+      run.owner_id,
+    ),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts
+          SET status = 'completed',
+              staged_r2_key = ?3,
+              output_sha256 = ?4,
+              receipt_id = ?5,
+              close_reason = 'verified_commit',
+              updated_at = ?2
+        WHERE attempt_id = ?1
+          AND status = 'active'
+          AND lease_expires_at > ?2
+          AND EXISTS (
+            SELECT 1 FROM durable_experiment_parts p
+             WHERE p.run_id = ?6 AND p.part_id = ?7 AND p.accepted_attempt_id = ?1
+          )`,
+    ).bind(
+      attempt.attempt_id,
+      nowIso,
+      stagedKey,
+      actualSha,
+      receiptId,
+      params.run_id,
+      params.part_id,
+    ),
+  ]);
+
+  if (Number(commitResults[0]?.meta?.changes ?? 0) !== 1 || Number(commitResults[1]?.meta?.changes ?? 0) !== 1) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: attempt.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "conditional_commit_lost_race",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Conditional D1 commit rejected concurrent or expired state", "conditional_commit_lost_race", 409);
+  }
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    part_id: params.part_id,
+    attempt_id: attempt.attempt_id,
+    actor_kind: "session",
+    actor_id: grant.session_id,
+    decision: "result_accepted",
+    reason_code: "verified_commit",
+    detail: { receipt_id: receiptId, output_sha256: actualSha, verified_r2_key: verifiedKey },
+    created_at: nowIso,
+  });
+
+  // Conditionally finalize run once all parts have accepted results — guarantees at most one finish decision.
+  const finalizeWrite = await env.LEDGER.prepare(
+    `UPDATE durable_experiment_runs
+        SET status = 'completed',
+            finished_at = ?2,
+            updated_at = ?2
+      WHERE run_id = ?1
+        AND status = 'active'
+        AND rollback_active = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM durable_experiment_parts p
+           WHERE p.run_id = ?1
+             AND (p.status <> 'completed' OR p.accepted_attempt_id IS NULL)
+        )`,
+  ).bind(params.run_id, nowIso).run();
+
+  let runStatus: DurableRunStatus = run.status;
+  if (Number(finalizeWrite.meta?.changes ?? 0) === 1) {
+    runStatus = "completed";
+    await appendDecision(env, {
+      run_id: params.run_id,
+      actor_kind: "worker",
+      actor_id: "glim-think",
+      decision: "run_completed",
+      reason_code: "all_parts_verified",
+      detail: { finished_at: nowIso },
+      created_at: nowIso,
+    });
+  } else {
+    const latestRun = await env.LEDGER.prepare(
+      `SELECT status FROM durable_experiment_runs WHERE run_id = ?1`,
+    ).bind(params.run_id).first<{ status: DurableRunStatus }>();
+    if (latestRun) runStatus = latestRun.status;
+  }
+
+  return {
+    receipt_id: receiptId,
+    run_id: params.run_id,
+    part_id: params.part_id,
+    attempt_id: attempt.attempt_id,
+    output_sha256: actualSha,
+    verified_r2_key: verifiedKey,
+    idempotent_replay: false,
+    run_status: runStatus,
+  };
+}
+
+export async function submitDurablePartResult(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    output_sha256: string;
+    bytes: Uint8Array;
+    runner_revision?: string;
+    faultAfterR2Stage?: () => void | Promise<void>;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<CommitPartResultResponse> {
+  const staged = await stageDurablePartArtifact(env, params, clock);
+  if (params.faultAfterR2Stage) {
+    await params.faultAfterR2Stage();
+  }
+  return commitDurablePartResult(
+    env,
+    {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      session_token: params.session_token,
+      output_sha256: params.output_sha256,
+      staged_r2_key: staged.staged_r2_key,
+      runner_revision: params.runner_revision,
+    },
+    clock,
+  );
+}
+
+/**
+ * Reconcile expired leases into explicit holds.
+ * Safe to invoke repeatedly on duplicate Workflow notifications: starts zero
+ * paid compute and never automatically retries an interrupted part.
+ */
+export async function reconcileDurableExperimentRun(
+  env: Pick<Env, "LEDGER">,
+  runId: string,
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  run_id: string;
+  run_status: DurableRunStatus;
+  expired_parts: string[];
+}> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${runId}' not found`, "run_not_found", 404);
+  }
+
+  const expiredRows = await env.LEDGER.prepare(
+    `SELECT part_id, active_attempt_id, lease_expires_at
+       FROM durable_experiment_parts
+      WHERE run_id = ?1
+        AND status = 'claimed'
+        AND accepted_attempt_id IS NULL
+        AND lease_expires_at IS NOT NULL
+        AND lease_expires_at <= ?2
+      ORDER BY part_index ASC`,
+  ).bind(runId, nowIso).all<{ part_id: string; active_attempt_id: string | null; lease_expires_at: string }>();
+
+  const expiredParts: string[] = [];
+  for (const row of expiredRows.results ?? []) {
+    if (!row.active_attempt_id) continue;
+    const batchRes = await env.LEDGER.batch([
+      env.LEDGER.prepare(
+        `UPDATE durable_experiment_parts
+            SET status = 'on_hold',
+                active_attempt_id = NULL,
+                lease_expires_at = NULL,
+                updated_at = ?4
+          WHERE run_id = ?1
+            AND part_id = ?2
+            AND status = 'claimed'
+            AND active_attempt_id = ?3
+            AND accepted_attempt_id IS NULL
+            AND lease_expires_at <= ?4`,
+      ).bind(runId, row.part_id, row.active_attempt_id, nowIso),
+      env.LEDGER.prepare(
+        `UPDATE durable_experiment_attempts
+            SET status = 'expired_hold',
+                close_reason = 'lease_expired_uncommitted',
+                updated_at = ?3
+          WHERE attempt_id = ?1
+            AND run_id = ?2
+            AND status = 'active'
+            AND lease_expires_at <= ?3`,
+      ).bind(row.active_attempt_id, runId, nowIso),
+    ]);
+
+    if (Number(batchRes[0]?.meta?.changes ?? 0) === 1) {
+      expiredParts.push(row.part_id);
+      await appendDecision(env, {
+        run_id: runId,
+        part_id: row.part_id,
+        attempt_id: row.active_attempt_id,
+        actor_kind: "workflow",
+        actor_id: "durable-reconciler",
+        decision: "attempt_expired_hold",
+        reason_code: "lease_expired",
+        detail: { expired_lease_at: row.lease_expires_at },
+        created_at: nowIso,
+      });
+    }
+  }
+
+  // If any part is on_hold and no part is actively claimed, mark run on_hold.
+  await env.LEDGER.prepare(
+    `UPDATE durable_experiment_runs
+        SET status = 'on_hold', updated_at = ?2
+      WHERE run_id = ?1
+        AND status IN ('pending', 'active')
+        AND rollback_active = 0
+        AND EXISTS (
+          SELECT 1 FROM durable_experiment_parts p WHERE p.run_id = ?1 AND p.status = 'on_hold'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM durable_experiment_parts p
+           WHERE p.run_id = ?1 AND p.status = 'claimed' AND p.lease_expires_at > ?2
+        )`,
+  ).bind(runId, nowIso).run();
+
+  const updatedRun = await env.LEDGER.prepare(
+    `SELECT status FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<{ status: DurableRunStatus }>();
+
+  return {
+    run_id: runId,
+    run_status: updatedRun?.status ?? run.status,
+    expired_parts: expiredParts,
+  };
+}
+
+export async function authorizeDurablePartReplacement(
+  env: Pick<Env, "LEDGER">,
+  params: {
+    run_id: string;
+    part_id: string;
+    owner_id: string;
+    reason?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ run_id: string; part_id: string; authorized_generation: number }> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (run.owner_id !== params.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      actor_kind: "operator",
+      actor_id: params.owner_id,
+      decision: "replacement_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back" || run.status === "cancelled" || run.status === "completed") {
+    throw new DurableControlError(`Cannot authorize replacement while run is '${run.status}'`, "run_not_recoverable", 409);
+  }
+
+  const batchRes = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET replacement_authorized_generation = attempt_count + 1,
+              updated_at = ?3
+        WHERE run_id = ?1
+          AND part_id = ?2
+          AND status = 'on_hold'
+          AND accepted_attempt_id IS NULL
+          AND replacement_authorized_generation <= attempt_count`,
+    ).bind(params.run_id, params.part_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts
+          SET status = CASE WHEN status = 'active' THEN 'superseded' ELSE status END,
+              close_reason = COALESCE(close_reason, 'superseded_by_operator_replacement'),
+              updated_at = ?3
+        WHERE run_id = ?1 AND part_id = ?2 AND status = 'active'`,
+    ).bind(params.run_id, params.part_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_runs
+          SET status = 'active', updated_at = ?2
+        WHERE run_id = ?1 AND status = 'on_hold' AND rollback_active = 0`,
+    ).bind(params.run_id, nowIso),
+  ]);
+
+  if (Number(batchRes[0]?.meta?.changes ?? 0) !== 1) {
+    throw new DurableControlError(
+      `Part '${params.part_id}' is not in an unreplaced hold state`,
+      "part_not_on_hold",
+      409,
+    );
+  }
+
+  const updatedPart = await env.LEDGER.prepare(
+    `SELECT replacement_authorized_generation FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+  ).bind(params.run_id, params.part_id).first<{ replacement_authorized_generation: number }>();
+  const authorizedGen = Number(updatedPart?.replacement_authorized_generation ?? 1);
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    part_id: params.part_id,
+    actor_kind: "operator",
+    actor_id: params.owner_id,
+    decision: "replacement_authorized",
+    reason_code: "operator_explicit_retry",
+    detail: { authorized_generation: authorizedGen, note: params.reason ?? null },
+    created_at: nowIso,
+  });
+
+  return {
+    run_id: params.run_id,
+    part_id: params.part_id,
+    authorized_generation: authorizedGen,
+  };
+}
+
+export async function cancelDurableExperimentRun(
+  env: Pick<Env, "LEDGER">,
+  params: { run_id: string; owner_id: string; reason?: string },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ run_id: string; status: DurableRunStatus }> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  if (run.owner_id !== params.owner_id) {
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+  if (run.status === "completed") {
+    throw new DurableControlError("Completed run cannot be cancelled", "run_already_completed", 409);
+  }
+
+  await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_session_grants
+          SET revoked_at = COALESCE(revoked_at, ?2),
+              revoke_reason = COALESCE(revoke_reason, 'run_cancelled')
+        WHERE run_id = ?1`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts
+          SET status = 'cancelled',
+              close_reason = 'run_cancelled',
+              updated_at = ?2
+        WHERE run_id = ?1 AND status = 'active'`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET status = 'cancelled',
+              active_attempt_id = NULL,
+              lease_expires_at = NULL,
+              updated_at = ?2
+        WHERE run_id = ?1 AND accepted_attempt_id IS NULL`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_runs
+          SET status = 'cancelled',
+              finished_at = COALESCE(finished_at, ?2),
+              updated_at = ?2
+        WHERE run_id = ?1`,
+    ).bind(params.run_id, nowIso),
+  ]);
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    actor_kind: "operator",
+    actor_id: params.owner_id,
+    decision: "run_cancelled",
+    reason_code: "operator_cancelled",
+    detail: { reason: params.reason ?? null },
+    created_at: nowIso,
+  });
+
+  return { run_id: params.run_id, status: "cancelled" };
+}
+
+/**
+ * Rollback disables new claims and upload grants, closes active attempts,
+ * preserves already-verified objects, reports unresolved parts, and never
+ * forwards held jobs to any billable provider.
+ */
+export async function rollbackDurableExperimentRun(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  params: { run_id: string; owner_id: string; reason?: string },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  run_id: string;
+  status: "rolled_back";
+  closed_attempts: string[];
+  preserved_verified_parts: string[];
+  unresolved_parts: string[];
+  forwarded_to_billable_provider: false;
+}> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  if (run.owner_id !== params.owner_id) {
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+
+  const activeAttempts = await env.LEDGER.prepare(
+    `SELECT attempt_id FROM durable_experiment_attempts WHERE run_id = ?1 AND status = 'active'`,
+  ).bind(params.run_id).all<{ attempt_id: string }>();
+  const closedIds = (activeAttempts.results ?? []).map((a) => a.attempt_id);
+
+  await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `UPDATE durable_session_grants
+          SET revoked_at = COALESCE(revoked_at, ?2),
+              revoke_reason = COALESCE(revoke_reason, 'run_rollback')
+        WHERE run_id = ?1`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts
+          SET status = 'closed_rollback',
+              close_reason = 'run_rollback',
+              updated_at = ?2
+        WHERE run_id = ?1 AND status = 'active'`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts
+          SET status = 'on_hold',
+              active_attempt_id = NULL,
+              lease_expires_at = NULL,
+              replacement_authorized_generation = attempt_count,
+              updated_at = ?2
+        WHERE run_id = ?1 AND accepted_attempt_id IS NULL`,
+    ).bind(params.run_id, nowIso),
+    env.LEDGER.prepare(
+      `UPDATE durable_experiment_runs
+          SET status = 'rolled_back',
+              rollback_active = 1,
+              finished_at = COALESCE(finished_at, ?2),
+              updated_at = ?2
+        WHERE run_id = ?1`,
+    ).bind(params.run_id, nowIso),
+  ]);
+
+  const partsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+  ).bind(params.run_id).all<DurablePartRecord>();
+  const parts = partsRows.results ?? [];
+
+  const preservedVerifiedParts: string[] = [];
+  const unresolvedParts: string[] = [];
+  for (const p of parts) {
+    if (p.accepted_attempt_id && p.accepted_r2_key && p.accepted_output_sha256) {
+      const obj = await env.ARTIFACTS.get(p.accepted_r2_key);
+      if (obj) {
+        const buf = new Uint8Array(await obj.arrayBuffer());
+        if ((await sha256HexBytes(buf)) === p.accepted_output_sha256) {
+          preservedVerifiedParts.push(p.part_id);
+          continue;
+        }
+      }
+    }
+    unresolvedParts.push(p.part_id);
+  }
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    actor_kind: "operator",
+    actor_id: params.owner_id,
+    decision: "run_rolled_back",
+    reason_code: "operator_rollback",
+    detail: {
+      reason: params.reason ?? null,
+      closed_attempts: closedIds,
+      preserved_verified_parts: preservedVerifiedParts,
+      unresolved_parts: unresolvedParts,
+    },
+    created_at: nowIso,
+  });
+
+  return {
+    run_id: params.run_id,
+    status: "rolled_back",
+    closed_attempts: closedIds,
+    preserved_verified_parts: preservedVerifiedParts,
+    unresolved_parts: unresolvedParts,
+    forwarded_to_billable_provider: false,
+  };
+}
+
+export interface RebuiltVerifiedPart {
+  part_id: string;
+  part_index: number;
+  status: DurablePartStatus;
+  accepted_attempt_id: string | null;
+  accepted_receipt_id: string | null;
+  accepted_r2_key: string | null;
+  output_sha256: string | null;
+  verified: boolean;
+  bytes: Uint8Array | null;
+}
+
+export interface RebuiltDurableExperimentView {
+  run: DurableRunRecord;
+  is_complete_and_verified: boolean;
+  can_claim_success: boolean;
+  parts: RebuiltVerifiedPart[];
+  attempts: DurableAttemptRecord[];
+  decisions: DurableDecisionRecord[];
+  finish_decisions: DurableDecisionRecord[];
+  combined_bytes: Uint8Array | null;
+  combined_sha256: string | null;
+}
+
+/**
+ * Rebuild the complete experiment state from D1 plus referenced verified R2
+ * objects alone, with zero inherited client state and zero laptop dependence.
+ */
+export async function rebuildDurableExperimentView(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  runId: string,
+): Promise<RebuiltDurableExperimentView> {
+  await ensureDurableSessionSchema(env);
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${runId}' not found`, "run_not_found", 404);
+  }
+
+  const partsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+  ).bind(runId).all<DurablePartRecord>();
+  const attemptsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_attempts WHERE run_id = ?1 ORDER BY claimed_at ASC, generation ASC`,
+  ).bind(runId).all<DurableAttemptRecord>();
+  const decisionsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_decisions WHERE run_id = ?1 ORDER BY seq ASC`,
+  ).bind(runId).all<DurableDecisionRecord>();
+
+  const parts = partsRows.results ?? [];
+  const attempts = attemptsRows.results ?? [];
+  const decisions = decisionsRows.results ?? [];
+  const finishDecisions = decisions.filter((d) => d.decision === "run_completed");
+
+  const rebuiltParts: RebuiltVerifiedPart[] = [];
+  let allVerified = parts.length === run.total_parts_count && parts.length > 0;
+  let totalBytes = 0;
+
+  for (const part of parts) {
+    // Follow ONLY committed accepted_r2_key pointers from D1; uncommitted staged R2 objects are ignored.
+    if (
+      part.status !== "completed" ||
+      !part.accepted_attempt_id ||
+      !part.accepted_r2_key ||
+      !part.accepted_output_sha256
+    ) {
+      allVerified = false;
+      rebuiltParts.push({
+        part_id: part.part_id,
+        part_index: part.part_index,
+        status: part.status,
+        accepted_attempt_id: part.accepted_attempt_id,
+        accepted_receipt_id: part.accepted_receipt_id,
+        accepted_r2_key: part.accepted_r2_key,
+        output_sha256: part.accepted_output_sha256,
+        verified: false,
+        bytes: null,
+      });
+      continue;
+    }
+
+    const r2Obj = await env.ARTIFACTS.get(part.accepted_r2_key);
+    if (!r2Obj) {
+      allVerified = false;
+      rebuiltParts.push({
+        part_id: part.part_id,
+        part_index: part.part_index,
+        status: part.status,
+        accepted_attempt_id: part.accepted_attempt_id,
+        accepted_receipt_id: part.accepted_receipt_id,
+        accepted_r2_key: part.accepted_r2_key,
+        output_sha256: part.accepted_output_sha256,
+        verified: false,
+        bytes: null,
+      });
+      continue;
+    }
+
+    const rawBytes = new Uint8Array(await r2Obj.arrayBuffer());
+    const actualSha = await sha256HexBytes(rawBytes);
+    const verified =
+      actualSha === part.accepted_output_sha256 &&
+      rawBytes.byteLength === part.expected_bytes;
+    if (!verified) {
+      allVerified = false;
+    } else {
+      totalBytes += rawBytes.byteLength;
+    }
+
+    rebuiltParts.push({
+      part_id: part.part_id,
+      part_index: part.part_index,
+      status: part.status,
+      accepted_attempt_id: part.accepted_attempt_id,
+      accepted_receipt_id: part.accepted_receipt_id,
+      accepted_r2_key: part.accepted_r2_key,
+      output_sha256: part.accepted_output_sha256,
+      verified,
+      bytes: verified ? rawBytes : null,
+    });
+  }
+
+  let combinedBytes: Uint8Array | null = null;
+  let combinedSha256: string | null = null;
+  const canClaimSuccess =
+    allVerified &&
+    run.status === "completed" &&
+    run.rollback_active === 0 &&
+    finishDecisions.length === 1;
+
+  if (canClaimSuccess) {
+    combinedBytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const part of rebuiltParts) {
+      combinedBytes.set(part.bytes!, offset);
+      offset += part.bytes!.byteLength;
+    }
+    combinedSha256 = await sha256HexBytes(combinedBytes);
+  }
+
+  return {
+    run,
+    is_complete_and_verified: allVerified,
+    can_claim_success: canClaimSuccess,
+    parts: rebuiltParts,
+    attempts,
+    decisions,
+    finish_decisions: finishDecisions,
+    combined_bytes: combinedBytes,
+    combined_sha256: combinedSha256,
+  };
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function extractBearerToken(authorization: string | undefined): string {
+  if (!authorization || !authorization.startsWith("Bearer ")) return "";
+  return authorization.slice(7).trim();
+}
+
+function handleDurableError(error: unknown): Response {
+  if (error instanceof DurableControlError) {
+    return workflowJson(
+      { error: error.message, reason_code: error.reasonCode },
+      { status: error.statusCode },
+    );
+  }
+  return workflowError(error instanceof Error ? error.message : String(error), 400);
+}
+
+export function isDurableSessionTokenRoute(pathname: string, method: string): boolean {
+  if (/^\/research\/durable-runs\/[^/]+\/input$/.test(pathname) && method === "GET") {
+    return true;
+  }
+  return (
+    method === "POST" &&
+    /^\/research\/durable-runs\/[^/]+\/parts\/[^/]+\/(claim|heartbeat|stage|commit|submit)$/.test(pathname)
+  );
+}
+
+export async function handleDurableSessionRoute(
+  env: Env,
+  url: URL,
+  method: string,
+  bodyText: string,
+  auth: { authorization?: string; operatorId?: string } = {},
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<Response | null> {
+  if (!url.pathname.startsWith("/research/durable-runs")) return null;
+
+  try {
+    if (url.pathname === "/research/durable-runs" && method === "POST") {
+      const body = JSON.parse(bodyText || "{}") as {
+        run_id: string;
+        owner_id?: string;
+        max_concurrent_claims?: number;
+        spec: DurableExperimentSpecInput;
+        input_base64?: string;
+        input_utf8?: string;
+      };
+      const ownerId = (auth.operatorId ?? body.owner_id ?? "").trim();
+      const inputBytes =
+        typeof body.input_base64 === "string"
+          ? base64ToBytes(body.input_base64)
+          : new TextEncoder().encode(body.input_utf8 ?? "");
+      const registered = await registerDurableExperimentRun(
+        env,
+        {
+          run_id: body.run_id,
+          owner_id: ownerId,
+          max_concurrent_claims: body.max_concurrent_claims ?? 1,
+          spec: body.spec,
+          input_bytes: inputBytes,
+        },
+        clock,
+      );
+      return workflowJson(registered, { status: registered.idempotent_replay ? 200 : 201 });
+    }
+
+    const runOnlyMatch = url.pathname.match(/^\/research\/durable-runs\/([^/]+)$/);
+    if (runOnlyMatch && method === "GET") {
+      const runId = decodeURIComponent(runOnlyMatch[1]);
+      const view = await rebuildDurableExperimentView(env, runId);
+      return workflowJson({
+        run: view.run,
+        is_complete_and_verified: view.is_complete_and_verified,
+        can_claim_success: view.can_claim_success,
+        combined_sha256: view.combined_sha256,
+        combined_byte_length: view.combined_bytes?.byteLength ?? null,
+        parts: view.parts.map(({ bytes, ...rest }) => ({
+          ...rest,
+          byte_length: bytes?.byteLength ?? null,
+        })),
+        attempts: view.attempts,
+        decisions: view.decisions,
+        finish_decisions_count: view.finish_decisions.length,
+      });
+    }
+
+    const runActionMatch = url.pathname.match(/^\/research\/durable-runs\/([^/]+)\/([^/]+)$/);
+    if (runActionMatch) {
+      const runId = decodeURIComponent(runActionMatch[1]);
+      const action = decodeURIComponent(runActionMatch[2]);
+
+      if (action === "input" && method === "GET") {
+        const token = extractBearerToken(auth.authorization);
+        const input = await readDurableRunInputForSession(env, { run_id: runId, session_token: token }, clock);
+        return workflowJson({
+          run_id: runId,
+          input_sha256: input.input_sha256,
+          spec_sha256: input.spec_sha256,
+          input_base64: bytesToBase64(input.bytes),
+        });
+      }
+
+      if (action === "grants" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as Omit<IssueSessionGrantInput, "run_id"> & { owner_id?: string };
+        const grant = await issueDurableSessionGrant(
+          env,
+          {
+            run_id: runId,
+            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            session_id: body.session_id,
+            runner_revision: body.runner_revision,
+            environment_digest: body.environment_digest,
+            device: body.device ?? {},
+            ttl_seconds: body.ttl_seconds ?? 900,
+          },
+          clock,
+        );
+        return workflowJson(grant, { status: 201 });
+      }
+
+      if (action === "reconcile" && method === "POST") {
+        const reconciled = await reconcileDurableExperimentRun(env, runId, clock);
+        return workflowJson(reconciled);
+      }
+
+      if (action === "cancel" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as { owner_id?: string; reason?: string };
+        const cancelled = await cancelDurableExperimentRun(
+          env,
+          {
+            run_id: runId,
+            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            reason: body.reason,
+          },
+          clock,
+        );
+        return workflowJson(cancelled);
+      }
+
+      if (action === "rollback" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as { owner_id?: string; reason?: string };
+        const rolledBack = await rollbackDurableExperimentRun(
+          env,
+          {
+            run_id: runId,
+            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            reason: body.reason,
+          },
+          clock,
+        );
+        return workflowJson(rolledBack);
+      }
+    }
+
+    const partActionMatch = url.pathname.match(
+      /^\/research\/durable-runs\/([^/]+)\/parts\/([^/]+)\/([^/]+)$/,
+    );
+    if (partActionMatch && method === "POST") {
+      const runId = decodeURIComponent(partActionMatch[1]);
+      const partId = decodeURIComponent(partActionMatch[2]);
+      const action = decodeURIComponent(partActionMatch[3]);
+      const token = extractBearerToken(auth.authorization);
+      const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
+
+      if (action === "authorize-replacement") {
+        const authorized = await authorizeDurablePartReplacement(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            owner_id: (auth.operatorId ?? (typeof body.owner_id === "string" ? body.owner_id : "")).trim(),
+            reason: typeof body.reason === "string" ? body.reason : undefined,
+          },
+          clock,
+        );
+        return workflowJson(authorized);
+      }
+
+      if (action === "claim") {
+        const claimed = await claimDurableExperimentPart(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            session_token: token,
+            lease_seconds: typeof body.lease_seconds === "number" ? body.lease_seconds : 300,
+            runner_revision: typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+          },
+          clock,
+        );
+        return workflowJson(claimed);
+      }
+
+      if (action === "heartbeat") {
+        const hb = await heartbeatDurableAttempt(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            session_token: token,
+            lease_seconds: typeof body.lease_seconds === "number" ? body.lease_seconds : 300,
+          },
+          clock,
+        );
+        return workflowJson(hb);
+      }
+
+      if (action === "stage") {
+        const staged = await stageDurablePartArtifact(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            session_token: token,
+            output_sha256: String(body.output_sha256 ?? ""),
+            bytes: base64ToBytes(String(body.bytes_base64 ?? "")),
+            runner_revision: typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+          },
+          clock,
+        );
+        return workflowJson(staged);
+      }
+
+      if (action === "commit") {
+        const committed = await commitDurablePartResult(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            session_token: token,
+            output_sha256: String(body.output_sha256 ?? ""),
+            staged_r2_key: typeof body.staged_r2_key === "string" ? body.staged_r2_key : undefined,
+            runner_revision: typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+          },
+          clock,
+        );
+        return workflowJson(committed);
+      }
+
+      if (action === "submit") {
+        const submitted = await submitDurablePartResult(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            session_token: token,
+            output_sha256: String(body.output_sha256 ?? ""),
+            bytes: base64ToBytes(String(body.bytes_base64 ?? "")),
+            runner_revision: typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+          },
+          clock,
+        );
+        return workflowJson(submitted);
+      }
+    }
+
+    return workflowError("Unsupported durable experiment route", 405);
+  } catch (error) {
+    return handleDurableError(error);
+  }
+}

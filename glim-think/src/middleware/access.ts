@@ -18,6 +18,10 @@
  * standing up a real Access tunnel. This MUST never be true in production.
  */
 import type { Env } from "../types";
+import {
+  isDurableSessionPullEnabled,
+  isDurableSessionTokenRoute,
+} from "../research/durableSessionControl";
 import { isWorkspaceRoute } from "./workspaceAccess";
 
 export type AccessHandler = (
@@ -208,6 +212,17 @@ export async function checkAccess(
     if (bearer && timingSafeEqual(bearer, bridgeToken)) return null;
   }
 
+  // Short-lived experiment session pull grants (disabled by default; verified
+  // against D1 durable_session_grants token_sha256 inside the route handler).
+  // Operator routes under /research/durable-runs never match this predicate.
+  if (
+    isDurableSessionPullEnabled(env) &&
+    isDurableSessionTokenRoute(pathname, request.method)
+  ) {
+    const authorization = request.headers.get("Authorization") ?? "";
+    if (authorization.startsWith("Bearer lpsess_")) return null;
+  }
+
   const teamDomain = env.CF_ACCESS_TEAM_DOMAIN;
   const aud = env.CF_ACCESS_AUD;
   if (!teamDomain || !aud) return forbidden("access not configured");
@@ -265,6 +280,11 @@ export function isGatedRoute(pathname: string, method: string): boolean {
     // mutating endpoints are gated.
     if (method === "GET") return false;
     return true;
+  }
+  if (pathname.startsWith("/research/durable-runs")) {
+    // Private inputs, views, claims, and uploads require operator Access or
+    // route-scoped short-lived session grants on every method except OPTIONS.
+    return method !== "OPTIONS";
   }
   if (pathname.startsWith("/research/workflows")) {
     if (method === "OPTIONS" || method === "GET") return false;
