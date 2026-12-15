@@ -30,11 +30,11 @@ echo ""
 echo "Installing Python Distill packages..."
 cd "$REPO_ROOT/python"
 python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e ".[test]"
 
 if [[ "$INSTALL_HEAVY" -eq 1 ]]; then
     echo "Installing heavy MLIP deps..."
-    python -m pip install -e ".[torchsim]"
+    python -m pip install -e ".[test,torchsim]"
     python -m pip install mace-torch chgnet
 else
     echo "Skipping heavy MLIP deps. Pass --heavy-mlip to include them."

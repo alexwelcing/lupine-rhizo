@@ -15,19 +15,25 @@ Retired Distill material lives in `archive/distiller-kb/` and `archive/lupine-di
 
 ```bash
 cd python
-pip install -e ".[torchsim]"   # or without [torchsim] for CPU-only gate tests
+pip install -e .              # add [torchsim] for GPU benchmarks
 ```
 
 The optional `[torchsim]` extra installs `torch-sim-atomistic` (import name `torch_sim`) for real GPU benchmarks. The unit-test suite does **not** require it.
 
 ## Run tests
 
+Install the `[test]` extra for pytest and the nightly workflow YAML fixtures.
+From `python/`:
+
 ```bash
-cd python
+pip install -e ".[test]"
 python -m pytest -m unit -q
+python -m pytest tests/test_nightly_ontology_feedback.py -k 'test_workflow_ or test_scheduled_nightly_skips_remote_d1_for_placeholder_token' -q
 ```
 
-For the full collection (including integration tests that may need `torch_sim`):
+Run the full collection from a fresh checkout without staged `nightly-input/`
+data. Some integration tests may need `torch_sim`; to install both extras, use
+`.[test,torchsim]`:
 
 ```bash
 python -m pytest -q

@@ -51,11 +51,11 @@ Write-Host ""
 Write-Host "Installing Python Distill packages..." -ForegroundColor Cyan
 cd "$PSScriptRoot\..\python"
 python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e ".[test]"
 
 if ($InstallHeavyMLIP) {
     Write-Host "Installing heavy MLIP deps (torch_sim + mace-torch + chgnet)..." -ForegroundColor Cyan
-    python -m pip install -e ".[torchsim]"
+    python -m pip install -e ".[test,torchsim]"
     python -m pip install mace-torch chgnet
 } else {
     Write-Host "Skipping heavy MLIP deps. Pass -InstallHeavyMLIP to include them." -ForegroundColor Yellow

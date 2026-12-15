@@ -14,11 +14,13 @@ dependencies = [
     "ase>=3.28",
     "requests>=2.32",
     "jsonschema>=4.0",
-    "PyYAML>=6.0",
     "rfc8785>=0.1",
 ]
 
 [project.optional-dependencies]
+# PyYAML parses workflow fixtures in the nightly feedback tests only.
+test = ["pytest", "PyYAML>=6.0"]
+
 # TorchSim batched-GPU backend used by scripts/run_ni_gpu_loop.py and
 # lupine_distill/backends/torchsim.py. Installs the torch-sim-atomistic
 # distribution (import name torch_sim) plus the MACE foundation model stack.
