@@ -117,6 +117,19 @@ fn exact_single_difference(x: u64, y: u64) -> bool {
     n == 0 || n.ilog2() - n.trailing_zeros() < 24
 }
 
+pub(crate) fn exact_row_packed_ev(frame_ev: f64, base_ev: f64) -> [u8; 16] {
+    let x = frame_ev.to_bits();
+    let y = base_ev.to_bits();
+    let reference = DOUBLE.difference(x, y);
+    let early = SINGLE.difference(narrow(x), narrow(y)) as u32;
+    let late = narrow(reference) as u32;
+    let mut out = [0_u8; 16];
+    out[0..8].copy_from_slice(&reference.to_le_bytes());
+    out[8..12].copy_from_slice(&early.to_le_bytes());
+    out[12..16].copy_from_slice(&late.to_le_bytes());
+    out
+}
+
 pub fn verify(study: &Analysis) -> Result<String, String> {
     let offset = f64::from(study.settings.offset_ev).to_bits();
     let mut hash = Sha256::new();

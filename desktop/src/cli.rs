@@ -1,7 +1,7 @@
 //! Display-free verification of the same study and data the app shows.
 
 use crate::{
-    record,
+    durable, record,
     study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Settings},
     validation,
 };
@@ -15,6 +15,10 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine --check-csv PATH     Compare local energy gaps in eV
   lupine --import-csv IN OUT  Save a replayable JSON study from a CSV
   lupine --verify PATH        Recalculate a saved study and compare its bytes
+  lupine --save-durable-run PATH
+                              Save the bundled recovered durable run offline
+  lupine --verify-durable-run PATH [A_BIN B_BIN]
+                              Verify an exported durable run and optional part bytes
   lupine --check-lammps [EXE] Run a trusted local LAMMPS dimer test
   lupine --check-pytorch [PYTHON] [PROOF_DIR]
                               Run the local dimer and precision tests
@@ -36,6 +40,7 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 return Err("The reference document differs from the v1 example.".into());
             }
             record::replay(&bytes)?;
+            durable::bundled()?;
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
                 analysis.rows.len(),
@@ -92,6 +97,59 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 if study.local() { "row" } else { "frame" },
                 study.rows[index].pair.frame_id,
                 record::digest(&bytes)
+            ))
+        }
+        ("--save-durable-run", 2) => {
+            let checked = durable::bundled()?;
+            record::write(Path::new(&args[1]), &checked.raw_document, false)?;
+            Ok(format!(
+                "Saved {} bytes ({}). SHA-256 {}",
+                checked.raw_document.len(),
+                checked.bundle.run.run_id,
+                checked.file_sha256
+            ))
+        }
+        ("--verify-durable-run", 2 | 4) => {
+            let bytes = record::read(Path::new(&args[1]))?;
+            let checked = durable::replay(&bytes)?;
+            if args.len() == 4 {
+                if checked.parts.len() != 2
+                    || checked.parts[0].raw_bytes.is_none()
+                    || checked.parts[1].raw_bytes.is_none()
+                {
+                    return Err(
+                        "Both Part A and Part B must be verified before exporting local replay binaries."
+                            .into(),
+                    );
+                }
+                record::write(
+                    Path::new(&args[2]),
+                    checked.parts[0].raw_bytes.as_deref().unwrap(),
+                    false,
+                )?;
+                record::write(
+                    Path::new(&args[3]),
+                    checked.parts[1].raw_bytes.as_deref().unwrap(),
+                    false,
+                )?;
+            }
+            Ok(format!(
+                "PASS  Durable run {} ({}, outside_mlip_release_gate={}). {}/{} parts verified, {} attempts, {} hold, {} refused late, combined_sha256 {}. File SHA-256 {}",
+                checked.bundle.run.run_id,
+                checked.bundle.category,
+                checked.bundle.outside_mlip_release_gate,
+                checked.verified_parts_count,
+                checked.parts.len(),
+                checked.bundle.attempts.len(),
+                checked.interrupted_holds_count,
+                checked.refused_submissions.len(),
+                checked
+                    .bundle
+                    .run
+                    .combined_sha256
+                    .as_deref()
+                    .unwrap_or("incomplete"),
+                checked.file_sha256
             ))
         }
         ("--check-lammps", 1..=2) | ("--check-pytorch", 1..=3) => {

@@ -67,7 +67,7 @@ Choose an environment, browse for a trusted executable or leave the path blank f
 * **LAMMPS** runs a fixed 400-step Lennard-Jones dimer. The adapter checks 81 samples against an independent velocity-Verlet calculation. The desktop also compares them with the archived trace.
 * **PyTorch + TensorLean** uses a Python environment with CPU-capable PyTorch. It runs the dimer and repeats the original precision study at zero offset and 1.5 meV, regardless of the current exploratory settings. Lupine compares the SHA-256 digest of all 3,714 computed gaps against its own calculation and checks hashes of recorded TensorLean evidence. You can optionally compare the research archive's proof folder. No Lean compiler runs in the app and no end-to-end proof is claimed.
 
-**Save run** exports a separate JSON receipt of a successful local run, including the trajectory, version, input fingerprint and acceptance measurements. Run receipts are for inspection in other tools. Only study documents can be opened in Lupine. See [engine setup and validation](engines/README.md).
+**Save run** on **Dynamics lab** exports a separate JSON receipt of a successful local dimer run, including the trajectory, version, input fingerprint and acceptance measurements. On **Run recovery** (`dev.lupine.durable-run/v1`), Lupine opens exported durable experiment bundles completely offline, displaying input identity, the two 619-row shards, mid-flight interruption and hold state, refused late submissions, hardware provenance, and local `A.bin` / `B.bin` replay downloads. The halide arithmetic fixture is labeled `pipeline_check` and stays outside the MLIP release gate. See [engine setup and validation](engines/README.md).
 
 ## Build and verify
 
@@ -85,6 +85,8 @@ A display is unnecessary for the command-line checks. All commands except the la
 ./target/release/lupine --self-test
 ./target/release/lupine --save-study reference.lupine.json
 ./target/release/lupine --verify reference.lupine.json
+./target/release/lupine --save-durable-run recovered-run.lupine.json
+./target/release/lupine --verify-durable-run recovered-run.lupine.json A.bin B.bin
 ./target/release/lupine --save-example pairs.csv
 ./target/release/lupine --check-csv pairs.csv
 ./target/release/lupine --import-csv pairs.csv local.lupine.json

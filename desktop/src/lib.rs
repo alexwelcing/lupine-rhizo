@@ -2,6 +2,7 @@
 
 pub mod cli;
 mod desk;
+pub mod durable;
 mod exact;
 mod record;
 mod study;

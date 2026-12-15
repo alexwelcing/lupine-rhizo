@@ -78,7 +78,7 @@ fn shortcuts() -> View {
         "Ctrl"
     };
     let commands = [
-        ("Switch tabs", format!("{modifier} + 1 / 2 / 3")),
+        ("Switch tabs", format!("{modifier} + 1 / 2 / 3 / 4")),
         ("Browse pairs or samples", "←    →".into()),
         ("Open and verify", format!("{modifier} + O")),
         ("Save study or run", format!("{modifier} + S")),
@@ -114,6 +114,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
             "Lupine grouped 2,279 frames by composition and used the lowest total energy in each group as its reference. Ties follow file order. Frame numbers start at zero. All 1,238 non-reference pairs in 45 groups are included. The retained flag marks a separate 963-pair subset and does not filter this study."))
         .child(paragraph("Scope of the evidence",
             "The original T4 and L4 runs agreed bit for bit on single- and double-precision subtractions. The subtract-first variant was evaluated on CPU. These checks concern arithmetic on recorded cell energies. They establish neither DFT accuracy nor a migration barrier."))
+        .child(paragraph("Durable run recovery (pipeline check)",
+            "Open an exported dev.lupine.durable-run/v1 bundle offline in Run recovery. Lupine checks the input digest, the two 619-row shards, any mid-flight hold and replacement authorization, refused late submissions, and all 19,808 packed <dff bytes against integer significands. Download A.bin and B.bin for local replay. This arithmetic pipeline check stays outside the MLIP release gate."))
         .child(line())
         .child(paragraph("Independent dynamics check",
             "The two particles start at rest, 1.2 σ apart. One unit each of mass, length σ and energy ε gives a time unit τ = σ√(m/ε). Velocity Verlet advances 400 steps of 0.005 τ at constant particle number, volume and energy. The pair potential is 4 ε [(σ/r)¹² − (σ/r)⁶]."))

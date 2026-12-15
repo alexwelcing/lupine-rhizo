@@ -3,6 +3,7 @@
 //! selecting an environment, or starting Lupine.
 
 use crate::{
+    durable::{self, VerifiedDurableRun},
     record,
     study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Order, Settings},
     validation::{self, Checks},
@@ -27,15 +28,17 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Study,
+    Recovery,
     Lab,
     Methods,
 }
 
 impl Page {
-    pub const ALL: [Self; 3] = [Self::Study, Self::Lab, Self::Methods];
+    pub const ALL: [Self; 4] = [Self::Study, Self::Recovery, Self::Lab, Self::Methods];
     pub fn name(self) -> &'static str {
         match self {
             Self::Study => "Precision study",
+            Self::Recovery => "Run recovery",
             Self::Lab => "Dynamics lab",
             Self::Methods => "Methods",
         }
@@ -158,6 +161,7 @@ pub struct Desk {
     owner: Owner,
     pub page: Signal<Page>,
     pub analysis: Signal<Arc<Analysis>>,
+    pub durable_run: Signal<Arc<VerifiedDurableRun>>,
     pub selected: Signal<usize>,
     pub magnify: Signal<bool>,
     pub phase: Signal<Phase>,
@@ -178,6 +182,7 @@ impl Desk {
     pub fn new() -> Result<Self, String> {
         let study = Analysis::evaluate(Settings::default())?;
         study.reference_check()?;
+        let durable_run = durable::bundled()?;
         let selected = study
             .index_of(EXAMPLE_FRAME)
             .ok_or("Missing reference frame")?;
@@ -193,6 +198,7 @@ impl Desk {
             owner: Owner::current(),
             page: signal(Page::Study),
             analysis: signal(Arc::new(study)),
+            durable_run: signal(Arc::new(durable_run)),
             selected: signal(selected),
             magnify: signal(false),
             phase: signal(Phase::Idle),
@@ -224,7 +230,10 @@ impl Desk {
     }
 
     fn bind_shortcuts(self) {
-        for (key, page) in ["mod+1", "mod+2", "mod+3"].into_iter().zip(Page::ALL) {
+        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4"]
+            .into_iter()
+            .zip(Page::ALL)
+        {
             on_key(key, move |_| self.go(page));
         }
         // A native picker may take focus before the window receives key-up.
@@ -244,7 +253,7 @@ impl Desk {
             on_key(key, move |_| match self.page.get_untracked() {
                 Page::Study => self.step_frame(shift),
                 Page::Lab => self.move_sample(shift),
-                Page::Methods => {}
+                Page::Recovery | Page::Methods => {}
             });
         }
     }
@@ -332,6 +341,90 @@ impl Desk {
         }
     }
 
+    pub fn verify_durable(self) {
+        let result = self
+            .durable_run
+            .with_untracked(|run| durable::replay(&run.raw_document));
+        match result {
+            Ok(checked) => {
+                let bytes = checked.bundle.run.combined_byte_length.unwrap_or_else(|| {
+                    checked
+                        .parts
+                        .iter()
+                        .filter_map(|p| p.raw_bytes.as_ref().map(Vec::len))
+                        .sum()
+                });
+                self.info(format!(
+                    "Offline integer check matched {bytes} packed <dff bytes across {}/{} parts ({} attempts, {} hold, {} refused late).",
+                    checked.verified_parts_count,
+                    checked.parts.len(),
+                    checked.bundle.attempts.len(),
+                    checked.interrupted_holds_count,
+                    checked.refused_submissions.len()
+                ));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn reset_durable(self) {
+        match durable::bundled() {
+            Ok(run) => {
+                let id = run.bundle.run.run_id.clone();
+                self.durable_run.set(Arc::new(run));
+                self.info(format!("Loaded bundled Stage 3 durable run {id}."));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn save_durable_part(self, part_index: usize) {
+        if self.file_busy.get_untracked() {
+            return;
+        }
+        let Some((part_id, bytes, sha)) = self.durable_run.with_untracked(|run| {
+            let part = run.parts.get(part_index)?;
+            let raw = part.raw_bytes.clone()?;
+            let digest = part.output_sha256.clone().unwrap_or_default();
+            Some((part.part_id.clone(), raw, digest))
+        }) else {
+            self.error("This part has no verified accepted result to download.");
+            return;
+        };
+        let default_name = format!("{part_id}.bin");
+        self.file_busy.set(true);
+        let chosen = pick_save_path(
+            SaveDialog::new()
+                .file_name(&default_name)
+                .filter(FileFilter::new("Packed <dff binary", ["bin"]))
+                .button_label("Save"),
+        );
+        self.owner.run(|| {
+            spawn(async move {
+                let result: Result<_, String> = async {
+                    let Some(path) = chosen.await? else {
+                        return Ok(None);
+                    };
+                    let n = bytes.len();
+                    blocking(move || record::write(&path, &bytes, true))
+                        .await
+                        .map_err(|_| "Save task stopped unexpectedly.")??;
+                    Ok(Some(n))
+                }
+                .await;
+                self.file_busy.set(false);
+                match result {
+                    Ok(Some(n)) => self.info(format!(
+                        "Saved Part {part_id} local replay ({n} bytes, SHA-256 {}…).",
+                        &sha[..sha.len().min(16)]
+                    )),
+                    Ok(None) => {}
+                    Err(e) => self.error(e),
+                }
+            });
+        });
+    }
+
     pub fn open_study(self) {
         if self.file_busy.get_untracked() {
             return;
@@ -339,22 +432,33 @@ impl Desk {
         self.file_busy.set(true);
         let chosen = pick_paths(
             OpenDialog::files()
-                .title("Open energy pairs in eV or a saved study")
-                .filter(FileFilter::new("Energy pairs or study", ["csv", "json"]))
+                .title("Open energy pairs in eV, a saved study, or an exported durable run")
+                .filter(FileFilter::new(
+                    "Energy CSV, study or durable run",
+                    ["csv", "json"],
+                ))
                 .button_label("Open"),
         );
+        enum OpenedDocument {
+            Study(Analysis, usize, String, bool),
+            Durable(Arc<VerifiedDurableRun>),
+        }
         self.owner.run(|| {
             spawn(async move {
                 let result: Result<_, String> = async {
                     let Some(path) = chosen.await?.and_then(|mut v| v.pop()) else {
                         return Ok(None);
                     };
-                    let data = blocking(move || {
+                    let opened = blocking(move || {
                         let data = record::read(&path)?;
                         let csv = path
                             .extension()
                             .and_then(|x| x.to_str())
                             .is_some_and(|v| v.eq_ignore_ascii_case("csv"));
+                        if !csv && durable::is_durable_run_json(&data) {
+                            let verified = durable::replay(&data)?;
+                            return Ok::<_, String>(OpenedDocument::Durable(Arc::new(verified)));
+                        }
                         let (study, index) = if csv {
                             let study = Analysis::from_csv(&data, Settings::default())?;
                             let index = if study.local() {
@@ -366,16 +470,21 @@ impl Desk {
                         } else {
                             record::replay(&data)?
                         };
-                        Ok::<_, String>((study, index, record::digest(&data), csv))
+                        Ok(OpenedDocument::Study(
+                            study,
+                            index,
+                            record::digest(&data),
+                            csv,
+                        ))
                     })
                     .await
                     .map_err(|_| "Replay task stopped unexpectedly.")??;
-                    Ok(Some(data))
+                    Ok(Some(opened))
                 }
                 .await;
                 self.file_busy.set(false);
                 match result {
-                    Ok(Some((study, index, hash, csv))) => {
+                    Ok(Some(OpenedDocument::Study(study, index, hash, csv))) => {
                         let n = study.rows.len();
                         let bundled = !study.local();
                         self.load(study, index);
@@ -395,6 +504,17 @@ impl Desk {
                             )
                         });
                     }
+                    Ok(Some(OpenedDocument::Durable(verified))) => {
+                        let run_id = verified.bundle.run.run_id.clone();
+                        let verified_parts = verified.verified_parts_count;
+                        let total_parts = verified.parts.len();
+                        let hash_prefix = verified.file_sha256[..16].to_owned();
+                        self.go(Page::Recovery);
+                        self.durable_run.set(verified);
+                        self.info(format!(
+                            "Verified durable run {run_id} offline ({verified_parts}/{total_parts} parts verified). File SHA-256 {hash_prefix}…"
+                        ));
+                    }
                     Ok(None) => {}
                     Err(err) => self.error(err),
                 }
@@ -406,16 +526,22 @@ impl Desk {
         if self.file_busy.get_untracked() {
             return;
         }
-        let lab = self.page.get_untracked() == Page::Lab;
+        let current_page = self.page.get_untracked();
+        let lab = current_page == Page::Lab;
+        let recovery = current_page == Page::Recovery;
         let run = self.slot().result.get_untracked();
         if lab && run.is_none() {
             self.error("Complete a local run before saving a receipt.");
             return;
         }
+        let durable_bytes =
+            recovery.then(|| self.durable_run.with_untracked(|r| r.raw_document.clone()));
         let study = self.analysis.get_untracked();
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
         let name = if lab {
             "lupine-run.json"
+        } else if recovery {
+            "recovered-run.lupine.json"
         } else if study.local() {
             "energy-pairs.lupine.json"
         } else {
@@ -449,6 +575,8 @@ impl Desk {
                                 "checks": valid.checks,
                                 "run": receipt,
                             }))?
+                        } else if let Some(raw) = durable_bytes {
+                            raw
                         } else {
                             record::document(&study, frame)?
                         };
@@ -459,7 +587,17 @@ impl Desk {
                 }.await;
                 self.file_busy.set(false);
                 match result {
-                    Ok(Some(hash)) => self.info(format!("Saved {}. File SHA-256 {}…", if lab { "run receipt" } else { "study" }, &hash[..16])),
+                    Ok(Some(hash)) => self.info(format!(
+                        "Saved {}. File SHA-256 {}…",
+                        if lab {
+                            "run receipt"
+                        } else if recovery {
+                            "durable run"
+                        } else {
+                            "study"
+                        },
+                        &hash[..16]
+                    )),
                     Ok(None) => {}
                     Err(error) => self.error(error),
                 }

@@ -1,0 +1,492 @@
+//! Offline inspector for exported durable experiment runs (`dev.lupine.durable-run/v1`).
+//!
+//! Displays input identity, the two parts, the mid-flight interruption and hold,
+//! the refused late submissions, the verified combined result, and local `<dff`
+//! binary replay downloads without any network dependence.
+
+use super::*;
+use crate::durable::{
+    DurableAttemptEntry, RefusedSubmission, VerifiedDurableRun, VerifiedPartReplay,
+};
+
+fn pill(label: String, good: bool) -> View {
+    let (bg, fg) = if good { (WASH, TEAL) } else { (PEACH, RUST) };
+    row()
+        .bg(bg)
+        .rounded(px(999.0))
+        .px(px(11.0))
+        .py(px(4.0))
+        .gap(px(6.0))
+        .child(good.then(|| glyph(Glyph::Check, fg, 14.0)))
+        .child(strong(label, 12.0, fg).letter_spacing(px(0.6)))
+}
+
+fn kv_row(label: &'static str, value: String, mono: bool) -> View {
+    row()
+        .justify_between()
+        .items_start()
+        .gap(px(14.0))
+        .child(body(label, 14.0, MUTED))
+        .child({
+            let t = strong(value, 13.5, INK).tabular_nums();
+            if mono { t.font_family("monospace") } else { t }
+        })
+}
+
+fn short_hash(hash: &str) -> String {
+    if hash.len() > 20 {
+        format!("{}…{}", &hash[..12], &hash[hash.len() - 8..])
+    } else {
+        hash.to_owned()
+    }
+}
+
+fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
+    let ok = run.bundle.run.can_claim_success;
+    let status_label = if ok {
+        "COMPLETED & VERIFIED"
+    } else {
+        "INCOMPLETE · ON HOLD"
+    };
+    let early_total: usize = run.parts.iter().map(|p| p.early_outside_1_5_mev).sum();
+    let late_total: usize = run.parts.iter().map(|p| p.late_outside_1_5_mev).sum();
+    let lost_frames: Vec<String> = run
+        .parts
+        .iter()
+        .flat_map(|p| p.lost_frame_ids_early.iter().map(u32::to_string))
+        .collect();
+    let lost_summary = if lost_frames.is_empty() {
+        "0 lost".to_owned()
+    } else {
+        format!("Frame {} recovered", lost_frames.join(", "))
+    };
+    let bytes_summary = match run.bundle.run.combined_byte_length {
+        Some(n) => format!("{n} packed bytes"),
+        None => format!(
+            "{}/{} parts verified",
+            run.verified_parts_count,
+            run.parts.len()
+        ),
+    };
+
+    view()
+        .bg(NIGHT)
+        .rounded(px(16.0))
+        .p(px(22.0))
+        .gap(px(16.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(12.0))
+                .child(caption(
+                    "PIPELINE CHECK   ·   OUTSIDE MLIP RELEASE GATE   ·   OFFLINE VERIFIED",
+                    LIME,
+                ))
+                .child(strong(status_label, 13.0, if ok { AQUA } else { APRICOT })),
+        )
+        .child(
+            view()
+                .gap(px(18.0))
+                .when(!narrow, |v| v.flex_row())
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(4.0))
+                        .child(caption("VERIFIED OUTPUT", FAINT))
+                        .child(strong(bytes_summary, 22.0, ON_NIGHT).tabular_nums())
+                        .child(body(
+                            format!(
+                                "{early_total} → {late_total} outside 1.5 meV · {lost_summary}"
+                            ),
+                            14.0,
+                            AQUA,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(4.0))
+                        .child(caption("RECOVERY LIFECYCLE", FAINT))
+                        .child(
+                            strong(
+                                format!(
+                                    "{} attempts · {} hold · {} refused late",
+                                    run.bundle.attempts.len(),
+                                    run.interrupted_holds_count,
+                                    run.refused_submissions.len()
+                                ),
+                                20.0,
+                                ON_NIGHT,
+                            )
+                            .tabular_nums(),
+                        )
+                        .child(body(
+                            format!(
+                                "{} explicit replacement authorized · 0 automatic paid retries",
+                                run.replacements_authorized_count
+                            ),
+                            14.0,
+                            FAINT,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(4.0))
+                        .child(caption("DEVICE PROVENANCE", FAINT))
+                        .child(strong(
+                            if run.cuda_verified_parts_count > 0 {
+                                format!("{} GPU PTX parts verified", run.cuda_verified_parts_count)
+                            } else {
+                                "CPU IEEE-754 verified".to_owned()
+                            },
+                            20.0,
+                            ON_NIGHT,
+                        ))
+                        .child(body(
+                            "Recomputed bit-for-bit against exact integer significands.",
+                            14.0,
+                            FAINT,
+                        )),
+                ),
+        )
+}
+
+fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
+    let idx = part.part_index;
+    let part_name = part.part_id.clone();
+    let can_download = part.verified && part.raw_bytes.is_some();
+    let row_span = format!(
+        "Rows {}..{} ({} pairs · {} B)",
+        part.start_row,
+        part.end_row,
+        part.end_row - part.start_row,
+        part.expected_bytes
+    );
+    let lost_text = if part.lost_frame_ids_early.is_empty() {
+        "0 nonzero gaps erased".to_owned()
+    } else {
+        format!(
+            "Frame {} erased in round-first → 0 in subtract-first",
+            part.lost_frame_ids_early
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let device_line = match &part.accepted_device {
+        Some(dev) if dev.cuda_used => format!(
+            "{} ({}) · CUDA PTX {} µs",
+            dev.gpu_name.as_deref().unwrap_or("NVIDIA GPU"),
+            dev.compute_capability.as_deref().unwrap_or("sm"),
+            dev.kernel_elapsed_us.unwrap_or(0)
+        ),
+        Some(_) => "CPU IEEE-754 binary64 / binary32".to_owned(),
+        None => "Uncommitted · awaiting operator replacement".to_owned(),
+    };
+    let download_label: &'static str = match part.part_id.as_str() {
+        "A" => "Download A.bin",
+        "B" => "Download B.bin",
+        _ => "Download part.bin",
+    };
+
+    surface()
+        .flex_1()
+        .p(px(20.0))
+        .gap(px(11.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .gap(px(10.0))
+                .child(strong(format!("Part {part_name}"), 20.0, INK))
+                .child(pill(
+                    if part.verified {
+                        format!("VERIFIED · {} ATTEMPT(S)", part.attempt_count)
+                    } else {
+                        format!("{} · UNVERIFIED", part.status.to_uppercase())
+                    },
+                    part.verified,
+                )),
+        )
+        .child(body(row_span, 14.0, MUTED).tabular_nums())
+        .child(line())
+        .child(kv_row(
+            "Discrepancies > 1.5 meV",
+            if part.verified {
+                format!(
+                    "{} round-first → {} subtract-first",
+                    part.early_outside_1_5_mev, part.late_outside_1_5_mev
+                )
+            } else {
+                "—".to_owned()
+            },
+            false,
+        ))
+        .child(kv_row("Erased nonzero gaps", lost_text, false))
+        .child(kv_row(
+            "Accepted output SHA-256",
+            part.output_sha256
+                .as_deref()
+                .map(short_hash)
+                .unwrap_or_else(|| "none (uncommitted)".into()),
+            true,
+        ))
+        .child(kv_row(
+            "Accepted receipt",
+            part.accepted_receipt_id
+                .clone()
+                .unwrap_or_else(|| "none".into()),
+            true,
+        ))
+        .child(kv_row("Verified device", device_line, false))
+        .child(
+            row().pt(px(4.0)).justify_end().child(
+                action(download_label, false, Some(Glyph::Save), move || {
+                    desk.save_durable_part(idx)
+                })
+                .label(format!(
+                    "Save verified binary replay bytes for Part {part_name}"
+                ))
+                .disabled(move || !can_download || desk.file_busy.get()),
+            ),
+        )
+}
+
+fn attempt_row(att: &DurableAttemptEntry) -> View {
+    let good = att.status == "completed";
+    let title_text = format!(
+        "Part {} · Attempt generation {} ({})",
+        att.part_id, att.generation, att.session_id
+    );
+    let device_desc = if att.device.cuda_used {
+        format!(
+            "{} · {} · PTX {}",
+            att.device.gpu_name.as_deref().unwrap_or("CUDA GPU"),
+            att.device.compute_capability.as_deref().unwrap_or("sm"),
+            att.device
+                .ptx_sha256
+                .as_deref()
+                .map(short_hash)
+                .unwrap_or_else(|| "verified".into())
+        )
+    } else {
+        att.device
+            .runtime
+            .clone()
+            .unwrap_or_else(|| "CPU session".into())
+    };
+    let outcome = match (att.status.as_str(), att.close_reason.as_deref()) {
+        ("completed", _) => format!(
+            "Committed & verified ({})",
+            att.receipt_id.as_deref().unwrap_or("receipt recorded")
+        ),
+        ("expired_hold", reason) => format!(
+            "Interrupted before D1 commit → explicit hold ({})",
+            reason.unwrap_or("lease_expired")
+        ),
+        (other, reason) => format!("{other} ({})", reason.unwrap_or("closed")),
+    };
+
+    view()
+        .p(px(14.0))
+        .rounded(px(11.0))
+        .border_1()
+        .border_color(LINE)
+        .bg(if good { PAPER } else { PEACH })
+        .gap(px(5.0))
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(strong(title_text, 15.0, INK))
+                .child(pill(att.status.to_uppercase(), good)),
+        )
+        .child(body(outcome, 14.0, if good { TEAL } else { RUST }))
+        .child(
+            body(
+                format!(
+                    "Attempt ID {} · Revision {} · {}",
+                    att.attempt_id, att.runner_revision, device_desc
+                ),
+                13.0,
+                MUTED,
+            )
+            .font_family("monospace"),
+        )
+}
+
+fn refused_row(item: &RefusedSubmission) -> View {
+    view()
+        .p(px(13.0))
+        .rounded(px(10.0))
+        .bg(PEACH)
+        .gap(px(4.0))
+        .child(
+            row()
+                .justify_between()
+                .gap(px(8.0))
+                .child(strong(
+                    format!(
+                        "Decision #{} · Part {} late submission refused",
+                        item.seq, item.part_id
+                    ),
+                    14.5,
+                    RUST,
+                ))
+                .child(strong(item.reason_code.clone(), 12.5, RUST).font_family("monospace")),
+        )
+        .child(
+            body(
+                format!(
+                    "Attempt {} · {} at {}",
+                    item.attempt_id.as_deref().unwrap_or("unknown"),
+                    item.decision,
+                    item.created_at
+                ),
+                13.0,
+                INK,
+            )
+            .font_family("monospace"),
+        )
+}
+
+pub fn page(desk: Desk, narrow: bool) -> View {
+    let run = desk.durable_run.get();
+    let header_meta = &run.bundle.run;
+
+    let identity_card = surface()
+        .p(px(21.0))
+        .gap(px(10.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(caption("INPUT & SPECIFICATION IDENTITY", TEAL))
+                .child(
+                    row()
+                        .gap(px(8.0))
+                        .child(action(
+                            "Verify all 19,808 bytes",
+                            true,
+                            Some(Glyph::Check),
+                            move || desk.verify_durable(),
+                        ))
+                        .child(action(
+                            "Bundled Stage 3 run",
+                            false,
+                            Some(Glyph::Reset),
+                            move || desk.reset_durable(),
+                        )),
+                ),
+        )
+        .child(kv_row("Run identifier", header_meta.run_id.clone(), true))
+        .child(kv_row(
+            "Allowlisted task",
+            format!(
+                "{} (pipeline_check — outside MLIP release gate)",
+                header_meta.task_id
+            ),
+            true,
+        ))
+        .child(kv_row(
+            "Fixture & source commit",
+            format!(
+                "{} @ {}",
+                header_meta.fixture_id,
+                short_hash(&header_meta.source_commit)
+            ),
+            true,
+        ))
+        .child(kv_row(
+            "Input CSV SHA-256 (halides.csv)",
+            header_meta.input_sha256.clone(),
+            true,
+        ))
+        .child(kv_row(
+            "Immutable spec SHA-256",
+            header_meta.spec_sha256.clone(),
+            true,
+        ))
+        .child(kv_row(
+            "Combined output SHA-256",
+            header_meta
+                .combined_sha256
+                .clone()
+                .unwrap_or_else(|| "incomplete (run not finished)".into()),
+            true,
+        ))
+        .child(kv_row(
+            "Runner revision",
+            header_meta.expected_runner_revision.clone(),
+            true,
+        ))
+        .child(kv_row(
+            "Export bundle SHA-256",
+            short_hash(&run.file_sha256),
+            true,
+        ));
+
+    let parts_row = view()
+        .gap(px(18.0))
+        .when(!narrow, |v| v.flex_row().items_stretch())
+        .children(run.parts.iter().map(|part| part_card(desk, part)));
+
+    let attempts_card = surface()
+        .p(px(21.0))
+        .gap(px(12.0))
+        .selectable(true)
+        .child(caption("ATTEMPTS, INTERRUPTION & REPLACEMENT", TEAL))
+        .child(body(
+            "When a compute session disappears between R2 staging and D1 commit, lease expiry places the unfinished part on an explicit hold without automatic paid retries. A fresh operator decision authorizes one replacement generation for the unfinished part only.",
+            14.5,
+            MUTED,
+        ))
+        .children(run.bundle.attempts.iter().map(attempt_row));
+
+    let refusals_card = surface()
+        .p(px(21.0))
+        .gap(px(12.0))
+        .selectable(true)
+        .child(caption("REFUSED STALE & DUPLICATE SUBMISSIONS", RUST))
+        .child(if run.refused_submissions.is_empty() {
+            view().child(body(
+                "No stale or conflicting submissions were recorded in this run.",
+                14.5,
+                MUTED,
+            ))
+        } else {
+            view()
+                .gap(px(10.0))
+                .children(run.refused_submissions.iter().map(refused_row))
+        })
+        .child(line())
+        .child(body(
+            "Epistemic boundary: this halide rounding audit is an infrastructure pipeline check verifying durable session recovery, stale-writer fencing, and IEEE-754 packed-byte reproducibility. It is explicitly excluded from the MLIP physical accuracy release gate.",
+            14.0,
+            MUTED,
+        ));
+
+    view()
+        .gap(px(21.0))
+        .child(title(
+            "Durable run recovery",
+            "Inspect an exported experiment offline: input identity, mid-flight interruption, refused late writers and verified binary replay.",
+        ))
+        .child(summary_banner(&run, narrow))
+        .child(identity_card)
+        .child(parts_row)
+        .child(
+            view()
+                .gap(px(20.0))
+                .when(!narrow, |v| v.flex_row().items_start())
+                .child(attempts_card.when(!narrow, |v| v.flex_1().min_w(px(0.0))))
+                .child(refusals_card.when(!narrow, |v| v.flex_1().min_w(px(0.0)))),
+        )
+}

@@ -121,7 +121,45 @@ def exercise(binary, tmp):
     rejected = tmp / "refused.json"
     app("--import-csv", broken, rejected, accept=False)
     require(not rejected.exists(), "Failed import left a misleading study")
-    print("Reference and CSV replays matched. Edited studies, nonfinite input and overwrite refused.")
+
+    # Exercise offline durable run verification, local A.bin/B.bin replay extraction, and tamper refusal.
+    import base64
+    durable_doc = tmp / "recovered-run.lupine.json"
+    app("--save-durable-run", durable_doc)
+    app("--save-durable-run", durable_doc, accept=False)
+    part_a_bin = tmp / "A.bin"
+    part_b_bin = tmp / "B.bin"
+    durable_summary = app("--verify-durable-run", durable_doc, part_a_bin, part_b_bin)
+    require("pipeline_check" in durable_summary and "outside_mlip_release_gate=true" in durable_summary,
+            "Durable run summary missing pipeline_check gate boundary")
+    require(part_a_bin.stat().st_size == 9904 and part_b_bin.stat().st_size == 9904,
+            "Unexpected local replay part byte size")
+    require(hashlib.sha256(part_a_bin.read_bytes()).hexdigest()
+            == "730b5bee4715394a98ac244e8a50e66abd06ff0dbeee7f4b76fe2087763bf2cf",
+            "Part A local replay digest mismatch")
+    require(hashlib.sha256(part_b_bin.read_bytes()).hexdigest()
+            == "eaad52b1253a65a5fceae73e9e926175f19cc0d37f5d055400ede2a9ec392e47",
+            "Part B local replay digest mismatch")
+    require(hashlib.sha256(part_a_bin.read_bytes() + part_b_bin.read_bytes()).hexdigest()
+            == "61c30f7908af1404997063bf8bb7ef9e9b9c1f64bb76723da335d3f2a91e4fd7",
+            "Combined local replay digest mismatch")
+
+    bundle = json.loads(durable_doc.read_bytes())
+    spoof_gate = json.loads(durable_doc.read_bytes())
+    spoof_gate["outside_mlip_release_gate"] = False
+    tampered_run = tmp / "tampered-run.lupine.json"
+    tampered_run.write_text(json.dumps(spoof_gate), encoding="utf-8")
+    app("--verify-durable-run", tampered_run, accept=False)
+
+    flipped_bundle = json.loads(json.dumps(bundle))
+    raw_b = bytearray(base64.b64decode(flipped_bundle["parts"][1]["verified_bytes_base64"]))
+    raw_b[8] ^= 0x01
+    flipped_bundle["parts"][1]["output_sha256"] = hashlib.sha256(bytes(raw_b)).hexdigest()
+    flipped_bundle["parts"][1]["verified_bytes_base64"] = base64.b64encode(bytes(raw_b)).decode("ascii")
+    tampered_run.write_text(json.dumps(flipped_bundle), encoding="utf-8")
+    app("--verify-durable-run", tampered_run, accept=False)
+
+    print("Reference, CSV and durable run replays matched. Edited studies, tampered runs, nonfinite input and overwrite refused.")
     return rows
 
 

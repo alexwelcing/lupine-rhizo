@@ -5,6 +5,7 @@ mod charts;
 mod lab;
 mod methods;
 mod precision;
+mod recovery;
 
 use crate::desk::{Desk, Page};
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -239,12 +240,9 @@ fn header(desk: Desk, compact: bool) -> View {
     let disabled = move || {
         desk.file_busy.get() || (desk.page.get() == Page::Lab && desk.slot().result.get().is_none())
     };
-    let name = move || {
-        if desk.page.get() == Page::Lab {
-            "Save run"
-        } else {
-            "Save study"
-        }
+    let name = move || match desk.page.get() {
+        Page::Lab | Page::Recovery => "Save run",
+        Page::Study | Page::Methods => "Save study",
     };
     view()
         .bg(PANEL)
@@ -269,12 +267,16 @@ fn header(desk: Desk, compact: bool) -> View {
                         .gap(px(10.0))
                         .child(
                             action(
-                                if compact { "Open" } else { "Open CSV or study" },
+                                if compact {
+                                    "Open"
+                                } else {
+                                    "Open CSV, study or run"
+                                },
                                 false,
                                 Some(Glyph::Open),
                                 move || desk.open_study(),
                             )
-                            .label("Open an energy CSV or verify a saved study")
+                            .label("Open an energy CSV, saved study, or exported durable run")
                             .disabled(move || desk.file_busy.get()),
                         )
                         .child(
@@ -340,6 +342,7 @@ pub fn root(desk: Desk) -> View {
             let page = desk.page.get();
             let content = match page {
                 Page::Study => precision::page(desk, narrow),
+                Page::Recovery => recovery::page(desk, narrow),
                 Page::Lab => lab::page(desk, narrow),
                 Page::Methods => methods::page(desk, narrow),
             };
