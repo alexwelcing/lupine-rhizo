@@ -1,0 +1,26 @@
+name = "lupine-durable-staging"
+main = "src/stagingDurableWorker.ts"
+compatibility_date = "2026-04-25"
+compatibility_flags = ["nodejs_compat"]
+
+# Isolated staging bindings for Stage 3 durable session recovery rehearsals.
+# Zero crons, zero production D1 (`glim-ledger`), zero production R2 (`glim-artifacts`),
+# and zero paid AI/GCP dispatch bindings.
+
+[vars]
+SESSION_PULL_ENABLED = "true"
+
+[[r2_buckets]]
+binding = "ARTIFACTS"
+bucket_name = "lupine-durable-staging-artifacts"
+
+[[durable_objects.bindings]]
+name = "DURABLE_LEDGER"
+class_name = "DurableSessionLedgerDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DurableSessionLedgerDO"]
+
+# Operator authentication secret (set via `wrangler secret put INTERNAL_TASK_TOKEN --config wrangler.staging.toml`).
+# Short-lived experiment sessions authenticate solely via `Bearer lpsess_...` grants verified in SQLite.

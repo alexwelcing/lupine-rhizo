@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkAccess, isGatedRoute } from "../../middleware/access";
 import {
+  handleDurableSessionRoute,
   rebuildDurableExperimentView,
   sha256HexBytes,
   type ClockFn,
@@ -983,6 +984,31 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(rebuilt.parts[0].verified).toBe(true);
     expect(await sha256HexBytes(rebuilt.parts[0].bytes!)).toBe(EXPECTED_SHARD_A_SHA256);
     expect(rebuilt.parts[1].verified).toBe(false);
+
+    // Operator replay download serves ONLY verified D1-accepted bytes and refuses unverified parts
+    const bytesARes = await handleDurableSessionRoute(
+      harness.env,
+      new URL("https://glim.example.test/research/durable-runs/rollback-drill-01/parts/A/bytes"),
+      "GET",
+      "",
+      { operatorId: "operator-rb" },
+      harness.clock.now,
+    );
+    expect(bytesARes?.status).toBe(200);
+    expect(bytesARes?.headers.get("X-Output-Sha256")).toBe(EXPECTED_SHARD_A_SHA256);
+    const downloadedA = new Uint8Array(await bytesARes!.arrayBuffer());
+    expect(downloadedA.byteLength).toBe(9904);
+    expect(await sha256HexBytes(downloadedA)).toBe(EXPECTED_SHARD_A_SHA256);
+
+    const bytesBRes = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/parts/B/bytes",
+      "GET",
+      undefined,
+      { operatorId: "operator-rb" },
+    );
+    expect(bytesBRes.status).toBe(409);
+    expect(bytesBRes.json.reason_code).toBe("part_not_verified");
+
     expect(harness.fetchSpy).not.toHaveBeenCalled();
     expect(harness.queue.sent).toEqual([]);
   });
