@@ -1009,6 +1009,23 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(bytesBRes.status).toBe(409);
     expect(bytesBRes.json.reason_code).toBe("part_not_verified");
 
+    const exportRb = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/export",
+      "GET",
+      undefined,
+      { operatorId: "operator-rb" },
+    );
+    expect(exportRb.status).toBe(200);
+    expect(exportRb.json.format).toBe("dev.lupine.durable-run/v1");
+    expect(exportRb.json.category).toBe("pipeline_check");
+    expect(exportRb.json.outside_mlip_release_gate).toBe(true);
+    const exportedParts = exportRb.json.parts as Array<Record<string, unknown>>;
+    expect(exportedParts[0].verified).toBe(true);
+    expect(typeof exportedParts[0].verified_bytes_base64).toBe("string");
+    expect(exportedParts[1].verified).toBe(false);
+    expect(exportedParts[1].verified_bytes_base64).toBeNull();
+    expect(JSON.stringify(exportRb.json)).not.toContain("operator-rb");
+
     expect(harness.fetchSpy).not.toHaveBeenCalled();
     expect(harness.queue.sent).toEqual([]);
   });

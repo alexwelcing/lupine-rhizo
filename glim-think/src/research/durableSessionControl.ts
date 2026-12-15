@@ -2396,6 +2396,221 @@ export async function rebuildDurableExperimentView(
   };
 }
 
+export interface ExportedDurableDeviceProvenance {
+  runtime: string | null;
+  device_kind: string | null;
+  cuda_used: boolean;
+  gpu_name: string | null;
+  compute_capability: string | null;
+  cuda_driver_version: number | null;
+  vram_mib: number | null;
+  ptx_sha256: string | null;
+  kernel_elapsed_us: number | null;
+  dtype_assertions: string[];
+}
+
+export interface OfflineDurableRunExportBundle {
+  format: "dev.lupine.durable-run/v1";
+  category: "pipeline_check";
+  outside_mlip_release_gate: true;
+  run: {
+    run_id: string;
+    task_id: string;
+    entrypoint: string;
+    fixture_id: string;
+    source_commit: string;
+    spec_sha256: string;
+    input_sha256: string;
+    expected_runner_revision: string;
+    precision: string;
+    packing: string;
+    units: string;
+    split: string;
+    max_concurrent_claims: number;
+    total_parts_count: number;
+    status: DurableRunStatus;
+    rollback_active: boolean;
+    can_claim_success: boolean;
+    is_complete_and_verified: boolean;
+    combined_sha256: string | null;
+    combined_byte_length: number | null;
+    created_at: string;
+    updated_at: string;
+    finished_at: string | null;
+  };
+  parts: Array<{
+    part_id: string;
+    part_index: number;
+    start_row: number;
+    end_row: number;
+    expected_bytes: number;
+    input_sha256: string;
+    status: DurablePartStatus;
+    verified: boolean;
+    attempt_count: number;
+    replacement_authorized_generation: number;
+    accepted_attempt_id: string | null;
+    accepted_receipt_id: string | null;
+    output_sha256: string | null;
+    byte_length: number | null;
+    verified_bytes_base64: string | null;
+  }>;
+  attempts: Array<{
+    attempt_id: string;
+    part_id: string;
+    generation: number;
+    session_id: string;
+    runner_revision: string;
+    environment_digest: string;
+    status: DurableAttemptStatus;
+    claimed_at: string;
+    heartbeat_at: string;
+    lease_expires_at: string;
+    receipt_id: string | null;
+    close_reason: string | null;
+    device: ExportedDurableDeviceProvenance;
+  }>;
+  decisions: Array<{
+    seq: number;
+    decision_id: string;
+    part_id: string | null;
+    attempt_id: string | null;
+    actor_kind: "operator" | "worker" | "session" | "workflow";
+    decision: string;
+    reason_code: string;
+    created_at: string;
+  }>;
+}
+
+function sanitizeExportDeviceProvenance(deviceJson: string): ExportedDurableDeviceProvenance {
+  let raw: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(deviceJson) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      raw = parsed as Record<string, unknown>;
+    }
+  } catch {
+    // keep empty record
+  }
+  const strOrNull = (v: unknown): string | null =>
+    typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
+  const intOrNull = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : null;
+  const dtypes = Array.isArray(raw.dtype_assertions)
+    ? raw.dtype_assertions.filter((x): x is string => typeof x === "string")
+    : [];
+  return {
+    runtime: strOrNull(raw.runtime),
+    device_kind: strOrNull(raw.device_kind) ?? strOrNull(raw.kind),
+    cuda_used: raw.cuda_used === true,
+    gpu_name: strOrNull(raw.gpu_name),
+    compute_capability: strOrNull(raw.compute_capability),
+    cuda_driver_version: intOrNull(raw.cuda_driver_version),
+    vram_mib: intOrNull(raw.vram_mib),
+    ptx_sha256: strOrNull(raw.ptx_sha256),
+    kernel_elapsed_us: intOrNull(raw.kernel_elapsed_us),
+    dtype_assertions: dtypes,
+  };
+}
+
+/**
+ * Export an offline-verifiable `dev.lupine.durable-run/v1` bundle for Lupine
+ * Desktop distribution. Embeds ONLY D1-accepted, SHA-256-verified R2 part
+ * bytes and strips operator emails, account identifiers, and host paths.
+ */
+export async function exportDurableExperimentBundle(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  runId: string,
+): Promise<OfflineDurableRunExportBundle> {
+  const view = await rebuildDurableExperimentView(env, runId);
+  const rawPartsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+  ).bind(runId).all<DurablePartRecord>();
+  const rawPartMap = new Map<string, DurablePartRecord>();
+  for (const row of rawPartsRows.results ?? []) {
+    rawPartMap.set(row.part_id, row);
+  }
+  const parsedSpec = JSON.parse(view.run.spec_json) as Partial<DurableExperimentSpecInput>;
+
+  return {
+    format: "dev.lupine.durable-run/v1",
+    category: "pipeline_check",
+    outside_mlip_release_gate: true,
+    run: {
+      run_id: view.run.run_id,
+      task_id: view.run.task_id,
+      entrypoint: view.run.entrypoint,
+      fixture_id: String(parsedSpec.fixture_id ?? ""),
+      source_commit: String(parsedSpec.source_commit ?? ""),
+      spec_sha256: view.run.spec_sha256,
+      input_sha256: view.run.input_sha256,
+      expected_runner_revision: view.run.expected_runner_revision,
+      precision: String(parsedSpec.precision ?? ""),
+      packing: String(parsedSpec.packing ?? ""),
+      units: String(parsedSpec.units ?? ""),
+      split: String(parsedSpec.split ?? ""),
+      max_concurrent_claims: view.run.max_concurrent_claims,
+      total_parts_count: view.run.total_parts_count,
+      status: view.run.status,
+      rollback_active: view.run.rollback_active === 1,
+      can_claim_success: view.can_claim_success,
+      is_complete_and_verified: view.is_complete_and_verified,
+      combined_sha256: view.combined_sha256,
+      combined_byte_length: view.combined_bytes?.byteLength ?? null,
+      created_at: view.run.created_at,
+      updated_at: view.run.updated_at,
+      finished_at: view.run.finished_at,
+    },
+    parts: view.parts.map((rebuilt) => {
+      const dbPart = rawPartMap.get(rebuilt.part_id);
+      const verifiedBytes =
+        rebuilt.verified && rebuilt.bytes ? bytesToBase64(rebuilt.bytes) : null;
+      return {
+        part_id: rebuilt.part_id,
+        part_index: rebuilt.part_index,
+        start_row: dbPart?.start_row ?? 0,
+        end_row: dbPart?.end_row ?? 0,
+        expected_bytes: dbPart?.expected_bytes ?? 0,
+        input_sha256: dbPart?.input_sha256 ?? view.run.input_sha256,
+        status: rebuilt.status,
+        verified: rebuilt.verified,
+        attempt_count: dbPart?.attempt_count ?? 0,
+        replacement_authorized_generation: dbPart?.replacement_authorized_generation ?? 0,
+        accepted_attempt_id: rebuilt.accepted_attempt_id,
+        accepted_receipt_id: rebuilt.accepted_receipt_id,
+        output_sha256: rebuilt.output_sha256,
+        byte_length: rebuilt.verified && rebuilt.bytes ? rebuilt.bytes.byteLength : null,
+        verified_bytes_base64: verifiedBytes,
+      };
+    }),
+    attempts: view.attempts.map((att) => ({
+      attempt_id: att.attempt_id,
+      part_id: att.part_id,
+      generation: att.generation,
+      session_id: att.session_id,
+      runner_revision: att.runner_revision,
+      environment_digest: att.environment_digest,
+      status: att.status,
+      claimed_at: att.claimed_at,
+      heartbeat_at: att.heartbeat_at,
+      lease_expires_at: att.lease_expires_at,
+      receipt_id: att.receipt_id,
+      close_reason: att.close_reason,
+      device: sanitizeExportDeviceProvenance(att.device_json),
+    })),
+    decisions: view.decisions.map((dec) => ({
+      seq: dec.seq,
+      decision_id: dec.decision_id,
+      part_id: dec.part_id,
+      attempt_id: dec.attempt_id,
+      actor_kind: dec.actor_kind,
+      decision: dec.decision,
+      reason_code: dec.reason_code,
+      created_at: dec.created_at,
+    })),
+  };
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -2497,6 +2712,16 @@ export async function handleDurableSessionRoute(
     if (runActionMatch) {
       const runId = decodeURIComponent(runActionMatch[1]);
       const action = decodeURIComponent(runActionMatch[2]);
+
+      if (action === "export" && method === "GET") {
+        const bundle = await exportDurableExperimentBundle(env, runId);
+        return workflowJson(bundle, {
+          headers: {
+            "Cache-Control": "no-store",
+            "Content-Disposition": `attachment; filename="${runId}.lupine.json"`,
+          },
+        });
+      }
 
       if (action === "input" && method === "GET") {
         const token = extractBearerToken(auth.authorization);
