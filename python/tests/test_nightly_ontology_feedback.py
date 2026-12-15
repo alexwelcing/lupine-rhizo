@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -1501,6 +1502,218 @@ class NightlyFeedbackTests(unittest.TestCase):
         connection.executescript(sql)
         count = connection.execute("SELECT COUNT(*) FROM evidence_bundle").fetchone()[0]
         self.assertEqual(count, 2)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux Actions runner tools")
+    def test_storage_preflight_rejects_missing_and_misrouted_roots(self) -> None:
+        import hashlib
+        import os
+        import subprocess
+
+        root = "gs://fixture-output/nightly"
+        digest = hashlib.sha256(root.encode()).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory) / "github-env"
+            for value in (None, "", "gs://fixture-output/other", root + "/", root + "\n", root):
+                with self.subTest(value=value):
+                    receipt.write_text("")
+                    env = {**os.environ, "GITHUB_ENV": str(receipt)}
+                    env.pop("EVIDENCE_CYCLE_ROOT", None)
+                    if value is not None:
+                        env["EVIDENCE_CYCLE_ROOT"] = value
+                    result = subprocess.run(
+                        ["bash", str(ROOT / "tools/validate_evidence_cycle_root.sh"), digest],
+                        env=env, capture_output=True, text=True,
+                    )
+                    if value == root:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(receipt.read_text(), f"EVIDENCE_CYCLE_ROOT={root}\n")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(receipt.read_text(), "")
+                        self.assertIn("::error::EVIDENCE_CYCLE_ROOT", result.stdout)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux Actions runner tools")
+    def test_storage_commands_use_the_reviewed_root(self) -> None:
+        for event, manual_publish, day in (
+            ("schedule", False, "2026-08-01"),
+            ("workflow_dispatch", True, "2026-08-02"),
+            ("workflow_dispatch", False, "2026-08-01"),
+        ):
+            with self.subTest(event=event, manual_publish=manual_publish):
+                self._assert_storage_commands(event, manual_publish, day)
+        self._assert_storage_commands("workflow_dispatch", False, "2026-08-01", staging=True)
+
+    def _assert_storage_commands(
+        self, event: str, manual_publish: bool, day: str, *, staging: bool = False,
+    ) -> None:
+        import hashlib
+        import os
+        import subprocess
+
+        import yaml
+
+        # Set only for local cutover verification, never in CI. The tracked
+        # test uses a synthetic root and a recorder, not cloud credentials.
+        actual = os.environ.get("RHIZO_TEST_REVIEWED_ROOT")
+        root = actual or "gs://fixture-output/nightly"
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/evidence-nightly.yml").read_text(),
+            Loader=yaml.BaseLoader,
+        )
+        jobs = workflow["jobs"]
+        preflight = "Validate evidence cycle storage configuration"
+        publish, feedback = (
+            {step["name"]: step for step in jobs[job]["steps"]}
+            for job in ("publish-production-cycle", "ontology-feedback")
+        )
+        self.assertNotIn("EVIDENCE_CYCLE_ROOT", workflow["env"])
+        self.assertEqual(workflow["env"]["EVIDENCE_CYCLE_ROOT_SHA256"],
+                         "bf93af382ce1d2ffc828a590ddb09644c19957dacab2c7e920a624abf9a04cbb")
+        self.assertNotIn("if", publish[preflight])
+        self.assertEqual(jobs["publish-production-cycle"]["if"],
+                         "${{ github.event_name == 'schedule' || inputs.publish_production_cycle }}")
+        online = "${{ github.event_name != 'workflow_dispatch' || !inputs.staging_fixture }}"
+        self.assertEqual(feedback[preflight]["if"], online)
+        for step in ("Google Auth for daily campaign rows", "Set up Cloud SDK",
+                     "Restore dated cycle and durable corpus", "Persist durable ontology corpus"):
+            self.assertEqual(feedback[step]["if"], online)
+        self.assertEqual(feedback["Select staging campaign rows"]["if"],
+                         "${{ github.event_name == 'workflow_dispatch' && inputs.staging_fixture }}")
+        for steps, storage_steps in (
+            (publish, ("Publish dated evidence cycle",)),
+            (feedback, ("Restore dated cycle and durable corpus", "Persist durable ontology corpus")),
+        ):
+            auth = next(name for name in steps if name.startswith("Google Auth"))
+            order = list(steps)
+            for downstream in (auth, "Set up Cloud SDK", *storage_steps):
+                self.assertLess(order.index(preflight), order.index(downstream), downstream)
+            self.assertEqual(steps[preflight]["env"], {"EVIDENCE_CYCLE_ROOT": "${{ vars.EVIDENCE_CYCLE_ROOT }}"})
+
+        def action_commands(call):
+            self.assertTrue(call["uses"].startswith("./.github/actions/"))
+            config = yaml.safe_load((ROOT / call["uses"] / "action.yml").read_text())
+            binding = call.get("with", {}).get("publish_production_cycle", "false")
+            publish_input = (str(manual_publish).lower()
+                             if binding == "${{ inputs.publish_production_cycle }}" else binding)
+            return [step["run"].replace("${{ inputs.publish_production_cycle }}", publish_input)
+                    for step in config["runs"]["steps"]]
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            env_file = work / "github-env"
+            receipt = work / "commands.jsonl"
+            (work / "tools").symlink_to(ROOT / "tools", target_is_directory=True)
+            for path in ("nightly-input", "nightly-output", "registry/claims", "evidence/v1/examples"):
+                (work / path).mkdir(parents=True)
+            (work / "nightly-input/cycle.json").touch()
+            # No real gcloud or producer can run: replace both commands, with
+            # an exact argv recorder for gcloud and an inert producer.
+            for name, script in {
+                "gcloud": f"#!{sys.executable}\nimport json, os, sys\n"
+                "with open(os.environ['COMMAND_RECEIPT'], 'a') as f:\n"
+                "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                "if sys.argv[1:3] == ['storage', 'ls'] and len(sys.argv) == 4:\n"
+                "    print(os.environ['ARCHIVE_URI'])\n",
+                "python": "#!/bin/bash\nexit 0\n",
+                "date": "#!/bin/bash\ncase \"$*\" in\n'-u -d yesterday +%F') echo 2026-08-01;;\n"
+                "'-u +%F') echo 2026-08-02;;\n*) exit 1;;\nesac\n",
+                "tar": "#!/bin/bash\nif [[ $1 == -xzf ]]; then\n"
+                "  mkdir -p \"$4/registry/claims\" \"$4/evidence/v1/examples\"\nfi\n",
+                "rsync": "#!/bin/bash\nexit 0\n",
+            }.items():
+                (work / name).write_text(script)
+                (work / name).chmod(0o700)
+            env = {
+                "PATH": f"{work}:/usr/bin:/bin",
+                "GITHUB_ENV": str(env_file),
+                "EVIDENCE_CYCLE_ROOT_SHA256": (
+                    workflow["env"]["EVIDENCE_CYCLE_ROOT_SHA256"] if actual
+                    else hashlib.sha256(root.encode()).hexdigest()
+                ),
+                "COMMAND_RECEIPT": str(receipt),
+                "ARCHIVE_URI": f"{root}/ontology-state/2026-07-31/corpus-fixture.tar.gz",
+                "GITHUB_RUN_ID": "123",
+                "GITHUB_RUN_ATTEMPT": "2",
+            }
+
+            def run(script, step_env):
+                subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                               cwd=work, env=step_env, check=True)
+
+            produces = event == "schedule" or manual_publish
+            job_commands = [(feedback, [
+                (online, feedback[preflight]["run"]),
+                (online, 'printf "auth\\n" >> "$COMMAND_RECEIPT"'),
+                (feedback["Select staging campaign rows"]["if"],
+                 feedback["Select staging campaign rows"]["run"]),
+                *((feedback["Restore dated cycle and durable corpus"]["if"], command)
+                  for command in action_commands(feedback["Restore dated cycle and durable corpus"])),
+                (feedback["Persist durable ontology corpus"]["if"],
+                 feedback["Persist durable ontology corpus"]["run"]),
+            ])]
+            if produces:
+                job_commands.insert(0, (publish, [
+                    (None, publish[preflight]["run"]),
+                    (None, 'printf "auth\\n" >> "$COMMAND_RECEIPT"'),
+                    *((None, command) for command in action_commands(publish["Publish dated evidence cycle"])),
+                ]))
+            conditions = {None: True, online: not staging,
+                          "${{ github.event_name == 'workflow_dispatch' && inputs.staging_fixture }}": staging}
+
+            def replay(steps, commands, value):
+                env_file.write_text("")
+                receipt.unlink(missing_ok=True)
+                step_env = env.copy()
+                for condition, command in commands:
+                    if not conditions[condition]:
+                        continue
+                    for line in env_file.read_text().splitlines():
+                        key, exported = line.split("=", 1)
+                        step_env[key] = exported
+                    if command == steps[preflight]["run"]:
+                        preflight_env = step_env if value is None else {**step_env, "EVIDENCE_CYCLE_ROOT": value}
+                        result = subprocess.run(["bash", "-eo", "pipefail", "-c", command],
+                                                cwd=work, env=preflight_env, capture_output=True)
+                        if result.returncode and steps[preflight].get("continue-on-error", "false") == "false":
+                            return result.returncode
+                    else:
+                        run(command.replace("${{ github.event_name }}", event)
+                            .replace("${{ inputs.publish_production_cycle }}", str(manual_publish).lower()), step_env)
+                return 0
+
+            if staging:
+                for steps, commands in job_commands:
+                    self.assertEqual(replay(steps, commands, None), 0)
+                self.assertEqual(env_file.read_text(), "CYCLE_FILE=python/tests/fixtures/nightly_cycle/cycle.json\n")
+                self.assertFalse(receipt.exists())
+                return
+
+            recorded = []
+            for steps, commands in job_commands:
+                self.assertNotIn("continue-on-error", steps[preflight])
+                for bad in (None, "gs://fixture-output/other"):
+                    self.assertNotEqual(replay(steps, commands, bad), 0)
+                    self.assertFalse(receipt.exists())  # Neither auth nor GCS was reached.
+                self.assertEqual(replay(steps, commands, root), 0)
+                auth, *calls = receipt.read_text().splitlines()
+                self.assertEqual(auth, "auth")
+                recorded.extend(json.loads(line) for line in calls)
+
+            local = f"production-cycle/{day}"
+            dated = f"{root}/{day}"
+            writes = [
+                ["storage", "cp", f"{local}/cycle.json", f"{dated}/cycle.json"],
+                ["storage", "cp", "--recursive", f"{local}/campaigns", f"{local}/rows", f"{dated}/"],
+                ["storage", "cp", f"{local}/producer-report.json", f"{dated}/producer-report.json"],
+                ["storage", "ls", "--recursive", f"{dated}/**"],
+            ] if produces else []
+            self.assertEqual(recorded, writes + [
+                ["storage", "cp", "--recursive", dated, "nightly-input/"],
+                ["storage", "ls", f"{root}/ontology-state/*/corpus-*.tar.gz"],
+                ["storage", "cp", env["ARCHIVE_URI"], "nightly-state/corpus.tar.gz"],
+                ["storage", "cp", "nightly-output/ontology-corpus.tar.gz",
+                 f"{root}/ontology-state/{day}/corpus-00000000000000000123-0002.tar.gz"],
+            ])
 
     def _expanded_nightly_workflow(self) -> str:
         import yaml
