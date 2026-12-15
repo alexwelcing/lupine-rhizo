@@ -1,0 +1,161 @@
+name: Build ontology feedback and apply to staging
+description: Build ontology feedback and apply to staging for the evidence nightly workflow.
+inputs:
+  staging:
+    description: Whether to use local fixture feedback instead of production D1.
+    required: true
+outputs:
+  present:
+    description: Whether a usable remote D1 token is configured.
+    value: ${{ steps.cf_token.outputs.present }}
+runs:
+  using: composite
+  steps:
+    - name: Install D1 client
+      working-directory: glim-think
+      shell: bash -e {0}
+      run: npm ci
+
+    # This workflow's contract, stated in its own header, is that "secrets are
+    # optional — steps that need them skip cleanly when absent". `test -n` under
+    # `set -e` broke that contract: an absent secret hard-failed the job with no
+    # message, so the nightly failed every scheduled run and its signal became
+    # noise nobody read. An absent token now skips the remote-D1 steps and says
+    # so. The repository's known placeholder is operationally equivalent to
+    # an absent optional secret in the scheduled path, while malformed values
+    # still fail loudly. Explicit production maintenance remains strict below.
+    - name: Validate Cloudflare token secret
+      id: cf_token
+      shell: bash
+      working-directory: .
+      run: |
+        set -uo pipefail
+        token="${CLOUDFLARE_API_TOKEN:-}"
+        if [ -z "$token" ]; then
+          echo "::notice::CLOUDFLARE_API_TOKEN is not configured; skipping remote D1 steps"
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [ "$token" = "-" ]; then
+          echo "::notice::CLOUDFLARE_API_TOKEN is a repository placeholder; skipping remote D1 steps"
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        case "$token" in
+          *[[:space:]]*|Bearer*|CLOUDFLARE_API_TOKEN=*|\"*)
+            echo "::error::CLOUDFLARE_API_TOKEN is malformed; refusing to rewrite credential bytes"
+            exit 1
+            ;;
+        esac
+        echo "present=true" >> "$GITHUB_OUTPUT"
+
+    - name: Seed local D1 fallback hypotheses
+      if: >-
+        ${{
+          inputs.staging == 'true'
+          || steps.cf_token.outputs.present != 'true'
+        }}
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        python - <<'PY'
+        import json, sqlite3
+        from pathlib import Path
+        db = sqlite3.connect('nightly-output/staging.db')
+        db.execute('PRAGMA foreign_keys = ON')
+        for migration in sorted(Path('glim-think/migrations').glob('*.sql')):
+            db.executescript(migration.read_text())
+        for path in sorted(Path('examples/literature-hypotheses').glob('*.json')):
+            contract = json.loads(path.read_text())
+            db.execute(
+                'INSERT INTO literature_hypotheses (literature_hypothesis_id, contract_json) VALUES (?, ?)',
+                (f'lit-hypothesis.{path.stem}.v1', json.dumps(contract, separators=(',', ':'), sort_keys=True)),
+            )
+        path = Path('python/tests/fixtures/nightly_cycle/gap-hypothesis.json')
+        contract = json.loads(path.read_text())
+        db.execute(
+            'INSERT INTO literature_hypotheses (literature_hypothesis_id, contract_json) VALUES (?, ?)',
+            (f'lit-hypothesis.{path.stem}.v1', json.dumps(contract, separators=(',', ':'), sort_keys=True)),
+        )
+        rows = [
+            {'literature_hypothesis_id': row[0], 'contract_json': row[1]}
+            for row in db.execute(
+                'SELECT literature_hypothesis_id, contract_json FROM literature_hypotheses ORDER BY literature_hypothesis_id'
+            )
+        ]
+        Path('nightly-output/hypotheses.json').write_text(json.dumps(rows, indent=2) + '\n')
+        Path('nightly-output/known-bundles.json').write_text('[]\n')
+        db.commit()
+        PY
+
+    # Schema changes are a coordinated release action. Scheduled feedback
+    # must keep using the deployed schema: applying every pending migration
+    # here could rename theorem tables before the Worker is updated.
+    - name: Export production D1 hypotheses
+      if: ${{ steps.cf_token.outputs.present == 'true' && inputs.staging != 'true' }}
+      working-directory: glim-think
+      shell: bash -e {0}
+      run: |
+        python - <<'PY'
+        import json
+        from pathlib import Path
+        statements = []
+        for path in sorted(Path('../examples/literature-hypotheses').glob('*.json')):
+            contract = json.loads(path.read_text())
+            canonical = json.dumps(contract, separators=(',', ':'), sort_keys=True)
+            statements.append(
+                "INSERT OR IGNORE INTO literature_hypotheses (literature_hypothesis_id, contract_json) "
+                f"VALUES ('lit-hypothesis.{path.stem}.v1', '{canonical.replace(chr(39), chr(39) * 2)}');"
+            )
+        Path('../nightly-output/seed-hypotheses.sql').write_text('\n'.join(statements) + '\n')
+        PY
+        npx wrangler d1 execute glim-ledger --remote --file ../nightly-output/seed-hypotheses.sql
+        npx wrangler d1 execute glim-ledger --remote --json \
+          --command "SELECT literature_hypothesis_id, contract_json FROM literature_hypotheses ORDER BY literature_hypothesis_id" \
+          > ../nightly-output/hypotheses.json
+        npx wrangler d1 execute glim-ledger --remote --json \
+          --command "SELECT bundle_id FROM evidence_bundle ORDER BY bundle_id" \
+          > ../nightly-output/known-bundles.json
+
+    - name: Refresh ontology statuses and literature priority
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        python tools/nightly_ontology_feedback.py \
+          --ontology registry/ontology/atlas.v2.json \
+          --assumptions registry/assumptions.v1.json \
+          --evidence-dir evidence/v1/examples \
+          --hypotheses nightly-output/hypotheses.json \
+          --new-bundle-ids nightly-output/sync-candidates.json \
+          --known-bundle-ids nightly-output/known-bundles.json \
+          --as-of "$CYCLE_DATE" \
+          --d1 \
+          --out-sql nightly-output/feedback.sql \
+          --out-queue nightly-output/literature-queue.json \
+          --out-digest nightly-output/hermes-digest.md \
+          --out-card nightly-output/hermes-digest-card.json
+
+    - name: Apply feedback to staging D1
+      if: ${{ inputs.staging == 'true' }}
+      shell: bash -e {0}
+      working-directory: .
+      run: |
+        python - <<'PY'
+        import json, sqlite3
+        from pathlib import Path
+        db = sqlite3.connect('nightly-output/staging.db')
+        db.execute('PRAGMA foreign_keys = ON')
+        db.executescript(Path('nightly-output/feedback.sql').read_text())
+        evidence = {
+            'hypotheses': db.execute(
+                'SELECT literature_hypothesis_id, status, readiness FROM literature_hypotheses ORDER BY literature_hypothesis_id'
+            ).fetchall(),
+            'queue': db.execute(
+                'SELECT chain_priority, chain_id, literature_hypothesis_id FROM literature_reprioritization_queue ORDER BY chain_priority, literature_hypothesis_id'
+            ).fetchall(),
+            'events': db.execute(
+                "SELECT entity_id, to_status, evidence_bundle_id FROM status_event WHERE entity_type = 'literature_hypothesis' ORDER BY entity_id"
+            ).fetchall(),
+        }
+        Path('nightly-output/staging-evidence.json').write_text(json.dumps(evidence, indent=2) + '\n')
+        PY

@@ -1502,8 +1502,35 @@ class NightlyFeedbackTests(unittest.TestCase):
         count = connection.execute("SELECT COUNT(*) FROM evidence_bundle").fetchone()[0]
         self.assertEqual(count, 2)
 
-    def test_workflow_rehydrates_and_persists_the_complete_nightly_corpus(self) -> None:
+    def _expanded_nightly_workflow(self) -> str:
+        import yaml
+
         workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+
+        def fields(node):
+            return {key.value: value for key, value in node.value}
+
+        # Locate calls structurally while preserving text for the assertions.
+        insertions = []
+        jobs = fields(yaml.compose(workflow))["jobs"]
+        for _, job in jobs.value:
+            for step in fields(job)["steps"].value:
+                uses = fields(step).get("uses")
+                if uses is None or not uses.value.startswith("./.github/actions/"):
+                    continue
+                action = (ROOT / uses.value / "action.yml").read_text()
+                runs = fields(fields(yaml.compose(action))["runs"])
+                self.assertEqual(runs["using"].value, "composite")
+                steps = runs["steps"]
+                start = action.rfind("\n", 0, steps.start_mark.index) + 1
+                insertions.append((step.start_mark.index, action[start:steps.end_mark.index]))
+        for index, steps in reversed(insertions):
+            index = workflow.rfind("\n", 0, index) + 1
+            workflow = workflow[:index] + steps.rstrip() + "\n" + workflow[index:]
+        return workflow
+
+    def test_workflow_rehydrates_and_persists_the_complete_nightly_corpus(self) -> None:
+        workflow = self._expanded_nightly_workflow()
 
         restore = workflow.index("Rehydrate durable ontology corpus")
         ingest = workflow.index("Ingest rows and regenerate assumptions plus runtime gate")
@@ -1522,14 +1549,14 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertIn("rsync -a --ignore-existing nightly-state/restored/evidence/v1/examples/ evidence/v1/examples/", workflow)
 
     def test_workflow_produces_cycle_before_consuming_it(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+        workflow = self._expanded_nightly_workflow()
 
         producer = workflow.index("publish-production-cycle:")
         consumer = workflow.index("ontology-feedback:")
         self.assertLess(producer, consumer)
         self.assertIn("needs: publish-production-cycle", workflow)
         self.assertIn(
-            'gs://shed-489901-atlas-outputs/evidence-nightly/$cycle_date/cycle.json',
+            '"$EVIDENCE_CYCLE_ROOT/$cycle_date/cycle.json"',
             workflow,
         )
         # The cycle is produced by the registry-driven producer, never by
@@ -1544,7 +1571,7 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertNotIn('"../../data/candidates/', workflow)
 
     def test_workflow_can_manually_publish_a_cycle_for_the_current_utc_date(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+        workflow = self._expanded_nightly_workflow()
 
         self.assertIn("publish_production_cycle:", workflow)
         self.assertIn(
@@ -1555,7 +1582,7 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertIn('cycle_date="$(date -u +%F)"', workflow)
 
     def test_workflow_pins_caches_and_offline_verifies_embedding_model(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+        workflow = self._expanded_nightly_workflow()
 
         self.assertIn(
             "EVIDENCE_EMBED_REVISION: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
@@ -1572,7 +1599,7 @@ class NightlyFeedbackTests(unittest.TestCase):
         self.assertIn("EVIDENCE_EMBED_MODEL={model_path}", workflow)
 
     def test_scheduled_nightly_skips_remote_d1_for_placeholder_token(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+        workflow = self._expanded_nightly_workflow()
         nightly = workflow.split("  ontology-feedback:", 1)[1].split(
             "  production-d1-maintenance:", 1
         )[0]
@@ -1594,7 +1621,7 @@ class NightlyFeedbackTests(unittest.TestCase):
         )
 
     def test_workflow_has_fail_closed_production_d1_maintenance(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "evidence-nightly.yml").read_text()
+        workflow = self._expanded_nightly_workflow()
 
         self.assertIn("production_d1_maintenance:", workflow)
         self.assertIn("production-d1-maintenance:", workflow)
