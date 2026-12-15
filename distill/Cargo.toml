@@ -54,6 +54,10 @@ name = "distill"
 path = "src/main.rs"
 
 [[bin]]
+name = "durable_session_worker"
+path = "src/bin/durable_session_worker.rs"
+
+[[bin]]
 name = "gpu_experiment"
 path = "src/bin/gpu_experiment.rs"
 required-features = ["gpu"]

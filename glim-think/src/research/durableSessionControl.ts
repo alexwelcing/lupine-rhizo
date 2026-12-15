@@ -2564,6 +2564,34 @@ export async function handleDurableSessionRoute(
     const partActionMatch = url.pathname.match(
       /^\/research\/durable-runs\/([^/]+)\/parts\/([^/]+)\/([^/]+)$/,
     );
+    if (partActionMatch && method === "GET" && decodeURIComponent(partActionMatch[3]) === "bytes") {
+      const runId = decodeURIComponent(partActionMatch[1]);
+      const partId = decodeURIComponent(partActionMatch[2]);
+      const view = await rebuildDurableExperimentView(env, runId);
+      const part = view.parts.find((item) => item.part_id === partId);
+      if (!part) {
+        throw new DurableControlError(`Unknown part ${partId} for run ${runId}`, "part_not_found", 404);
+      }
+      if (!part.verified || !part.bytes || !part.output_sha256) {
+        throw new DurableControlError(
+          `Part ${partId} does not have a verified accepted result`,
+          "part_not_verified",
+          409,
+        );
+      }
+      const outBuffer = new ArrayBuffer(part.bytes.byteLength);
+      new Uint8Array(outBuffer).set(part.bytes);
+      return new Response(outBuffer, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Cache-Control": "no-store",
+          "X-Output-Sha256": part.output_sha256,
+          "X-Receipt-Id": part.accepted_receipt_id ?? "",
+        },
+      });
+    }
+
     if (partActionMatch && method === "POST") {
       const runId = decodeURIComponent(partActionMatch[1]);
       const partId = decodeURIComponent(partActionMatch[2]);
