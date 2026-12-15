@@ -1,4 +1,5 @@
 import type { Env } from "../types";
+import { handleDurableSessionRoute, type ClockFn } from "./durableSessionControl";
 import {
   getResearchWorkflowAdapter,
   listResearchWorkflowAdapters,
@@ -45,8 +46,12 @@ export async function handleResearchWorkflowRoute(
   url: URL,
   method: string,
   bodyText: string,
-  auth: { authorization?: string } = {},
+  auth: { authorization?: string; operatorId?: string } = {},
+  clock?: ClockFn,
 ): Promise<Response | null> {
+  const durableResponse = await handleDurableSessionRoute(env, url, method, bodyText, auth, clock);
+  if (durableResponse) return durableResponse;
+
   if (url.pathname === "/research/workflows" && method === "GET") {
     return workflowJson({ workflows: listResearchWorkflowDescriptors() });
   }

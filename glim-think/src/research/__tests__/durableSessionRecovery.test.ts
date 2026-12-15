@@ -1,0 +1,989 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkAccess, isGatedRoute } from "../../middleware/access";
+import {
+  rebuildDurableExperimentView,
+  sha256HexBytes,
+  type ClockFn,
+  type DurableExperimentSpecInput,
+} from "../durableSessionControl";
+import { handleResearchWorkflowRoute } from "../workflows";
+import { buildStubEnv, stubConfig, stubQueue } from "../../testing/envStub";
+import { createMemoryR2, createSqliteD1 } from "../../testing/sqliteD1";
+import type { Env } from "../../types";
+
+interface NodeFsLike {
+  readFileSync(path: string): Uint8Array;
+}
+
+interface NodeUrlLike {
+  fileURLToPath(url: string | URL): string;
+}
+
+interface NodePathLike {
+  dirname(p: string): string;
+  join(...parts: string[]): string;
+}
+
+function loadHalidesFixtureBytes(): Uint8Array {
+  const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+  const fs = proc?.getBuiltinModule?.("node:fs") as NodeFsLike | undefined;
+  const urlMod = proc?.getBuiltinModule?.("node:url") as NodeUrlLike | undefined;
+  const pathMod = proc?.getBuiltinModule?.("node:path") as NodePathLike | undefined;
+  if (!fs || !urlMod || !pathMod) {
+    throw new Error("Node builtin fs/url/path modules required in test environment");
+  }
+  const metaUrl = (import.meta as unknown as { url: string }).url;
+  const dir = pathMod.dirname(urlMod.fileURLToPath(metaUrl));
+  const raw = fs.readFileSync(pathMod.join(dir, "fixtures", "halides.315c17b4526d.csv"));
+  return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+interface ParsedHalideRow {
+  frame_id: number;
+  base_ev: number;
+  frame_ev: number;
+}
+
+function parseHalidesCsv(bytes: Uint8Array): ParsedHalideRow[] {
+  const text = new TextDecoder("utf-8").decode(bytes);
+  const lines = text.trimEnd().split(/\r?\n/);
+  const header = lines[0].split(",");
+  const frameIdx = header.indexOf("frame_id");
+  const baseIdx = header.indexOf("base_ev");
+  const frameEvIdx = header.indexOf("frame_ev");
+  if (frameIdx < 0 || baseIdx < 0 || frameEvIdx < 0) {
+    throw new Error("Missing expected halides.csv columns");
+  }
+  const rows: ParsedHalideRow[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    if (!lines[i]) continue;
+    const cols = lines[i].split(",");
+    rows.push({
+      frame_id: Number.parseInt(cols[frameIdx], 10),
+      base_ev: Number(cols[baseIdx]),
+      frame_ev: Number(cols[frameEvIdx]),
+    });
+  }
+  return rows;
+}
+
+/**
+ * Simulated worker calculation for the public halide rounding audit:
+ * For each row in [startRow, endRow), pack little-endian `<dff`:
+ *  1. binary64 frame_ev - base_ev
+ *  2. float32(float32(frame_ev) - float32(base_ev))
+ *  3. float32(frame_ev - base_ev)
+ */
+function computeHalideShardBytes(csvBytes: Uint8Array, startRow: number, endRow: number): Uint8Array {
+  const rows = parseHalidesCsv(csvBytes).slice(startRow, endRow);
+  const buffer = new ArrayBuffer(rows.length * 16);
+  const view = new DataView(buffer);
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const ref64 = row.frame_ev - row.base_ev;
+    const roundFirst = Math.fround(Math.fround(row.frame_ev) - Math.fround(row.base_ev));
+    const subtractFirst = Math.fround(ref64);
+    const offset = index * 16;
+    view.setFloat64(offset, ref64, true);
+    view.setFloat32(offset + 8, roundFirst, true);
+    view.setFloat32(offset + 12, subtractFirst, true);
+  }
+  return new Uint8Array(buffer);
+}
+
+function summarizePackedHalideShard(csvBytes: Uint8Array, startRow: number, endRow: number, packed: Uint8Array) {
+  const rows = parseHalidesCsv(csvBytes).slice(startRow, endRow);
+  expect(packed.byteLength).toBe(rows.length * 16);
+  const view = new DataView(packed.buffer, packed.byteOffset, packed.byteLength);
+  let earlyAbove1p5MeV = 0;
+  let lateAbove1p5MeV = 0;
+  const earlyLostFrames: number[] = [];
+  const lateLostFrames: number[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const offset = i * 16;
+    const ref64 = view.getFloat64(offset, true);
+    const early = view.getFloat32(offset + 8, true);
+    const late = view.getFloat32(offset + 12, true);
+    if (Math.abs(early - ref64) * 1000 > 1.5) earlyAbove1p5MeV += 1;
+    if (Math.abs(late - ref64) * 1000 > 1.5) lateAbove1p5MeV += 1;
+    if (ref64 !== 0 && early === 0) earlyLostFrames.push(rows[i].frame_id);
+    if (ref64 !== 0 && late === 0) lateLostFrames.push(rows[i].frame_id);
+  }
+
+  return {
+    bytes: packed.byteLength,
+    counts_above_1_5_mev: [earlyAbove1p5MeV, lateAbove1p5MeV],
+    lost_frame_ids: [earlyLostFrames, lateLostFrames],
+  };
+}
+
+class ControlledClock {
+  private currentMs: number;
+
+  constructor(initialIso = "2026-12-15T00:00:00.000Z") {
+    this.currentMs = Date.parse(initialIso);
+  }
+
+  readonly now: ClockFn = () => new Date(this.currentMs);
+
+  advanceSeconds(seconds: number): void {
+    this.currentMs += seconds * 1000;
+  }
+}
+
+function buildDurableTestHarness(overrides: Partial<Env> = {}) {
+  const d1 = createSqliteD1();
+  const r2 = createMemoryR2();
+  const queue = stubQueue();
+  const config = stubConfig();
+  const fetchSpy = vi.fn(async () => {
+    throw new Error("unexpected external paid provider or network call");
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+  const clock = new ControlledClock();
+
+  const env: Env = buildStubEnv({
+    LEDGER: d1.db,
+    ARTIFACTS: r2.bucket,
+    CONFIG: config,
+    RESEARCH_QUEUE: queue,
+    SESSION_PULL_ENABLED: "true",
+    ...overrides,
+  });
+
+  const callRoute = async (
+    pathname: string,
+    method: string,
+    body?: unknown,
+    auth: { authorization?: string; operatorId?: string } = {},
+  ) => {
+    const res = await handleResearchWorkflowRoute(
+      env,
+      new URL(`https://worker.test${pathname}`),
+      method,
+      body === undefined ? "" : JSON.stringify(body),
+      auth,
+      clock.now,
+    );
+    if (!res) throw new Error(`Route not handled: ${method} ${pathname}`);
+    const json = await res.json() as Record<string, unknown>;
+    return { status: res.status, json };
+  };
+
+  return { d1, r2, queue, env, fetchSpy, clock, callRoute };
+}
+
+const PINNED_HALIDES_COMMIT = "315c17b4526dd5cd29d1c1e70524d8cbfb68152e";
+const PINNED_SOURCE_SHA256 = "89f8483b44ee3d34fb1d0eecf53efc71ad9bceff766646ff8fa8ba68dfce953e";
+const EXPECTED_SHARD_A_SHA256 = "730b5bee4715394a98ac244e8a50e66abd06ff0dbeee7f4b76fe2087763bf2cf";
+const EXPECTED_SHARD_B_SHA256 = "eaad52b1253a65a5fceae73e9e926175f19cc0d37f5d055400ede2a9ec392e47";
+const EXPECTED_COMBINED_SHA256 = "61c30f7908af1404997063bf8bb7ef9e9b9c1f64bb76723da335d3f2a91e4fd7";
+
+function buildHalideAuditSpec(overrides: Partial<DurableExperimentSpecInput> = {}): DurableExperimentSpecInput {
+  return {
+    task_id: "halide-rounding-audit@v1",
+    entrypoint: "lupine.pipeline_checks.halide_rounding_audit_v1",
+    fixture_id: "desktop-halides-v0.2.0",
+    source_commit: PINNED_HALIDES_COMMIT,
+    input_sha256: PINNED_SOURCE_SHA256,
+    transformation: "frame_ev_minus_base_ev_f64_f32early_f32late",
+    packing: "little endian <dff in eV per cell, no header, original CSV order",
+    units: "eV_per_cell",
+    code_version: "runner-rev-03a3c63",
+    dependency_lock_sha256: "0000000000000000000000000000000000000000000000000000000000000001",
+    precision: "ieee754-binary64-and-binary32",
+    split: "two-halves-619-rows-original-order",
+    seed: 0,
+    parts: [
+      { part_id: "A", part_index: 0, start_row: 0, end_row: 619 },
+      { part_id: "B", part_index: 1, start_row: 619, end_row: 1238 },
+    ],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("durable experiment session control plane and interrupted-run recovery rehearsal", () => {
+  it("gates durable routes and keeps the session pull backend disabled by default", async () => {
+    expect(isGatedRoute("/research/durable-runs", "POST")).toBe(true);
+    expect(isGatedRoute("/research/durable-runs/r1", "GET")).toBe(true);
+    expect(isGatedRoute("/research/durable-runs/r1/input", "GET")).toBe(true);
+    expect(isGatedRoute("/research/durable-runs/r1/parts/A/claim", "POST")).toBe(true);
+
+    // Session bearer token can reach session pull routes only when SESSION_PULL_ENABLED=true,
+    // and never unlocks operator control routes.
+    const claimReq = new Request("https://worker.test/research/durable-runs/r1/parts/A/claim", {
+      method: "POST",
+      headers: { Authorization: "Bearer lpsess_example" },
+    });
+    const operatorReq = new Request("https://worker.test/research/durable-runs/r1/parts/A/authorize-replacement", {
+      method: "POST",
+      headers: { Authorization: "Bearer lpsess_example" },
+    });
+
+    const deniedWhenDisabled = await checkAccess(claimReq, buildStubEnv({}), []);
+    expect(deniedWhenDisabled?.status).toBe(403);
+
+    const allowedToHandlerWhenEnabled = await checkAccess(
+      claimReq,
+      buildStubEnv({ SESSION_PULL_ENABLED: "true" }),
+      [],
+    );
+    expect(allowedToHandlerWhenEnabled).toBeNull();
+
+    const deniedOnOperatorRoute = await checkAccess(
+      operatorReq,
+      buildStubEnv({ SESSION_PULL_ENABLED: "true" }),
+      [],
+    );
+    expect(deniedOnOperatorRoute?.status).toBe(403);
+
+    // Route handler itself also enforces disabled_backend even if invoked directly
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "false" });
+    const csvBytes = loadHalidesFixtureBytes();
+    const reg = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "disabled-check",
+        max_concurrent_claims: 1,
+        spec: buildHalideAuditSpec(),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-alpha" },
+    );
+    expect(reg.status).toBe(201);
+
+    const grantDenied = await harness.callRoute(
+      "/research/durable-runs/disabled-check/grants",
+      "POST",
+      {
+        session_id: "colab-1",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env-1",
+        device: { kind: "cpu" },
+        ttl_seconds: 600,
+      },
+      { operatorId: "operator-alpha" },
+    );
+    expect(grantDenied.status).toBe(403);
+    expect(grantDenied.json.reason_code).toBe("disabled_backend");
+  });
+
+  it("rehearses the full two-part halide interruption, duplicate rejection, cross-client recovery, and 19,808-byte answer key check", async () => {
+    const csvBytes = loadHalidesFixtureBytes();
+    expect(await sha256HexBytes(csvBytes)).toBe(PINNED_SOURCE_SHA256);
+
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    const spec = buildHalideAuditSpec();
+
+    // ─── Step 1: Submit immutable run twice, race two claimants for A, retry dropped ack ───
+    const firstCreate = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "halide-rehearsal-01",
+        max_concurrent_claims: 1,
+        spec,
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-primary" },
+    );
+    expect(firstCreate.status).toBe(201);
+    expect(firstCreate.json.idempotent_replay).toBe(false);
+
+    const duplicateCreate = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "halide-rehearsal-01",
+        max_concurrent_claims: 1,
+        spec,
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-primary" },
+    );
+    expect(duplicateCreate.status).toBe(200);
+    expect(duplicateCreate.json.idempotent_replay).toBe(true);
+
+    // Issue short-lived grants for two independent simulated sessions
+    const grant1Res = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/grants",
+      "POST",
+      {
+        session_id: "colab-session-1",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:py311-colab-cpu-v1",
+        device: { runtime: "simulated-colab", accelerator: "cpu" },
+        ttl_seconds: 1800,
+      },
+      { operatorId: "operator-primary" },
+    );
+    const grant2Res = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/grants",
+      "POST",
+      {
+        session_id: "colab-session-2",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:py311-colab-cpu-v1",
+        device: { runtime: "simulated-colab", accelerator: "cpu" },
+        ttl_seconds: 1800,
+      },
+      { operatorId: "operator-primary" },
+    );
+    expect(grant1Res.status).toBe(201);
+    expect(grant2Res.status).toBe(201);
+    const token1 = String(grant1Res.json.session_token);
+    const token2 = String(grant2Res.json.session_token);
+
+    // Both claimants race for Part A with capacity = 1; exactly one claim wins
+    const [race1, race2] = await Promise.all([
+      harness.callRoute(
+        "/research/durable-runs/halide-rehearsal-01/parts/A/claim",
+        "POST",
+        { lease_seconds: 300 },
+        { authorization: `Bearer ${token1}` },
+      ),
+      harness.callRoute(
+        "/research/durable-runs/halide-rehearsal-01/parts/A/claim",
+        "POST",
+        { lease_seconds: 300 },
+        { authorization: `Bearer ${token2}` },
+      ),
+    ]);
+
+    const raceOutcomes = [
+      { res: race1, token: token1 },
+      { res: race2, token: token2 },
+    ];
+    const winners = raceOutcomes.filter((entry) => entry.res.status === 200);
+    const losers = raceOutcomes.filter((entry) => entry.res.status === 409);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+
+    // Also verify capacity = 1 blocks the losing claimant from claiming Part B while A is active!
+    const loserCapacityCheck = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${losers[0].token}` },
+    );
+    expect(loserCapacityCheck.status).toBe(409);
+    expect(loserCapacityCheck.json.reason_code).toBe("capacity_exhausted");
+
+    // Winning claimant downloads input from R2 via Worker, verifies input_sha256, computes A.bin, uploads & commits
+    const winnerTokenA = winners[0].token;
+    const attemptA = (winners[0].res.json.attempt as { attempt_id: string }).attempt_id;
+    const partASpec = winners[0].res.json.part as { start_row: number; end_row: number };
+
+    const inputFetchA = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/input",
+      "GET",
+      undefined,
+      { authorization: `Bearer ${winnerTokenA}` },
+    );
+    expect(inputFetchA.status).toBe(200);
+    const fetchedCsvA = base64ToBytes(String(inputFetchA.json.input_base64));
+    expect(await sha256HexBytes(fetchedCsvA)).toBe(PINNED_SOURCE_SHA256);
+
+    const shardABytes = computeHalideShardBytes(fetchedCsvA, partASpec.start_row, partASpec.end_row);
+    const shardASha = await sha256HexBytes(shardABytes);
+
+    const commitA1 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptA,
+        output_sha256: shardASha,
+        bytes_base64: bytesToBase64(shardABytes),
+      },
+      { authorization: `Bearer ${winnerTokenA}` },
+    );
+    expect(commitA1.status).toBe(200);
+    expect(commitA1.json.idempotent_replay).toBe(false);
+    const firstReceiptA = String(commitA1.json.receipt_id);
+
+    // Drop acknowledgement and retry identical upload/commit: returns original receipt ID, no second row
+    harness.clock.advanceSeconds(10);
+    const commitARetry = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptA,
+        output_sha256: shardASha,
+        bytes_base64: bytesToBase64(shardABytes),
+      },
+      { authorization: `Bearer ${winnerTokenA}` },
+    );
+    expect(commitARetry.status).toBe(200);
+    expect(commitARetry.json.idempotent_replay).toBe(true);
+    expect(commitARetry.json.receipt_id).toBe(firstReceiptA);
+
+    // ─── Step 2: Session 1 claims B, loses connection between R2 stage and D1 commit, lease expires into hold ───
+    const claimB1 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token1}` },
+    );
+    expect(claimB1.status).toBe(200);
+    const attemptB1 = (claimB1.json.attempt as { attempt_id: string }).attempt_id;
+    const partBSpec = claimB1.json.part as { start_row: number; end_row: number };
+
+    const shardBBytes = computeHalideShardBytes(fetchedCsvA, partBSpec.start_row, partBSpec.end_row);
+    const shardBSha = await sha256HexBytes(shardBBytes);
+
+    // Session 1 uploads B.bin to R2 staging, then vanishes BEFORE D1 commit!
+    const stagedB1 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/stage",
+      "POST",
+      {
+        attempt_id: attemptB1,
+        output_sha256: shardBSha,
+        bytes_base64: bytesToBase64(shardBBytes),
+      },
+      { authorization: `Bearer ${token1}` },
+    );
+    expect(stagedB1.status).toBe(200);
+
+    // Advance controllable clock past lease expiry (301s) and reconcile (twice, verifying duplicate workflow notification safety)
+    harness.clock.advanceSeconds(305);
+    const reconcile1 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/reconcile",
+      "POST",
+    );
+    expect(reconcile1.status).toBe(200);
+    expect(reconcile1.json).toMatchObject({
+      run_status: "on_hold",
+      expired_parts: ["B"],
+    });
+
+    const reconcileDuplicate = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/reconcile",
+      "POST",
+    );
+    expect(reconcileDuplicate.status).toBe(200);
+    expect(reconcileDuplicate.json).toMatchObject({
+      run_status: "on_hold",
+      expired_parts: [],
+    });
+
+    // Operator laptop closes (zero retained client state). Inspect from a second client via D1+R2 only:
+    const heldInspect = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01",
+      "GET",
+    );
+    expect(heldInspect.status).toBe(200);
+    expect(heldInspect.json.is_complete_and_verified).toBe(false);
+    expect(heldInspect.json.can_claim_success).toBe(false);
+    expect((heldInspect.json.run as { status: string }).status).toBe("on_hold");
+    const heldParts = heldInspect.json.parts as Array<{ part_id: string; status: string; verified: boolean }>;
+    expect(heldParts.find((p) => p.part_id === "A")).toMatchObject({ status: "completed", verified: true });
+    expect(heldParts.find((p) => p.part_id === "B")).toMatchObject({ status: "on_hold", verified: false });
+
+    // Without an operator replacement decision, no session can claim B (zero automatic retry)
+    const unauthorizedClaimOnHold = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token2}` },
+    );
+    expect(unauthorizedClaimOnHold.status).toBe(409);
+    expect(unauthorizedClaimOnHold.json.reason_code).toBe("part_on_hold_awaiting_operator_decision");
+    expect(harness.fetchSpy).not.toHaveBeenCalled();
+    expect(harness.queue.sent).toEqual([]);
+
+    // ─── Step 3: Fresh client explicitly authorizes 1 replacement for B only; stale Session 1 rejected before AND after B succeeds ───
+    const authorizeRes = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/authorize-replacement",
+      "POST",
+      { reason: "Session 1 disappeared after upload before commit; authorize replacement on device 2" },
+      { operatorId: "operator-primary" },
+    );
+    expect(authorizeRes.status).toBe(200);
+    expect(authorizeRes.json).toMatchObject({
+      run_id: "halide-rehearsal-01",
+      part_id: "B",
+      authorized_generation: 2,
+    });
+
+    // Replacement session claims B (Attempt 3 overall)
+    const claimB2 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token2}` },
+    );
+    expect(claimB2.status).toBe(200);
+    const attemptB2 = (claimB2.json.attempt as { attempt_id: string; generation: number }).attempt_id;
+    expect((claimB2.json.attempt as { generation: number }).generation).toBe(2);
+
+    // Stale Session 1 tries to heartbeat AND tries to commit its late (correct!) answer BEFORE Session 2 finishes -> REJECTED!
+    const staleHeartbeat = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/heartbeat",
+      "POST",
+      { attempt_id: attemptB1, lease_seconds: 300 },
+      { authorization: `Bearer ${token1}` },
+    );
+    expect(staleHeartbeat.status).toBe(409);
+    expect(staleHeartbeat.json.reason_code).toBe("stale_heartbeat");
+
+    const staleCommitBeforeFinish = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/commit",
+      "POST",
+      {
+        attempt_id: attemptB1,
+        output_sha256: shardBSha,
+        staged_r2_key: String(stagedB1.json.staged_r2_key),
+      },
+      { authorization: `Bearer ${token1}` },
+    );
+    expect(staleCommitBeforeFinish.status).toBe(409);
+    expect(staleCommitBeforeFinish.json.reason_code).toBe("stale_or_expired_attempt");
+
+    // Replacement Session 2 fetches input independently, computes B.bin, and commits B -> ACCEPTED!
+    const inputFetchB = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/input",
+      "GET",
+      undefined,
+      { authorization: `Bearer ${token2}` },
+    );
+    const fetchedCsvB = base64ToBytes(String(inputFetchB.json.input_base64));
+    const replacementShardB = computeHalideShardBytes(fetchedCsvB, 619, 1238);
+    const replacementShaB = await sha256HexBytes(replacementShardB);
+
+    const commitB2 = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/submit",
+      "POST",
+      {
+        attempt_id: attemptB2,
+        output_sha256: replacementShaB,
+        bytes_base64: bytesToBase64(replacementShardB),
+      },
+      { authorization: `Bearer ${token2}` },
+    );
+    expect(commitB2.status).toBe(200);
+    expect(commitB2.json.run_status).toBe("completed");
+
+    // Stale Session 1 submits its late (correct!) answer AFTER B succeeded -> REJECTED AGAIN!
+    const staleCommitAfterFinish = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01/parts/B/commit",
+      "POST",
+      {
+        attempt_id: attemptB1,
+        output_sha256: shardBSha,
+        staged_r2_key: String(stagedB1.json.staged_r2_key),
+      },
+      { authorization: `Bearer ${token1}` },
+    );
+    expect(staleCommitAfterFinish.status).toBe(409);
+    expect(staleCommitAfterFinish.json.reason_code).toBe("part_already_accepted");
+
+    // ─── Step 4: Rebuild view from D1 + referenced R2 objects alone (zero inherited client state) ───
+    const rebuilt = await rebuildDurableExperimentView(
+      { LEDGER: harness.d1.db, ARTIFACTS: harness.r2.bucket },
+      "halide-rehearsal-01",
+    );
+
+    expect(rebuilt.can_claim_success).toBe(true);
+    expect(rebuilt.is_complete_and_verified).toBe(true);
+    expect(rebuilt.run.status).toBe("completed");
+    expect(rebuilt.parts).toHaveLength(2);
+    expect(rebuilt.parts.every((p) => p.verified && p.accepted_attempt_id !== null)).toBe(true);
+    expect(rebuilt.parts[0].accepted_attempt_id).toBe(attemptA);
+    expect(rebuilt.parts[1].accepted_attempt_id).toBe(attemptB2);
+
+    // Exactly three attempt records for the main interruption scenario:
+    //  1. Part A gen 1 (completed)
+    //  2. Part B gen 1 (expired_hold)
+    //  3. Part B gen 2 (completed)
+    expect(rebuilt.attempts).toHaveLength(3);
+    expect(
+      rebuilt.attempts.map((a) => ({
+        part_id: a.part_id,
+        generation: a.generation,
+        status: a.status,
+      })),
+    ).toEqual([
+      { part_id: "A", generation: 1, status: "completed" },
+      { part_id: "B", generation: 1, status: "expired_hold" },
+      { part_id: "B", generation: 2, status: "completed" },
+    ]);
+
+    // Exactly one finish decision
+    expect(rebuilt.finish_decisions).toHaveLength(1);
+    expect(rebuilt.finish_decisions[0].reason_code).toBe("all_parts_verified");
+
+    // Verify D1 triggers enforce append-only decisions and immutable single accepted result per part
+    await expect(
+      harness.d1.db.prepare(`DELETE FROM durable_experiment_decisions WHERE run_id = ?1`).bind("halide-rehearsal-01").run(),
+    ).rejects.toThrow(/append-only/);
+    await expect(
+      harness.d1.db.prepare(
+        `UPDATE durable_experiment_parts SET accepted_output_sha256 = 'tampered' WHERE run_id = ?1 AND part_id = 'A'`,
+      ).bind("halide-rehearsal-01").run(),
+    ).rejects.toThrow(/immutable/);
+
+    // ─── Step 5: Byte-exact verification of all 19,808 packed bytes against reference.json ───
+    const rebuiltA = rebuilt.parts[0].bytes!;
+    const rebuiltB = rebuilt.parts[1].bytes!;
+    const rebuiltCombined = rebuilt.combined_bytes!;
+
+    expect(rebuiltA.byteLength).toBe(9904);
+    expect(rebuiltB.byteLength).toBe(9904);
+    expect(rebuiltCombined.byteLength).toBe(19808);
+
+    expect(await sha256HexBytes(rebuiltA)).toBe(EXPECTED_SHARD_A_SHA256);
+    expect(await sha256HexBytes(rebuiltB)).toBe(EXPECTED_SHARD_B_SHA256);
+    expect(rebuilt.combined_sha256).toBe(EXPECTED_COMBINED_SHA256);
+
+    const summaryA = summarizePackedHalideShard(csvBytes, 0, 619, rebuiltA);
+    const summaryB = summarizePackedHalideShard(csvBytes, 619, 1238, rebuiltB);
+    const summaryCombined = summarizePackedHalideShard(csvBytes, 0, 1238, rebuiltCombined);
+
+    expect(summaryA).toEqual({
+      bytes: 9904,
+      counts_above_1_5_mev: [137, 0],
+      lost_frame_ids: [[24], []],
+    });
+    expect(summaryB).toEqual({
+      bytes: 9904,
+      counts_above_1_5_mev: [37, 0],
+      lost_frame_ids: [[], []],
+    });
+    expect(summaryCombined).toEqual({
+      bytes: 19808,
+      counts_above_1_5_mev: [174, 0],
+      lost_frame_ids: [[24], []],
+    });
+
+    expect(harness.fetchSpy).not.toHaveBeenCalled();
+    expect(harness.queue.sent).toEqual([]);
+  });
+
+  it("rejects corrupted blobs, foreign runs, conflicting digests, wrong code versions, unallowlisted code, and cancellation", async () => {
+    const csvBytes = loadHalidesFixtureBytes();
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+
+    // Unallowlisted task and arbitrary entrypoint rejected
+    const badTask = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "bad-task-run",
+        spec: buildHalideAuditSpec({ task_id: "shell-exec@v1" }),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-1" },
+    );
+    expect(badTask.status).toBe(403);
+    expect(badTask.json.reason_code).toBe("unallowlisted_task");
+
+    const badEntry = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "bad-entry-run",
+        spec: buildHalideAuditSpec({ entrypoint: "os.system" }),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-1" },
+    );
+    expect(badEntry.status).toBe(403);
+    expect(badEntry.json.reason_code).toBe("invalid_entrypoint");
+
+    // Register two valid runs (`run-alpha` and `run-beta`)
+    await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      { run_id: "run-alpha", max_concurrent_claims: 2, spec: buildHalideAuditSpec(), input_base64: bytesToBase64(csvBytes) },
+      { operatorId: "operator-1" },
+    );
+    await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      { run_id: "run-beta", max_concurrent_claims: 1, spec: buildHalideAuditSpec({ seed: 7 }), input_base64: bytesToBase64(csvBytes) },
+      { operatorId: "operator-1" },
+    );
+
+    // Changing specification under existing run_id rejected
+    const specConflict = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      { run_id: "run-alpha", spec: buildHalideAuditSpec({ seed: 99 }), input_base64: bytesToBase64(csvBytes) },
+      { operatorId: "operator-1" },
+    );
+    expect(specConflict.status).toBe(409);
+    expect(specConflict.json.reason_code).toBe("spec_conflict");
+
+    // Wrong runner code version rejected at grant issuance
+    const wrongVersionGrant = await harness.callRoute(
+      "/research/durable-runs/run-alpha/grants",
+      "POST",
+      {
+        session_id: "s-bad-ver",
+        runner_revision: "runner-rev-tampered",
+        environment_digest: "sha256:env",
+        device: {},
+        ttl_seconds: 600,
+      },
+      { operatorId: "operator-1" },
+    );
+    expect(wrongVersionGrant.status).toBe(409);
+    expect(wrongVersionGrant.json.reason_code).toBe("wrong_runner_revision");
+
+    // Issue valid grant for run-alpha
+    const alphaGrant = await harness.callRoute(
+      "/research/durable-runs/run-alpha/grants",
+      "POST",
+      {
+        session_id: "s-alpha",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env",
+        device: {},
+        ttl_seconds: 600,
+      },
+      { operatorId: "operator-1" },
+    );
+    const alphaToken = String(alphaGrant.json.session_token);
+
+    // Foreign run claim rejected
+    const foreignClaim = await harness.callRoute(
+      "/research/durable-runs/run-beta/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(foreignClaim.status).toBe(403);
+    expect(foreignClaim.json.reason_code).toBe("foreign_run");
+
+    // Claim A and B on run-alpha
+    const claimA = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    const attemptA = (claimA.json.attempt as { attempt_id: string }).attempt_id;
+
+    // Wrong code version reported during claim/submit rejected
+    const wrongVerClaim = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/B/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "runner-rev-old" },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(wrongVerClaim.status).toBe(409);
+    expect(wrongVerClaim.json.reason_code).toBe("wrong_runner_revision");
+
+    const claimB = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    const attemptB = (claimB.json.attempt as { attempt_id: string }).attempt_id;
+
+    // Corrupted blob (bit-flipped byte vs declared SHA-256) rejected
+    const validABytes = computeHalideShardBytes(csvBytes, 0, 619);
+    const validASha = await sha256HexBytes(validABytes);
+    const corruptedABytes = new Uint8Array(validABytes);
+    corruptedABytes[42] ^= 0xff;
+
+    const corruptedSubmit = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptA,
+        output_sha256: validASha,
+        bytes_base64: bytesToBase64(corruptedABytes),
+      },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(corruptedSubmit.status).toBe(422);
+    expect(corruptedSubmit.json.reason_code).toBe("corrupted_blob");
+
+    // Accept valid A, then test conflicting digest from the same accepted attempt
+    const validSubmitA = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptA,
+        output_sha256: validASha,
+        bytes_base64: bytesToBase64(validABytes),
+      },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(validSubmitA.status).toBe(200);
+
+    const conflictingSha = await sha256HexBytes(corruptedABytes);
+    const conflictingResubmit = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptA,
+        output_sha256: conflictingSha,
+        bytes_base64: bytesToBase64(corruptedABytes),
+      },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(conflictingResubmit.status).toBe(409);
+    expect(conflictingResubmit.json.reason_code).toBe("conflicting_digest");
+
+    // Cancel run while B is in-flight -> late submission on B rejected
+    const cancelRes = await harness.callRoute(
+      "/research/durable-runs/run-alpha/cancel",
+      "POST",
+      { reason: "operator aborted test run" },
+      { operatorId: "operator-1" },
+    );
+    expect(cancelRes.status).toBe(200);
+
+    const validBBytes = computeHalideShardBytes(csvBytes, 619, 1238);
+    const validBSha = await sha256HexBytes(validBBytes);
+    const submitAfterCancel = await harness.callRoute(
+      "/research/durable-runs/run-alpha/parts/B/submit",
+      "POST",
+      {
+        attempt_id: attemptB,
+        output_sha256: validBSha,
+        bytes_base64: bytesToBase64(validBBytes),
+      },
+      { authorization: `Bearer ${alphaToken}` },
+    );
+    expect(submitAfterCancel.status).toBe(409);
+    expect(submitAfterCancel.json.reason_code).toBe("run_cancelled");
+  });
+
+  it("exercises rollback with an in-flight task: closes active attempts, preserves verified objects, and never forwards to paid providers", async () => {
+    const csvBytes = loadHalidesFixtureBytes();
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+
+    await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "rollback-drill-01",
+        max_concurrent_claims: 1,
+        spec: buildHalideAuditSpec(),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      { operatorId: "operator-rb" },
+    );
+
+    const grantRes = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/grants",
+      "POST",
+      {
+        session_id: "colab-rb-1",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env",
+        device: { runtime: "simulated-colab" },
+        ttl_seconds: 1200,
+      },
+      { operatorId: "operator-rb" },
+    );
+    const token = String(grantRes.json.session_token);
+
+    // Complete and verify Part A
+    const claimA = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    const attemptA = (claimA.json.attempt as { attempt_id: string }).attempt_id;
+    const bytesA = computeHalideShardBytes(csvBytes, 0, 619);
+    const shaA = await sha256HexBytes(bytesA);
+    const submitA = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: shaA, bytes_base64: bytesToBase64(bytesA) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(submitA.status).toBe(200);
+
+    // Claim Part B (in-flight active task)
+    const claimB = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    const attemptB = (claimB.json.attempt as { attempt_id: string }).attempt_id;
+
+    // Trigger rollback while B is in-flight
+    const rbRes = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/rollback",
+      "POST",
+      { reason: "emergency rollback drill with in-flight part B" },
+      { operatorId: "operator-rb" },
+    );
+    expect(rbRes.status).toBe(200);
+    expect(rbRes.json).toEqual({
+      run_id: "rollback-drill-01",
+      status: "rolled_back",
+      closed_attempts: [attemptB],
+      preserved_verified_parts: ["A"],
+      unresolved_parts: ["B"],
+      forwarded_to_billable_provider: false,
+    });
+
+    // New grants, claims, and in-flight uploads are all disabled after rollback
+    const newGrantAfterRb = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/grants",
+      "POST",
+      {
+        session_id: "colab-rb-2",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env",
+        device: {},
+        ttl_seconds: 600,
+      },
+      { operatorId: "operator-rb" },
+    );
+    expect(newGrantAfterRb.status).toBe(409);
+    expect(newGrantAfterRb.json.reason_code).toBe("run_rolled_back");
+
+    const bytesB = computeHalideShardBytes(csvBytes, 619, 1238);
+    const shaB = await sha256HexBytes(bytesB);
+    const uploadAfterRb = await harness.callRoute(
+      "/research/durable-runs/rollback-drill-01/parts/B/submit",
+      "POST",
+      { attempt_id: attemptB, output_sha256: shaB, bytes_base64: bytesToBase64(bytesB) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(uploadAfterRb.status).toBe(409);
+    expect(uploadAfterRb.json.reason_code).toBe("run_rolled_back");
+
+    // Rebuilt view preserves verified Part A bytes intact and refuses success claim
+    const rebuilt = await rebuildDurableExperimentView(
+      { LEDGER: harness.d1.db, ARTIFACTS: harness.r2.bucket },
+      "rollback-drill-01",
+    );
+    expect(rebuilt.can_claim_success).toBe(false);
+    expect(rebuilt.parts[0].verified).toBe(true);
+    expect(await sha256HexBytes(rebuilt.parts[0].bytes!)).toBe(EXPECTED_SHARD_A_SHA256);
+    expect(rebuilt.parts[1].verified).toBe(false);
+    expect(harness.fetchSpy).not.toHaveBeenCalled();
+    expect(harness.queue.sent).toEqual([]);
+  });
+});

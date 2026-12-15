@@ -4,7 +4,7 @@ import { insertEval } from "../evals/store";
 import { registerResource } from "../resource-fabric";
 import { traceHypothesisStage } from "../telemetry/hypothesisTrace";
 import type { Env } from "../types";
-import { dispatchDistillJob, type TaskPayload } from "./dispatch";
+import { dispatchDistillJob, __internal as dispatchInternal, type TaskPayload } from "./dispatch";
 import {
   DEFAULT_ACCURACY_ROWS,
   DEFAULT_MLIP_COLUMNS,
@@ -554,18 +554,33 @@ export async function markMlipBaselineRunStatus(
   ).bind(runId, status, error ?? null, stamp).run();
 }
 
+function isMissingSqliteTableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table:\s*mlip_baseline_(runs|cells)/i.test(message);
+}
+
 export async function getMlipBaselineRun(env: Env, runId: string): Promise<MlipBaselineState | null> {
-  await ensureMlipBaselineSchema(env);
-  const run = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_baseline_runs WHERE run_id = ?1`,
-  ).bind(runId).first<MlipBaselineRunRecord>();
+  let run: MlipBaselineRunRecord | null = null;
+  try {
+    run = await env.LEDGER.prepare(
+      `SELECT * FROM mlip_baseline_runs WHERE run_id = ?1`,
+    ).bind(runId).first<MlipBaselineRunRecord>();
+  } catch (error) {
+    if (isMissingSqliteTableError(error)) return null;
+    throw error;
+  }
   if (!run) return null;
-  const rows = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_baseline_cells
-      WHERE run_id = ?1
-      ORDER BY row_id, mlip_id`,
-  ).bind(runId).all<MlipBaselineCellRecord>();
-  const cells = (rows.results ?? []) as MlipBaselineCellRecord[];
+  let cells: MlipBaselineCellRecord[] = [];
+  try {
+    const rows = await env.LEDGER.prepare(
+      `SELECT * FROM mlip_baseline_cells
+        WHERE run_id = ?1
+        ORDER BY row_id, mlip_id`,
+    ).bind(runId).all<MlipBaselineCellRecord>();
+    cells = (rows.results ?? []) as MlipBaselineCellRecord[];
+  } catch (error) {
+    if (!isMissingSqliteTableError(error)) throw error;
+  }
   return { run, cells, summary: summarizeMlipBaselineRun(run, cells) };
 }
 
@@ -651,17 +666,16 @@ function buildCellPayload(run: MlipBaselineRunRecord, cell: MlipBaselineCellReco
   };
 }
 
-export async function preflightMlipBaselineRun(
-  env: Env,
-  runId: string,
-): Promise<{ ok: boolean; profile: MlipBaselineProfile; checked: string[] }> {
-  const state = await getMlipBaselineRun(env, runId);
-  if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
+type MlipBaselinePreflightCheck =
+  | { ok: true; profile: MlipBaselineProfile; checked: string[] }
+  | { ok: false; profile: MlipBaselineProfile; missing: string[] };
+
+function evaluateMlipBaselinePreflight(state: MlipBaselineState, env: Env): MlipBaselinePreflightCheck {
   const checked = ["D1:mlip_baseline_runs", "D1:mlip_baseline_cells"];
   if (state.run.profile === "smoke") {
     return { ok: true, profile: state.run.profile, checked };
   }
-  const missing = [];
+  const missing: string[] = [];
   if (!env.TASKS_CONSUMER_URL?.trim()) missing.push("TASKS_CONSUMER_URL");
   if (!state.run.manifest_url.trim()) missing.push("manifest_url");
   if (!state.run.artifact_prefix.trim()) missing.push("artifact_prefix");
@@ -671,11 +685,27 @@ export async function preflightMlipBaselineRun(
     if (!cell.target_job) missing.push(`target_job:${cell.mlip_id}`);
   }
   if (missing.length > 0) {
-    await markMlipBaselineRunStatus(env, runId, "failed_preflight", `Missing ${missing.join(", ")}`);
-    throw new Error(`MLIP baseline preflight failed: missing ${missing.join(", ")}`);
+    return { ok: false, profile: state.run.profile, missing };
   }
   checked.push("GCP:CloudTasks", "GCP:target_jobs", "GCS:manifest", "GCS:artifact_prefix");
   return { ok: true, profile: state.run.profile, checked };
+}
+
+export async function preflightMlipBaselineRun(
+  env: Env,
+  runId: string,
+  opts: { dryRun?: boolean } = {},
+): Promise<{ ok: boolean; profile: MlipBaselineProfile; checked: string[] }> {
+  const state = await getMlipBaselineRun(env, runId);
+  if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
+  const evaluation = evaluateMlipBaselinePreflight(state, env);
+  if (!evaluation.ok) {
+    if (!opts.dryRun) {
+      await markMlipBaselineRunStatus(env, runId, "failed_preflight", `Missing ${evaluation.missing.join(", ")}`);
+    }
+    throw new Error(`MLIP baseline preflight failed: missing ${evaluation.missing.join(", ")}`);
+  }
+  return evaluation;
 }
 
 function smokeMetrics(rowIndex: number, mlipIndex: number, cell: MlipBaselineCellRecord) {
@@ -733,6 +763,76 @@ export async function completeSmokeMlipBaselineRun(
   return { completed };
 }
 
+interface PlannedMlipCellDispatch {
+  cell: MlipBaselineCellRecord;
+  targetJob: string;
+  payload: TaskPayload;
+}
+
+type MlipBaselineDispatchPlan =
+  | { kind: "smoke"; candidates: MlipBaselineCellRecord[] }
+  | { kind: "preflight_failed"; missing: string[] }
+  | { kind: "full_capacity"; active: number; capacity: number; skipped: MlipBaselineDispatchRecord[] }
+  | {
+    kind: "ready";
+    items: PlannedMlipCellDispatch[];
+    skipped: MlipBaselineDispatchRecord[];
+    active: number;
+    capacity: number;
+  };
+
+export function planMlipBaselineDispatch(
+  state: MlipBaselineState,
+  env: Env,
+  opts: { limit?: number; onlyCellId?: string; allowFailed?: boolean } = {},
+): MlipBaselineDispatchPlan {
+  if (state.run.profile === "smoke") {
+    const requested = Math.max(1, Math.trunc(opts.limit ?? Math.max(1, state.cells.length)));
+    const candidates = state.cells
+      .filter((cell) => cell.status === "queued" || (opts.allowFailed && cell.status === "failed"))
+      .filter((cell) => !opts.onlyCellId || cell.cell_id === opts.onlyCellId)
+      .slice(0, requested);
+    return { kind: "smoke", candidates };
+  }
+
+  const preflight = evaluateMlipBaselinePreflight(state, env);
+  if (!preflight.ok) {
+    return { kind: "preflight_failed", missing: preflight.missing };
+  }
+
+  const active = state.cells.filter((cell) => cell.status === "enqueued" || cell.status === "running").length;
+  const capacity = Math.max(0, state.run.max_active_gpu_cells - active);
+  if (capacity <= 0) {
+    return {
+      kind: "full_capacity",
+      active,
+      capacity,
+      skipped: [{ reason: "active_capacity_reached", active, capacity: state.run.max_active_gpu_cells }],
+    };
+  }
+
+  const requestedLimit = Math.max(1, Math.trunc(opts.limit ?? capacity));
+  const limit = Math.min(capacity, requestedLimit);
+  const candidates = state.cells
+    .filter((cell) => cell.status === "queued" || (opts.allowFailed && cell.status === "failed"))
+    .filter((cell) => !opts.onlyCellId || cell.cell_id === opts.onlyCellId)
+    .slice(0, limit);
+
+  const skipped: MlipBaselineDispatchRecord[] = [];
+  const items: PlannedMlipCellDispatch[] = [];
+  for (const cell of candidates) {
+    if (!cell.target_job) {
+      skipped.push({ cell_id: cell.cell_id, reason: "missing_target_job" });
+      continue;
+    }
+    const payload = buildCellPayload(state.run, cell, env);
+    dispatchInternal.validatePayload(payload);
+    items.push({ cell, targetJob: cell.target_job, payload });
+  }
+
+  return { kind: "ready", items, skipped, active, capacity };
+}
+
 export async function dispatchQueuedMlipBaselineCells(
   env: Env,
   runId: string,
@@ -740,37 +840,52 @@ export async function dispatchQueuedMlipBaselineCells(
 ): Promise<MlipBaselineDispatchResult> {
   const state = await getMlipBaselineRun(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
-  if (state.run.profile === "smoke") {
+
+  const plan = planMlipBaselineDispatch(state, env, opts);
+
+  if (plan.kind === "preflight_failed") {
+    if (!opts.dryRun) {
+      await markMlipBaselineRunStatus(env, runId, "failed_preflight", `Missing ${plan.missing.join(", ")}`);
+    }
+    throw new Error(`MLIP baseline preflight failed: missing ${plan.missing.join(", ")}`);
+  }
+
+  if (opts.dryRun) {
+    if (plan.kind === "smoke") {
+      return {
+        dispatched: [],
+        skipped: [{ reason: "smoke_preview_read_only", dry_run: true, eligible_cells: plan.candidates.length }],
+        active: 0,
+        capacity: 0,
+      };
+    }
+    if (plan.kind === "full_capacity") {
+      return { dispatched: [], skipped: plan.skipped, active: plan.active, capacity: plan.capacity };
+    }
+    return {
+      dispatched: plan.items.map((item) => ({
+        cell_id: item.cell.cell_id,
+        target_job: item.targetJob,
+        dry_run: true,
+      })),
+      skipped: plan.skipped,
+      active: plan.active,
+      capacity: plan.capacity,
+    };
+  }
+
+  if (plan.kind === "smoke") {
     const done = await completeSmokeMlipBaselineRun(env, runId);
     return { dispatched: [{ smoke_completed: done.completed }], skipped: [], active: 0, capacity: 0 };
   }
 
-  await preflightMlipBaselineRun(env, runId);
-  await markMlipBaselineRunStatus(env, runId, "running");
-  const active = state.cells.filter((cell) => cell.status === "enqueued" || cell.status === "running").length;
-  const capacity = Math.max(0, state.run.max_active_gpu_cells - active);
-  const requestedLimit = Math.max(1, Math.trunc(opts.limit ?? capacity));
-  const limit = Math.min(capacity, requestedLimit);
-  const candidates = state.cells
-    .filter((cell) => cell.status === "queued" || (opts.allowFailed && cell.status === "failed"))
-    .filter((cell) => !opts.onlyCellId || cell.cell_id === opts.onlyCellId)
-    .slice(0, limit);
-  const skipped: MlipBaselineDispatchRecord[] = [];
-  const dispatched: MlipBaselineDispatchRecord[] = [];
-  if (capacity <= 0) {
-    return { dispatched, skipped: [{ reason: "active_capacity_reached", active, capacity: state.run.max_active_gpu_cells }], active, capacity };
+  if (plan.kind === "full_capacity") {
+    return { dispatched: [], skipped: plan.skipped, active: plan.active, capacity: plan.capacity };
   }
 
-  for (const cell of candidates) {
-    if (!cell.target_job) {
-      skipped.push({ cell_id: cell.cell_id, reason: "missing_target_job" });
-      continue;
-    }
-    const payload = buildCellPayload(state.run, cell, env);
-    if (opts.dryRun) {
-      dispatched.push({ cell_id: cell.cell_id, target_job: cell.target_job, dry_run: true });
-      continue;
-    }
+  await markMlipBaselineRunStatus(env, runId, "running");
+  const dispatched: MlipBaselineDispatchRecord[] = [];
+  for (const { cell, targetJob, payload } of plan.items) {
     await traceHypothesisStage(
       {
         hypothesisId: state.run.hypothesis_id,
@@ -781,7 +896,7 @@ export async function dispatchQueuedMlipBaselineCells(
           "mlip_baseline.cell_id": cell.cell_id,
           "mlip_baseline.row_id": cell.row_id,
           "mlip_baseline.mlip_id": cell.mlip_id,
-          "mlip_baseline.target_job": cell.target_job,
+          "mlip_baseline.target_job": targetJob,
           "mlip_baseline.profile": state.run.profile,
         },
       },
@@ -809,14 +924,14 @@ export async function dispatchQueuedMlipBaselineCells(
           evaluator_name: "mlip_baseline.gcp_dispatch_contract",
           score: 1,
           label: "pass",
-          explanation: `Accepted ${cell.cell_id} for ${cell.target_job} through Cloud Tasks.`,
+          explanation: `Accepted ${cell.cell_id} for ${targetJob} through Cloud Tasks.`,
           action_taken: "accepted",
           retry_count: 0,
           created_at: nowIso(),
         });
         dispatched.push({
           cell_id: cell.cell_id,
-          target_job: cell.target_job,
+          target_job: targetJob,
           task_name: result.task_name,
           dev_mode: result.dev_mode,
         });
@@ -825,7 +940,7 @@ export async function dispatchQueuedMlipBaselineCells(
   }
 
   await markMlipBaselineRunStatus(env, runId, "awaiting_results");
-  return { dispatched, skipped, active, capacity };
+  return { dispatched, skipped: plan.skipped, active: plan.active, capacity: plan.capacity };
 }
 
 export async function recordMlipBaselineCellResult(
@@ -1096,19 +1211,28 @@ export async function retireStaleMlipBaselineCells(
   runId: string,
   opts: { olderThanHours?: number; limit?: number; dryRun?: boolean } = {},
 ): Promise<{ retired: number; dry_run: boolean; cutoff: string; cell_ids: string[] }> {
-  await ensureMlipBaselineSchema(env);
+  if (!opts.dryRun) {
+    await ensureMlipBaselineSchema(env);
+  }
   const olderThanHours = Math.max(1, Math.trunc(opts.olderThanHours ?? 24 * 14));
   const limit = Math.min(Math.max(1, Math.trunc(opts.limit ?? 500)), 1000);
   const cutoff = new Date(Date.now() - olderThanHours * 3_600_000).toISOString();
-  const rows = await env.LEDGER.prepare(
-    `SELECT cell_id FROM mlip_baseline_cells
-      WHERE run_id = ?1
-        AND status IN ('queued', 'enqueued')
-        AND updated_at < ?2
-      ORDER BY updated_at ASC
-      LIMIT ?3`,
-  ).bind(runId, cutoff, limit).all<{ cell_id: string }>();
-  const cellIds = (rows.results ?? []).map((row) => row.cell_id);
+  let cellIds: string[] = [];
+  try {
+    const rows = await env.LEDGER.prepare(
+      `SELECT cell_id FROM mlip_baseline_cells
+        WHERE run_id = ?1
+          AND status IN ('queued', 'enqueued')
+          AND updated_at < ?2
+        ORDER BY updated_at ASC
+        LIMIT ?3`,
+    ).bind(runId, cutoff, limit).all<{ cell_id: string }>();
+    cellIds = (rows.results ?? []).map((row) => row.cell_id);
+  } catch (error) {
+    if (!(opts.dryRun && isMissingSqliteTableError(error))) {
+      throw error;
+    }
+  }
   if (!opts.dryRun && cellIds.length > 0) {
     const stamp = nowIso();
     const error = `retired stale queued/enqueued cell older than ${olderThanHours}h`;
@@ -1143,6 +1267,7 @@ export async function finalizeMlipBaselineRun(
   env: Env,
   runId: string,
 ): Promise<{ status: MlipBaselineRunStatus; report_r2_key: string | null }> {
+  await ensureMlipBaselineSchema(env);
   const state = await getMlipBaselineRun(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
   const status: MlipBaselineRunStatus =
