@@ -555,19 +555,74 @@ fn resolve_sibling_worker_bin(override_path: Option<PathBuf>) -> Result<PathBuf>
     Ok(sibling)
 }
 
-#[derive(Debug, Deserialize)]
-struct ColabStatusJson {
-    #[serde(rename = "assignmentsCount", default)]
-    assignments_count: usize,
-    #[serde(rename = "consumptionRateHourly", default)]
-    consumption_rate_hourly: f64,
-    #[serde(rename = "paidBalance", default)]
-    paid_balance: f64,
-    #[serde(rename = "freeBalance", default)]
-    free_balance: f64,
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedColabStatus {
+    pub active_runtimes: usize,
+    pub consumption_rate_hourly: f64,
+    pub available_ccu: f64,
 }
 
-fn query_colab_status(colab_bin: &str) -> Result<ColabStatusJson> {
+pub fn parse_colab_status_bytes(stdout: &[u8]) -> Result<ParsedColabStatus> {
+    let doc: Value =
+        serde_json::from_slice(stdout).context("malformed JSON from colab-gpu status --json")?;
+    let runtimes_len = doc
+        .get("runtimes")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+
+    if let Some(ccu) = doc.get("ccu").and_then(Value::as_object) {
+        let assignments = ccu
+            .get("assignmentsCount")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow!("colab-gpu status missing ccu.assignmentsCount"))?
+            as usize;
+        let burn = ccu
+            .get("consumptionRateHourly")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| anyhow!("colab-gpu status missing ccu.consumptionRateHourly"))?;
+        let paid = ccu
+            .get("paidComputeUnitsBalance")
+            .or_else(|| ccu.get("paidBalance"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let free = ccu
+            .get("freeComputeUnitsBalance")
+            .or_else(|| ccu.get("freeBalance"))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        return Ok(ParsedColabStatus {
+            active_runtimes: assignments.max(runtimes_len),
+            consumption_rate_hourly: burn,
+            available_ccu: paid + free,
+        });
+    }
+
+    let assignments =
+        doc.get("assignmentsCount")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| anyhow!("colab-gpu status JSON missing 'ccu' object"))? as usize;
+    let burn = doc
+        .get("consumptionRateHourly")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| anyhow!("colab-gpu status JSON missing consumptionRateHourly"))?;
+    let paid = doc
+        .get("paidComputeUnitsBalance")
+        .or_else(|| doc.get("paidBalance"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let free = doc
+        .get("freeComputeUnitsBalance")
+        .or_else(|| doc.get("freeBalance"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    Ok(ParsedColabStatus {
+        active_runtimes: assignments.max(runtimes_len),
+        consumption_rate_hourly: burn,
+        available_ccu: paid + free,
+    })
+}
+
+fn query_colab_status(colab_bin: &str) -> Result<ParsedColabStatus> {
     let out = Command::new(colab_bin)
         .args(["status", "--json"])
         .output()
@@ -578,7 +633,7 @@ fn query_colab_status(colab_bin: &str) -> Result<ColabStatusJson> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    serde_json::from_slice(&out.stdout).context("malformed JSON from colab-gpu status --json")
+    parse_colab_status_bytes(&out.stdout)
 }
 
 pub fn generate_tenant_config(tenants: &[String], out_dir: &Path) -> Result<Value> {
@@ -843,20 +898,19 @@ async fn run_async(cli: Cli) -> Result<()> {
             }
             let base = resolve_worker_url(&auth)?;
 
-            // 1. Pre-flight 0-active-runtime & CCU balance gate
+            // 1. Pre-flight 0-active-runtime & CCU balance gate (never collides with or tears down sibling runtimes)
             let pre = query_colab_status(&colab_bin)?;
-            if pre.assignments_count != 0 || pre.consumption_rate_hourly > 0.0 {
+            if pre.active_runtimes != 0 || pre.consumption_rate_hourly > 0.0 {
                 bail!(
-                    "pre-flight colab-gpu gate refused launch: assignmentsCount={}, burnRate={:.2} CCU/hr",
-                    pre.assignments_count,
+                    "pre-flight colab-gpu gate refused launch because another runtime is active: active_runtimes={}, burnRate={:.2} CCU/hr",
+                    pre.active_runtimes,
                     pre.consumption_rate_hourly
                 );
             }
-            let available_ccu = pre.paid_balance + pre.free_balance;
-            if available_ccu < min_ccu_balance {
+            if pre.available_ccu < min_ccu_balance {
                 bail!(
                     "insufficient Colab CCU balance: {:.2} < required {:.2}",
-                    available_ccu,
+                    pre.available_ccu,
                     min_ccu_balance
                 );
             }
@@ -939,10 +993,10 @@ async fn run_async(cli: Cli) -> Result<()> {
             let _ = Command::new(&colab_bin).arg("down").output();
             guard.armed = false;
             let post = query_colab_status(&colab_bin)?;
-            if post.assignments_count != 0 || post.consumption_rate_hourly > 0.0 {
+            if post.active_runtimes != 0 || post.consumption_rate_hourly > 0.0 {
                 bail!(
-                    "CRITICAL: post-teardown Colab check reported assignmentsCount={}, burnRate={:.2} CCU/hr!",
-                    post.assignments_count,
+                    "CRITICAL: post-teardown Colab check reported active_runtimes={}, burnRate={:.2} CCU/hr!",
+                    post.active_runtimes,
                     post.consumption_rate_hourly
                 );
             }
@@ -1264,5 +1318,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(spec["entrypoint"], "lupine.partner.on_site_summary_v1");
+    }
+
+    #[test]
+    fn colab_status_parser_reads_nested_ccu_and_runtimes_fail_closed() {
+        let busy = br#"{
+          "ccu": {
+            "paidComputeUnitsBalance": 5096.49,
+            "consumptionRateHourly": 12.32,
+            "assignmentsCount": 2
+          },
+          "runtimes": [{"name": "runtimes/r-1"}, {"name": "runtimes/r-2"}],
+          "session": null
+        }"#;
+        let parsed = parse_colab_status_bytes(busy).unwrap();
+        assert_eq!(parsed.active_runtimes, 2);
+        assert!((parsed.consumption_rate_hourly - 12.32).abs() < 1e-9);
+        assert!((parsed.available_ccu - 5096.49).abs() < 1e-6);
+
+        let idle = br#"{
+          "ccu": {
+            "paidComputeUnitsBalance": 5096.0,
+            "consumptionRateHourly": 0.0,
+            "assignmentsCount": 0
+          },
+          "runtimes": []
+        }"#;
+        let parsed_idle = parse_colab_status_bytes(idle).unwrap();
+        assert_eq!(parsed_idle.active_runtimes, 0);
+        assert_eq!(parsed_idle.consumption_rate_hourly, 0.0);
+
+        // Missing ccu must fail closed rather than silently defaulting to 0 active runtimes!
+        assert!(parse_colab_status_bytes(b"{}").is_err());
     }
 }
