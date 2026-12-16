@@ -964,11 +964,7 @@ fn exact_error_geometry_row_packed(
     let out1 = if m1 >= d44 { m1 } else { d44 };
 
     let min_k_cp = if k_64 <= cp_64 { k_64 } else { cp_64 };
-    let out2 = if min_k_cp <= c44_64 {
-        min_k_cp
-    } else {
-        c44_64
-    };
+    let out2 = if min_k_cp <= c44_64 { min_k_cp } else { c44_64 };
 
     let dk = k_64 - k_ref;
     let dcp = cp_64 - cp_ref;

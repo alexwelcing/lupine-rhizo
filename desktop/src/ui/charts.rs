@@ -642,9 +642,7 @@ impl GeometryPlane {
                         .line_to(x - 5.2, y)
                         .close_path()
                 } else {
-                    p.move_to(x + 4.1, y)
-                        .arc(x, y, 4.1, 0.0, TAU)
-                        .close_path()
+                    p.move_to(x + 4.1, y).arc(x, y, 4.1, 0.0, TAU).close_path()
                 };
             }
             p = p.fill();

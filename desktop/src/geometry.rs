@@ -58,7 +58,9 @@ impl GeometryGauge {
         match self {
             Self::RelativeToRef => ["ΔC₁₁/C₁₁", "ΔC₁₂/C₁₂", "ΔC₄₄/C₄₄"],
             Self::AbsoluteGpa => ["ΔC₁₁ (GPa)", "ΔC₁₂ (GPa)", "ΔC₄₄ (GPa)"],
-            Self::EigenStiffnessGpa => ["ΔK bulk (GPa)", "ΔC′ tetragonal (GPa)", "ΔC₄₄ shear (GPa)"],
+            Self::EigenStiffnessGpa => {
+                ["ΔK bulk (GPa)", "ΔC′ tetragonal (GPa)", "ΔC₄₄ shear (GPa)"]
+            }
         }
     }
 }
@@ -368,12 +370,17 @@ pub fn parse_cells_from_csv(csv_text: &str) -> Result<Vec<RawElasticCell>, Strin
                 .parse::<f64>()
                 .map_err(|_| format!("Invalid number for '{name}' at row {}.", row_no + 1))?;
             if !v.is_finite() {
-                return Err(format!("Non-finite number for '{name}' at row {}.", row_no + 1));
+                return Err(format!(
+                    "Non-finite number for '{name}' at row {}.",
+                    row_no + 1
+                ));
             }
             Ok(v)
         };
         let get_opt = |opt_i: Option<usize>| -> Option<&str> {
-            opt_i.and_then(|i| parts.get(i).copied()).filter(|s| !s.is_empty())
+            opt_i
+                .and_then(|i| parts.get(i).copied())
+                .filter(|s| !s.is_empty())
         };
 
         let cell_id = match get_opt(i_id) {
@@ -1030,10 +1037,9 @@ fn build_diagnosis(
         )
     } else if rank1_share >= 0.72 {
         let shift_hint = match r2scan_shift {
-            Some(d) if d.abs() >= 0.08 => format!(
-                " Switching PBE → r²SCAN shifts C₄₄ by {:+.1}%.",
-                d * 100.0
-            ),
+            Some(d) if d.abs() >= 0.08 => {
+                format!(" Switching PBE → r²SCAN shifts C₄₄ by {:+.1}%.", d * 100.0)
+            }
             _ => String::new(),
         };
         (
@@ -1185,24 +1191,23 @@ impl GeometryStudy {
             .map(|r| evaluate_cell(r, settings))
             .collect();
 
-        let element_order: Vec<String> =
-            if source_kind == GeometrySourceKind::BundledBenchmark165 {
-                [
-                    "Al", "Cu", "Ni", "Ag", "Au", "Pt", "Pd", "Pb", "Fe", "Cr", "Mo", "W", "V",
-                    "Nb", "Ta",
-                ]
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-            } else {
-                let mut seen = Vec::new();
-                for c in &raw_cells {
-                    if !seen.contains(&c.element) {
-                        seen.push(c.element.clone());
-                    }
+        let element_order: Vec<String> = if source_kind == GeometrySourceKind::BundledBenchmark165 {
+            [
+                "Al", "Cu", "Ni", "Ag", "Au", "Pt", "Pd", "Pb", "Fe", "Cr", "Mo", "W", "V", "Nb",
+                "Ta",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+        } else {
+            let mut seen = Vec::new();
+            for c in &raw_cells {
+                if !seen.contains(&c.element) {
+                    seen.push(c.element.clone());
                 }
-                seen
-            };
+            }
+            seen
+        };
 
         if !all_evaluated
             .iter()
@@ -1541,8 +1546,7 @@ mod tests {
 
     #[test]
     fn reproduces_tier1_factorial_permutation_and_rank1_shares() {
-        let study =
-            GeometryStudy::evaluate(GeometrySettings::default()).expect("evaluate default");
+        let study = GeometryStudy::evaluate(GeometrySettings::default()).expect("evaluate default");
         assert_eq!(study.total_cells, 165);
         assert_eq!(study.born_stable_cells, 154);
         assert_eq!(study.born_refused_cells, 11);
@@ -1625,9 +1629,11 @@ mod tests {
         assert_eq!(sel_idx, 1);
         assert_eq!(replayed.born_stable_cells, 11);
 
-        let tampered = String::from_utf8(saved)
-            .unwrap()
-            .replacen("\"born_stable_cells\": 11", "\"born_stable_cells\": 12", 1);
+        let tampered = String::from_utf8(saved).unwrap().replacen(
+            "\"born_stable_cells\": 11",
+            "\"born_stable_cells\": 12",
+            1,
+        );
         assert!(GeometryStudy::replay_document(tampered.as_bytes()).is_err());
 
         // Minimal 8-column partner lab CSV without optional supercell columns!

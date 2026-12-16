@@ -150,58 +150,56 @@ fn factorial_header_readout(desk: Desk) -> View {
     view()
         .gap(px(2.0))
         .items_end()
-        .child(
-            dynamic(move || {
-                let avail = desk.geometry_study.with(|g| g.factorial.available);
-                if avail {
-                    Some(
-                        row()
-                            .gap(px(10.0))
-                            .items_baseline()
-                            .flex_wrap()
-                            .child(
-                                strong(
-                                    move || {
-                                        desk.geometry_study.with(|g| {
-                                            format!(
-                                                "S_func {}",
-                                                fmt_signed(g.factorial.s_functional, 3)
-                                            )
-                                        })
-                                    },
-                                    25.0,
-                                    TEAL,
-                                )
-                                .line_height(px(32.0))
-                                .tabular_nums(),
+        .child(dynamic(move || {
+            let avail = desk.geometry_study.with(|g| g.factorial.available);
+            if avail {
+                Some(
+                    row()
+                        .gap(px(10.0))
+                        .items_baseline()
+                        .flex_wrap()
+                        .child(
+                            strong(
+                                move || {
+                                    desk.geometry_study.with(|g| {
+                                        format!(
+                                            "S_func {}",
+                                            fmt_signed(g.factorial.s_functional, 3)
+                                        )
+                                    })
+                                },
+                                25.0,
+                                TEAL,
                             )
-                            .child(body("vs", 15.0, MUTED))
-                            .child(
-                                strong(
-                                    move || {
-                                        desk.geometry_study.with(|g| {
-                                            format!(
-                                                "S_arch {}",
-                                                fmt_signed(g.factorial.s_architecture, 3)
-                                            )
-                                        })
-                                    },
-                                    25.0,
-                                    RUST,
-                                )
-                                .line_height(px(32.0))
-                                .tabular_nums(),
-                            ),
-                    )
-                } else {
-                    Some(
-                        row()
-                            .gap(px(8.0))
-                            .child(strong("Single-functional cohort", 18.0, INK)),
-                    )
-                }
-            }),
-        )
+                            .line_height(px(32.0))
+                            .tabular_nums(),
+                        )
+                        .child(body("vs", 15.0, MUTED))
+                        .child(
+                            strong(
+                                move || {
+                                    desk.geometry_study.with(|g| {
+                                        format!(
+                                            "S_arch {}",
+                                            fmt_signed(g.factorial.s_architecture, 3)
+                                        )
+                                    })
+                                },
+                                25.0,
+                                RUST,
+                            )
+                            .line_height(px(32.0))
+                            .tabular_nums(),
+                        ),
+                )
+            } else {
+                Some(
+                    row()
+                        .gap(px(8.0))
+                        .child(strong("Single-functional cohort", 18.0, INK)),
+                )
+            }
+        }))
         .child(
             row()
                 .gap(px(10.0))
@@ -242,45 +240,43 @@ fn decoupling_card(desk: Desk) -> View {
         .pb(px(16.0))
         .px(px(21.0))
         .gap(px(12.0))
-        .child(
-            dynamic(move || {
-                let is_165 = desk.geometry_study.with(|g| g.is_bundled_165());
-                Some(
-                    row()
-                        .justify_between()
-                        .gap(px(10.0))
-                        .flex_wrap()
-                        .child(
-                            row()
-                                .gap(px(4.0))
-                                .flex_wrap()
-                                .children(GeometryCohort::ALL.map(move |c| {
-                                    switch(
-                                        c.label(is_165),
-                                        move || cohort() == c,
-                                        move || desk.configure_geometry(|s| s.cohort = c),
-                                        true,
+        .child(dynamic(move || {
+            let is_165 = desk.geometry_study.with(|g| g.is_bundled_165());
+            Some(
+                row()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .flex_wrap()
+                    .child(
+                        row()
+                            .gap(px(4.0))
+                            .flex_wrap()
+                            .children(GeometryCohort::ALL.map(move |c| {
+                                switch(
+                                    c.label(is_165),
+                                    move || cohort() == c,
+                                    move || desk.configure_geometry(|s| s.cohort = c),
+                                    true,
+                                )
+                            })),
+                    )
+                    .child(
+                        body(
+                            move || {
+                                desk.geometry_study.with(|g| {
+                                    format!(
+                                        "{}/{} Born-stable  ·  median PR {:.2}",
+                                        g.born_stable_cells, g.active_cohort_cells, g.median_pr
                                     )
-                                })),
+                                })
+                            },
+                            13.5,
+                            ON_NIGHT,
                         )
-                        .child(
-                            body(
-                                move || {
-                                    desk.geometry_study.with(|g| {
-                                        format!(
-                                            "{}/{} Born-stable  ·  median PR {:.2}",
-                                            g.born_stable_cells, g.active_cohort_cells, g.median_pr
-                                        )
-                                    })
-                                },
-                                13.5,
-                                ON_NIGHT,
-                            )
-                            .tabular_nums(),
-                        ),
-                )
-            }),
-        )
+                        .tabular_nums(),
+                    ),
+            )
+        }))
         .child(
             row()
                 .justify_between()
@@ -296,44 +292,38 @@ fn decoupling_card(desk: Desk) -> View {
                         .gap(px(16.0))
                         .flex_wrap()
                         .child(
-                            row()
-                                .gap(px(5.0))
-                                .child(marker_icon(AQUA, false))
-                                .child(
-                                    body(
-                                        move || {
-                                            desk.geometry_study.with(|g| {
-                                                format!(
-                                                    "{} consensus / multi-axis",
-                                                    g.elements.len() - g.decoupled_elements_count
-                                                )
-                                            })
-                                        },
-                                        13.0,
-                                        ON_NIGHT,
-                                    )
-                                    .tabular_nums(),
-                                ),
+                            row().gap(px(5.0)).child(marker_icon(AQUA, false)).child(
+                                body(
+                                    move || {
+                                        desk.geometry_study.with(|g| {
+                                            format!(
+                                                "{} consensus / multi-axis",
+                                                g.elements.len() - g.decoupled_elements_count
+                                            )
+                                        })
+                                    },
+                                    13.0,
+                                    ON_NIGHT,
+                                )
+                                .tabular_nums(),
+                            ),
                         )
                         .child(
-                            row()
-                                .gap(px(5.0))
-                                .child(marker_icon(APRICOT, true))
-                                .child(
-                                    body(
-                                        move || {
-                                            desk.geometry_study.with(|g| {
-                                                format!(
-                                                    "{} decoupled ribbon (sign-flipped)",
-                                                    g.decoupled_elements_count
-                                                )
-                                            })
-                                        },
-                                        13.0,
-                                        ON_NIGHT,
-                                    )
-                                    .tabular_nums(),
-                                ),
+                            row().gap(px(5.0)).child(marker_icon(APRICOT, true)).child(
+                                body(
+                                    move || {
+                                        desk.geometry_study.with(|g| {
+                                            format!(
+                                                "{} decoupled ribbon (sign-flipped)",
+                                                g.decoupled_elements_count
+                                            )
+                                        })
+                                    },
+                                    13.0,
+                                    ON_NIGHT,
+                                )
+                                .tabular_nums(),
+                            ),
                         ),
                 ),
         )
@@ -343,99 +333,111 @@ fn decoupling_card(desk: Desk) -> View {
                 .justify_between()
                 .gap(px(10.0))
                 .flex_wrap()
-                .child(
-                    dynamic(move || {
-                        let kind = desk.geometry_study.with(|g| g.source_kind);
-                        match kind {
-                            GeometrySourceKind::BundledBenchmark165 => Some(
-                                row()
-                                    .gap(px(8.0))
-                                    .flex_wrap()
-                                    .child(
-                                        press("Inspect Au consensus ribbon", move || {
+                .child(dynamic(move || {
+                    let kind = desk.geometry_study.with(|g| g.source_kind);
+                    match kind {
+                        GeometrySourceKind::BundledBenchmark165 => Some(
+                            row()
+                                .gap(px(8.0))
+                                .flex_wrap()
+                                .child(
+                                    press("Inspect Au consensus ribbon", move || {
+                                        if let Some(i) = desk
+                                            .geometry_study
+                                            .with_untracked(|g| g.index_of_element("Au"))
+                                        {
+                                            desk.selected_element.set(i);
+                                        }
+                                    })
+                                    .min_h(px(28.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x214a50))
+                                    .hover(|s| s.bg(rgb(0x335b5e)))
+                                    .child(strong(
+                                        "Inspect Au consensus",
+                                        13.0,
+                                        AQUA,
+                                    )),
+                                )
+                                .child(
+                                    press(
+                                        "Inspect V decoupled ribbon & Born refusals",
+                                        move || {
                                             if let Some(i) = desk
                                                 .geometry_study
-                                                .with_untracked(|g| g.index_of_element("Au"))
+                                                .with_untracked(|g| g.index_of_element("V"))
                                             {
                                                 desk.selected_element.set(i);
                                             }
-                                        })
-                                        .min_h(px(28.0))
-                                        .px(px(9.0))
-                                        .rounded(px(6.0))
-                                        .bg(rgb(0x214a50))
-                                        .hover(|s| s.bg(rgb(0x335b5e)))
-                                        .child(strong("Inspect Au consensus", 13.0, AQUA)),
+                                        },
                                     )
-                                    .child(
-                                        press(
-                                            "Inspect V decoupled ribbon & Born refusals",
-                                            move || {
-                                                if let Some(i) = desk
-                                                    .geometry_study
-                                                    .with_untracked(|g| g.index_of_element("V"))
-                                                {
-                                                    desk.selected_element.set(i);
-                                                }
-                                            },
-                                        )
-                                        .min_h(px(28.0))
-                                        .px(px(9.0))
-                                        .rounded(px(6.0))
-                                        .bg(rgb(0x214a50))
-                                        .hover(|s| s.bg(rgb(0x335b5e)))
-                                        .child(strong("Inspect V decoupling", 13.0, APRICOT))
-                                        .child(glyph(Glyph::Next, APRICOT, 14.0)),
-                                    ),
-                            ),
-                            GeometrySourceKind::LabExample12 => Some(
-                                row()
-                                    .gap(px(8.0))
-                                    .flex_wrap()
-                                    .child(
-                                        press("Inspect LiCl consensus ribbon", move || {
-                                            if let Some(i) = desk
-                                                .geometry_study
-                                                .with_untracked(|g| g.index_of_element("LiCl"))
-                                            {
-                                                desk.selected_element.set(i);
-                                            }
-                                        })
-                                        .min_h(px(28.0))
-                                        .px(px(9.0))
-                                        .rounded(px(6.0))
-                                        .bg(rgb(0x214a50))
-                                        .hover(|s| s.bg(rgb(0x335b5e)))
-                                        .child(strong("LiCl consensus", 13.0, AQUA)),
-                                    )
-                                    .child(
-                                        press("Inspect VCrTi Born refusal & decoupling", move || {
-                                            if let Some(i) = desk
-                                                .geometry_study
-                                                .with_untracked(|g| g.index_of_element("VCrTi"))
-                                            {
-                                                desk.selected_element.set(i);
-                                            }
-                                        })
-                                        .min_h(px(28.0))
-                                        .px(px(9.0))
-                                        .rounded(px(6.0))
-                                        .bg(rgb(0x214a50))
-                                        .hover(|s| s.bg(rgb(0x335b5e)))
-                                        .child(strong("VCrTi Born refusal", 13.0, APRICOT))
-                                        .child(glyph(Glyph::Next, APRICOT, 14.0)),
-                                    ),
-                            ),
-                            GeometrySourceKind::CustomLabCsv => Some(
-                                row().child(body(
-                                    "Click any material or use ← / → to read its lab diagnosis.",
-                                    13.0,
-                                    FAINT,
-                                )),
-                            ),
-                        }
-                    }),
-                )
+                                    .min_h(px(28.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x214a50))
+                                    .hover(|s| s.bg(rgb(0x335b5e)))
+                                    .child(strong("Inspect V decoupling", 13.0, APRICOT))
+                                    .child(glyph(
+                                        Glyph::Next,
+                                        APRICOT,
+                                        14.0,
+                                    )),
+                                ),
+                        ),
+                        GeometrySourceKind::LabExample12 => Some(
+                            row()
+                                .gap(px(8.0))
+                                .flex_wrap()
+                                .child(
+                                    press("Inspect LiCl consensus ribbon", move || {
+                                        if let Some(i) = desk
+                                            .geometry_study
+                                            .with_untracked(|g| g.index_of_element("LiCl"))
+                                        {
+                                            desk.selected_element.set(i);
+                                        }
+                                    })
+                                    .min_h(px(28.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x214a50))
+                                    .hover(|s| s.bg(rgb(0x335b5e)))
+                                    .child(strong(
+                                        "LiCl consensus",
+                                        13.0,
+                                        AQUA,
+                                    )),
+                                )
+                                .child(
+                                    press("Inspect VCrTi Born refusal & decoupling", move || {
+                                        if let Some(i) = desk
+                                            .geometry_study
+                                            .with_untracked(|g| g.index_of_element("VCrTi"))
+                                        {
+                                            desk.selected_element.set(i);
+                                        }
+                                    })
+                                    .min_h(px(28.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x214a50))
+                                    .hover(|s| s.bg(rgb(0x335b5e)))
+                                    .child(strong("VCrTi Born refusal", 13.0, APRICOT))
+                                    .child(glyph(
+                                        Glyph::Next,
+                                        APRICOT,
+                                        14.0,
+                                    )),
+                                ),
+                        ),
+                        GeometrySourceKind::CustomLabCsv => Some(row().child(body(
+                            "Click any material or use ← / → to read its lab diagnosis.",
+                            13.0,
+                            FAINT,
+                        ))),
+                    }
+                }))
                 .child(
                     row().gap(px(4.0)).children(
                         [
@@ -536,8 +538,7 @@ fn controls(desk: Desk) -> View {
                     72.0,
                     move || {
                         desk.configure_geometry(|s| {
-                            s.strain_delta =
-                                STRAIN_DELTAS[(di() + 1).min(STRAIN_DELTAS.len() - 1)]
+                            s.strain_delta = STRAIN_DELTAS[(di() + 1).min(STRAIN_DELTAS.len() - 1)]
                         })
                     },
                     move || {
@@ -582,13 +583,15 @@ fn controls(desk: Desk) -> View {
                     .tabular_nums(),
                 )
                 .child(
-                    press("Reset error geometry controls", move || desk.reset_geometry())
-                        .min_h(px(36.0))
-                        .px(px(7.0))
-                        .rounded(px(7.0))
-                        .hover(|s| s.bg(WASH))
-                        .child(glyph(Glyph::Reset, TEAL, 15.0))
-                        .child(strong("Reset", 14.0, TEAL)),
+                    press("Reset error geometry controls", move || {
+                        desk.reset_geometry()
+                    })
+                    .min_h(px(36.0))
+                    .px(px(7.0))
+                    .rounded(px(7.0))
+                    .hover(|s| s.bg(WASH))
+                    .child(glyph(Glyph::Reset, TEAL, 15.0))
+                    .child(strong("Reset", 14.0, TEAL)),
                 ),
         )
 }
@@ -603,10 +606,7 @@ fn selected_row(desk: Desk) -> ElementGeometryRow {
     })
 }
 
-fn kv_line(
-    label: impl IntoReactive<SharedString>,
-    value: impl IntoReactive<SharedString>,
-) -> View {
+fn kv_line(label: impl IntoReactive<SharedString>, value: impl IntoReactive<SharedString>) -> View {
     row()
         .gap(px(8.0))
         .justify_between()
@@ -706,77 +706,66 @@ fn inspector(desk: Desk) -> View {
                     TEAL,
                 )),
         )
-        .child(
-            dynamic(move || {
-                let r = selected_row(desk);
-                let has_refusal = r.born_refused_models > 0;
-                Some(
-                    view()
-                        .bg(if has_refusal { PEACH } else { WASH })
-                        .rounded(px(11.0))
-                        .p(px(12.0))
-                        .gap(px(5.0))
-                        .child(caption(
-                            "LAB DIAGNOSIS & RECOMMENDED ACTION",
-                            if has_refusal { RUST } else { TEAL },
-                        ))
-                        .child(strong(
-                            format!("Dominant mode: {}", r.diagnosis.dominant_mode),
-                            13.0,
-                            INK,
-                        ))
-                        .child(body(
-                            r.diagnosis.stability_note,
-                            12.5,
-                            if has_refusal { RUST } else { INK },
-                        ))
-                        .child(body(r.diagnosis.lab_action, 12.5, MUTED).line_height(px(17.5))),
-                )
-            }),
-        )
+        .child(dynamic(move || {
+            let r = selected_row(desk);
+            let has_refusal = r.born_refused_models > 0;
+            Some(
+                view()
+                    .bg(if has_refusal { PEACH } else { WASH })
+                    .rounded(px(11.0))
+                    .p(px(12.0))
+                    .gap(px(5.0))
+                    .child(caption(
+                        "LAB DIAGNOSIS & RECOMMENDED ACTION",
+                        if has_refusal { RUST } else { TEAL },
+                    ))
+                    .child(strong(
+                        format!("Dominant mode: {}", r.diagnosis.dominant_mode),
+                        13.0,
+                        INK,
+                    ))
+                    .child(body(
+                        r.diagnosis.stability_note,
+                        12.5,
+                        if has_refusal { RUST } else { INK },
+                    ))
+                    .child(body(r.diagnosis.lab_action, 12.5, MUTED).line_height(px(17.5))),
+            )
+        }))
         .child(line())
         .child(
             view()
                 .gap(px(6.0))
                 .child(caption("REFERENCE STIFFNESS   /   GPa", MUTED))
-                .child(kv_line(
-                    "Voigt (C₁₁, C₁₂, C₄₄)",
-                    move || {
-                        let r = selected_row(desk);
-                        format!(
-                            "{:.1},  {:.1},  {:.1}",
-                            r.ref_c11_gpa, r.ref_c12_gpa, r.ref_c44_gpa
-                        )
-                    },
-                ))
-                .child(kv_line(
-                    "Born eigen (K, C′, C₄₄)",
-                    move || {
-                        let r = selected_row(desk);
-                        format!(
-                            "{:.1},  {:.1},  {:.1}",
-                            r.ref_k_gpa, r.ref_cprime_gpa, r.ref_c44_gpa
-                        )
-                    },
-                )),
+                .child(kv_line("Voigt (C₁₁, C₁₂, C₄₄)", move || {
+                    let r = selected_row(desk);
+                    format!(
+                        "{:.1},  {:.1},  {:.1}",
+                        r.ref_c11_gpa, r.ref_c12_gpa, r.ref_c44_gpa
+                    )
+                }))
+                .child(kv_line("Born eigen (K, C′, C₄₄)", move || {
+                    let r = selected_row(desk);
+                    format!(
+                        "{:.1},  {:.1},  {:.1}",
+                        r.ref_k_gpa, r.ref_cprime_gpa, r.ref_c44_gpa
+                    )
+                })),
         )
         .child(line())
         .child(
             view()
                 .gap(px(6.0))
                 .child(caption("SPECTRAL RIBBON & CONSENSUS METRICS", MUTED))
-                .child(kv_line(
-                    "Rank-1 ribbon share  λ₁/Tr(M)",
-                    move || fmt_num(selected_row(desk).rank1_share, 3),
-                ))
-                .child(kv_line(
-                    "Effective dimensions  PR ∈ [1, 3]",
-                    move || fmt_num(selected_row(desk).participation_ratio, 3),
-                ))
-                .child(kv_line(
-                    "Mean signed pairwise cosine",
-                    move || fmt_signed(selected_row(desk).mean_pairwise_cosine, 3),
-                ))
+                .child(kv_line("Rank-1 ribbon share  λ₁/Tr(M)", move || {
+                    fmt_num(selected_row(desk).rank1_share, 3)
+                }))
+                .child(kv_line("Effective dimensions  PR ∈ [1, 3]", move || {
+                    fmt_num(selected_row(desk).participation_ratio, 3)
+                }))
+                .child(kv_line("Mean signed pairwise cosine", move || {
+                    fmt_signed(selected_row(desk).mean_pairwise_cosine, 3)
+                }))
                 .child(kv_line(
                     "(r²SCAN − PBE) ΔC₄₄ / C₄₄",
                     move || match selected_row(desk).r2scan_minus_pbe_c44_rel {
@@ -784,26 +773,23 @@ fn inspector(desk: Desk) -> View {
                         None => "—".into(),
                     },
                 ))
-                .child(kv_line(
-                    "32-bit strain rounding noise",
-                    move || format!("{:.2} GPa", selected_row(desk).max_t4_corruption_gpa),
-                )),
+                .child(kv_line("32-bit strain rounding noise", move || {
+                    format!("{:.2} GPa", selected_row(desk).max_t4_corruption_gpa)
+                })),
         )
         .child(line())
-        .child(
-            dynamic(move || {
-                let r = selected_row(desk);
-                Some(
-                    view()
-                        .gap(px(6.0))
-                        .child(caption(
-                            format!("CHECKPOINT PREDICTIONS ({} MODELS)", r.cells.len()),
-                            MUTED,
-                        ))
-                        .children(r.cells.into_iter().map(model_cell_row)),
-                )
-            }),
-        )
+        .child(dynamic(move || {
+            let r = selected_row(desk);
+            Some(
+                view()
+                    .gap(px(6.0))
+                    .child(caption(
+                        format!("CHECKPOINT PREDICTIONS ({} MODELS)", r.cells.len()),
+                        MUTED,
+                    ))
+                    .children(r.cells.into_iter().map(model_cell_row)),
+            )
+        }))
 }
 
 pub fn page(desk: Desk, narrow: bool) -> View {

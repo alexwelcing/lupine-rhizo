@@ -1710,11 +1710,7 @@ pub fn compute_error_geometry_shard_cpu(rows: &[ErrorGeometryCsvRow]) -> Result<
         let out1 = if m1 >= d44 { m1 } else { d44 };
 
         let min_k_cp = if k_64 <= cp_64 { k_64 } else { cp_64 };
-        let out2 = if min_k_cp <= c44_64 {
-            min_k_cp
-        } else {
-            c44_64
-        };
+        let out2 = if min_k_cp <= c44_64 { min_k_cp } else { c44_64 };
 
         let dk = k_64 - k_ref;
         let dcp = cp_64 - cp_ref;
@@ -2437,7 +2433,10 @@ pub fn compute_error_geometry_shard_cuda(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("CUDA PTX Error geometry execution failed: {}", stderr.trim());
+        bail!(
+            "CUDA PTX Error geometry execution failed: {}",
+            stderr.trim()
+        );
     }
 
     let meta: CudaHelperMeta = serde_json::from_slice(&output.stdout)
@@ -2455,7 +2454,10 @@ pub fn compute_error_geometry_shard_cuda(
         );
     }
 
-    for (idx, chunk) in packed.chunks_exact(ERROR_GEOMETRY_BYTES_PER_ROW).enumerate() {
+    for (idx, chunk) in packed
+        .chunks_exact(ERROR_GEOMETRY_BYTES_PER_ROW)
+        .enumerate()
+    {
         let fp64_mae = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
         let fp32_t4 = f64::from_le_bytes(chunk[8..16].try_into().unwrap());
         let born_min = f64::from_le_bytes(chunk[16..24].try_into().unwrap());

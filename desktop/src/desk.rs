@@ -741,17 +741,12 @@ impl Desk {
         });
     }
 
-    async fn await_submitted_cloud_run(
-        self,
-        api_base: String,
-        submitted: Result<String, String>,
-    ) {
+    async fn await_submitted_cloud_run(self, api_base: String, submitted: Result<String, String>) {
         let run_id = match submitted {
             Ok(id) => id,
             Err(err) => {
                 self.cloud_busy.set(false);
-                self.cloud_status
-                    .set(format!("Submission failed: {err}"));
+                self.cloud_status.set(format!("Submission failed: {err}"));
                 self.error(err);
                 return;
             }
