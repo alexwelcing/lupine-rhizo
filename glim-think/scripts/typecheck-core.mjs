@@ -18,6 +18,7 @@ const args = [
   "--skipLibCheck",
   "--strict",
   "src/research/durableSessionControl.ts",
+  "src/research/durableRunReconcilerWorkflow.ts",
   "src/stagingDurableWorker.ts",
   "src/research/mlipCampaign.ts",
   "src/research/mlipBaselineGrid.ts",

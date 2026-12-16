@@ -52,8 +52,17 @@ export async function handleResearchWorkflowRoute(
   bodyText: string,
   auth: DurableRouteAuth = {},
   clock?: ClockFn,
+  rawBodyBytes?: Uint8Array | null,
 ): Promise<Response | null> {
-  const durableResponse = await handleDurableSessionRoute(env, url, method, bodyText, auth, clock);
+  const durableResponse = await handleDurableSessionRoute(
+    env,
+    url,
+    method,
+    bodyText,
+    auth,
+    clock,
+    rawBodyBytes,
+  );
   if (durableResponse) return durableResponse;
 
   if (url.pathname === "/research/workflows" && method === "GET") {

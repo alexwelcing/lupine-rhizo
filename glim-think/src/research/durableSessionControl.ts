@@ -72,7 +72,29 @@ export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurab
       "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
     units: "loss_and_counts",
   },
+  "trajectory-archive-stage@v1": {
+    task_id: "trajectory-archive-stage@v1",
+    entrypoint: "lupine.trajectories.content_addressed_archive_v1",
+    category: "scientific_batch",
+    outside_mlip_release_gate: false,
+    bytes_per_row: null,
+    max_variable_part_bytes: 536_870_912,
+    content_type: "application/json; charset=utf-8",
+    packing:
+      "raw binary content-addressed trajectory/checkpoint slab verified via streaming SHA-256 against manifest expected_sha256 & expected_bytes",
+    units: "bytes",
+  },
 };
+
+export const INLINE_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
+export const R2_MULTIPART_MIN_CHUNK_BYTES = 5 * 1024 * 1024;
+export const R2_MULTIPART_MAX_CHUNK_BYTES = 64 * 1024 * 1024;
+
+export interface DurableRunReconcilerWorkflowParams {
+  run_id: string;
+  attempt_id: string;
+  initial_lease_expires_at: string;
+}
 
 export type DurableRunStatus =
   | "pending"
@@ -412,6 +434,114 @@ export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
+export async function sha256HexR2Object(obj: R2ObjectBody): Promise<string> {
+  const DigestStreamCtor = (
+    crypto as unknown as {
+      DigestStream?: new (algorithm: string) => WritableStream<Uint8Array> & {
+        digest: Promise<ArrayBuffer>;
+      };
+    }
+  ).DigestStream;
+  if (DigestStreamCtor && obj.body) {
+    const ds = new DigestStreamCtor("SHA-256");
+    await obj.body.pipeTo(ds);
+    return Array.from(new Uint8Array(await ds.digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+  const nodeCrypto = proc?.getBuiltinModule?.("node:crypto") as
+    | { createHash: (alg: string) => { update: (chunk: Uint8Array) => void; digest: (enc: "hex") => string } }
+    | undefined;
+  if (nodeCrypto && obj.body) {
+    const hasher = nodeCrypto.createHash("sha256");
+    const reader = obj.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) hasher.update(value);
+    }
+    return hasher.digest("hex");
+  }
+  return sha256HexBytes(new Uint8Array(await obj.arrayBuffer()));
+}
+
+async function computeCombinedSha256Streaming(
+  bucket: R2Bucket,
+  r2Keys: readonly string[],
+): Promise<{ sha256: string; totalBytes: number }> {
+  const DigestStreamCtor = (
+    crypto as unknown as {
+      DigestStream?: new (algorithm: string) => WritableStream<Uint8Array> & {
+        digest: Promise<ArrayBuffer>;
+      };
+    }
+  ).DigestStream;
+  if (DigestStreamCtor) {
+    const ds = new DigestStreamCtor("SHA-256");
+    let totalBytes = 0;
+    for (let i = 0; i < r2Keys.length; i += 1) {
+      const obj = await bucket.get(r2Keys[i]);
+      if (!obj || !obj.body) {
+        throw new DurableControlError(`Missing verified R2 object '${r2Keys[i]}' during combined stream hash`, "missing_verified_object", 502);
+      }
+      totalBytes += obj.size;
+      const isLast = i + 1 === r2Keys.length;
+      await obj.body.pipeTo(ds, { preventClose: !isLast });
+    }
+    if (r2Keys.length === 0) {
+      const writer = ds.getWriter();
+      await writer.close();
+    }
+    const hex = Array.from(new Uint8Array(await ds.digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return { sha256: hex, totalBytes };
+  }
+  const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+  const nodeCrypto = proc?.getBuiltinModule?.("node:crypto") as
+    | { createHash: (alg: string) => { update: (chunk: Uint8Array) => void; digest: (enc: "hex") => string } }
+    | undefined;
+  if (nodeCrypto) {
+    const hasher = nodeCrypto.createHash("sha256");
+    let totalBytes = 0;
+    for (const key of r2Keys) {
+      const obj = await bucket.get(key);
+      if (!obj) {
+        throw new DurableControlError(`Missing verified R2 object '${key}' during combined stream hash`, "missing_verified_object", 502);
+      }
+      totalBytes += obj.size;
+      if (obj.body) {
+        const reader = obj.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) hasher.update(value);
+        }
+      } else {
+        hasher.update(new Uint8Array(await obj.arrayBuffer()));
+      }
+    }
+    return { sha256: hasher.digest("hex"), totalBytes };
+  }
+  const buffers: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (const key of r2Keys) {
+    const obj = await bucket.get(key);
+    if (!obj) throw new DurableControlError(`Missing verified R2 object '${key}'`, "missing_verified_object", 502);
+    const b = new Uint8Array(await obj.arrayBuffer());
+    buffers.push(b);
+    totalBytes += b.byteLength;
+  }
+  const merged = new Uint8Array(totalBytes);
+  let off = 0;
+  for (const b of buffers) {
+    merged.set(b, off);
+    off += b.byteLength;
+  }
+  return { sha256: await sha256HexBytes(merged), totalBytes };
+}
+
 export async function sha256HexText(value: string): Promise<string> {
   return sha256HexBytes(new TextEncoder().encode(value));
 }
@@ -538,6 +668,47 @@ async function putCreateOnlyContentAddressedR2(
     const checkBytes = new Uint8Array(await checkObj.arrayBuffer());
     if ((await sha256HexBytes(checkBytes)) !== expectedSha256) {
       throw new DurableControlError(`Concurrent R2 object '${key}' failed digest verification`, "r2_integrity_conflict", 409);
+    }
+  }
+}
+
+async function promoteStagedR2ObjectStreaming(
+  bucket: R2Bucket,
+  stagedKey: string,
+  verifiedKey: string,
+  expectedSha256: string,
+  expectedSize: number,
+  contentType = "application/octet-stream",
+): Promise<void> {
+  const existing = await bucket.get(verifiedKey);
+  if (existing) {
+    const existingSha = await sha256HexR2Object(existing);
+    if (existingSha !== expectedSha256 || existing.size !== expectedSize) {
+      throw new DurableControlError(
+        `Immutable R2 object '${verifiedKey}' disagrees with expected digest`,
+        "r2_integrity_conflict",
+        409,
+      );
+    }
+    return;
+  }
+  const srcObj = await bucket.get(stagedKey);
+  if (!srcObj) {
+    throw new DurableControlError(`Staged R2 object '${stagedKey}' missing during promotion`, "missing_staged_blob", 404);
+  }
+  const payload: ReadableStream | Uint8Array = srcObj.body ?? new Uint8Array(await srcObj.arrayBuffer());
+  const created = await bucket.put(verifiedKey, payload, {
+    onlyIf: { etagDoesNotMatch: "*" },
+    httpMetadata: { contentType },
+    customMetadata: { sha256: expectedSha256 },
+  });
+  if (!created) {
+    const checkObj = await bucket.get(verifiedKey);
+    if (!checkObj) {
+      throw new DurableControlError(`Failed create-only R2 promotion for '${verifiedKey}'`, "r2_write_failed", 502);
+    }
+    if (checkObj.size !== expectedSize || (await sha256HexR2Object(checkObj)) !== expectedSha256) {
+      throw new DurableControlError(`Concurrent R2 object '${verifiedKey}' failed digest verification`, "r2_integrity_conflict", 409);
     }
   }
 }
@@ -968,6 +1139,135 @@ function evaluateMlipRefusalRowExact(row: MlipRefusalInputRow): [number, number,
   return [certifiedBarrierMev, mahalanobisD, fp32ReadoutErrorMev, refusedFlag];
 }
 
+interface TrajectoryArchiveArtifactSpec {
+  artifact_id: string;
+  expected_bytes: number;
+  expected_sha256: string;
+}
+
+interface TrajectoryArchiveManifest {
+  schema: "dev.lupine.trajectory-stage-manifest/v1";
+  study_id: string;
+  artifacts: TrajectoryArchiveArtifactSpec[];
+}
+
+function parseAndValidateTrajectoryArchiveManifest(
+  bytes: Uint8Array,
+  parts?: DurablePartDefinitionInput[],
+): TrajectoryArchiveManifest {
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("Trajectory manifest is not valid UTF-8", "invalid_trajectory_manifest", 422);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    throw new DurableControlError("Trajectory manifest is not valid JSON", "invalid_trajectory_manifest", 422);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new DurableControlError("Trajectory manifest must be a JSON object", "invalid_trajectory_manifest", 422);
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schema !== "dev.lupine.trajectory-stage-manifest/v1") {
+    throw new DurableControlError(
+      "Trajectory manifest must declare schema 'dev.lupine.trajectory-stage-manifest/v1'",
+      "invalid_trajectory_manifest",
+      422,
+    );
+  }
+  const studyId = typeof obj.study_id === "string" ? obj.study_id.trim() : "";
+  if (!studyId || !Array.isArray(obj.artifacts) || obj.artifacts.length === 0) {
+    throw new DurableControlError(
+      "Trajectory manifest requires non-empty study_id and artifacts array",
+      "invalid_trajectory_manifest",
+      422,
+    );
+  }
+  const seen = new Set<string>();
+  const artifacts: TrajectoryArchiveArtifactSpec[] = [];
+  for (let i = 0; i < obj.artifacts.length; i += 1) {
+    const item = obj.artifacts[i] as Record<string, unknown> | null;
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new DurableControlError(`Invalid trajectory artifact at index ${i}`, "invalid_trajectory_manifest", 422);
+    }
+    const artifactId = typeof item.artifact_id === "string" ? item.artifact_id.trim() : "";
+    const expBytes = item.expected_bytes;
+    const expSha = item.expected_sha256;
+    if (
+      !artifactId ||
+      typeof expBytes !== "number" ||
+      !Number.isInteger(expBytes) ||
+      expBytes < 1 ||
+      expBytes > 536_870_912 ||
+      !isLowerHex64(expSha)
+    ) {
+      throw new DurableControlError(
+        `Trajectory artifact at index ${i} requires artifact_id, expected_bytes (1..=536870912), and 64-hex expected_sha256`,
+        "invalid_trajectory_manifest",
+        422,
+      );
+    }
+    if (seen.has(artifactId)) {
+      throw new DurableControlError(`Duplicate trajectory artifact_id '${artifactId}'`, "invalid_trajectory_manifest", 422);
+    }
+    seen.add(artifactId);
+    artifacts.push({
+      artifact_id: artifactId,
+      expected_bytes: expBytes,
+      expected_sha256: expSha,
+    });
+  }
+  if (parts) {
+    for (const part of parts) {
+      if (part.end_row - part.start_row !== 1 || part.end_row > artifacts.length) {
+        throw new DurableControlError(
+          `Trajectory archive part '${part.part_id}' must map to exactly 1 artifact row within 0..${artifacts.length}`,
+          "invalid_spec",
+          400,
+        );
+      }
+    }
+  }
+  return {
+    schema: "dev.lupine.trajectory-stage-manifest/v1",
+    study_id: studyId,
+    artifacts,
+  };
+}
+
+function validateTrajectoryPartMetadata(
+  part: Pick<DurablePartRecord, "part_id" | "start_row" | "end_row">,
+  actualByteLength: number,
+  actualSha256: string,
+  pinnedInputBytes: Uint8Array | null | undefined,
+): void {
+  if (!pinnedInputBytes) {
+    throw new DurableControlError("Trajectory archive verification requires pinned manifest", "missing_input_object", 502);
+  }
+  const manifest = parseAndValidateTrajectoryArchiveManifest(pinnedInputBytes);
+  if (part.end_row - part.start_row !== 1 || part.start_row >= manifest.artifacts.length) {
+    throw new DurableControlError(`Invalid trajectory row slice for part '${part.part_id}'`, "invalid_spec", 422);
+  }
+  const expected = manifest.artifacts[part.start_row];
+  if (actualByteLength !== expected.expected_bytes) {
+    throw new DurableControlError(
+      `Trajectory artifact '${expected.artifact_id}' expected ${expected.expected_bytes} bytes, got ${actualByteLength}`,
+      "unexpected_byte_length",
+      422,
+    );
+  }
+  if (actualSha256 !== expected.expected_sha256) {
+    throw new DurableControlError(
+      `Trajectory artifact '${expected.artifact_id}' SHA-256 mismatch: expected ${expected.expected_sha256}, got ${actualSha256}`,
+      "trajectory_digest_mismatch",
+      422,
+    );
+  }
+}
+
 function validateTaskInputPayload(
   allowlisted: AllowlistedDurableTask,
   spec: DurableExperimentSpecInput,
@@ -977,6 +1277,8 @@ function validateTaskInputPayload(
     validateRadialSimulationInputCsv(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "mlip-refusal-audit@v1") {
     parseAndValidateMlipRefusalInputCsv(inputBytes, spec.parts);
+  } else if (allowlisted.task_id === "trajectory-archive-stage@v1") {
+    parseAndValidateTrajectoryArchiveManifest(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "partner-summary-evaluation@v1") {
     const manifest = parseAndValidatePartnerManifest(inputBytes);
     for (const part of spec.parts) {
@@ -1093,6 +1395,12 @@ async function validateDurablePartPayloadBytes(
       "unexpected_byte_length",
       422,
     );
+  }
+
+  if (allowlisted.task_id === "trajectory-archive-stage@v1") {
+    const actualSha = await sha256HexBytes(bytes);
+    validateTrajectoryPartMetadata(part, bytes.byteLength, actualSha, pinnedInputBytes);
+    return;
   }
 
   if (allowlisted.task_id === "partner-summary-evaluation@v1") {
@@ -1562,7 +1870,7 @@ export async function readDurableRunInputForSession(
 }
 
 export async function claimDurableExperimentPart(
-  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED">,
+  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED"> & Partial<Pick<Env, "DURABLE_RUN_RECONCILER">>,
   params: {
     run_id: string;
     part_id: string;
@@ -1805,6 +2113,22 @@ export async function claimDurableExperimentPart(
   const attempt = await env.LEDGER.prepare(
     `SELECT * FROM durable_experiment_attempts WHERE attempt_id = ?1`,
   ).bind(attemptId).first<DurableAttemptRecord>();
+
+  if (env.DURABLE_RUN_RECONCILER) {
+    const wfId = `reconcile-${(await sha256HexText(attemptId)).slice(0, 32)}`;
+    try {
+      await env.DURABLE_RUN_RECONCILER.create({
+        id: wfId,
+        params: {
+          run_id: params.run_id,
+          attempt_id: attemptId,
+          initial_lease_expires_at: leaseExpiresAt,
+        },
+      });
+    } catch (err) {
+      console.warn(`[durable-reconciler] non-fatal workflow schedule error for ${attemptId}:`, err);
+    }
+  }
 
   return {
     attempt: attempt!,
@@ -2157,6 +2481,322 @@ export async function stageDurablePartArtifact(
   };
 }
 
+async function validateActiveAttemptForStage(
+  env: Pick<Env, "LEDGER" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    output_sha256: string;
+    runner_revision?: string;
+  },
+  clock: ClockFn,
+): Promise<{
+  nowIso: string;
+  grant: DurableGrantRecord;
+  run: DurableRunRecord;
+  part: DurablePartRecord;
+  attempt: DurableAttemptRecord;
+  allowlisted: AllowlistedDurableTask | undefined;
+  declaredSha: string;
+  stagedKey: string;
+}> {
+  requirePullBackendEnabled(env);
+  await ensureDurableSessionSchema(env);
+  const now = clock();
+  const nowIso = now.toISOString();
+  const declaredSha = params.output_sha256.trim().toLowerCase();
+  if (!isLowerHex64(declaredSha)) {
+    throw new DurableControlError("output_sha256 must be a 64-character lowercase hex digest", "invalid_sha256", 400);
+  }
+  const grant = await lookupGrantByToken(env, params.session_token);
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (grant.run_id !== params.run_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "foreign_run",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
+  }
+  if (grant.owner_id !== run.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Wrong owner", "wrong_owner", 403);
+  }
+  if (grant.revoked_at !== null) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "revoked_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant has been revoked", "revoked_grant", 403);
+  }
+  if (run.rollback_active === 1 || run.status === "rolled_back" || run.status === "cancelled") {
+    throw new DurableControlError(`Run is ${run.status}`, `run_${run.status}`, 409);
+  }
+  const reportedRevision = (params.runner_revision ?? grant.runner_revision).trim();
+  if (reportedRevision !== run.expected_runner_revision || grant.runner_revision !== run.expected_runner_revision) {
+    throw new DurableControlError("Runner revision mismatch", "wrong_runner_revision", 409);
+  }
+  const part = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 AND part_id = ?2`,
+  ).bind(params.run_id, params.part_id).first<DurablePartRecord>();
+  const attempt = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_attempts WHERE attempt_id = ?1 AND run_id = ?2 AND part_id = ?3`,
+  ).bind(params.attempt_id, params.run_id, params.part_id).first<DurableAttemptRecord>();
+  if (!part || !attempt || attempt.grant_id !== grant.grant_id) {
+    throw new DurableControlError("Unowned or unknown attempt", "unowned_attempt", 403);
+  }
+  if (part.accepted_attempt_id !== null && part.accepted_attempt_id !== attempt.attempt_id) {
+    throw new DurableControlError("Part already has an accepted result from another attempt", "part_already_accepted", 409);
+  }
+  if (
+    Date.parse(grant.expires_at) <= now.getTime() ||
+    part.status !== "claimed" ||
+    part.active_attempt_id !== attempt.attempt_id ||
+    attempt.status !== "active" ||
+    !part.lease_expires_at ||
+    Date.parse(part.lease_expires_at) <= now.getTime() ||
+    Date.parse(attempt.lease_expires_at) <= now.getTime()
+  ) {
+    throw new DurableControlError("Attempt is expired, superseded, or revoked", "stale_or_expired_attempt", 409);
+  }
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
+  const stagedKey = `durable-runs/${params.run_id}/staged/${params.attempt_id}/sha256/${declaredSha}.bin`;
+  return { nowIso, grant, run, part, attempt, allowlisted, declaredSha, stagedKey };
+}
+
+export async function startDurableMultipartStage(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    session_token: string;
+    output_sha256: string;
+    total_bytes: number;
+    chunk_size_bytes?: number;
+    runner_revision?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  upload_id: string;
+  staged_r2_key: string;
+  chunk_size_bytes: number;
+  expected_chunks: number;
+  total_bytes: number;
+}> {
+  const ctx = await validateActiveAttemptForStage(env, params, clock);
+  const totalBytes = Math.trunc(params.total_bytes);
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+    throw new DurableControlError("total_bytes must be a positive integer", "invalid_total_bytes", 400);
+  }
+  if (!ctx.allowlisted || ctx.allowlisted.bytes_per_row !== null) {
+    if (totalBytes !== ctx.part.expected_bytes) {
+      throw new DurableControlError(
+        `Expected ${ctx.part.expected_bytes} packed bytes for part '${ctx.part.part_id}', got ${totalBytes}`,
+        "unexpected_byte_length",
+        422,
+      );
+    }
+  } else {
+    const maxBytes = ctx.allowlisted.max_variable_part_bytes ?? 262_144;
+    if (totalBytes > maxBytes) {
+      throw new DurableControlError(
+        `Multipart payload ${totalBytes} exceeds max_variable_part_bytes ${maxBytes}`,
+        "unexpected_byte_length",
+        422,
+      );
+    }
+  }
+
+  const chunkSize = Math.trunc(params.chunk_size_bytes ?? INLINE_BUFFER_MAX_BYTES);
+  if (
+    !Number.isFinite(chunkSize) ||
+    chunkSize < R2_MULTIPART_MIN_CHUNK_BYTES ||
+    chunkSize > R2_MULTIPART_MAX_CHUNK_BYTES
+  ) {
+    throw new DurableControlError(
+      `chunk_size_bytes must be between ${R2_MULTIPART_MIN_CHUNK_BYTES} (5 MiB) and ${R2_MULTIPART_MAX_CHUNK_BYTES} (64 MiB)`,
+      "invalid_chunk_size",
+      400,
+    );
+  }
+
+  const mp = await env.ARTIFACTS.createMultipartUpload(ctx.stagedKey, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: {
+      sha256: ctx.declaredSha,
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      total_bytes: String(totalBytes),
+      chunk_size_bytes: String(chunkSize),
+    },
+  });
+
+  return {
+    upload_id: mp.uploadId,
+    staged_r2_key: ctx.stagedKey,
+    chunk_size_bytes: chunkSize,
+    expected_chunks: Math.ceil(totalBytes / chunkSize),
+    total_bytes: totalBytes,
+  };
+}
+
+export async function uploadDurableMultipartChunk(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    upload_id: string;
+    part_number: number;
+    output_sha256: string;
+    session_token: string;
+    chunk_bytes: Uint8Array;
+    runner_revision?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ part_number: number; etag: string; bytes: number }> {
+  const ctx = await validateActiveAttemptForStage(env, params, clock);
+  const uploadId = params.upload_id.trim();
+  const partNumber = Math.trunc(params.part_number);
+  if (!uploadId || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) {
+    throw new DurableControlError("Invalid upload_id or part_number (1..=10000)", "invalid_multipart_chunk", 400);
+  }
+  if (
+    params.chunk_bytes.byteLength === 0 ||
+    params.chunk_bytes.byteLength > R2_MULTIPART_MAX_CHUNK_BYTES
+  ) {
+    throw new DurableControlError(
+      `Multipart chunk must be 1..=${R2_MULTIPART_MAX_CHUNK_BYTES} bytes`,
+      "invalid_multipart_chunk",
+      422,
+    );
+  }
+  const mp = env.ARTIFACTS.resumeMultipartUpload(ctx.stagedKey, uploadId);
+  const uploaded = await mp.uploadPart(partNumber, params.chunk_bytes);
+  return {
+    part_number: uploaded.partNumber,
+    etag: uploaded.etag,
+    bytes: params.chunk_bytes.byteLength,
+  };
+}
+
+export async function completeDurableMultipartStage(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS" | "SESSION_PULL_ENABLED">,
+  params: {
+    run_id: string;
+    part_id: string;
+    attempt_id: string;
+    upload_id: string;
+    output_sha256: string;
+    total_bytes: number;
+    parts: Array<{ part_number: number; etag: string }>;
+    runner_revision?: string;
+    session_token: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ staged_r2_key: string; output_sha256: string; bytes: number }> {
+  const ctx = await validateActiveAttemptForStage(env, params, clock);
+  const uploadId = params.upload_id.trim();
+  const totalBytes = Math.trunc(params.total_bytes);
+  if (!uploadId || !Array.isArray(params.parts) || params.parts.length === 0) {
+    throw new DurableControlError("Multipart completion requires upload_id and non-empty parts list", "invalid_multipart_complete", 400);
+  }
+  const r2Parts: R2UploadedPart[] = params.parts.map((p) => ({
+    partNumber: Math.trunc(p.part_number),
+    etag: String(p.etag ?? ""),
+  }));
+  const mp = env.ARTIFACTS.resumeMultipartUpload(ctx.stagedKey, uploadId);
+  await mp.complete(r2Parts);
+
+  const stagedObj = await env.ARTIFACTS.get(ctx.stagedKey);
+  if (!stagedObj) {
+    throw new DurableControlError("Completed multipart R2 object not found", "missing_staged_blob", 502);
+  }
+  if (stagedObj.size !== totalBytes) {
+    await env.ARTIFACTS.delete(ctx.stagedKey);
+    throw new DurableControlError(
+      `Completed multipart size ${stagedObj.size} disagrees with declared total_bytes ${totalBytes}`,
+      "unexpected_byte_length",
+      422,
+    );
+  }
+  const actualSha = await sha256HexR2Object(stagedObj);
+  if (actualSha !== ctx.declaredSha) {
+    await env.ARTIFACTS.delete(ctx.stagedKey);
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: ctx.grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "corrupted_blob",
+      detail: { expected_sha256: ctx.declaredSha, actual_sha256: actualSha },
+      created_at: ctx.nowIso,
+    });
+    throw new DurableControlError("Multipart R2 object failed streaming SHA-256 verification", "corrupted_blob", 422);
+  }
+
+  if (ctx.allowlisted?.task_id === "trajectory-archive-stage@v1") {
+    const inputObj = await env.ARTIFACTS.get(ctx.run.input_r2_key);
+    const inputBytes = inputObj ? new Uint8Array(await inputObj.arrayBuffer()) : null;
+    validateTrajectoryPartMetadata(ctx.part, stagedObj.size, actualSha, inputBytes);
+  } else if (stagedObj.size <= INLINE_BUFFER_MAX_BYTES) {
+    const smallObj = await env.ARTIFACTS.get(ctx.stagedKey);
+    if (smallObj) {
+      let pinnedInputBytes: Uint8Array | null = null;
+      if (
+        ctx.allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+        ctx.allowlisted?.task_id === "mlip-refusal-audit@v1"
+      ) {
+        const inputObj = await env.ARTIFACTS.get(ctx.run.input_r2_key);
+        pinnedInputBytes = inputObj ? new Uint8Array(await inputObj.arrayBuffer()) : null;
+      }
+      await validateDurablePartPayloadBytes(
+        ctx.allowlisted,
+        ctx.part,
+        new Uint8Array(await smallObj.arrayBuffer()),
+        pinnedInputBytes,
+      );
+    }
+  }
+
+  return {
+    staged_r2_key: ctx.stagedKey,
+    output_sha256: actualSha,
+    bytes: stagedObj.size,
+  };
+}
+
 export interface CommitPartResultResponse {
   receipt_id: string;
   run_id: string;
@@ -2301,8 +2941,7 @@ export async function commitDurablePartResult(
     if (!verifiedObj) {
       throw new DurableControlError("Accepted R2 object missing during receipt replay", "missing_verified_object", 502);
     }
-    const verifiedBytes = new Uint8Array(await verifiedObj.arrayBuffer());
-    if ((await sha256HexBytes(verifiedBytes)) !== declaredSha) {
+    if ((await sha256HexR2Object(verifiedObj)) !== declaredSha) {
       throw new DurableControlError("Accepted R2 object failed integrity check", "r2_integrity_conflict", 502);
     }
     await appendDecision(env, {
@@ -2411,8 +3050,12 @@ export async function commitDurablePartResult(
     });
     throw new DurableControlError("Staged R2 artifact not found", "missing_staged_blob", 404);
   }
-  const stagedBytes = new Uint8Array(await stagedObj.arrayBuffer());
-  const actualSha = await sha256HexBytes(stagedBytes);
+  const stagedSize = stagedObj.size;
+  const isLargeStream = stagedSize > INLINE_BUFFER_MAX_BYTES;
+  const stagedBytes = isLargeStream ? null : new Uint8Array(await stagedObj.arrayBuffer());
+  const actualSha = stagedBytes
+    ? await sha256HexBytes(stagedBytes)
+    : await sha256HexR2Object(stagedObj);
   if (actualSha !== declaredSha) {
     await appendDecision(env, {
       run_id: params.run_id,
@@ -2430,7 +3073,8 @@ export async function commitDurablePartResult(
   let pinnedInputBytes: Uint8Array | null = null;
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
-    allowlisted?.task_id === "mlip-refusal-audit@v1"
+    allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+    allowlisted?.task_id === "trajectory-archive-stage@v1"
   ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
     if (!inputObj) {
@@ -2439,7 +3083,19 @@ export async function commitDurablePartResult(
     pinnedInputBytes = new Uint8Array(await inputObj.arrayBuffer());
   }
   try {
-    await validateDurablePartPayloadBytes(allowlisted, part, stagedBytes, pinnedInputBytes);
+    if (stagedBytes) {
+      await validateDurablePartPayloadBytes(allowlisted, part, stagedBytes, pinnedInputBytes);
+    } else if (allowlisted?.task_id === "trajectory-archive-stage@v1") {
+      validateTrajectoryPartMetadata(part, stagedSize, actualSha, pinnedInputBytes);
+    } else if (!allowlisted || allowlisted.bytes_per_row !== null) {
+      if (stagedSize !== part.expected_bytes) {
+        throw new DurableControlError(
+          `Expected ${part.expected_bytes} packed bytes for part '${part.part_id}', got ${stagedSize}`,
+          "unexpected_byte_length",
+          422,
+        );
+      }
+    }
   } catch (err) {
     const reasonCode = err instanceof DurableControlError ? err.reasonCode : "invalid_part_payload";
     await appendDecision(env, {
@@ -2456,7 +3112,11 @@ export async function commitDurablePartResult(
   }
 
   const verifiedKey = `durable-runs/${params.run_id}/verified/${params.part_id}/sha256/${actualSha}.bin`;
-  await putCreateOnlyContentAddressedR2(env.ARTIFACTS, verifiedKey, stagedBytes, actualSha);
+  if (stagedBytes) {
+    await putCreateOnlyContentAddressedR2(env.ARTIFACTS, verifiedKey, stagedBytes, actualSha);
+  } else {
+    await promoteStagedR2ObjectStreaming(env.ARTIFACTS, stagedKey, verifiedKey, actualSha, stagedSize);
+  }
 
   const receiptId = `rcpt:${params.run_id}:${params.part_id}:gen-${attempt.generation}:${actualSha.slice(0, 16)}`;
 
@@ -2734,6 +3394,48 @@ export async function reconcileDurableExperimentRun(
   };
 }
 
+export async function reconcileAllExpiredDurableRuns(
+  env: Pick<Env, "LEDGER">,
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{ checked_runs: number; reconciled_runs: number; expired_parts_total: number }> {
+  const nowIso = clock().toISOString();
+  let candidateRuns: Array<{ run_id: string }> = [];
+  try {
+    const res = await env.LEDGER.prepare(
+      `SELECT DISTINCT r.run_id
+         FROM durable_experiment_runs r
+         JOIN durable_experiment_parts p ON p.run_id = r.run_id
+        WHERE r.status IN ('pending', 'active')
+          AND r.rollback_active = 0
+          AND p.status = 'claimed'
+          AND p.accepted_attempt_id IS NULL
+          AND p.lease_expires_at IS NOT NULL
+          AND p.lease_expires_at <= ?1
+        LIMIT 25`,
+    )
+      .bind(nowIso)
+      .all<{ run_id: string }>();
+    candidateRuns = res.results ?? [];
+  } catch {
+    return { checked_runs: 0, reconciled_runs: 0, expired_parts_total: 0 };
+  }
+
+  let reconciledRuns = 0;
+  let expiredPartsTotal = 0;
+  for (const row of candidateRuns) {
+    const outcome = await reconcileDurableExperimentRun(env, row.run_id, clock);
+    if (outcome.expired_parts.length > 0) {
+      reconciledRuns += 1;
+      expiredPartsTotal += outcome.expired_parts.length;
+    }
+  }
+  return {
+    checked_runs: candidateRuns.length,
+    reconciled_runs: reconciledRuns,
+    expired_parts_total: expiredPartsTotal,
+  };
+}
+
 export async function authorizeDurablePartReplacement(
   env: Pick<Env, "LEDGER">,
   params: {
@@ -2984,8 +3686,7 @@ export async function rollbackDurableExperimentRun(
     if (p.accepted_attempt_id && p.accepted_r2_key && p.accepted_output_sha256) {
       const obj = await env.ARTIFACTS.get(p.accepted_r2_key);
       if (obj) {
-        const buf = new Uint8Array(await obj.arrayBuffer());
-        if ((await sha256HexBytes(buf)) === p.accepted_output_sha256) {
+        if ((await sha256HexR2Object(obj)) === p.accepted_output_sha256) {
           preservedVerifiedParts.push(p.part_id);
           continue;
         }
@@ -3171,6 +3872,7 @@ export interface RebuiltVerifiedPart {
   accepted_r2_key: string | null;
   output_sha256: string | null;
   verified: boolean;
+  byte_length: number | null;
   bytes: Uint8Array | null;
 }
 
@@ -3183,6 +3885,7 @@ export interface RebuiltDurableExperimentView {
   decisions: DurableDecisionRecord[];
   finish_decisions: DurableDecisionRecord[];
   combined_bytes: Uint8Array | null;
+  combined_byte_length: number | null;
   combined_sha256: string | null;
 }
 
@@ -3225,7 +3928,8 @@ export async function rebuildDurableExperimentView(
   let pinnedInputBytes: Uint8Array | null = null;
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
-    allowlisted?.task_id === "mlip-refusal-audit@v1"
+    allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+    allowlisted?.task_id === "trajectory-archive-stage@v1"
   ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
     if (inputObj) {
@@ -3235,6 +3939,8 @@ export async function rebuildDurableExperimentView(
       }
     }
   }
+
+  let hasLargeStreamPart = false;
 
   for (const part of parts) {
     // Follow ONLY committed accepted_r2_key pointers from D1; uncommitted staged R2 objects are ignored.
@@ -3254,6 +3960,7 @@ export async function rebuildDurableExperimentView(
         accepted_r2_key: part.accepted_r2_key,
         output_sha256: part.accepted_output_sha256,
         verified: false,
+        byte_length: null,
         bytes: null,
       });
       continue;
@@ -3271,24 +3978,38 @@ export async function rebuildDurableExperimentView(
         accepted_r2_key: part.accepted_r2_key,
         output_sha256: part.accepted_output_sha256,
         verified: false,
+        byte_length: null,
         bytes: null,
       });
       continue;
     }
 
-    const rawBytes = new Uint8Array(await r2Obj.arrayBuffer());
-    const actualSha = await sha256HexBytes(rawBytes);
+    const objSize = r2Obj.size;
+    const isLarge = objSize > INLINE_BUFFER_MAX_BYTES;
+    const rawBytes = isLarge ? null : new Uint8Array(await r2Obj.arrayBuffer());
+    const actualSha = rawBytes
+      ? await sha256HexBytes(rawBytes)
+      : await sha256HexR2Object(r2Obj);
     let payloadValid = false;
     if (actualSha === part.accepted_output_sha256) {
       if (
         (allowlisted?.task_id === "partner-summary-evaluation@v1" ||
-          allowlisted?.task_id === "mlip-refusal-audit@v1") &&
+          allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+          allowlisted?.task_id === "trajectory-archive-stage@v1") &&
         !pinnedInputBytes
       ) {
         payloadValid = false;
       } else {
         try {
-          await validateDurablePartPayloadBytes(allowlisted, part, rawBytes, pinnedInputBytes);
+          if (rawBytes) {
+            await validateDurablePartPayloadBytes(allowlisted, part, rawBytes, pinnedInputBytes);
+          } else if (allowlisted?.task_id === "trajectory-archive-stage@v1") {
+            validateTrajectoryPartMetadata(part, objSize, actualSha, pinnedInputBytes);
+          } else if (!allowlisted || allowlisted.bytes_per_row !== null) {
+            if (objSize !== part.expected_bytes) {
+              throw new DurableControlError("Size mismatch", "unexpected_byte_length", 422);
+            }
+          }
           payloadValid = true;
         } catch {
           payloadValid = false;
@@ -3299,7 +4020,8 @@ export async function rebuildDurableExperimentView(
     if (!verified) {
       allVerified = false;
     } else {
-      totalBytes += rawBytes.byteLength;
+      totalBytes += objSize;
+      if (isLarge) hasLargeStreamPart = true;
     }
 
     rebuiltParts.push({
@@ -3311,11 +4033,13 @@ export async function rebuildDurableExperimentView(
       accepted_r2_key: part.accepted_r2_key,
       output_sha256: part.accepted_output_sha256,
       verified,
+      byte_length: verified ? objSize : null,
       bytes: verified ? rawBytes : null,
     });
   }
 
   let combinedBytes: Uint8Array | null = null;
+  let combinedByteLength: number | null = null;
   let combinedSha256: string | null = null;
   const canClaimSuccess =
     allVerified &&
@@ -3324,13 +4048,23 @@ export async function rebuildDurableExperimentView(
     finishDecisions.length === 1;
 
   if (canClaimSuccess) {
-    combinedBytes = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const part of rebuiltParts) {
-      combinedBytes.set(part.bytes!, offset);
-      offset += part.bytes!.byteLength;
+    if (!hasLargeStreamPart && totalBytes <= INLINE_BUFFER_MAX_BYTES * 2) {
+      combinedBytes = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of rebuiltParts) {
+        combinedBytes.set(part.bytes!, offset);
+        offset += part.bytes!.byteLength;
+      }
+      combinedByteLength = totalBytes;
+      combinedSha256 = await sha256HexBytes(combinedBytes);
+    } else {
+      const streamRes = await computeCombinedSha256Streaming(
+        env.ARTIFACTS,
+        rebuiltParts.map((p) => p.accepted_r2_key!),
+      );
+      combinedByteLength = streamRes.totalBytes;
+      combinedSha256 = streamRes.sha256;
     }
-    combinedSha256 = await sha256HexBytes(combinedBytes);
   }
 
   return {
@@ -3342,6 +4076,7 @@ export async function rebuildDurableExperimentView(
     decisions,
     finish_decisions: finishDecisions,
     combined_bytes: combinedBytes,
+    combined_byte_length: combinedByteLength,
     combined_sha256: combinedSha256,
   };
 }
@@ -3534,7 +4269,7 @@ export async function exportDurableExperimentBundle(
       can_claim_success: view.can_claim_success,
       is_complete_and_verified: view.is_complete_and_verified,
       combined_sha256: view.combined_sha256,
-      combined_byte_length: view.combined_bytes?.byteLength ?? null,
+      combined_byte_length: view.combined_byte_length,
       created_at: view.run.created_at,
       updated_at: view.run.updated_at,
       finished_at: view.run.finished_at,
@@ -3557,7 +4292,7 @@ export async function exportDurableExperimentBundle(
         accepted_attempt_id: rebuilt.accepted_attempt_id,
         accepted_receipt_id: rebuilt.accepted_receipt_id,
         output_sha256: rebuilt.output_sha256,
-        byte_length: rebuilt.verified && rebuilt.bytes ? rebuilt.bytes.byteLength : null,
+        byte_length: rebuilt.verified ? rebuilt.byte_length : null,
         verified_bytes_base64: verifiedBytes,
       };
     }),
@@ -4207,9 +4942,16 @@ export function isDurableSessionTokenRoute(pathname: string, method: string): bo
   if (/^\/research\/durable-runs\/[^/]+\/input$/.test(pathname) && method === "GET") {
     return true;
   }
+  if (
+    method === "PUT" &&
+    /^\/research\/durable-runs\/[^/]+\/parts\/[^/]+\/stage\/multipart\/chunk$/.test(pathname)
+  ) {
+    return true;
+  }
   return (
     method === "POST" &&
-    /^\/research\/durable-runs\/[^/]+\/parts\/[^/]+\/(claim|heartbeat|stage|commit|submit)$/.test(pathname)
+    (/^\/research\/durable-runs\/[^/]+\/parts\/[^/]+\/(claim|heartbeat|stage|commit|submit)$/.test(pathname) ||
+      /^\/research\/durable-runs\/[^/]+\/parts\/[^/]+\/stage\/multipart\/(start|complete)$/.test(pathname))
   );
 }
 
@@ -4220,6 +4962,7 @@ export async function handleDurableSessionRoute(
   bodyText: string,
   auth: DurableRouteAuth = {},
   clock: ClockFn = DEFAULT_CLOCK,
+  rawBodyBytes?: Uint8Array | null,
 ): Promise<Response | null> {
   if (!url.pathname.startsWith("/research/durable-runs")) return null;
 
@@ -4286,11 +5029,8 @@ export async function handleDurableSessionRoute(
         is_complete_and_verified: view.is_complete_and_verified,
         can_claim_success: view.can_claim_success,
         combined_sha256: view.combined_sha256,
-        combined_byte_length: view.combined_bytes?.byteLength ?? null,
-        parts: view.parts.map(({ bytes, ...rest }) => ({
-          ...rest,
-          byte_length: bytes?.byteLength ?? null,
-        })),
+        combined_byte_length: view.combined_byte_length,
+        parts: view.parts.map(({ bytes: _bytes, ...rest }) => rest),
         attempts: view.attempts,
         decisions: view.decisions,
         finish_decisions_count: view.finish_decisions.length,
@@ -4423,24 +5163,123 @@ export async function handleDurableSessionRoute(
       if (!part) {
         throw new DurableControlError(`Unknown part ${partId} for run ${runId}`, "part_not_found", 404);
       }
-      if (!part.verified || !part.bytes || !part.output_sha256) {
+      if (!part.verified || !part.output_sha256 || !part.accepted_r2_key) {
         throw new DurableControlError(
           `Part ${partId} does not have a verified accepted result`,
           "part_not_verified",
           409,
         );
       }
-      const outBuffer = new ArrayBuffer(part.bytes.byteLength);
-      new Uint8Array(outBuffer).set(part.bytes);
-      return new Response(outBuffer, {
+      if (part.bytes) {
+        const outBuffer = new ArrayBuffer(part.bytes.byteLength);
+        new Uint8Array(outBuffer).set(part.bytes);
+        return new Response(outBuffer, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(part.bytes.byteLength),
+            "Cache-Control": "no-store",
+            "X-Output-Sha256": part.output_sha256,
+            "X-Receipt-Id": part.accepted_receipt_id ?? "",
+          },
+        });
+      }
+      const streamObj = await env.ARTIFACTS.get(part.accepted_r2_key);
+      if (!streamObj) {
+        throw new DurableControlError(`Verified R2 object missing for part ${partId}`, "missing_verified_object", 502);
+      }
+      const responseBody = streamObj.body ?? (await streamObj.arrayBuffer());
+      return new Response(responseBody, {
         status: 200,
         headers: {
           "Content-Type": "application/octet-stream",
+          "Content-Length": String(streamObj.size),
           "Cache-Control": "no-store",
           "X-Output-Sha256": part.output_sha256,
           "X-Receipt-Id": part.accepted_receipt_id ?? "",
         },
       });
+    }
+
+    const multipartMatch = url.pathname.match(
+      /^\/research\/durable-runs\/([^/]+)\/parts\/([^/]+)\/stage\/multipart\/(start|chunk|complete)$/,
+    );
+    if (multipartMatch) {
+      const runId = decodeURIComponent(multipartMatch[1]);
+      const partId = decodeURIComponent(multipartMatch[2]);
+      const mpAction = multipartMatch[3];
+      const token = extractBearerToken(auth.authorization);
+
+      if (mpAction === "start" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
+        const started = await startDurableMultipartStage(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            session_token: token,
+            output_sha256: String(body.output_sha256 ?? ""),
+            total_bytes: Number(body.total_bytes ?? 0),
+            chunk_size_bytes:
+              typeof body.chunk_size_bytes === "number" ? body.chunk_size_bytes : undefined,
+            runner_revision:
+              typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+          },
+          clock,
+        );
+        return workflowJson(started);
+      }
+
+      if (mpAction === "chunk" && method === "PUT") {
+        const chunkBytes =
+          rawBodyBytes ??
+          (bodyText ? base64ToBytes(bodyText) : new Uint8Array(0));
+        const uploaded = await uploadDurableMultipartChunk(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(url.searchParams.get("attempt_id") ?? ""),
+            upload_id: String(url.searchParams.get("upload_id") ?? ""),
+            part_number: Number(url.searchParams.get("part_number") ?? "0"),
+            output_sha256: String(url.searchParams.get("output_sha256") ?? ""),
+            session_token: token,
+            chunk_bytes: chunkBytes,
+            runner_revision: url.searchParams.get("runner_revision") ?? undefined,
+          },
+          clock,
+        );
+        return workflowJson(uploaded);
+      }
+
+      if (mpAction === "complete" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
+        const rawParts = Array.isArray(body.parts) ? body.parts : [];
+        const completed = await completeDurableMultipartStage(
+          env,
+          {
+            run_id: runId,
+            part_id: partId,
+            attempt_id: String(body.attempt_id ?? ""),
+            upload_id: String(body.upload_id ?? ""),
+            output_sha256: String(body.output_sha256 ?? ""),
+            total_bytes: Number(body.total_bytes ?? 0),
+            parts: rawParts.map((item) => {
+              const obj = (item ?? {}) as Record<string, unknown>;
+              return {
+                part_number: Number(obj.part_number ?? 0),
+                etag: String(obj.etag ?? ""),
+              };
+            }),
+            runner_revision:
+              typeof body.runner_revision === "string" ? body.runner_revision : undefined,
+            session_token: token,
+          },
+          clock,
+        );
+        return workflowJson(completed);
+      }
     }
 
     if (partActionMatch && method === "POST") {

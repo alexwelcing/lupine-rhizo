@@ -340,6 +340,18 @@ pub fn count_task_input_rows(task_id: &str, input_bytes: &[u8]) -> Result<usize>
             }
             Ok(recs.len())
         }
+        "trajectory-archive-stage@v1" => {
+            let doc: Value = serde_json::from_slice(input_bytes)
+                .context("trajectory manifest is not valid JSON")?;
+            let arts = doc
+                .get("artifacts")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("trajectory manifest missing 'artifacts' array"))?;
+            if arts.is_empty() {
+                bail!("trajectory manifest contains zero artifacts");
+            }
+            Ok(arts.len())
+        }
         other => bail!("unallowlisted durable task_id '{other}'"),
     }
 }
@@ -442,6 +454,13 @@ pub fn build_task_spec_json(
             "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
             "loss_and_counts",
             "ieee754-binary64",
+        ),
+        "trajectory-archive-stage@v1" => (
+            "lupine.trajectories.content_addressed_archive_v1",
+            "streaming_content_addressed_trajectory_archive_v1",
+            "raw binary content-addressed trajectory/checkpoint slab verified via streaming SHA-256 against manifest expected_sha256 & expected_bytes",
+            "bytes",
+            "binary-sha256",
         ),
         other => bail!("unallowlisted task_id '{other}'"),
     };
@@ -1110,38 +1129,50 @@ async fn run_async(cli: Cli) -> Result<()> {
             let base = resolve_worker_url(&auth)?;
             let url = format!("{base}/research/durable-runs/{run_id}/parts/{part_id}/bytes");
             let req = apply_operator_auth(client.get(&url), &auth)?;
-            let resp = req.send().await?;
+            let mut resp = req.send().await?;
             let status = resp.status();
+            if !status.is_success() {
+                let err_bytes = resp.bytes().await?;
+                bail!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&err_bytes).trim()
+                );
+            }
             let expected_sha = resp
                 .headers()
                 .get("X-Output-Sha256")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_string();
-            let bytes = resp.bytes().await?;
-            if !status.is_success() {
-                bail!(
-                    "HTTP {}: {}",
-                    status.as_u16(),
-                    String::from_utf8_lossy(&bytes).trim()
-                );
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent)?;
             }
-            let actual_sha = sha256_hex(&bytes);
+            let tmp_path = output.with_extension("part.downloading");
+            let mut out_file = fs::File::create(&tmp_path)
+                .with_context(|| format!("failed creating '{}'", tmp_path.display()))?;
+            let mut hasher = Sha256::new();
+            let mut total_bytes: u64 = 0;
+            while let Some(chunk) = resp.chunk().await? {
+                use std::io::Write as _;
+                out_file.write_all(&chunk)?;
+                hasher.update(&chunk);
+                total_bytes += chunk.len() as u64;
+            }
+            let actual_sha = format!("{:x}", hasher.finalize());
             if !expected_sha.is_empty() && actual_sha != expected_sha {
+                let _ = fs::remove_file(&tmp_path);
                 bail!(
                     "downloaded part SHA-256 mismatch: header={expected_sha}, actual={actual_sha}"
                 );
             }
-            if let Some(parent) = output.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&output, &bytes)?;
+            fs::rename(&tmp_path, &output)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
                     "run_id": run_id,
                     "part_id": part_id,
-                    "bytes": bytes.len(),
+                    "bytes": total_bytes,
                     "output_sha256": actual_sha,
                     "saved_to": output.display().to_string(),
                 }))?

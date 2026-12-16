@@ -37,6 +37,10 @@ pub const PARTNER_SUMMARY_TASK_ID: &str = "partner-summary-evaluation@v1";
 pub const PARTNER_SUMMARY_ENTRYPOINT: &str = "lupine.partner.on_site_summary_v1";
 pub const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
 
+pub const TRAJECTORY_ARCHIVE_TASK_ID: &str = "trajectory-archive-stage@v1";
+pub const TRAJECTORY_ARCHIVE_ENTRYPOINT: &str = "lupine.trajectories.content_addressed_archive_v1";
+pub const TRAJECTORY_MAX_PART_BYTES: usize = 536_870_912;
+
 pub const BUNDLED_RUN_JSON: &[u8] = include_bytes!("../research/recovered-run.lupine.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,7 @@ pub enum DurableTaskKind {
     BoundedSimulationBatch,
     MlipRefusalAudit,
     PartnerSummaryEvaluation,
+    TrajectoryArchiveStage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +74,11 @@ pub enum PartPayloadDetail {
         harmful_interventions: usize,
         mean_baseline_loss_display: String,
         mean_policy_loss_display: String,
+    },
+    TrajectoryArchive {
+        artifact_id: String,
+        verified_bytes: usize,
+        delivery_mode: String,
     },
 }
 
@@ -863,6 +873,20 @@ struct PartnerPartSummaryDoc {
     metrics: PartnerPartMetrics,
 }
 
+#[derive(Deserialize)]
+struct TrajectoryArtifactSpec {
+    artifact_id: String,
+    expected_bytes: usize,
+    expected_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct TrajectoryArchiveManifest {
+    schema: String,
+    study_id: String,
+    artifacts: Vec<TrajectoryArtifactSpec>,
+}
+
 pub fn bundled() -> Result<VerifiedDurableRun, String> {
     replay(BUNDLED_RUN_JSON)
 }
@@ -919,6 +943,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 );
             }
             DurableTaskKind::PartnerSummaryEvaluation
+        }
+        (TRAJECTORY_ARCHIVE_TASK_ID, TRAJECTORY_ARCHIVE_ENTRYPOINT) => {
+            if bundle.category != SCIENTIFIC_BATCH_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Trajectory archive runs must be labeled category='scientific_batch' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::TrajectoryArchiveStage
         }
         _ => {
             return Err(format!(
@@ -1007,6 +1040,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     let mut radial_rows: Option<Vec<RadialSimRow>> = None;
     let mut mlip_refusal_rows: Option<Vec<MlipRefusalRow>> = None;
     let mut partner_manifest: Option<PartnerManifest> = None;
+    let mut trajectory_manifest: Option<TrajectoryArchiveManifest> = None;
 
     let total_rows = match task_kind {
         DurableTaskKind::HalideRoundingAudit => {
@@ -1065,12 +1099,45 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             partner_manifest = Some(pm);
             n
         }
+        DurableTaskKind::TrajectoryArchiveStage => {
+            let manifest_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "Trajectory archive bundle requires verified_input_base64 manifest for content-addressed SHA-256 verification.".to_string()
+            })?;
+            let tm: TrajectoryArchiveManifest = serde_json::from_slice(manifest_bytes)
+                .map_err(|e| format!("Malformed trajectory archive manifest JSON: {e}"))?;
+            if tm.schema != "dev.lupine.trajectory-stage-manifest/v1"
+                || tm.study_id.trim().is_empty()
+                || tm.artifacts.is_empty()
+            {
+                return Err(
+                    "Invalid trajectory archive manifest schema or empty artifact list.".into(),
+                );
+            }
+            let mut seen_artifacts = HashSet::new();
+            for art in &tm.artifacts {
+                if art.artifact_id.trim().is_empty()
+                    || !seen_artifacts.insert(art.artifact_id.as_str())
+                    || art.expected_bytes == 0
+                    || art.expected_bytes > TRAJECTORY_MAX_PART_BYTES
+                    || !is_lower_hex64(&art.expected_sha256)
+                {
+                    return Err(
+                        "Malformed artifact specification in trajectory archive manifest.".into(),
+                    );
+                }
+            }
+            let n = tm.artifacts.len();
+            trajectory_manifest = Some(tm);
+            n
+        }
     };
 
     let mut seen_part_ids = HashSet::new();
     let mut cursor_row = 0_usize;
     let mut verified_parts = Vec::with_capacity(bundle.parts.len());
     let mut all_verified = true;
+    let mut all_inline_bytes_present = true;
+    let mut verified_total_byte_length = 0_usize;
     let mut combined = Vec::new();
     let mut verified_parts_count = 0_usize;
     let mut cuda_verified_parts_count = 0_usize;
@@ -1127,6 +1194,14 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     ));
                 }
             }
+            DurableTaskKind::TrajectoryArchiveStage => {
+                if slice_rows != 1 || part.expected_bytes != 0 {
+                    return Err(format!(
+                        "Trajectory archive part '{}' must map 1 artifact row with expected_bytes=0.",
+                        part.part_id
+                    ));
+                }
+            }
         }
 
         if part.verified {
@@ -1162,12 +1237,6 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                         part.part_id
                     )
                 })?;
-            let b64 = part.verified_bytes_base64.as_deref().ok_or_else(|| {
-                format!(
-                    "Verified part '{}' lacks verified_bytes_base64.",
-                    part.part_id
-                )
-            })?;
 
             let att = attempt_by_id.get(att_id).copied().ok_or_else(|| {
                 format!(
@@ -1214,42 +1283,81 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 cuda_verified_parts_count += 1;
             }
 
-            let decoded = decode_base64(b64)?;
+            let decoded_opt = match &part.verified_bytes_base64 {
+                Some(b64) => Some(decode_base64(b64)?),
+                None => {
+                    if task_kind != DurableTaskKind::TrajectoryArchiveStage {
+                        return Err(format!(
+                            "Verified part '{}' lacks verified_bytes_base64.",
+                            part.part_id
+                        ));
+                    }
+                    None
+                }
+            };
+
+            let part_byte_len = part
+                .byte_length
+                .ok_or_else(|| format!("Verified part '{}' lacks byte_length.", part.part_id))?;
+
+            if let Some(ref decoded) = decoded_opt {
+                if decoded.len() != part_byte_len {
+                    return Err(format!(
+                        "Verified part '{}' byte_length {} disagrees with decoded payload {} B.",
+                        part.part_id,
+                        part_byte_len,
+                        decoded.len()
+                    ));
+                }
+                let actual_sha = sha256_hex(decoded);
+                if actual_sha != expected_sha {
+                    return Err(format!(
+                        "Verified part '{}' SHA-256 mismatch (expected {expected_sha}, got {actual_sha}).",
+                        part.part_id
+                    ));
+                }
+            } else {
+                all_inline_bytes_present = false;
+            }
+
             match task_kind {
                 DurableTaskKind::HalideRoundingAudit
                 | DurableTaskKind::BoundedSimulationBatch
                 | DurableTaskKind::MlipRefusalAudit => {
-                    if decoded.len() != part.expected_bytes
-                        || part.byte_length != Some(part.expected_bytes)
-                    {
+                    if part_byte_len != part.expected_bytes {
                         return Err(format!(
                             "Verified part '{}' byte length mismatch (expected {}, got {}).",
-                            part.part_id,
-                            part.expected_bytes,
-                            decoded.len()
+                            part.part_id, part.expected_bytes, part_byte_len
                         ));
                     }
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
-                    if decoded.is_empty()
-                        || decoded.len() > PARTNER_MAX_SUMMARY_BYTES
-                        || part.byte_length != Some(decoded.len())
-                    {
+                    if part_byte_len == 0 || part_byte_len > PARTNER_MAX_SUMMARY_BYTES {
                         return Err(format!(
                             "Verified partner summary part '{}' invalid byte length {}.",
+                            part.part_id, part_byte_len
+                        ));
+                    }
+                }
+                DurableTaskKind::TrajectoryArchiveStage => {
+                    let tm = trajectory_manifest.as_ref().unwrap();
+                    let art = &tm.artifacts[part.start_row];
+                    if part_byte_len != art.expected_bytes || expected_sha != art.expected_sha256 {
+                        return Err(format!(
+                            "Verified trajectory part '{}' disagrees with manifest artifact '{}' (bytes {}/{}, sha {}/{}).",
                             part.part_id,
-                            decoded.len()
+                            art.artifact_id,
+                            part_byte_len,
+                            art.expected_bytes,
+                            expected_sha,
+                            art.expected_sha256
                         ));
                     }
                 }
             }
-            let actual_sha = sha256_hex(&decoded);
-            if actual_sha != expected_sha {
-                return Err(format!(
-                    "Verified part '{}' SHA-256 mismatch (expected {expected_sha}, got {actual_sha}).",
-                    part.part_id
-                ));
-            }
+            verified_total_byte_length = verified_total_byte_length
+                .checked_add(part_byte_len)
+                .ok_or_else(|| "Total verified byte length overflowed usize.".to_string())?;
 
             let mut early_outside = 0_usize;
             let mut late_outside = 0_usize;
@@ -1258,6 +1366,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
 
             let payload_detail = match task_kind {
                 DurableTaskKind::HalideRoundingAudit => {
+                    let decoded = decoded_opt.as_ref().unwrap();
                     let study = halide_study.as_ref().unwrap();
                     for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
                         let row = &study.rows[row_idx];
@@ -1289,6 +1398,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     PartPayloadDetail::Halide
                 }
                 DurableTaskKind::BoundedSimulationBatch => {
+                    let decoded = decoded_opt.as_ref().unwrap();
                     let rows = radial_rows.as_ref().unwrap();
                     let mut max_drift = 0.0_f64;
                     for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
@@ -1314,6 +1424,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     }
                 }
                 DurableTaskKind::MlipRefusalAudit => {
+                    let decoded = decoded_opt.as_ref().unwrap();
                     let rows = mlip_refusal_rows.as_ref().unwrap();
                     let mut accepted = 0_usize;
                     let mut refused_ood = 0_usize;
@@ -1355,8 +1466,9 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     }
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
+                    let decoded = decoded_opt.as_ref().unwrap();
                     let pm = partner_manifest.as_ref().unwrap();
-                    let val: serde_json::Value = serde_json::from_slice(&decoded)
+                    let val: serde_json::Value = serde_json::from_slice(decoded)
                         .map_err(|e| format!("Invalid partner summary JSON: {e}"))?;
                     assert_no_raw_coordinates(&val, "$")?;
                     let doc: PartnerPartSummaryDoc = serde_json::from_value(val)
@@ -1428,9 +1540,24 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                         mean_policy_loss_display: format!("{:.4}", doc.metrics.mean_policy_loss),
                     }
                 }
+                DurableTaskKind::TrajectoryArchiveStage => {
+                    let tm = trajectory_manifest.as_ref().unwrap();
+                    let art = &tm.artifacts[part.start_row];
+                    PartPayloadDetail::TrajectoryArchive {
+                        artifact_id: art.artifact_id.clone(),
+                        verified_bytes: part_byte_len,
+                        delivery_mode: if decoded_opt.is_some() {
+                            "inline verified bytes".to_owned()
+                        } else {
+                            "R2 multipart streaming SHA-256".to_owned()
+                        },
+                    }
+                }
             };
 
-            combined.extend_from_slice(&decoded);
+            if let Some(ref decoded) = decoded_opt {
+                combined.extend_from_slice(decoded);
+            }
             verified_parts_count += 1;
             verified_parts.push(VerifiedPartReplay {
                 part_id: part.part_id.clone(),
@@ -1451,7 +1578,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 lost_frame_ids_late: lost_late,
                 payload_detail,
                 accepted_device: Some(att.device.clone()),
-                raw_bytes: Some(decoded),
+                raw_bytes: decoded_opt,
             });
         } else {
             all_verified = false;
@@ -1516,16 +1643,38 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     }
 
     let combined_bytes = if expected_success {
-        let actual_combined_sha = sha256_hex(&combined);
-        if bundle.run.combined_byte_length != Some(combined.len()) {
+        if bundle.run.combined_byte_length != Some(verified_total_byte_length) {
             return Err(
-                "run.combined_byte_length disagrees with concatenated verified bytes.".into(),
+                "run.combined_byte_length disagrees with total verified part bytes.".into(),
             );
         }
-        if bundle.run.combined_sha256.as_deref() != Some(actual_combined_sha.as_str()) {
-            return Err("run.combined_sha256 disagrees with concatenated verified bytes.".into());
+        if all_inline_bytes_present {
+            let actual_combined_sha = sha256_hex(&combined);
+            if bundle.run.combined_sha256.as_deref() != Some(actual_combined_sha.as_str()) {
+                return Err(
+                    "run.combined_sha256 disagrees with concatenated verified bytes.".into(),
+                );
+            }
+            Some(combined)
+        } else {
+            let combined_sha = bundle
+                .run
+                .combined_sha256
+                .as_deref()
+                .filter(|h| is_lower_hex64(h))
+                .ok_or_else(|| {
+                    "Completed R2-streamed trajectory run lacks valid combined_sha256.".to_string()
+                })?;
+            if bundle.parts.len() == 1
+                && bundle.parts[0].output_sha256.as_deref() != Some(combined_sha)
+            {
+                return Err(
+                    "Single-part R2-streamed trajectory run combined_sha256 disagrees with part output_sha256."
+                        .into(),
+                );
+            }
+            None
         }
-        Some(combined)
     } else {
         if bundle.run.combined_sha256.is_some() || bundle.run.combined_byte_length.is_some() {
             return Err(
@@ -1839,6 +1988,34 @@ ood-shock,ood-cascade-shock,64000,-6.25,0.0,1.850,1.0,0.0,0.0,2.5e-8,1.0,0.0,0.0
         let checked_m =
             replay(&serde_json::to_vec(&m_bundle).unwrap()).expect("mlip refusal replay");
         assert_eq!(checked_m.task_kind, DurableTaskKind::MlipRefusalAudit);
+
+        // Verify compact R2-streamed (>8 MiB, verified_bytes_base64 = None) trajectory archive bundle
+        let traj_sha_a = "11".repeat(32);
+        let traj_sha_b = "22".repeat(32);
+        let traj_manifest = format!(
+            r#"{{"schema":"dev.lupine.trajectory-stage-manifest/v1","study_id":"traj-30mib-test","artifacts":[{{"artifact_id":"slab-A","expected_bytes":16777216,"expected_sha256":"{traj_sha_a}"}},{{"artifact_id":"slab-B","expected_bytes":14680064,"expected_sha256":"{traj_sha_b}"}}]}}"#
+        );
+        let mut t_bundle = m_bundle.clone();
+        t_bundle.run.task_id = TRAJECTORY_ARCHIVE_TASK_ID.into();
+        t_bundle.run.entrypoint = TRAJECTORY_ARCHIVE_ENTRYPOINT.into();
+        t_bundle.run.input_sha256 = sha256_hex(traj_manifest.as_bytes());
+        t_bundle.run.verified_input_base64 = Some(encode_base64(traj_manifest.as_bytes()));
+        t_bundle.run.combined_byte_length = Some(31_457_280);
+        t_bundle.run.combined_sha256 = Some("33".repeat(32));
+        t_bundle.parts[0].expected_bytes = 0;
+        t_bundle.parts[0].input_sha256 = t_bundle.run.input_sha256.clone();
+        t_bundle.parts[0].byte_length = Some(16_777_216);
+        t_bundle.parts[0].output_sha256 = Some(traj_sha_a);
+        t_bundle.parts[0].verified_bytes_base64 = None;
+        t_bundle.parts[1].expected_bytes = 0;
+        t_bundle.parts[1].input_sha256 = t_bundle.run.input_sha256.clone();
+        t_bundle.parts[1].byte_length = Some(14_680_064);
+        t_bundle.parts[1].output_sha256 = Some(traj_sha_b);
+        t_bundle.parts[1].verified_bytes_base64 = None;
+        let checked_t =
+            replay(&serde_json::to_vec(&t_bundle).unwrap()).expect("trajectory archive replay");
+        assert_eq!(checked_t.task_kind, DurableTaskKind::TrajectoryArchiveStage);
+        assert!(checked_t.combined_bytes.is_none());
 
         // Leaking a non-zero barrier on refused OOD part B must fail closed!
         let mut leaked_m_row_b = m_row_b;

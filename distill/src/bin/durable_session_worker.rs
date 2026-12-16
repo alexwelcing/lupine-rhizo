@@ -31,6 +31,9 @@ const HALIDE_TASK_BYTES_PER_ROW: usize = 16;
 const RADIAL_SIM_BYTES_PER_ROW: usize = 32;
 const MLIP_REFUSAL_BYTES_PER_ROW: usize = 32;
 const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
+const MULTIPART_STAGE_THRESHOLD_BYTES: usize = 8 * 1024 * 1024;
+const MULTIPART_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+const TRAJECTORY_MAX_PART_BYTES: u64 = 536_870_912;
 
 const MLIP_REFUSAL_AUDIT_PTX_KERNEL: &str = r#".version 6.0
 .target sm_60
@@ -844,6 +847,32 @@ struct StageResponse {
     staged_r2_key: String,
     output_sha256: String,
     bytes: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct MultipartStartResponse {
+    upload_id: String,
+    staged_r2_key: String,
+    chunk_size_bytes: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct MultipartChunkResponse {
+    part_number: usize,
+    etag: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TrajectoryArchiveArtifact {
+    artifact_id: String,
+    expected_bytes: u64,
+    expected_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TrajectoryArchiveManifest {
+    schema: String,
+    artifacts: Vec<TrajectoryArchiveArtifact>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -2152,35 +2181,190 @@ async fn execute_session_part(
                 }
                 (summary_bytes, initial_probe)
             }
+            "trajectory-archive-stage@v1" => {
+                let manifest: TrajectoryArchiveManifest = serde_json::from_slice(&raw_csv)
+                    .context("invalid trajectory-archive-stage@v1 manifest JSON")?;
+                if manifest.schema != "dev.lupine.trajectory-stage-manifest/v1" {
+                    bail!("unexpected trajectory manifest schema '{}'", manifest.schema);
+                }
+                if claim.part.end_row - claim.part.start_row != 1
+                    || claim.part.start_row >= manifest.artifacts.len()
+                {
+                    bail!(
+                        "trajectory part slice [{}..{}) must select 1 artifact in 0..{}",
+                        claim.part.start_row,
+                        claim.part.end_row,
+                        manifest.artifacts.len()
+                    );
+                }
+                let spec = &manifest.artifacts[claim.part.start_row];
+                if spec.expected_bytes == 0 || spec.expected_bytes > TRAJECTORY_MAX_PART_BYTES {
+                    bail!("trajectory expected_bytes out of bounds");
+                }
+                let local_root = on_site_data.as_deref().ok_or_else(|| {
+                    anyhow!("--on-site-data <FILE_OR_DIR> is required for trajectory-archive-stage@v1")
+                })?;
+                let file_path = if local_root.is_dir() {
+                    let candidate = local_root.join(format!("{}.bin", spec.artifact_id));
+                    if candidate.is_file() {
+                        candidate
+                    } else {
+                        local_root.join(&spec.artifact_id)
+                    }
+                } else {
+                    local_root.to_path_buf()
+                };
+                let bytes = fs::read(&file_path).with_context(|| {
+                    format!(
+                        "failed reading local trajectory artifact '{}'",
+                        file_path.display()
+                    )
+                })?;
+                if bytes.len() as u64 != spec.expected_bytes {
+                    bail!(
+                        "local trajectory '{}' byte length {} disagrees with manifest expected_bytes {}",
+                        spec.artifact_id,
+                        bytes.len(),
+                        spec.expected_bytes
+                    );
+                }
+                let actual_sha = sha256_hex(&bytes);
+                if actual_sha != spec.expected_sha256 {
+                    bail!(
+                        "local trajectory '{}' SHA-256 {} disagrees with manifest expected_sha256 {}",
+                        spec.artifact_id,
+                        actual_sha,
+                        spec.expected_sha256
+                    );
+                }
+                (bytes, initial_probe)
+            }
             other => bail!("unsupported durable task_id '{other}'"),
         };
         let output_sha256 = sha256_hex(&packed_bytes);
 
-        // 5. Stage content-addressed bytes to R2
-        let stage_url = format!("{base_url}/research/durable-runs/{run_id}/parts/{part_id}/stage");
-        let stage_resp = client
-            .post(&stage_url)
-            .header("Authorization", &auth_header)
-            .json(&serde_json::json!({
-                "attempt_id": claim.attempt.attempt_id,
-                "output_sha256": output_sha256,
-                "bytes_base64": BASE64.encode(&packed_bytes),
-                "runner_revision": runner_revision,
-            }))
-            .send()
-            .await
-            .context("stage upload failed")?;
-        let stage_status = stage_resp.status();
-        let stage_body = stage_resp.bytes().await?;
-        if !stage_status.is_success() {
-            bail!(
-                "stage rejected ({}): {}",
-                stage_status.as_u16(),
-                String::from_utf8_lossy(&stage_body)
+        // 5. Stage content-addressed bytes to R2 (single-shot <= 8 MiB; attempt-scoped R2 multipart > 8 MiB)
+        let staged: StageResponse = if packed_bytes.len() <= MULTIPART_STAGE_THRESHOLD_BYTES {
+            let stage_url =
+                format!("{base_url}/research/durable-runs/{run_id}/parts/{part_id}/stage");
+            let stage_resp = client
+                .post(&stage_url)
+                .header("Authorization", &auth_header)
+                .json(&serde_json::json!({
+                    "attempt_id": claim.attempt.attempt_id,
+                    "output_sha256": output_sha256,
+                    "bytes_base64": BASE64.encode(&packed_bytes),
+                    "runner_revision": runner_revision,
+                }))
+                .send()
+                .await
+                .context("stage upload failed")?;
+            let stage_status = stage_resp.status();
+            let stage_body = stage_resp.bytes().await?;
+            if !stage_status.is_success() {
+                bail!(
+                    "stage rejected ({}): {}",
+                    stage_status.as_u16(),
+                    String::from_utf8_lossy(&stage_body)
+                );
+            }
+            serde_json::from_slice(&stage_body).context("malformed stage response")?
+        } else {
+            let start_url = format!(
+                "{base_url}/research/durable-runs/{run_id}/parts/{part_id}/stage/multipart/start"
             );
-        }
-        let staged: StageResponse =
-            serde_json::from_slice(&stage_body).context("malformed stage response")?;
+            let start_resp = client
+                .post(&start_url)
+                .header("Authorization", &auth_header)
+                .json(&serde_json::json!({
+                    "attempt_id": claim.attempt.attempt_id,
+                    "output_sha256": output_sha256,
+                    "total_bytes": packed_bytes.len(),
+                    "chunk_size_bytes": MULTIPART_CHUNK_BYTES,
+                    "runner_revision": runner_revision,
+                }))
+                .send()
+                .await
+                .context("multipart start failed")?;
+            let start_status = start_resp.status();
+            let start_body = start_resp.bytes().await?;
+            if !start_status.is_success() {
+                bail!(
+                    "multipart start rejected ({}): {}",
+                    start_status.as_u16(),
+                    String::from_utf8_lossy(&start_body)
+                );
+            }
+            let mp_start: MultipartStartResponse = serde_json::from_slice(&start_body)
+                .context("malformed multipart start response")?;
+            let chunk_sz = mp_start.chunk_size_bytes.max(5 * 1024 * 1024);
+            let mut completed_parts = Vec::new();
+            for (idx, chunk) in packed_bytes.chunks(chunk_sz).enumerate() {
+                let part_num = idx + 1;
+                let chunk_url = format!(
+                    "{base_url}/research/durable-runs/{run_id}/parts/{part_id}/stage/multipart/chunk?attempt_id={}&upload_id={}&part_number={part_num}&output_sha256={}&runner_revision={}",
+                    urlencoding::encode(&claim.attempt.attempt_id),
+                    urlencoding::encode(&mp_start.upload_id),
+                    urlencoding::encode(&output_sha256),
+                    urlencoding::encode(&runner_revision),
+                );
+                let chunk_resp = client
+                    .put(&chunk_url)
+                    .header("Authorization", &auth_header)
+                    .header("Content-Type", "application/octet-stream")
+                    .body(chunk.to_vec())
+                    .send()
+                    .await
+                    .with_context(|| format!("multipart chunk {part_num} upload failed"))?;
+                let chunk_status = chunk_resp.status();
+                let chunk_body = chunk_resp.bytes().await?;
+                if !chunk_status.is_success() {
+                    bail!(
+                        "multipart chunk {part_num} rejected ({}): {}",
+                        chunk_status.as_u16(),
+                        String::from_utf8_lossy(&chunk_body)
+                    );
+                }
+                let ack: MultipartChunkResponse = serde_json::from_slice(&chunk_body)
+                    .context("malformed multipart chunk response")?;
+                completed_parts.push(serde_json::json!({
+                    "part_number": ack.part_number,
+                    "etag": ack.etag,
+                }));
+            }
+            let complete_url = format!(
+                "{base_url}/research/durable-runs/{run_id}/parts/{part_id}/stage/multipart/complete"
+            );
+            let comp_resp = client
+                .post(&complete_url)
+                .header("Authorization", &auth_header)
+                .json(&serde_json::json!({
+                    "attempt_id": claim.attempt.attempt_id,
+                    "upload_id": mp_start.upload_id,
+                    "output_sha256": output_sha256,
+                    "total_bytes": packed_bytes.len(),
+                    "parts": completed_parts,
+                    "runner_revision": runner_revision,
+                }))
+                .send()
+                .await
+                .context("multipart complete failed")?;
+            let comp_status = comp_resp.status();
+            let comp_body = comp_resp.bytes().await?;
+            if !comp_status.is_success() {
+                bail!(
+                    "multipart complete rejected ({}): {}",
+                    comp_status.as_u16(),
+                    String::from_utf8_lossy(&comp_body)
+                );
+            }
+            let ack: StageResponse =
+                serde_json::from_slice(&comp_body).context("malformed multipart complete response")?;
+            if ack.staged_r2_key != mp_start.staged_r2_key {
+                bail!("multipart staged_r2_key mismatch");
+            }
+            ack
+        };
         if staged.output_sha256 != output_sha256 || staged.bytes != packed_bytes.len() {
             bail!("Worker stage acknowledgement digest mismatch");
         }
