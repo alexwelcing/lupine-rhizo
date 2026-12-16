@@ -1736,4 +1736,125 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(freshRestore.json.run_id).toBe("alpha-isolated-run");
     expect(freshRestore.json.combined_sha256).toBe(EXPECTED_COMBINED_SHA256);
   });
+
+  it("verifies mlip-refusal-audit@v1 bit-for-bit and rejects OOD barrier leakage on refused cells", async () => {
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    const mlipCsv = [
+      "structure_id,family,n_atoms,bulk_per_atom_ev,min_local_ev,saddle_local_ev,d0,d1,d2,d3,w00,w01,w02,w03,w11,w12,w13,w22,w23,w33,tau_shifted",
+      "argy-100k,argyrodite-sulfide,100000,-5.5,0.0,0.038,0.8,0.0,0.0,2.0e-9,1.0,0.0,0.0,0.0,100.0,0.0,0.0,10000.0,0.0,400000000.0,4.501",
+      "ood-shock,ood-cascade-shock,64000,-6.25,0.0,1.850,1.0,0.0,0.0,2.5e-8,1.0,0.0,0.0,0.0,100.0,0.0,0.0,10000.0,0.0,400000000.0,4.501",
+    ].join("\n") + "\n";
+    const inputBytes = new TextEncoder().encode(mlipCsv);
+    const inputSha = await sha256HexBytes(inputBytes);
+
+    const reg = await harness.callRoute("/research/durable-runs", "POST", {
+      run_id: "mlip-refusal-run-01",
+      owner_id: "lab-alpha",
+      max_concurrent_claims: 1,
+      input_utf8: mlipCsv,
+      spec: {
+        task_id: "mlip-refusal-audit@v1",
+        entrypoint: "lupine.mlip.refusal_audit_v1",
+        fixture_id: "mlip-supercell-refusal-v1",
+        source_commit: "f6414e7",
+        input_sha256: inputSha,
+        transformation: "fp64_supercell_barrier_and_prewhitened_mahalanobis_refusal_v1",
+        packing:
+          "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
+        units: "meV_and_whitened_sigma",
+        code_version: "rev-mlip-1",
+        dependency_lock_sha256: "a".repeat(64),
+        precision: "ieee754-binary64-rn",
+        split: "1-part",
+        seed: 42,
+        parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 2 }],
+      },
+    });
+    expect(reg.status).toBe(201);
+
+    const grant = await harness.callRoute("/research/durable-runs/mlip-refusal-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "sess-mlip-1",
+      runner_revision: "rev-mlip-1",
+      environment_digest: "b".repeat(64),
+      device: { cuda_used: true, gpu_name: "NVIDIA GPU", compute_capability: "6.1", ptx_sha256: "c".repeat(64) },
+    });
+    expect(grant.status).toBe(201);
+    const sessionAuth = { authorization: `Bearer ${String(grant.json.session_token)}` };
+
+    const claim = await harness.callRoute(
+      "/research/durable-runs/mlip-refusal-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "rev-mlip-1" },
+      sessionAuth,
+    );
+    expect(claim.status).toBe(200);
+    const attemptId = String((claim.json.attempt as Record<string, unknown>).attempt_id);
+
+    // Build exact 64-byte <dddd payload for the 2 rows
+    const exactBuf = new ArrayBuffer(64);
+    const dv = new DataView(exactBuf);
+    // Row 0: eMinTot = -550000, eSaddleTot = -549999.962
+    const eMin0 = 100000 * -5.5 + 0.0;
+    const eSad0 = 100000 * -5.5 + 0.038;
+    const bar64_0 = (eSad0 - eMin0) * 1000.0 + 0.0;
+    const bar32_0 = Math.fround(Math.fround(eSad0) - Math.fround(eMin0)) * 1000.0;
+    const err32_0 = Math.abs(bar32_0 - bar64_0);
+    const d_0 = Math.sqrt(0.8 * 0.8 + (400000000.0 * 2.0e-9) ** 2);
+    dv.setFloat64(0, bar64_0, true);
+    dv.setFloat64(8, d_0, true);
+    dv.setFloat64(16, err32_0, true);
+    dv.setFloat64(24, 0.0, true);
+
+    // Row 1: OOD refused -> certified_barrier_mev MUST be +0.0
+    const eMin1 = 64000 * -6.25 + 0.0;
+    const eSad1 = 64000 * -6.25 + 1.85;
+    const bar64_1 = (eSad1 - eMin1) * 1000.0 + 0.0;
+    const bar32_1 = Math.fround(Math.fround(eSad1) - Math.fround(eMin1)) * 1000.0;
+    const err32_1 = Math.abs(bar32_1 - bar64_1);
+    const d_1 = Math.sqrt(1.0 * 1.0 + (400000000.0 * 2.5e-8) ** 2);
+
+    // First try leaking a non-zero barrier (1850 meV) on the refused OOD row -> must fail with 422 refused_barrier_leakage!
+    const leakedBytes = new Uint8Array(exactBuf.slice(0));
+    const leakedDv = new DataView(leakedBytes.buffer);
+    leakedDv.setFloat64(32, 1850.0, true);
+    leakedDv.setFloat64(40, d_1, true);
+    leakedDv.setFloat64(48, err32_1, true);
+    leakedDv.setFloat64(56, 1.0, true);
+    const leakedSha = await sha256HexBytes(leakedBytes);
+    const badSubmit = await harness.callRoute(
+      "/research/durable-runs/mlip-refusal-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: leakedSha,
+        bytes_base64: bytesToBase64(leakedBytes),
+        runner_revision: "rev-mlip-1",
+      },
+      sessionAuth,
+    );
+    expect(badSubmit.status).toBe(422);
+    expect(badSubmit.json.reason_code).toBe("refused_barrier_leakage");
+
+    // Now submit exact zero-leakage bytes -> accepted and run completed!
+    dv.setFloat64(32, 0.0, true);
+    dv.setFloat64(40, d_1, true);
+    dv.setFloat64(48, err32_1, true);
+    dv.setFloat64(56, 1.0, true);
+    const goodBytes = new Uint8Array(exactBuf);
+    const goodSha = await sha256HexBytes(goodBytes);
+    const goodSubmit = await harness.callRoute(
+      "/research/durable-runs/mlip-refusal-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: goodSha,
+        bytes_base64: bytesToBase64(goodBytes),
+        runner_revision: "rev-mlip-1",
+      },
+      sessionAuth,
+    );
+    expect(goodSubmit.status).toBe(200);
+    expect(goodSubmit.json.run_status).toBe("completed");
+  });
 });

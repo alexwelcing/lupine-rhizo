@@ -29,6 +29,10 @@ pub const SIM_BATCH_TASK_ID: &str = "bounded-simulation-batch@v1";
 pub const SIM_BATCH_ENTRYPOINT: &str = "lupine.batches.radial_pair_dynamics_v1";
 pub const SIM_BATCH_BYTES_PER_ROW: usize = 32;
 
+pub const MLIP_REFUSAL_TASK_ID: &str = "mlip-refusal-audit@v1";
+pub const MLIP_REFUSAL_ENTRYPOINT: &str = "lupine.mlip.refusal_audit_v1";
+pub const MLIP_REFUSAL_BYTES_PER_ROW: usize = 32;
+
 pub const PARTNER_SUMMARY_TASK_ID: &str = "partner-summary-evaluation@v1";
 pub const PARTNER_SUMMARY_ENTRYPOINT: &str = "lupine.partner.on_site_summary_v1";
 pub const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
@@ -39,6 +43,7 @@ pub const BUNDLED_RUN_JSON: &[u8] = include_bytes!("../research/recovered-run.lu
 pub enum DurableTaskKind {
     HalideRoundingAudit,
     BoundedSimulationBatch,
+    MlipRefusalAudit,
     PartnerSummaryEvaluation,
 }
 
@@ -48,6 +53,13 @@ pub enum PartPayloadDetail {
     SimulationBatch {
         configs: usize,
         max_abs_drift_display: String,
+    },
+    MlipRefusalAudit {
+        structures: usize,
+        accepted: usize,
+        refused_ood: usize,
+        max_fp32_error_display: String,
+        max_mahalanobis_display: String,
     },
     PartnerSummary {
         evaluated_records: usize,
@@ -538,6 +550,199 @@ fn exact_radial_sim_row_packed(row: &RadialSimRow) -> Result<([u8; 32], f64), St
     Ok((out, drift.abs()))
 }
 
+struct MlipRefusalRow {
+    structure_id: String,
+    n_atoms: u32,
+    bulk_per_atom_ev: f64,
+    min_local_ev: f64,
+    saddle_local_ev: f64,
+    d0: f64,
+    d1: f64,
+    d2: f64,
+    d3: f64,
+    w00: f64,
+    w01: f64,
+    w02: f64,
+    w03: f64,
+    w11: f64,
+    w12: f64,
+    w13: f64,
+    w22: f64,
+    w23: f64,
+    w33: f64,
+    tau_shifted: f64,
+}
+
+fn parse_mlip_refusal_csv(bytes: &[u8]) -> Result<Vec<MlipRefusalRow>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "MLIP refusal CSV is not valid UTF-8.".to_string())?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines
+        .next()
+        .ok_or_else(|| "MLIP refusal CSV is empty.".to_string())?;
+    let headers: Vec<&str> = header_line.split(',').map(str::trim).collect();
+    let idx = |name: &str| -> Result<usize, String> {
+        headers
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| format!("MLIP refusal CSV missing column '{name}'."))
+    };
+    let i_id = idx("structure_id")?;
+    let i_fam = idx("family")?;
+    let i_n = idx("n_atoms")?;
+    let i_bulk = idx("bulk_per_atom_ev")?;
+    let i_min = idx("min_local_ev")?;
+    let i_sad = idx("saddle_local_ev")?;
+    let i_d0 = idx("d0")?;
+    let i_d1 = idx("d1")?;
+    let i_d2 = idx("d2")?;
+    let i_d3 = idx("d3")?;
+    let i_w00 = idx("w00")?;
+    let i_w01 = idx("w01")?;
+    let i_w02 = idx("w02")?;
+    let i_w03 = idx("w03")?;
+    let i_w11 = idx("w11")?;
+    let i_w12 = idx("w12")?;
+    let i_w13 = idx("w13")?;
+    let i_w22 = idx("w22")?;
+    let i_w23 = idx("w23")?;
+    let i_w33 = idx("w33")?;
+    let i_tau = idx("tau_shifted")?;
+    let max_i = *[
+        i_id, i_fam, i_n, i_bulk, i_min, i_sad, i_d0, i_d1, i_d2, i_d3, i_w00, i_w01, i_w02, i_w03,
+        i_w11, i_w12, i_w13, i_w22, i_w23, i_w33, i_tau,
+    ]
+    .iter()
+    .max()
+    .unwrap();
+
+    let mut rows = Vec::new();
+    for (line_no, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(str::trim).collect();
+        if cols.len() <= max_i {
+            return Err(format!("Malformed MLIP refusal CSV row {}.", line_no + 1));
+        }
+        let structure_id = cols[i_id].to_owned();
+        let family = cols[i_fam];
+        let p = |i: usize| -> Result<f64, String> {
+            cols[i]
+                .parse::<f64>()
+                .map_err(|_| format!("Invalid float at MLIP refusal row {}.", line_no + 1))
+        };
+        let n_atoms: u32 = cols[i_n]
+            .parse()
+            .map_err(|_| format!("Invalid n_atoms at MLIP refusal row {}.", line_no + 1))?;
+        let bulk = p(i_bulk)?;
+        let min_loc = p(i_min)?;
+        let sad_loc = p(i_sad)?;
+        let d0 = p(i_d0)?;
+        let d1 = p(i_d1)?;
+        let d2 = p(i_d2)?;
+        let d3 = p(i_d3)?;
+        let w00 = p(i_w00)?;
+        let w01 = p(i_w01)?;
+        let w02 = p(i_w02)?;
+        let w03 = p(i_w03)?;
+        let w11 = p(i_w11)?;
+        let w12 = p(i_w12)?;
+        let w13 = p(i_w13)?;
+        let w22 = p(i_w22)?;
+        let w23 = p(i_w23)?;
+        let w33 = p(i_w33)?;
+        let tau = p(i_tau)?;
+        let floats = [
+            bulk, min_loc, sad_loc, d0, d1, d2, d3, w00, w01, w02, w03, w11, w12, w13, w22, w23,
+            w33, tau,
+        ];
+        if structure_id.is_empty()
+            || family.is_empty()
+            || n_atoms == 0
+            || n_atoms > 1_000_000
+            || floats.iter().any(|v| !v.is_finite())
+            || w00 <= 0.0
+            || w11 <= 0.0
+            || w22 <= 0.0
+            || w33 <= 0.0
+            || tau <= 0.0
+        {
+            return Err(format!(
+                "Out-of-range parameters at MLIP refusal row {}.",
+                line_no + 1
+            ));
+        }
+        rows.push(MlipRefusalRow {
+            structure_id,
+            n_atoms,
+            bulk_per_atom_ev: bulk,
+            min_local_ev: min_loc,
+            saddle_local_ev: sad_loc,
+            d0,
+            d1,
+            d2,
+            d3,
+            w00,
+            w01,
+            w02,
+            w03,
+            w11,
+            w12,
+            w13,
+            w22,
+            w23,
+            w33,
+            tau_shifted: tau,
+        });
+    }
+    if rows.is_empty() {
+        return Err("MLIP refusal CSV contains zero rows.".into());
+    }
+    Ok(rows)
+}
+
+fn exact_mlip_refusal_row_packed(
+    row: &MlipRefusalRow,
+) -> Result<([u8; 32], f64, f64, bool), String> {
+    let e_bulk = (row.n_atoms as f64) * row.bulk_per_atom_ev;
+    let e_min_tot = e_bulk + row.min_local_ev;
+    let e_saddle_tot = e_bulk + row.saddle_local_ev;
+    let barrier_fp64_ev = e_saddle_tot - e_min_tot;
+    let barrier_fp64_mev = (barrier_fp64_ev * 1000.0_f64) + 0.0_f64;
+
+    let e_min_f32 = e_min_tot as f32;
+    let e_saddle_f32 = e_saddle_tot as f32;
+    let barrier_fp32_ev = (e_saddle_f32 - e_min_f32) as f64;
+    let barrier_fp32_mev = barrier_fp32_ev * 1000.0_f64;
+    let fp32_err_mev = (barrier_fp32_mev - barrier_fp64_mev).abs();
+
+    let z0 = (((row.w00 * row.d0) + (row.w01 * row.d1)) + (row.w02 * row.d2)) + (row.w03 * row.d3);
+    let z1 = ((row.w11 * row.d1) + (row.w12 * row.d2)) + (row.w13 * row.d3);
+    let z2 = (row.w22 * row.d2) + (row.w23 * row.d3);
+    let z3 = row.w33 * row.d3;
+    let norm_sq = (((z0 * z0) + (z1 * z1)) + (z2 * z2)) + (z3 * z3);
+    let maha_d = norm_sq.sqrt();
+
+    let is_refused = maha_d > row.tau_shifted;
+    let cert_bar = if is_refused {
+        0.0_f64
+    } else {
+        barrier_fp64_mev
+    };
+    let ref_flag = if is_refused { 1.0_f64 } else { 0.0_f64 };
+    if !cert_bar.is_finite() || !maha_d.is_finite() || !fp32_err_mev.is_finite() {
+        return Err(format!(
+            "Non-finite replay output for '{}'.",
+            row.structure_id
+        ));
+    }
+
+    let mut out = [0_u8; 32];
+    out[0..8].copy_from_slice(&cert_bar.to_le_bytes());
+    out[8..16].copy_from_slice(&maha_d.to_le_bytes());
+    out[16..24].copy_from_slice(&fp32_err_mev.to_le_bytes());
+    out[24..32].copy_from_slice(&ref_flag.to_le_bytes());
+    Ok((out, fp32_err_mev, maha_d, is_refused))
+}
+
 fn assert_no_raw_coordinates(val: &serde_json::Value, path: &str) -> Result<(), String> {
     const FORBIDDEN: &[&str] = &[
         "positions",
@@ -697,6 +902,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             }
             DurableTaskKind::BoundedSimulationBatch
         }
+        (MLIP_REFUSAL_TASK_ID, MLIP_REFUSAL_ENTRYPOINT) => {
+            if bundle.category != SCIENTIFIC_BATCH_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Durable MLIP refusal audit runs must be labeled category='scientific_batch' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::MlipRefusalAudit
+        }
         (PARTNER_SUMMARY_TASK_ID, PARTNER_SUMMARY_ENTRYPOINT) => {
             if bundle.category != PARTNER_SUMMARY_CATEGORY || bundle.outside_mlip_release_gate {
                 return Err(
@@ -791,6 +1005,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
 
     let mut halide_study: Option<Analysis> = None;
     let mut radial_rows: Option<Vec<RadialSimRow>> = None;
+    let mut mlip_refusal_rows: Option<Vec<MlipRefusalRow>> = None;
     let mut partner_manifest: Option<PartnerManifest> = None;
 
     let total_rows = match task_kind {
@@ -818,6 +1033,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             let rows = parse_radial_sim_csv(csv_bytes)?;
             let n = rows.len();
             radial_rows = Some(rows);
+            n
+        }
+        DurableTaskKind::MlipRefusalAudit => {
+            let csv_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "MLIP refusal audit bundle requires verified_input_base64 for offline supercell & Mahalanobis replay.".to_string()
+            })?;
+            let rows = parse_mlip_refusal_csv(csv_bytes)?;
+            let n = rows.len();
+            mlip_refusal_rows = Some(rows);
             n
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
@@ -887,7 +1111,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     ));
                 }
             }
-            DurableTaskKind::BoundedSimulationBatch => {
+            DurableTaskKind::BoundedSimulationBatch | DurableTaskKind::MlipRefusalAudit => {
                 if part.expected_bytes != slice_rows * SIM_BATCH_BYTES_PER_ROW {
                     return Err(format!(
                         "Part '{}' expected_bytes {} disagrees with {} rows * 32 bytes.",
@@ -992,7 +1216,9 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
 
             let decoded = decode_base64(b64)?;
             match task_kind {
-                DurableTaskKind::HalideRoundingAudit | DurableTaskKind::BoundedSimulationBatch => {
+                DurableTaskKind::HalideRoundingAudit
+                | DurableTaskKind::BoundedSimulationBatch
+                | DurableTaskKind::MlipRefusalAudit => {
                     if decoded.len() != part.expected_bytes
                         || part.byte_length != Some(part.expected_bytes)
                     {
@@ -1085,6 +1311,47 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     PartPayloadDetail::SimulationBatch {
                         configs: slice_rows,
                         max_abs_drift_display: format!("{max_drift:.3e} eV"),
+                    }
+                }
+                DurableTaskKind::MlipRefusalAudit => {
+                    let rows = mlip_refusal_rows.as_ref().unwrap();
+                    let mut accepted = 0_usize;
+                    let mut refused_ood = 0_usize;
+                    let mut max_fp32_err = 0.0_f64;
+                    let mut max_maha = 0.0_f64;
+                    for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
+                        let row = &rows[row_idx];
+                        let (expected_row_bytes, fp32_err, maha_d, is_ref) =
+                            exact_mlip_refusal_row_packed(row)?;
+                        let offset = local_i * MLIP_REFUSAL_BYTES_PER_ROW;
+                        let actual_row_bytes =
+                            &decoded[offset..offset + MLIP_REFUSAL_BYTES_PER_ROW];
+                        if actual_row_bytes != expected_row_bytes {
+                            return Err(format!(
+                                "MLIP refusal replay mismatch in part '{}' at row {} ('{}'): packed <dddd bytes disagree with IEEE-754 supercell & prewhitened Mahalanobis calculation.",
+                                part.part_id,
+                                row_idx + 1,
+                                row.structure_id
+                            ));
+                        }
+                        if is_ref {
+                            refused_ood += 1;
+                        } else {
+                            accepted += 1;
+                        }
+                        if fp32_err > max_fp32_err {
+                            max_fp32_err = fp32_err;
+                        }
+                        if maha_d > max_maha {
+                            max_maha = maha_d;
+                        }
+                    }
+                    PartPayloadDetail::MlipRefusalAudit {
+                        structures: slice_rows,
+                        accepted,
+                        refused_ood,
+                        max_fp32_error_display: format!("{max_fp32_err:.3} meV"),
+                        max_mahalanobis_display: format!("{max_maha:.3} σ"),
                     }
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
@@ -1529,10 +1796,56 @@ mod tests {
             "metrics": {"baseline_total_loss": 0.8, "policy_total_loss": 0.1, "mean_baseline_loss": 0.8, "mean_policy_loss": 0.1}
         }))
         .unwrap();
-        let mut leaked_bundle = p_bundle;
+        let mut leaked_bundle = p_bundle.clone();
         leaked_bundle.parts[0].byte_length = Some(leaked_a.len());
         leaked_bundle.parts[0].output_sha256 = Some(sha256_hex(&leaked_a));
         leaked_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&leaked_a));
         assert!(replay(&serde_json::to_vec(&leaked_bundle).unwrap()).is_err());
+
+        // 3. MLIP Refusal Audit (`mlip-refusal-audit@v1`) offline replay & OOD zero-leakage gate
+        let mlip_csv = "\
+structure_id,family,n_atoms,bulk_per_atom_ev,min_local_ev,saddle_local_ev,d0,d1,d2,d3,w00,w01,w02,w03,w11,w12,w13,w22,w23,w33,tau_shifted
+argy-100k,argyrodite-sulfide,100000,-5.5,0.0,0.038,0.8,0.0,0.0,2.0e-9,1.0,0.0,0.0,0.0,100.0,0.0,0.0,10000.0,0.0,400000000.0,4.501
+ood-shock,ood-cascade-shock,64000,-6.25,0.0,1.850,1.0,0.0,0.0,2.5e-8,1.0,0.0,0.0,0.0,100.0,0.0,0.0,10000.0,0.0,400000000.0,4.501
+";
+        let mlip_rows = parse_mlip_refusal_csv(mlip_csv.as_bytes()).unwrap();
+        let (m_row_a, _, _, is_ref_a) = exact_mlip_refusal_row_packed(&mlip_rows[0]).unwrap();
+        let (m_row_b, _, _, is_ref_b) = exact_mlip_refusal_row_packed(&mlip_rows[1]).unwrap();
+        assert!(!is_ref_a && is_ref_b);
+        let mut combined_m = Vec::with_capacity(64);
+        combined_m.extend_from_slice(&m_row_a);
+        combined_m.extend_from_slice(&m_row_b);
+
+        let mut m_bundle = p_bundle;
+        m_bundle.category = SCIENTIFIC_BATCH_CATEGORY.into();
+        m_bundle.outside_mlip_release_gate = false;
+        m_bundle.run.task_id = MLIP_REFUSAL_TASK_ID.into();
+        m_bundle.run.entrypoint = MLIP_REFUSAL_ENTRYPOINT.into();
+        m_bundle.run.input_sha256 = sha256_hex(mlip_csv.as_bytes());
+        m_bundle.run.verified_input_base64 = Some(encode_base64(mlip_csv.as_bytes()));
+        m_bundle.run.combined_byte_length = Some(64);
+        m_bundle.run.combined_sha256 = Some(sha256_hex(&combined_m));
+        m_bundle.parts[0].expected_bytes = 32;
+        m_bundle.parts[0].input_sha256 = m_bundle.run.input_sha256.clone();
+        m_bundle.parts[0].byte_length = Some(32);
+        m_bundle.parts[0].output_sha256 = Some(sha256_hex(&m_row_a));
+        m_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&m_row_a));
+        m_bundle.parts[1].expected_bytes = 32;
+        m_bundle.parts[1].input_sha256 = m_bundle.run.input_sha256.clone();
+        m_bundle.parts[1].byte_length = Some(32);
+        m_bundle.parts[1].output_sha256 = Some(sha256_hex(&m_row_b));
+        m_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&m_row_b));
+
+        let checked_m =
+            replay(&serde_json::to_vec(&m_bundle).unwrap()).expect("mlip refusal replay");
+        assert_eq!(checked_m.task_kind, DurableTaskKind::MlipRefusalAudit);
+
+        // Leaking a non-zero barrier on refused OOD part B must fail closed!
+        let mut leaked_m_row_b = m_row_b;
+        leaked_m_row_b[0..8].copy_from_slice(&1850.0_f64.to_le_bytes());
+        let mut bad_m_bundle = m_bundle;
+        bad_m_bundle.parts[1].output_sha256 = Some(sha256_hex(&leaked_m_row_b));
+        bad_m_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&leaked_m_row_b));
+        assert!(replay(&serde_json::to_vec(&bad_m_bundle).unwrap()).is_err());
     }
 }

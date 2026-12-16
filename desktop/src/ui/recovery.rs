@@ -56,6 +56,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         DurableTaskKind::BoundedSimulationBatch => {
             "SCIENTIFIC BATCH   ·   VELOCITY-VERLET <dddd   ·   OFFLINE VERIFIED"
         }
+        DurableTaskKind::MlipRefusalAudit => {
+            "SCIENTIFIC BATCH   ·   FP64 BARRIER & CAUSAL REFUSAL <dddd   ·   OFFLINE VERIFIED"
+        }
         DurableTaskKind::PartnerSummaryEvaluation => {
             "PARTNER ON-SITE SUMMARY   ·   ZERO RAW COORDINATES   ·   OFFLINE VERIFIED"
         }
@@ -88,6 +91,10 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
             "{} radial trajectories replayed bit-for-bit in IEEE-754 binary64",
             run.total_rows
         ),
+        DurableTaskKind::MlipRefusalAudit => format!(
+            "{} supercell barrier & prewhitened Mahalanobis refusal rows replayed bit-for-bit",
+            run.total_rows
+        ),
         DurableTaskKind::PartnerSummaryEvaluation => format!(
             "{} on-site SHA-256 structure commitments verified · 0 raw coordinates",
             run.total_rows
@@ -99,6 +106,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         }
         DurableTaskKind::BoundedSimulationBatch => {
             "Recomputed bit-for-bit against deterministic Velocity-Verlet dynamics."
+        }
+        DurableTaskKind::MlipRefusalAudit => {
+            "Recomputed bit-for-bit: FP64 supercell barrier readout + zero-leakage causal refusal."
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
             "Raw coordinates retained on-site; summary schema & SHA-256 commitments verified."
@@ -230,6 +240,18 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             format!("{configs} dimers (<dddd bit-exact)"),
             "Max |ΔE| symplectic drift",
             max_abs_drift_display.clone(),
+        ),
+        PartPayloadDetail::MlipRefusalAudit {
+            structures,
+            accepted,
+            refused_ood,
+            max_fp32_error_display,
+            max_mahalanobis_display,
+        } => (
+            "Layerwise causal refusal gate",
+            format!("{structures} structures ({accepted} accepted · {refused_ood} OOD refused)"),
+            "Max prevented FP32 ULP drift",
+            format!("{max_fp32_error_display} (max D = {max_mahalanobis_display})"),
         ),
         PartPayloadDetail::PartnerSummary {
             evaluated_records,
@@ -534,6 +556,9 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 }
                 DurableTaskKind::BoundedSimulationBatch => {
                     "Scientific batch verification: every verified part's packed <dddd trajectory is independently recomputed offline via deterministic IEEE-754 binary64 Velocity-Verlet integration."
+                }
+                DurableTaskKind::MlipRefusalAudit => {
+                    "MLIP refusal audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 for supercell barrier readout and prewhitened Mahalanobis causal refusal, enforcing zero barrier leakage on refused out-of-distribution structures."
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
                     "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."
