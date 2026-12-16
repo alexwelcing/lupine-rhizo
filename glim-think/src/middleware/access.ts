@@ -21,6 +21,7 @@ import type { Env } from "../types";
 import {
   isDurableSessionPullEnabled,
   isDurableSessionTokenRoute,
+  resolveDurableTenantOperatorId,
 } from "../research/durableSessionControl";
 import { isWorkspaceRoute } from "./workspaceAccess";
 
@@ -221,6 +222,20 @@ export async function checkAccess(
   ) {
     const authorization = request.headers.get("Authorization") ?? "";
     if (authorization.startsWith("Bearer lpsess_")) return null;
+  }
+
+  // Scoped per-lab operator tokens (`Bearer lptenant_...`) unlock ONLY
+  // `/research/durable-runs*` operator endpoints and bind `operatorId` inside
+  // `resolveDurableOperatorAuth` so one tenant can never spoof another lab.
+  if (
+    pathname.startsWith("/research/durable-runs") &&
+    !isDurableSessionTokenRoute(pathname, request.method)
+  ) {
+    const tenantId = await resolveDurableTenantOperatorId(
+      request.headers.get("Authorization") ?? undefined,
+      env,
+    );
+    if (tenantId) return null;
   }
 
   const teamDomain = env.CF_ACCESS_TEAM_DOMAIN;

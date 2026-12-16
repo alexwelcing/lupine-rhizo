@@ -3,10 +3,12 @@ import { checkAccess, isGatedRoute } from "../../middleware/access";
 import {
   handleDurableSessionRoute,
   rebuildDurableExperimentView,
+  resolveDurableOperatorAuthFromRequest,
   sha256HexBytes,
   sha256HexText,
   type ClockFn,
   type DurableExperimentSpecInput,
+  type DurableRouteAuth,
 } from "../durableSessionControl";
 import { handleResearchWorkflowRoute } from "../workflows";
 import { buildStubEnv, stubConfig, stubQueue } from "../../testing/envStub";
@@ -171,7 +173,7 @@ function buildDurableTestHarness(overrides: Partial<Env> = {}) {
     pathname: string,
     method: string,
     body?: unknown,
-    auth: { authorization?: string; operatorId?: string } = {},
+    auth: DurableRouteAuth = {},
   ) => {
     const res = await handleResearchWorkflowRoute(
       env,
@@ -488,10 +490,19 @@ describe("durable experiment session control plane and interrupted-run recovery 
       expired_parts: [],
     });
 
-    // Operator laptop closes (zero retained client state). Inspect from a second client via D1+R2 only:
+    // Operator laptop closes (zero retained client state). Inspect from a second authenticated client via D1+R2 only:
+    const unauthenticatedInspect = await harness.callRoute(
+      "/research/durable-runs/halide-rehearsal-01",
+      "GET",
+    );
+    expect(unauthenticatedInspect.status).toBe(403);
+    expect(unauthenticatedInspect.json.reason_code).toBe("missing_operator_owner");
+
     const heldInspect = await harness.callRoute(
       "/research/durable-runs/halide-rehearsal-01",
       "GET",
+      undefined,
+      { operatorId: "operator-primary" },
     );
     expect(heldInspect.status).toBe(200);
     expect(heldInspect.json.is_complete_and_verified).toBe(false);
@@ -1438,5 +1449,291 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(exported.json.outside_mlip_release_gate).toBe(false);
     expect((exported.json.run as Record<string, unknown>).can_claim_success).toBe(true);
     expect(JSON.stringify(exported.json)).not.toContain("partner-lab-1");
+  });
+
+  it("enforces strict multi-tenant isolation, scoped lptenant_ tokens, grant revocation, and cryptographic bundle restore", async () => {
+    const csvBytes = loadHalidesFixtureBytes();
+    const tokenAlpha = "lptenant_alpha_secret_token_0123456789abcdef";
+    const tokenBeta = "lptenant_beta_secret_token_fedcba9876543210";
+    const tenantMapJson = JSON.stringify({
+      [`sha256:${await sha256HexText(tokenAlpha)}`]: "lab-alpha",
+      [`sha256:${await sha256HexText(tokenBeta)}`]: "lab-beta",
+    });
+
+    const harness = buildDurableTestHarness({
+      SESSION_PULL_ENABLED: "true",
+      DURABLE_TENANT_TOKENS_JSON: tenantMapJson,
+      INTERNAL_TASK_TOKEN: "internal-secret-xyz",
+    });
+
+    // 1. Scoped lptenant_ token passes checkAccess ONLY on /research/durable-runs* operator routes, never /admin or /run
+    const durableGetReq = new Request("https://worker.test/research/durable-runs/tenant-run-1", {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${tokenAlpha}`,
+        "X-Lupine-Operator-Id": "spoofed-other-lab",
+      },
+    });
+    expect(await checkAccess(durableGetReq, harness.env, [])).toBeNull();
+    const resolvedAlpha = await resolveDurableOperatorAuthFromRequest(durableGetReq, harness.env);
+    expect(resolvedAlpha.operatorId).toBe("lab-alpha");
+    expect(resolvedAlpha.tenantScoped).toBe(true);
+
+    const adminReq = new Request("https://worker.test/admin/users", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${tokenAlpha}` },
+    });
+    expect((await checkAccess(adminReq, harness.env, []))?.status).toBe(403);
+
+    const sessionRouteWithTenantToken = new Request("https://worker.test/research/durable-runs/tenant-run-1/parts/A/claim", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenAlpha}` },
+    });
+    expect((await checkAccess(sessionRouteWithTenantToken, harness.env, []))?.status).toBe(403);
+
+    // 2. Tenant Alpha cannot spoof owner_id in POST body
+    const spoofCreate = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "spoof-attempt",
+        owner_id: "lab-beta",
+        spec: buildHalideAuditSpec(),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      resolvedAlpha,
+    );
+    expect(spoofCreate.status).toBe(403);
+    expect(spoofCreate.json.reason_code).toBe("wrong_owner");
+
+    // 3. Tenant Alpha registers run, completes Part A, claims Part B
+    const regAlpha = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "alpha-isolated-run",
+        max_concurrent_claims: 1,
+        spec: buildHalideAuditSpec(),
+        input_base64: bytesToBase64(csvBytes),
+      },
+      resolvedAlpha,
+    );
+    expect(regAlpha.status).toBe(201);
+
+    const grantAlpha1 = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/grants",
+      "POST",
+      {
+        session_id: "alpha-sess-1",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env-a1",
+        device: { runtime: "rust-native-no-python" },
+        ttl_seconds: 900,
+      },
+      resolvedAlpha,
+    );
+    const sessToken1 = String(grantAlpha1.json.session_token);
+
+    const claimA = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${sessToken1}` },
+    );
+    const attA = (claimA.json.attempt as { attempt_id: string }).attempt_id;
+    const bytesA = computeHalideShardBytes(csvBytes, 0, 619);
+    const shaA = await sha256HexBytes(bytesA);
+    const subA = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/A/submit",
+      "POST",
+      { attempt_id: attA, output_sha256: shaA, bytes_base64: bytesToBase64(bytesA) },
+      { authorization: `Bearer ${sessToken1}` },
+    );
+    expect(subA.status).toBe(200);
+
+    const claimB1 = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${sessToken1}` },
+    );
+    const attB1 = (claimB1.json.attempt as { attempt_id: string }).attempt_id;
+
+    // 4. Tenant Beta attempts every read/export/mutation route against Alpha's run -> ALL rejected with 403 wrong_owner!
+    const betaReq = new Request("https://worker.test/research/durable-runs/alpha-isolated-run", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${tokenBeta}` },
+    });
+    const resolvedBeta = await resolveDurableOperatorAuthFromRequest(betaReq, harness.env);
+    expect(resolvedBeta.operatorId).toBe("lab-beta");
+
+    for (const [path, method, payload] of [
+      ["/research/durable-runs/alpha-isolated-run", "GET", undefined],
+      ["/research/durable-runs/alpha-isolated-run/export", "GET", undefined],
+      ["/research/durable-runs/alpha-isolated-run/parts/A/bytes", "GET", undefined],
+      ["/research/durable-runs/alpha-isolated-run/reconcile", "POST", {}],
+      [
+        "/research/durable-runs/alpha-isolated-run/grants",
+        "POST",
+        { session_id: "b", runner_revision: "runner-rev-03a3c63", environment_digest: "e", device: {} },
+      ],
+      ["/research/durable-runs/alpha-isolated-run/revoke-grants", "POST", { reason: "hostile revoke" }],
+      ["/research/durable-runs/alpha-isolated-run/parts/B/authorize-replacement", "POST", {}],
+      ["/research/durable-runs/alpha-isolated-run/cancel", "POST", {}],
+      ["/research/durable-runs/alpha-isolated-run/rollback", "POST", {}],
+    ] as const) {
+      const res = await harness.callRoute(path, method, payload, resolvedBeta);
+      expect(res.status).toBe(403);
+      expect(res.json.reason_code).toBe("wrong_owner");
+    }
+
+    // 5. Explicit grant revocation by Tenant Alpha closes in-flight Part B into on_hold, preserves Part A, and refuses revoked token with 403 revoked_grant
+    const revokeRes = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/revoke-grants",
+      "POST",
+      { session_id: "alpha-sess-1", reason: "workstation compromised; rotate session grant" },
+      resolvedAlpha,
+    );
+    expect(revokeRes.status).toBe(200);
+    expect(revokeRes.json).toMatchObject({
+      run_id: "alpha-isolated-run",
+      closed_attempts: [attB1],
+      held_parts: ["B"],
+      run_status: "on_hold",
+    });
+
+    const hbRevoked = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/heartbeat",
+      "POST",
+      { attempt_id: attB1, lease_seconds: 300 },
+      { authorization: `Bearer ${sessToken1}` },
+    );
+    expect(hbRevoked.status).toBe(403);
+    expect(hbRevoked.json.reason_code).toBe("revoked_grant");
+
+    const bytesB = computeHalideShardBytes(csvBytes, 619, 1238);
+    const shaB = await sha256HexBytes(bytesB);
+    const stageRevoked = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/stage",
+      "POST",
+      { attempt_id: attB1, output_sha256: shaB, bytes_base64: bytesToBase64(bytesB) },
+      { authorization: `Bearer ${sessToken1}` },
+    );
+    expect(stageRevoked.status).toBe(403);
+    expect(stageRevoked.json.reason_code).toBe("revoked_grant");
+
+    // Authorize replacement + issue fresh grant -> complete Part B!
+    const authRep = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/authorize-replacement",
+      "POST",
+      { reason: "resume on clean session 2 after revocation" },
+      resolvedAlpha,
+    );
+    expect(authRep.status).toBe(200);
+
+    const grantAlpha2 = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/grants",
+      "POST",
+      {
+        session_id: "alpha-sess-2",
+        runner_revision: "runner-rev-03a3c63",
+        environment_digest: "sha256:env-a2",
+        device: { runtime: "rust-native-no-python" },
+        ttl_seconds: 900,
+      },
+      resolvedAlpha,
+    );
+    const sessToken2 = String(grantAlpha2.json.session_token);
+    const claimB2 = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${sessToken2}` },
+    );
+    const attB2 = (claimB2.json.attempt as { attempt_id: string }).attempt_id;
+    const subB2 = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/parts/B/submit",
+      "POST",
+      { attempt_id: attB2, output_sha256: shaB, bytes_base64: bytesToBase64(bytesB) },
+      { authorization: `Bearer ${sessToken2}` },
+    );
+    expect(subB2.status).toBe(200);
+    expect(subB2.json.run_status).toBe("completed");
+
+    // 6. Export bundle and exercise cryptographic bundle restore (collision refusal, tamper refusal, side-by-side DR restore, and fresh empty-DB restore!)
+    const expAlpha = await harness.callRoute(
+      "/research/durable-runs/alpha-isolated-run/export",
+      "GET",
+      undefined,
+      resolvedAlpha,
+    );
+    expect(expAlpha.status).toBe(200);
+
+    // Overwriting existing run_id is refused with 409 run_already_exists
+    const collisionRestore = await harness.callRoute(
+      "/research/durable-runs/restore",
+      "POST",
+      { bundle: expAlpha.json },
+      resolvedAlpha,
+    );
+    expect(collisionRestore.status).toBe(409);
+    expect(collisionRestore.json.reason_code).toBe("run_already_exists");
+
+    // Tampered part digest is refused with 422 corrupted_blob
+    const tamperedBundle = JSON.parse(JSON.stringify(expAlpha.json)) as Record<string, unknown>;
+    ((tamperedBundle.parts as Array<Record<string, unknown>>)[0]).output_sha256 = "0".repeat(64);
+    const tamperedRestore = await harness.callRoute(
+      "/research/durable-runs/restore",
+      "POST",
+      { bundle: tamperedBundle, target_run_id: "alpha-restored-bad" },
+      resolvedAlpha,
+    );
+    expect(tamperedRestore.status).toBe(422);
+    expect(tamperedRestore.json.reason_code).toBe("corrupted_blob");
+
+    // Non-destructive side-by-side DR restore in the same ledger succeeds and binds ownership to Alpha (Beta still denied!)
+    const drRestore = await harness.callRoute(
+      "/research/durable-runs/restore",
+      "POST",
+      {
+        bundle: expAlpha.json,
+        target_run_id: "alpha-dr-copy-01",
+        reason: "staging DR rehearsal",
+      },
+      resolvedAlpha,
+    );
+    expect(drRestore.status).toBe(201);
+    expect(drRestore.json).toMatchObject({
+      run_id: "alpha-dr-copy-01",
+      source_run_id: "alpha-isolated-run",
+      owner_id: "lab-alpha",
+      status: "completed",
+      can_claim_success: true,
+      restored_verified_parts: ["A", "B"],
+      combined_sha256: EXPECTED_COMBINED_SHA256,
+    });
+
+    const betaOnRestored = await harness.callRoute(
+      "/research/durable-runs/alpha-dr-copy-01",
+      "GET",
+      undefined,
+      resolvedBeta,
+    );
+    expect(betaOnRestored.status).toBe(403);
+
+    // Fresh empty-DB disaster recovery restore preserves exact original run_id and bytes!
+    const freshHarness = buildDurableTestHarness({
+      SESSION_PULL_ENABLED: "true",
+      DURABLE_TENANT_TOKENS_JSON: tenantMapJson,
+    });
+    const freshRestore = await freshHarness.callRoute(
+      "/research/durable-runs/restore",
+      "POST",
+      { bundle: expAlpha.json, reason: "cold empty-ledger recovery" },
+      resolvedAlpha,
+    );
+    expect(freshRestore.status).toBe(201);
+    expect(freshRestore.json.run_id).toBe("alpha-isolated-run");
+    expect(freshRestore.json.combined_sha256).toBe(EXPECTED_COMBINED_SHA256);
   });
 });

@@ -68,6 +68,7 @@ import {
   type TaskPayload as DistillTaskPayload,
   type BatchDispatchItem as DistillBatchItem,
 } from "./research/dispatch";
+import { resolveDurableOperatorAuthFromRequest } from "./research/durableSessionControl";
 import { handleResearchWorkflowRoute } from "./research/workflows";
 import { MLIP_PHOENIX_DATASET_NAME } from "./research/mlipPhoenix";
 import { normalizeBenchmarkRecord } from "./research/benchmarkRecords";
@@ -2249,15 +2250,13 @@ ${narrative}
           });
         }
 
+        const durableAuth = await resolveDurableOperatorAuthFromRequest(request, env);
         const workflowResponse = await handleResearchWorkflowRoute(
           env,
           url,
           request.method,
           bodyText,
-          {
-            authorization: request.headers.get("Authorization") ?? undefined,
-            operatorId: request.headers.get("Cf-Access-Authenticated-User-Email") ?? undefined,
-          },
+          durableAuth,
         );
         if (workflowResponse) return workflowResponse;
 

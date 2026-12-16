@@ -310,6 +310,12 @@ export interface Env {
   /** Dedicated bearer secret for the reviewed lupine-app campaign dispatch route. */
   LUPINE_APP_TOKEN?: string;
   /**
+   * Optional JSON map `{"sha256:<64-hex>": "<tenant_owner_id>"}` binding
+   * per-lab `lptenant_...` bearer tokens exclusively to `/research/durable-runs`
+   * operator routes without trusting client-supplied owner headers.
+   */
+  DURABLE_TENANT_TOKENS_JSON?: string;
+  /**
    * Dedicated bearer secret for herdr-bridge daemons (tools/herdr-bridge/).
    * Scoped to /bridge/* and POST /feed/beats only — a bridge host must never
    * hold the global INTERNAL_TASK_TOKEN bypass. See docs/herdr-bridge.md.

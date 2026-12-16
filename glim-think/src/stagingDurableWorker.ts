@@ -8,7 +8,10 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { checkAccess, isGatedRoute } from "./middleware/access";
-import { handleDurableSessionRoute } from "./research/durableSessionControl";
+import {
+  handleDurableSessionRoute,
+  resolveDurableOperatorAuthFromRequest,
+} from "./research/durableSessionControl";
 import type { Env } from "./types";
 
 interface SerializedSqlOperation {
@@ -233,13 +236,14 @@ export default {
       if (denial) return denial;
     }
 
-    const response = await handleDurableSessionRoute(env, url, request.method, await request.text(), {
-      authorization: request.headers.get("Authorization") ?? undefined,
-      operatorId:
-        request.headers.get("X-Lupine-Operator-Id") ??
-        request.headers.get("Cf-Access-Authenticated-User-Email") ??
-        undefined,
-    });
+    const durableAuth = await resolveDurableOperatorAuthFromRequest(request, env);
+    const response = await handleDurableSessionRoute(
+      env,
+      url,
+      request.method,
+      await request.text(),
+      durableAuth,
+    );
 
     if (response) return response;
     return Response.json({ error: "not_found" }, { status: 404 });

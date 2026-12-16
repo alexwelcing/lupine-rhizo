@@ -63,6 +63,10 @@ name = "lupine-lab"
 path = "src/bin/lupine_lab.rs"
 
 [[bin]]
+name = "lupinectl"
+path = "src/bin/lupinectl.rs"
+
+[[bin]]
 name = "gpu_experiment"
 path = "src/bin/gpu_experiment.rs"
 required-features = ["gpu"]

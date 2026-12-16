@@ -65,13 +65,17 @@ jobs:
         run: cargo run --release --bin distill -- detect-paradox --bcc tests/fixtures/bcc_smoke.csv
 
       - name: Run tests
-        run: cargo test --release -p lupine-distill --bin distill
+        run: |
+          cargo test --release -p lupine-lab
+          cargo test --release -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl
 
       - name: Check formatting
-        run: cargo fmt -- --check
+        run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy -p lupine-distill --bin distill -- -D warnings
+        run: |
+          cargo clippy -p lupine-lab --all-targets -- -D warnings
+          cargo clippy -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl -- -D warnings
 
       - name: Install Node for candidate report acceptance
         uses: actions/setup-node@v4

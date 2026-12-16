@@ -1,0 +1,1268 @@
+//! `lupinectl` — zero-Python pure-Rust operator control CLI for Lupine durable
+//! Cloudflare experiment sessions, bounded Colab GPU bursts, multi-tenant token
+//! provisioning, grant revocation, offline export, and disaster-recovery restore.
+
+#![forbid(unsafe_code)]
+
+use anyhow::{anyhow, bail, Context, Result};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use reqwest::{Client, Method, RequestBuilder};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const MAX_COLAB_BURST_MINUTES: u64 = 15;
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+pub enum ExecDevice {
+    Cpu,
+    Cuda,
+}
+
+impl ExecDevice {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda => "cuda",
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+pub enum ColabGpuType {
+    T4,
+    L4,
+    A100,
+}
+
+impl ColabGpuType {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::T4 => "t4",
+            Self::L4 => "l4",
+            Self::A100 => "a100",
+        }
+    }
+}
+
+#[derive(Args, Debug, Clone)]
+struct AuthArgs {
+    /// Cloudflare Worker base URL (or env `LUPINE_WORKER_URL`).
+    #[arg(long)]
+    worker_url: Option<String>,
+    /// Environment variable containing a scoped per-lab `lptenant_...` token.
+    #[arg(long, default_value = "LUPINE_TENANT_TOKEN")]
+    tenant_token_env: String,
+    /// Environment variable containing an internal admin token (`X-Internal-Token`), used only when tenant token is unset.
+    #[arg(long, default_value = "LUPINE_INTERNAL_TOKEN")]
+    internal_token_env: String,
+    /// Explicit operator ID sent via `X-Lupine-Operator-Id` when authenticating with `LUPINE_INTERNAL_TOKEN`.
+    #[arg(long)]
+    operator_id: Option<String>,
+}
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "lupinectl",
+    about = "Zero-Python pure-Rust operator CLI for Lupine durable Cloudflare experiment runs"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    /// Generate 0600-permissioned `lptenant_...` tokens and SHA-256 Worker secret JSON.
+    GenTenantConfig {
+        /// One or more tenant owner identifiers (for example `--tenant lab-alpha --tenant lab-beta`).
+        #[arg(long = "tenant", required = true)]
+        tenants: Vec<String>,
+        /// Output directory (created with 0700 permissions on Unix).
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Register an immutable multi-part durable experiment run.
+    Submit {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long, default_value = "halide-rounding-audit@v1")]
+        task_id: String,
+        #[arg(long)]
+        input_file: PathBuf,
+        /// Part layout: either part count (`2`) or explicit slices (`A:0..619,B:619..1238`).
+        #[arg(long, default_value = "2")]
+        parts: String,
+        #[arg(long)]
+        runner_revision: String,
+        #[arg(long, default_value = "lupine-fixture-v1")]
+        fixture_id: String,
+        #[arg(long, default_value = "0000000000000000000000000000000000000000")]
+        source_commit: String,
+        #[arg(
+            long,
+            default_value = "0000000000000000000000000000000000000000000000000000000000000001"
+        )]
+        dependency_lock_sha256: String,
+        #[arg(long, default_value_t = 0)]
+        seed: i64,
+        #[arg(long, default_value_t = 1)]
+        max_concurrent_claims: usize,
+    },
+    /// Inspect authoritative D1 + R2 rebuilt run status.
+    Status {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+    },
+    /// Issue a short-lived `lpsess_...` session grant for one compute session.
+    Grant {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        session_id: String,
+        #[arg(long)]
+        runner_revision: String,
+        #[arg(long, default_value = "sha256:rust-native")]
+        environment_digest: String,
+        #[arg(long, default_value_t = 900)]
+        ttl_seconds: u64,
+        /// Write the raw `lpsess_...` token to a 0600 file and redact it from stdout.
+        #[arg(long)]
+        write_token_file: Option<PathBuf>,
+    },
+    /// Issue a short-lived grant (unless `--token-file` is passed) and execute one part locally via `durable_session_worker`.
+    RunLocal {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        part_id: String,
+        #[arg(long)]
+        runner_revision: String,
+        #[arg(long, default_value = "local-rust-session")]
+        session_id: String,
+        #[arg(long, value_enum, default_value_t = ExecDevice::Cpu)]
+        device: ExecDevice,
+        #[arg(long, default_value_t = 120)]
+        lease_seconds: u64,
+        #[arg(long, default_value_t = 300)]
+        max_runtime_seconds: u64,
+        #[arg(long, default_value_t = false)]
+        exit_after_stage: bool,
+        /// Optional path to local private coordinates for `partner-summary-evaluation@v1`.
+        #[arg(long)]
+        on_site_data: Option<PathBuf>,
+        /// Optional pre-issued session token file (skips issuing a new grant).
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        /// Optional path to `durable_session_worker` binary (defaults to sibling executable).
+        #[arg(long)]
+        worker_bin: Option<PathBuf>,
+    },
+    /// Execute one bounded GPU part on Google Colab with pre-flight 0-runtime check and guaranteed `Drop` teardown.
+    ColabBurst {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        part_id: String,
+        #[arg(long)]
+        runner_revision: String,
+        /// Static Linux worker binary to push to the ephemeral Colab VM.
+        #[arg(long)]
+        worker_linux_bin: PathBuf,
+        #[arg(long, value_enum, default_value_t = ColabGpuType::T4)]
+        gpu: ColabGpuType,
+        #[arg(long, default_value_t = 10)]
+        max_minutes: u64,
+        #[arg(long, default_value_t = 10.0)]
+        min_ccu_balance: f64,
+        #[arg(long, default_value = "colab-gpu")]
+        colab_bin: String,
+    },
+    /// Explicitly authorize one replacement generation for a part in `on_hold`.
+    AuthorizeReplacement {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        part_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Revoke active session grants on a run (closing uncommitted in-flight attempts into `on_hold`).
+    RevokeGrants {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        session_id: Option<String>,
+        #[arg(long)]
+        grant_id: Option<String>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Reconcile expired part leases into explicit `on_hold` states.
+    Reconcile {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+    },
+    /// Trigger an operator rollback (revoking grants, closing active attempts, preserving verified parts).
+    Rollback {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Cancel an unfinished durable experiment run.
+    Cancel {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+    /// Download and SHA-256-verify an accepted part's raw bytes.
+    DownloadPart {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        part_id: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Export an offline-verifiable `dev.lupine.durable-run/v1` bundle.
+    Export {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        run_id: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Cryptographically verify and restore an exported `dev.lupine.durable-run/v1` bundle into Cloudflare.
+    Restore {
+        #[command(flatten)]
+        auth: AuthArgs,
+        #[arg(long)]
+        bundle_file: PathBuf,
+        #[arg(long)]
+        target_run_id: Option<String>,
+        #[arg(long)]
+        input_file: Option<PathBuf>,
+        #[arg(long)]
+        reason: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartDef {
+    pub part_id: String,
+    pub part_index: usize,
+    pub start_row: usize,
+    pub end_row: usize,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn write_secret_file_0600(path: &Path, contents: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .with_context(|| format!("failed opening secret file '{}'", path.display()))?;
+        f.write_all(contents)?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
+pub fn count_task_input_rows(task_id: &str, input_bytes: &[u8]) -> Result<usize> {
+    match task_id {
+        "halide-rounding-audit@v1" | "bounded-simulation-batch@v1" => {
+            let text = std::str::from_utf8(input_bytes).context("CSV input is not valid UTF-8")?;
+            let non_empty = text.lines().filter(|l| !l.trim().is_empty()).count();
+            if non_empty < 2 {
+                bail!("CSV input requires a header and at least one data row");
+            }
+            Ok(non_empty - 1)
+        }
+        "partner-summary-evaluation@v1" => {
+            let doc: Value = serde_json::from_slice(input_bytes)
+                .context("partner manifest is not valid JSON")?;
+            let recs = doc
+                .get("records")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("partner manifest missing 'records' array"))?;
+            if recs.is_empty() {
+                bail!("partner manifest contains zero records");
+            }
+            Ok(recs.len())
+        }
+        other => bail!("unallowlisted durable task_id '{other}'"),
+    }
+}
+
+pub fn parse_part_definitions(spec: &str, total_rows: usize) -> Result<Vec<PartDef>> {
+    if total_rows == 0 {
+        bail!("total_rows must be >= 1");
+    }
+    let trimmed = spec.trim();
+    if let Ok(count) = trimmed.parse::<usize>() {
+        if count == 0 || count > total_rows || count > 26 {
+            bail!("auto-split part count {count} must be within 1..=min(26, {total_rows})");
+        }
+        let mut out = Vec::with_capacity(count);
+        for idx in 0..count {
+            let start = (idx * total_rows) / count;
+            let end = ((idx + 1) * total_rows) / count;
+            let part_id = ((b'A' + (idx as u8)) as char).to_string();
+            out.push(PartDef {
+                part_id,
+                part_index: idx,
+                start_row: start,
+                end_row: end,
+            });
+        }
+        return Ok(out);
+    }
+
+    let mut out = Vec::new();
+    let mut cursor = 0_usize;
+    for (idx, item) in trimmed.split(',').enumerate() {
+        let (name, span) = item
+            .trim()
+            .split_once(':')
+            .ok_or_else(|| anyhow!("malformed part spec '{item}'; expected NAME:START..END"))?;
+        let (s_str, e_str) = span
+            .split_once("..")
+            .ok_or_else(|| anyhow!("malformed row range '{span}'; expected START..END"))?;
+        let start: usize = s_str.trim().parse()?;
+        let end: usize = e_str.trim().parse()?;
+        if name.trim().is_empty() || start != cursor || start >= end || end > total_rows {
+            bail!(
+                "part '{}' range {}..{} must contiguously partition 0..{}",
+                name.trim(),
+                start,
+                end,
+                total_rows
+            );
+        }
+        cursor = end;
+        out.push(PartDef {
+            part_id: name.trim().to_string(),
+            part_index: idx,
+            start_row: start,
+            end_row: end,
+        });
+    }
+    if cursor != total_rows {
+        bail!("part definitions cover 0..{cursor} instead of all {total_rows} rows");
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_task_spec_json(
+    task_id: &str,
+    fixture_id: &str,
+    source_commit: &str,
+    input_sha256: &str,
+    runner_revision: &str,
+    dependency_lock_sha256: &str,
+    seed: i64,
+    parts: &[PartDef],
+) -> Result<Value> {
+    let (entrypoint, transformation, packing, units, precision) = match task_id {
+        "halide-rounding-audit@v1" => (
+            "lupine.pipeline_checks.halide_rounding_audit_v1",
+            "frame_ev_minus_base_ev_f64_f32early_f32late",
+            "little endian <dff in eV per cell, no header, original CSV order",
+            "eV_per_cell",
+            "ieee754-binary64-and-binary32",
+        ),
+        "bounded-simulation-batch@v1" => (
+            "lupine.batches.radial_pair_dynamics_v1",
+            "velocity_verlet_lj12_6_radial_f64",
+            "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
+            "angstrom_fs_eV",
+            "ieee754-binary64-rn",
+        ),
+        "partner-summary-evaluation@v1" => (
+            "lupine.partner.on_site_summary_v1",
+            "on_site_selective_policy_summary_v1",
+            "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
+            "loss_and_counts",
+            "ieee754-binary64",
+        ),
+        other => bail!("unallowlisted task_id '{other}'"),
+    };
+    let split_desc = format!("{}-parts", parts.len());
+    Ok(json!({
+        "task_id": task_id,
+        "entrypoint": entrypoint,
+        "fixture_id": fixture_id,
+        "source_commit": source_commit,
+        "input_sha256": input_sha256,
+        "transformation": transformation,
+        "packing": packing,
+        "units": units,
+        "code_version": runner_revision,
+        "dependency_lock_sha256": dependency_lock_sha256,
+        "precision": precision,
+        "split": split_desc,
+        "seed": seed,
+        "parts": parts,
+    }))
+}
+
+fn resolve_worker_url(auth: &AuthArgs) -> Result<String> {
+    let raw = match &auth.worker_url {
+        Some(u) => u.clone(),
+        None => env::var("LUPINE_WORKER_URL")
+            .context("pass --worker-url <URL> or set LUPINE_WORKER_URL")?,
+    };
+    let trimmed = raw.trim().trim_end_matches('/').to_string();
+    if trimmed.is_empty() {
+        bail!("worker_url must be non-empty");
+    }
+    Ok(trimmed)
+}
+
+fn apply_operator_auth(req: RequestBuilder, auth: &AuthArgs) -> Result<RequestBuilder> {
+    if let Ok(tenant_tok) = env::var(&auth.tenant_token_env) {
+        let tok = tenant_tok.trim();
+        if !tok.is_empty() {
+            if !tok.starts_with("lptenant_") {
+                bail!(
+                    "tenant token in '{}' must start with 'lptenant_'",
+                    auth.tenant_token_env
+                );
+            }
+            return Ok(req.header("Authorization", format!("Bearer {tok}")));
+        }
+    }
+    if let Ok(internal_tok) = env::var(&auth.internal_token_env) {
+        let tok = internal_tok.trim();
+        if !tok.is_empty() {
+            let mut r = req.header("X-Internal-Token", tok);
+            if let Some(op) = &auth.operator_id {
+                if !op.trim().is_empty() {
+                    r = r.header("X-Lupine-Operator-Id", op.trim());
+                }
+            }
+            return Ok(r);
+        }
+    }
+    bail!(
+        "missing operator credentials: set '{}' (scoped lptenant_ token) or '{}' (internal admin token)",
+        auth.tenant_token_env,
+        auth.internal_token_env
+    )
+}
+
+async fn send_operator_json(
+    client: &Client,
+    method: Method,
+    url: &str,
+    auth: &AuthArgs,
+    body: Option<&Value>,
+) -> Result<Value> {
+    let mut req = client.request(method, url);
+    req = apply_operator_auth(req, auth)?;
+    if let Some(b) = body {
+        req = req.json(b);
+    }
+    let resp = req
+        .send()
+        .await
+        .with_context(|| format!("request failed: {url}"))?;
+    let status = resp.status();
+    let bytes = resp.bytes().await?;
+    if !status.is_success() {
+        bail!(
+            "HTTP {}: {}",
+            status.as_u16(),
+            String::from_utf8_lossy(&bytes).trim()
+        );
+    }
+    serde_json::from_slice(&bytes).context("malformed JSON response from Worker")
+}
+
+fn resolve_sibling_worker_bin(override_path: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(p) = override_path {
+        if !p.is_file() {
+            bail!("durable_session_worker not found at '{}'", p.display());
+        }
+        return Ok(p);
+    }
+    let exe = env::current_exe().context("cannot locate current lupinectl binary")?;
+    let sibling = exe
+        .parent()
+        .ok_or_else(|| anyhow!("invalid executable directory"))?
+        .join(if cfg!(windows) {
+            "durable_session_worker.exe"
+        } else {
+            "durable_session_worker"
+        });
+    if !sibling.is_file() {
+        bail!(
+            "sibling durable_session_worker binary not found at '{}'; build it or pass --worker-bin",
+            sibling.display()
+        );
+    }
+    Ok(sibling)
+}
+
+#[derive(Debug, Deserialize)]
+struct ColabStatusJson {
+    #[serde(rename = "assignmentsCount", default)]
+    assignments_count: usize,
+    #[serde(rename = "consumptionRateHourly", default)]
+    consumption_rate_hourly: f64,
+    #[serde(rename = "paidBalance", default)]
+    paid_balance: f64,
+    #[serde(rename = "freeBalance", default)]
+    free_balance: f64,
+}
+
+fn query_colab_status(colab_bin: &str) -> Result<ColabStatusJson> {
+    let out = Command::new(colab_bin)
+        .args(["status", "--json"])
+        .output()
+        .with_context(|| format!("failed invoking '{colab_bin} status --json'"))?;
+    if !out.status.success() {
+        bail!(
+            "colab-gpu status failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    serde_json::from_slice(&out.stdout).context("malformed JSON from colab-gpu status --json")
+}
+
+pub fn generate_tenant_config(tenants: &[String], out_dir: &Path) -> Result<Value> {
+    if tenants.is_empty() {
+        bail!("at least one --tenant is required");
+    }
+    fs::create_dir_all(out_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out_dir, fs::Permissions::from_mode(0o700))?;
+    }
+
+    let mut worker_secret_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut created_files: BTreeMap<String, String> = BTreeMap::new();
+
+    for raw_t in tenants {
+        let tenant = raw_t.trim();
+        if tenant.is_empty()
+            || !tenant
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            bail!("invalid tenant identifier '{tenant}' (use ASCII alphanumeric, '-', '_')");
+        }
+        let entropy = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let token = format!("lptenant_{entropy}");
+        let token_sha = sha256_hex(token.as_bytes());
+        let token_path = out_dir.join(format!("{tenant}.token"));
+        write_secret_file_0600(&token_path, format!("{token}\n").as_bytes())?;
+        worker_secret_map.insert(format!("sha256:{token_sha}"), tenant.to_string());
+        created_files.insert(tenant.to_string(), token_path.display().to_string());
+    }
+
+    let secret_json_path = out_dir.join("durable_tenant_tokens.worker_secret.json");
+    let secret_bytes = serde_json::to_vec(&worker_secret_map)?;
+    write_secret_file_0600(&secret_json_path, &secret_bytes)?;
+
+    Ok(json!({
+        "status": "ok",
+        "tenants_provisioned": tenants.len(),
+        "worker_secret_json_path": secret_json_path.display().to_string(),
+        "token_files_0600": created_files,
+    }))
+}
+
+async fn run_async(cli: Cli) -> Result<()> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .context("failed building rustls HTTP client")?;
+
+    match cli.command {
+        Commands::GenTenantConfig { tenants, out_dir } => {
+            let summary = generate_tenant_config(&tenants, &out_dir)?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        Commands::Submit {
+            auth,
+            run_id,
+            task_id,
+            input_file,
+            parts,
+            runner_revision,
+            fixture_id,
+            source_commit,
+            dependency_lock_sha256,
+            seed,
+            max_concurrent_claims,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let input_bytes = fs::read(&input_file)
+                .with_context(|| format!("failed reading '{}'", input_file.display()))?;
+            let total_rows = count_task_input_rows(&task_id, &input_bytes)?;
+            let part_defs = parse_part_definitions(&parts, total_rows)?;
+            let input_sha = sha256_hex(&input_bytes);
+            let spec = build_task_spec_json(
+                &task_id,
+                &fixture_id,
+                &source_commit,
+                &input_sha,
+                &runner_revision,
+                &dependency_lock_sha256,
+                seed,
+                &part_defs,
+            )?;
+            let payload = json!({
+                "run_id": run_id,
+                "max_concurrent_claims": max_concurrent_claims,
+                "spec": spec,
+                "input_base64": BASE64.encode(&input_bytes),
+            });
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs"),
+                &auth,
+                Some(&payload),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::Status { auth, run_id } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::GET,
+                &format!("{base}/research/durable-runs/{run_id}"),
+                &auth,
+                None,
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::Grant {
+            auth,
+            run_id,
+            session_id,
+            runner_revision,
+            environment_digest,
+            ttl_seconds,
+            write_token_file,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let payload = json!({
+                "session_id": session_id,
+                "runner_revision": runner_revision,
+                "environment_digest": environment_digest,
+                "device": {"issued_by": "lupinectl"},
+                "ttl_seconds": ttl_seconds,
+            });
+            let mut res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/grants"),
+                &auth,
+                Some(&payload),
+            )
+            .await?;
+            if let Some(tok_path) = write_token_file {
+                let tok = res
+                    .get("session_token")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("Worker grant response missing session_token"))?;
+                write_secret_file_0600(&tok_path, format!("{tok}\n").as_bytes())?;
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert(
+                        "session_token".to_string(),
+                        Value::String("[redacted-written-to-0600-file]".to_string()),
+                    );
+                    obj.insert(
+                        "token_file".to_string(),
+                        Value::String(tok_path.display().to_string()),
+                    );
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::RunLocal {
+            auth,
+            run_id,
+            part_id,
+            runner_revision,
+            session_id,
+            device,
+            lease_seconds,
+            max_runtime_seconds,
+            exit_after_stage,
+            on_site_data,
+            token_file,
+            worker_bin,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let worker_exe = resolve_sibling_worker_bin(worker_bin)?;
+            let session_token = if let Some(tf) = token_file {
+                fs::read_to_string(&tf)
+                    .with_context(|| format!("failed reading token file '{}'", tf.display()))?
+                    .trim()
+                    .to_string()
+            } else {
+                let grant_res = send_operator_json(
+                    &client,
+                    Method::POST,
+                    &format!("{base}/research/durable-runs/{run_id}/grants"),
+                    &auth,
+                    Some(&json!({
+                        "session_id": session_id,
+                        "runner_revision": runner_revision,
+                        "environment_digest": "sha256:lupinectl-local",
+                        "device": {"runtime": "rust-native-no-python", "device_kind": device.as_str()},
+                        "ttl_seconds": max_runtime_seconds.max(lease_seconds).clamp(60, 3600),
+                    })),
+                )
+                .await?;
+                grant_res
+                    .get("session_token")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("missing session_token in grant response"))?
+                    .to_string()
+            };
+
+            let mut cmd = Command::new(&worker_exe);
+            cmd.arg("run")
+                .arg("--worker-url")
+                .arg(&base)
+                .arg("--run-id")
+                .arg(&run_id)
+                .arg("--part-id")
+                .arg(&part_id)
+                .arg("--runner-revision")
+                .arg(&runner_revision)
+                .arg("--device")
+                .arg(device.as_str())
+                .arg("--lease-seconds")
+                .arg(lease_seconds.to_string())
+                .arg("--max-runtime-seconds")
+                .arg(max_runtime_seconds.to_string())
+                .env("LUPINE_SESSION_TOKEN", &session_token);
+            if exit_after_stage {
+                cmd.arg("--exit-after-stage");
+            }
+            if let Some(onsite) = &on_site_data {
+                cmd.arg("--on-site-data").arg(onsite);
+            }
+            let out = cmd
+                .output()
+                .with_context(|| format!("failed spawning '{}'", worker_exe.display()))?;
+            if !out.status.success() {
+                bail!(
+                    "durable_session_worker exited {}: {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            print!("{}", String::from_utf8_lossy(&out.stdout));
+        }
+        Commands::ColabBurst {
+            auth,
+            run_id,
+            part_id,
+            runner_revision,
+            worker_linux_bin,
+            gpu,
+            max_minutes,
+            min_ccu_balance,
+            colab_bin,
+        } => {
+            if max_minutes == 0 || max_minutes > MAX_COLAB_BURST_MINUTES {
+                bail!(
+                    "max_minutes ({max_minutes}) must be within 1..={MAX_COLAB_BURST_MINUTES} (15-minute ceiling)"
+                );
+            }
+            if !worker_linux_bin.is_file() {
+                bail!(
+                    "worker_linux_bin not found at '{}'",
+                    worker_linux_bin.display()
+                );
+            }
+            let base = resolve_worker_url(&auth)?;
+
+            // 1. Pre-flight 0-active-runtime & CCU balance gate
+            let pre = query_colab_status(&colab_bin)?;
+            if pre.assignments_count != 0 || pre.consumption_rate_hourly > 0.0 {
+                bail!(
+                    "pre-flight colab-gpu gate refused launch: assignmentsCount={}, burnRate={:.2} CCU/hr",
+                    pre.assignments_count,
+                    pre.consumption_rate_hourly
+                );
+            }
+            let available_ccu = pre.paid_balance + pre.free_balance;
+            if available_ccu < min_ccu_balance {
+                bail!(
+                    "insufficient Colab CCU balance: {:.2} < required {:.2}",
+                    available_ccu,
+                    min_ccu_balance
+                );
+            }
+
+            // 2. Issue short-lived grant before allocating any paid GPU
+            let ttl_secs = max_minutes * 60;
+            let session_id = format!("colab-{}-{}", gpu.as_str(), uuid::Uuid::new_v4().simple());
+            let grant_res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/grants"),
+                &auth,
+                Some(&json!({
+                    "session_id": session_id,
+                    "runner_revision": runner_revision,
+                    "environment_digest": "sha256:colab-rust-cuda-ptx",
+                    "device": {"runtime": "colab-gpu", "requested_gpu": gpu.as_str()},
+                    "ttl_seconds": ttl_secs,
+                })),
+            )
+            .await?;
+            let session_token = grant_res
+                .get("session_token")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("missing session_token in grant response"))?
+                .to_string();
+
+            // 3. Allocate Colab GPU with infallible Drop teardown guard
+            struct ColabTeardownGuard {
+                colab_bin: String,
+                armed: bool,
+            }
+            impl Drop for ColabTeardownGuard {
+                fn drop(&mut self) {
+                    if self.armed {
+                        let _ = Command::new(&self.colab_bin).arg("down").output();
+                    }
+                }
+            }
+
+            let mut guard = ColabTeardownGuard {
+                colab_bin: colab_bin.clone(),
+                armed: true,
+            };
+            let up_out = Command::new(&colab_bin)
+                .args(["up", "--gpu", gpu.as_str()])
+                .output()
+                .context("failed launching colab-gpu up")?;
+            if !up_out.status.success() {
+                bail!(
+                    "colab-gpu up failed: {}",
+                    String::from_utf8_lossy(&up_out.stderr).trim()
+                );
+            }
+
+            let remote_bin = "/tmp/lupine_durable_session_worker";
+            let push_out = Command::new(&colab_bin)
+                .arg("push")
+                .arg(&worker_linux_bin)
+                .arg(remote_bin)
+                .output()
+                .context("failed pushing worker binary to Colab")?;
+            if !push_out.status.success() {
+                bail!(
+                    "colab-gpu push failed: {}",
+                    String::from_utf8_lossy(&push_out.stderr).trim()
+                );
+            }
+
+            let max_secs = ttl_secs.min(900);
+            let remote_cmd = format!(
+                "chmod 700 {remote_bin} && LUPINE_SESSION_TOKEN='{session_token}' {remote_bin} run --worker-url '{base}' --run-id '{run_id}' --part-id '{part_id}' --runner-revision '{runner_revision}' --device cuda --lease-seconds 120 --max-runtime-seconds {max_secs}; rc=$?; rm -f {remote_bin}; exit $rc"
+            );
+            let exec_out = Command::new(&colab_bin)
+                .args(["exec", &remote_cmd])
+                .output()
+                .context("failed executing remote worker on Colab")?;
+
+            // Explicit teardown + Drop disarm + mandatory 0-runtime verification
+            let _ = Command::new(&colab_bin).arg("down").output();
+            guard.armed = false;
+            let post = query_colab_status(&colab_bin)?;
+            if post.assignments_count != 0 || post.consumption_rate_hourly > 0.0 {
+                bail!(
+                    "CRITICAL: post-teardown Colab check reported assignmentsCount={}, burnRate={:.2} CCU/hr!",
+                    post.assignments_count,
+                    post.consumption_rate_hourly
+                );
+            }
+
+            if !exec_out.status.success() {
+                bail!(
+                    "remote Colab worker failed (runtime verified torn down to 0.00 CCU/hr): {}",
+                    String::from_utf8_lossy(&exec_out.stderr).trim()
+                );
+            }
+            print!("{}", String::from_utf8_lossy(&exec_out.stdout));
+        }
+        Commands::AuthorizeReplacement {
+            auth,
+            run_id,
+            part_id,
+            reason,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!(
+                    "{base}/research/durable-runs/{run_id}/parts/{part_id}/authorize-replacement"
+                ),
+                &auth,
+                Some(&json!({ "reason": reason })),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::RevokeGrants {
+            auth,
+            run_id,
+            session_id,
+            grant_id,
+            reason,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/revoke-grants"),
+                &auth,
+                Some(&json!({
+                    "session_id": session_id,
+                    "grant_id": grant_id,
+                    "reason": reason,
+                })),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::Reconcile { auth, run_id } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/reconcile"),
+                &auth,
+                Some(&json!({})),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::Rollback {
+            auth,
+            run_id,
+            reason,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/rollback"),
+                &auth,
+                Some(&json!({ "reason": reason })),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::Cancel {
+            auth,
+            run_id,
+            reason,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/{run_id}/cancel"),
+                &auth,
+                Some(&json!({ "reason": reason })),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::DownloadPart {
+            auth,
+            run_id,
+            part_id,
+            output,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let url = format!("{base}/research/durable-runs/{run_id}/parts/{part_id}/bytes");
+            let req = apply_operator_auth(client.get(&url), &auth)?;
+            let resp = req.send().await?;
+            let status = resp.status();
+            let expected_sha = resp
+                .headers()
+                .get("X-Output-Sha256")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let bytes = resp.bytes().await?;
+            if !status.is_success() {
+                bail!(
+                    "HTTP {}: {}",
+                    status.as_u16(),
+                    String::from_utf8_lossy(&bytes).trim()
+                );
+            }
+            let actual_sha = sha256_hex(&bytes);
+            if !expected_sha.is_empty() && actual_sha != expected_sha {
+                bail!(
+                    "downloaded part SHA-256 mismatch: header={expected_sha}, actual={actual_sha}"
+                );
+            }
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&output, &bytes)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "run_id": run_id,
+                    "part_id": part_id,
+                    "bytes": bytes.len(),
+                    "output_sha256": actual_sha,
+                    "saved_to": output.display().to_string(),
+                }))?
+            );
+        }
+        Commands::Export {
+            auth,
+            run_id,
+            output,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let bundle = send_operator_json(
+                &client,
+                Method::GET,
+                &format!("{base}/research/durable-runs/{run_id}/export"),
+                &auth,
+                None,
+            )
+            .await?;
+            if bundle.get("format").and_then(Value::as_str) != Some("dev.lupine.durable-run/v1") {
+                bail!("unexpected export bundle format");
+            }
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let encoded = serde_json::to_vec_pretty(&bundle)?;
+            fs::write(&output, &encoded)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "run_id": run_id,
+                    "format": "dev.lupine.durable-run/v1",
+                    "bytes": encoded.len(),
+                    "bundle_sha256": sha256_hex(&encoded),
+                    "saved_to": output.display().to_string(),
+                }))?
+            );
+        }
+        Commands::Restore {
+            auth,
+            bundle_file,
+            target_run_id,
+            input_file,
+            reason,
+        } => {
+            let base = resolve_worker_url(&auth)?;
+            let raw_bundle = fs::read(&bundle_file)
+                .with_context(|| format!("failed reading '{}'", bundle_file.display()))?;
+            let bundle_val: Value =
+                serde_json::from_slice(&raw_bundle).context("invalid bundle JSON")?;
+            let input_b64 = match input_file {
+                Some(p) => Some(BASE64.encode(fs::read(&p)?)),
+                None => None,
+            };
+            let res = send_operator_json(
+                &client,
+                Method::POST,
+                &format!("{base}/research/durable-runs/restore"),
+                &auth,
+                Some(&json!({
+                    "bundle": bundle_val,
+                    "target_run_id": target_run_id,
+                    "input_base64": input_b64,
+                    "reason": reason,
+                })),
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("failed starting Tokio runtime")?;
+    rt.block_on(run_async(cli))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_definitions_auto_split_and_explicit_ranges_enforce_contiguous_partition() {
+        let auto = parse_part_definitions("2", 1238).unwrap();
+        assert_eq!(
+            auto,
+            vec![
+                PartDef {
+                    part_id: "A".into(),
+                    part_index: 0,
+                    start_row: 0,
+                    end_row: 619
+                },
+                PartDef {
+                    part_id: "B".into(),
+                    part_index: 1,
+                    start_row: 619,
+                    end_row: 1238
+                },
+            ]
+        );
+
+        let explicit = parse_part_definitions("P0:0..2,P1:2..5", 5).unwrap();
+        assert_eq!(explicit.len(), 2);
+        assert_eq!(explicit[1].part_id, "P1");
+
+        // Gap or incomplete coverage must fail closed
+        assert!(parse_part_definitions("A:0..2,B:3..5", 5).is_err());
+        assert!(parse_part_definitions("A:0..4", 5).is_err());
+    }
+
+    #[test]
+    fn tenant_config_generator_writes_0600_tokens_and_hashed_worker_secret() {
+        let dir = env::temp_dir().join(format!("lupinectl-tenant-test-{}", uuid::Uuid::new_v4()));
+        let res = generate_tenant_config(&["lab-alpha".into(), "lab-beta".into()], &dir).unwrap();
+        assert_eq!(res["tenants_provisioned"], 2);
+
+        let alpha_tok = fs::read_to_string(dir.join("lab-alpha.token")).unwrap();
+        let alpha_tok = alpha_tok.trim();
+        assert!(alpha_tok.starts_with("lptenant_") && alpha_tok.len() > 40);
+
+        let secret_raw =
+            fs::read_to_string(dir.join("durable_tenant_tokens.worker_secret.json")).unwrap();
+        assert!(
+            !secret_raw.contains(alpha_tok),
+            "worker secret must store only SHA-256 digests"
+        );
+        let secret_map: BTreeMap<String, String> = serde_json::from_str(&secret_raw).unwrap();
+        let expected_key = format!("sha256:{}", sha256_hex(alpha_tok.as_bytes()));
+        assert_eq!(
+            secret_map.get(&expected_key).map(String::as_str),
+            Some("lab-alpha")
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("lab-alpha.token"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn count_input_rows_and_spec_builder_cover_all_three_allowlisted_workloads() {
+        let csv = b"h1,h2\n1,2\n3,4\n5,6\n";
+        assert_eq!(
+            count_task_input_rows("bounded-simulation-batch@v1", csv).unwrap(),
+            3
+        );
+
+        let partner = serde_json::to_vec(&json!({
+            "schema": "dev.lupine.partner-eval-manifest/v1",
+            "records": [{"record_id": "a"}, {"record_id": "b"}]
+        }))
+        .unwrap();
+        assert_eq!(
+            count_task_input_rows("partner-summary-evaluation@v1", &partner).unwrap(),
+            2
+        );
+
+        let parts = parse_part_definitions("2", 2).unwrap();
+        let spec = build_task_spec_json(
+            "partner-summary-evaluation@v1",
+            "fix-1",
+            "315c17b4526dd5cd29d1c1e70524d8cbfb68152e",
+            &"a".repeat(64),
+            "rev-1",
+            &"b".repeat(64),
+            0,
+            &parts,
+        )
+        .unwrap();
+        assert_eq!(spec["entrypoint"], "lupine.partner.on_site_summary_v1");
+    }
+}
