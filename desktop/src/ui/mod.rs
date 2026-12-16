@@ -2,6 +2,7 @@
 //! accessible names to the same elements that handle pointer input.
 
 mod charts;
+mod geometry;
 mod lab;
 mod methods;
 mod precision;
@@ -215,7 +216,7 @@ fn tabs(desk: Desk, compact: bool) -> View {
     row()
         .role(AccessibilityRole::Tablist)
         .label("Workspace")
-        .gap(px(if compact { 12.0 } else { 24.0 }))
+        .gap(px(if compact { 10.0 } else { 19.0 }))
         .children(Page::ALL.map(move |page| {
             let active = move || desk.page.get() == page;
             press(page.name(), move || desk.go(page))
@@ -242,7 +243,7 @@ fn header(desk: Desk, compact: bool) -> View {
     };
     let name = move || match desk.page.get() {
         Page::Lab | Page::Recovery => "Save run",
-        Page::Study | Page::Methods => "Save study",
+        Page::Study | Page::Geometry | Page::Methods => "Save study",
     };
     view()
         .bg(PANEL)
@@ -330,7 +331,7 @@ fn title(name: impl IntoReactive<SharedString>, note: impl IntoReactive<SharedSt
 }
 
 pub fn root(desk: Desk) -> View {
-    let compact = computed(|| window().width.0 < 1000.0);
+    let compact = computed(|| window().width.0 < 1080.0);
     let narrow = computed(|| window().width.0 < 1000.0);
     view()
         .flex_1()
@@ -342,6 +343,7 @@ pub fn root(desk: Desk) -> View {
             let page = desk.page.get();
             let content = match page {
                 Page::Study => precision::page(desk, narrow),
+                Page::Geometry => geometry::page(desk, narrow),
                 Page::Recovery => recovery::page(desk, narrow),
                 Page::Lab => lab::page(desk, narrow),
                 Page::Methods => methods::page(desk, narrow),

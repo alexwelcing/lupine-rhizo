@@ -113,6 +113,28 @@ theorem fp32_supercell_barrier_erasure_witness :
     fp32_grid_uev - fp32_grid_uev = 0 := by
   decide
 
+def secondDiffNum (ePlus eZero eMinus : Int) : Int :=
+  ePlus - 2 * eZero + eMinus
+
+theorem secondDiffNum_error_le_four_eps
+    (ePlus eZero eMinus qPlus qZero qMinus eps : Int)
+    (hPlus : iabs (qPlus - ePlus) ≤ eps)
+    (hZero : iabs (qZero - eZero) ≤ eps)
+    (hMinus : iabs (qMinus - eMinus) ≤ eps) :
+    iabs (secondDiffNum qPlus qZero qMinus - secondDiffNum ePlus eZero eMinus) ≤ 4 * eps := by
+  unfold iabs secondDiffNum at *
+  repeat (first | split at * | omega)
+
+theorem fp32_finite_strain_48gpa_witness :
+    let e0_nev : Int := -1000000000000
+    let half_ulp_nev : Int := 30518
+    let num_err_nev : Int :=
+      secondDiffNum (e0_nev + half_ulp_nev) (e0_nev - half_ulp_nev) (e0_nev + half_ulp_nev) -
+        secondDiffNum e0_nev e0_nev e0_nev
+    num_err_nev = 4 * half_ulp_nev ∧
+      (num_err_nev * 160217) / 405000 > 48000 := by
+  decide
+
 structure DomainLedger where
   totalCases : Nat
   abstainedCases : Nat

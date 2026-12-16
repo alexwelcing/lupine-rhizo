@@ -33,6 +33,11 @@ pub const MLIP_REFUSAL_TASK_ID: &str = "mlip-refusal-audit@v1";
 pub const MLIP_REFUSAL_ENTRYPOINT: &str = "lupine.mlip.refusal_audit_v1";
 pub const MLIP_REFUSAL_BYTES_PER_ROW: usize = 32;
 
+pub const ERROR_GEOMETRY_TASK_ID: &str = "error-geometry-audit@v1";
+pub const ERROR_GEOMETRY_ENTRYPOINT: &str = "lupine.mlip.error_geometry_audit_v1";
+pub const ERROR_GEOMETRY_BYTES_PER_ROW: usize = 32;
+pub const EV_PER_A3_TO_GPA: f64 = 160.2176634;
+
 pub const PARTNER_SUMMARY_TASK_ID: &str = "partner-summary-evaluation@v1";
 pub const PARTNER_SUMMARY_ENTRYPOINT: &str = "lupine.partner.on_site_summary_v1";
 pub const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
@@ -48,6 +53,7 @@ pub enum DurableTaskKind {
     HalideRoundingAudit,
     BoundedSimulationBatch,
     MlipRefusalAudit,
+    ErrorGeometryAudit,
     PartnerSummaryEvaluation,
     TrajectoryArchiveStage,
 }
@@ -65,6 +71,13 @@ pub enum PartPayloadDetail {
         refused_ood: usize,
         max_fp32_error_display: String,
         max_mahalanobis_display: String,
+    },
+    ErrorGeometryAudit {
+        cells: usize,
+        born_stable: usize,
+        born_refused: usize,
+        mean_fp64_mae_display: String,
+        max_fp32_t4_display: String,
     },
     PartnerSummary {
         evaluated_records: usize,
@@ -753,6 +766,230 @@ fn exact_mlip_refusal_row_packed(
     Ok((out, fp32_err_mev, maha_d, is_refused))
 }
 
+#[derive(Clone, Debug)]
+struct ErrorGeometryRow {
+    cell_id: String,
+    atoms_per_conv: f64,
+    a0_angstrom: f64,
+    supercell_k: u32,
+    coh_ev_per_atom: f64,
+    strain_delta: f64,
+    ref_c11_gpa: f64,
+    ref_c12_gpa: f64,
+    ref_c44_gpa: f64,
+    pred_c11_gpa: f64,
+    pred_c12_gpa: f64,
+    pred_c44_gpa: f64,
+}
+
+fn parse_error_geometry_csv(bytes: &[u8]) -> Result<Vec<ErrorGeometryRow>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Error geometry CSV is not valid UTF-8.".to_string())?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| "Error geometry CSV is empty.".to_string())?;
+    let headers: Vec<&str> = header.split(',').map(str::trim).collect();
+    let idx = |name: &str| -> Result<usize, String> {
+        headers
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| format!("Missing '{name}' column in Error geometry CSV."))
+    };
+    let i_id = idx("cell_id")?;
+    let i_el = idx("element")?;
+    let i_st = idx("structure")?;
+    let i_mod = idx("model_id")?;
+    let i_a0 = idx("a0_angstrom")?;
+    let i_k = idx("supercell_k")?;
+    let i_coh = idx("coh_ev_per_atom")?;
+    let i_del = idx("strain_delta")?;
+    let i_r11 = idx("ref_c11_gpa")?;
+    let i_r12 = idx("ref_c12_gpa")?;
+    let i_r44 = idx("ref_c44_gpa")?;
+    let i_p11 = idx("pred_c11_gpa")?;
+    let i_p12 = idx("pred_c12_gpa")?;
+    let i_p44 = idx("pred_c44_gpa")?;
+    let max_i = *[
+        i_id, i_el, i_st, i_mod, i_a0, i_k, i_coh, i_del, i_r11, i_r12, i_r44, i_p11, i_p12, i_p44,
+    ]
+    .iter()
+    .max()
+    .unwrap();
+
+    let mut rows = Vec::new();
+    for (line_no, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(str::trim).collect();
+        if cols.len() <= max_i {
+            return Err(format!("Malformed Error geometry CSV row {}.", line_no + 1));
+        }
+        let cell_id = cols[i_id].to_owned();
+        let el = cols[i_el];
+        let mod_id = cols[i_mod];
+        let atoms_per_conv = match cols[i_st].to_ascii_lowercase().as_str() {
+            "fcc" => 4.0_f64,
+            "bcc" => 2.0_f64,
+            _ => {
+                return Err(format!(
+                    "Invalid crystal structure at Error geometry row {}.",
+                    line_no + 1
+                ));
+            }
+        };
+        let p = |i: usize| -> Result<f64, String> {
+            cols[i]
+                .parse::<f64>()
+                .map_err(|_| format!("Invalid float at Error geometry row {}.", line_no + 1))
+        };
+        let supercell_k: u32 = cols[i_k]
+            .parse()
+            .map_err(|_| format!("Invalid supercell_k at Error geometry row {}.", line_no + 1))?;
+        let a0 = p(i_a0)?;
+        let coh = p(i_coh)?;
+        let delta = p(i_del)?;
+        let r11 = p(i_r11)?;
+        let r12 = p(i_r12)?;
+        let r44 = p(i_r44)?;
+        let p11 = p(i_p11)?;
+        let p12 = p(i_p12)?;
+        let p44 = p(i_p44)?;
+        let floats = [a0, coh, delta, r11, r12, r44, p11, p12, p44];
+        if cell_id.is_empty()
+            || el.is_empty()
+            || mod_id.is_empty()
+            || supercell_k == 0
+            || supercell_k > 64
+            || floats.iter().any(|v| !v.is_finite())
+            || a0 <= 0.0
+            || delta <= 0.0
+            || delta > 0.1
+            || r11 <= 0.0
+            || r44 <= 0.0
+        {
+            return Err(format!(
+                "Out-of-range parameters at Error geometry row {}.",
+                line_no + 1
+            ));
+        }
+        rows.push(ErrorGeometryRow {
+            cell_id,
+            atoms_per_conv,
+            a0_angstrom: a0,
+            supercell_k,
+            coh_ev_per_atom: coh,
+            strain_delta: delta,
+            ref_c11_gpa: r11,
+            ref_c12_gpa: r12,
+            ref_c44_gpa: r44,
+            pred_c11_gpa: p11,
+            pred_c12_gpa: p12,
+            pred_c44_gpa: p44,
+        });
+    }
+    if rows.is_empty() {
+        return Err("Error geometry CSV contains zero rows.".into());
+    }
+    Ok(rows)
+}
+
+fn exact_error_geometry_row_packed(
+    row: &ErrorGeometryRow,
+) -> Result<([u8; 32], f64, f64, bool), String> {
+    let k = row.supercell_k as f64;
+    let k2 = k * k;
+    let k3 = k2 * k;
+    let n_atoms = row.atoms_per_conv * k3;
+    let a2 = row.a0_angstrom * row.a0_angstrom;
+    let a3 = a2 * row.a0_angstrom;
+    let v0 = a3 * k3;
+    let e0 = n_atoms * row.coh_ev_per_atom;
+    let d2 = row.strain_delta * row.strain_delta;
+    let v0_d2 = v0 * d2;
+
+    let k_pred = (row.pred_c11_gpa + (row.pred_c12_gpa * 2.0_f64)) / 3.0_f64;
+    let td_pred = row.pred_c11_gpa - row.pred_c12_gpa;
+    let k_ref = (row.ref_c11_gpa + (row.ref_c12_gpa * 2.0_f64)) / 3.0_f64;
+    let cp_ref = (row.ref_c11_gpa - row.ref_c12_gpa) * 0.5_f64;
+
+    let de_iso = ((k_pred * 4.5_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+    let de_vc = ((td_pred * 3.0_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+    let de_sh = ((row.pred_c44_gpa * 2.0_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+
+    let e_iso = e0 + de_iso;
+    let e_vc = e0 + de_vc;
+    let e_sh = e0 + de_sh;
+
+    let den_9 = v0_d2 * 9.0_f64;
+    let den_6 = v0_d2 * 6.0_f64;
+    let den_4 = v0_d2 * 4.0_f64;
+
+    let two_e0 = e0 * 2.0_f64;
+    let num_iso_64 = (e_iso - two_e0) + e_iso;
+    let num_vc_64 = (e_vc - two_e0) + e_vc;
+    let num_sh_64 = (e_sh - two_e0) + e_sh;
+
+    let k_64 = (num_iso_64 / den_9) * EV_PER_A3_TO_GPA;
+    let td_64 = (num_vc_64 / den_6) * EV_PER_A3_TO_GPA;
+    let c44_64 = (num_sh_64 / den_4) * EV_PER_A3_TO_GPA;
+    let three_k_64 = k_64 * 3.0_f64;
+    let two_td_64 = td_64 * 2.0_f64;
+    let c11_64 = (three_k_64 + two_td_64) / 3.0_f64;
+    let c12_64 = (three_k_64 - td_64) / 3.0_f64;
+    let cp_64 = td_64 * 0.5_f64;
+
+    let out0 = (((c11_64 - row.ref_c11_gpa).abs() + (c12_64 - row.ref_c12_gpa).abs())
+        + (c44_64 - row.ref_c44_gpa).abs())
+        / 3.0_f64;
+
+    let e0_q = (e0 as f32) as f64;
+    let e_iso_q = (e_iso as f32) as f64;
+    let e_vc_q = (e_vc as f32) as f64;
+    let e_sh_q = (e_sh as f32) as f64;
+    let two_e0_q = e0_q * 2.0_f64;
+    let num_iso_32 = (e_iso_q - two_e0_q) + e_iso_q;
+    let num_vc_32 = (e_vc_q - two_e0_q) + e_vc_q;
+    let num_sh_32 = (e_sh_q - two_e0_q) + e_sh_q;
+    let k_32 = (num_iso_32 / den_9) * EV_PER_A3_TO_GPA;
+    let td_32 = (num_vc_32 / den_6) * EV_PER_A3_TO_GPA;
+    let c44_32 = (num_sh_32 / den_4) * EV_PER_A3_TO_GPA;
+    let three_k_32 = k_32 * 3.0_f64;
+    let two_td_32 = td_32 * 2.0_f64;
+    let c11_32 = (three_k_32 + two_td_32) / 3.0_f64;
+    let c12_32 = (three_k_32 - td_32) / 3.0_f64;
+
+    let d11 = (c11_32 - c11_64).abs();
+    let d12 = (c12_32 - c12_64).abs();
+    let d44 = (c44_32 - c44_64).abs();
+    let m1 = if d11 >= d12 { d11 } else { d12 };
+    let out1 = if m1 >= d44 { m1 } else { d44 };
+
+    let min_k_cp = if k_64 <= cp_64 { k_64 } else { cp_64 };
+    let out2 = if min_k_cp <= c44_64 {
+        min_k_cp
+    } else {
+        c44_64
+    };
+
+    let dk = k_64 - k_ref;
+    let dcp = cp_64 - cp_ref;
+    let dc44 = c44_64 - row.ref_c44_gpa;
+    let sq_sum = ((dk * dk) + (dcp * dcp)) + (dc44 * dc44);
+    let raw_norm = sq_sum.sqrt();
+    let is_born_stable = out2 > 0.0_f64;
+    let out3 = if is_born_stable { raw_norm } else { 0.0_f64 };
+
+    if !out0.is_finite() || !out1.is_finite() || !out2.is_finite() || !out3.is_finite() {
+        return Err(format!("Non-finite replay output for '{}'.", row.cell_id));
+    }
+
+    let mut out = [0_u8; 32];
+    out[0..8].copy_from_slice(&out0.to_le_bytes());
+    out[8..16].copy_from_slice(&out1.to_le_bytes());
+    out[16..24].copy_from_slice(&out2.to_le_bytes());
+    out[24..32].copy_from_slice(&out3.to_le_bytes());
+    Ok((out, out0, out1, is_born_stable))
+}
+
 fn assert_no_raw_coordinates(val: &serde_json::Value, path: &str) -> Result<(), String> {
     const FORBIDDEN: &[&str] = &[
         "positions",
@@ -953,6 +1190,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             }
             DurableTaskKind::TrajectoryArchiveStage
         }
+        (ERROR_GEOMETRY_TASK_ID, ERROR_GEOMETRY_ENTRYPOINT) => {
+            if bundle.category != SCIENTIFIC_BATCH_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Error geometry audit runs must be labeled category='scientific_batch' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::ErrorGeometryAudit
+        }
         _ => {
             return Err(format!(
                 "Unallowlisted durable task '{}' / '{}'.",
@@ -1039,6 +1285,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     let mut halide_study: Option<Analysis> = None;
     let mut radial_rows: Option<Vec<RadialSimRow>> = None;
     let mut mlip_refusal_rows: Option<Vec<MlipRefusalRow>> = None;
+    let mut error_geometry_rows: Option<Vec<ErrorGeometryRow>> = None;
     let mut partner_manifest: Option<PartnerManifest> = None;
     let mut trajectory_manifest: Option<TrajectoryArchiveManifest> = None;
 
@@ -1076,6 +1323,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             let rows = parse_mlip_refusal_csv(csv_bytes)?;
             let n = rows.len();
             mlip_refusal_rows = Some(rows);
+            n
+        }
+        DurableTaskKind::ErrorGeometryAudit => {
+            let csv_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "Error geometry audit bundle requires verified_input_base64 for offline Voigt finite-strain & Born-cone replay.".to_string()
+            })?;
+            let rows = parse_error_geometry_csv(csv_bytes)?;
+            let n = rows.len();
+            error_geometry_rows = Some(rows);
             n
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
@@ -1178,7 +1434,9 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     ));
                 }
             }
-            DurableTaskKind::BoundedSimulationBatch | DurableTaskKind::MlipRefusalAudit => {
+            DurableTaskKind::BoundedSimulationBatch
+            | DurableTaskKind::MlipRefusalAudit
+            | DurableTaskKind::ErrorGeometryAudit => {
                 if part.expected_bytes != slice_rows * SIM_BATCH_BYTES_PER_ROW {
                     return Err(format!(
                         "Part '{}' expected_bytes {} disagrees with {} rows * 32 bytes.",
@@ -1323,7 +1581,8 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             match task_kind {
                 DurableTaskKind::HalideRoundingAudit
                 | DurableTaskKind::BoundedSimulationBatch
-                | DurableTaskKind::MlipRefusalAudit => {
+                | DurableTaskKind::MlipRefusalAudit
+                | DurableTaskKind::ErrorGeometryAudit => {
                     if part_byte_len != part.expected_bytes {
                         return Err(format!(
                             "Verified part '{}' byte length mismatch (expected {}, got {}).",
@@ -1463,6 +1722,47 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                         refused_ood,
                         max_fp32_error_display: format!("{max_fp32_err:.3} meV"),
                         max_mahalanobis_display: format!("{max_maha:.3} σ"),
+                    }
+                }
+                DurableTaskKind::ErrorGeometryAudit => {
+                    let decoded = decoded_opt.as_ref().unwrap();
+                    let rows = error_geometry_rows.as_ref().unwrap();
+                    let mut born_stable = 0_usize;
+                    let mut born_refused = 0_usize;
+                    let mut sum_mae = 0.0_f64;
+                    let mut max_t4 = 0.0_f64;
+                    for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
+                        let row = &rows[row_idx];
+                        let (expected_row_bytes, fp64_mae, fp32_t4, is_stable) =
+                            exact_error_geometry_row_packed(row)?;
+                        let offset = local_i * ERROR_GEOMETRY_BYTES_PER_ROW;
+                        let actual_row_bytes =
+                            &decoded[offset..offset + ERROR_GEOMETRY_BYTES_PER_ROW];
+                        if actual_row_bytes != expected_row_bytes {
+                            return Err(format!(
+                                "Error geometry replay mismatch in part '{}' at row {} ('{}'): packed <dddd bytes disagree with IEEE-754 Voigt finite-strain & Born-cone calculation.",
+                                part.part_id,
+                                row_idx + 1,
+                                row.cell_id
+                            ));
+                        }
+                        if is_stable {
+                            born_stable += 1;
+                        } else {
+                            born_refused += 1;
+                        }
+                        sum_mae += fp64_mae;
+                        if fp32_t4 > max_t4 {
+                            max_t4 = fp32_t4;
+                        }
+                    }
+                    let mean_mae = sum_mae / (slice_rows.max(1) as f64);
+                    PartPayloadDetail::ErrorGeometryAudit {
+                        cells: slice_rows,
+                        born_stable,
+                        born_refused,
+                        mean_fp64_mae_display: format!("{mean_mae:.2} GPa"),
+                        max_fp32_t4_display: format!("{max_t4:.3} GPa"),
                     }
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
@@ -2020,9 +2320,53 @@ ood-shock,ood-cascade-shock,64000,-6.25,0.0,1.850,1.0,0.0,0.0,2.5e-8,1.0,0.0,0.0
         // Leaking a non-zero barrier on refused OOD part B must fail closed!
         let mut leaked_m_row_b = m_row_b;
         leaked_m_row_b[0..8].copy_from_slice(&1850.0_f64.to_le_bytes());
-        let mut bad_m_bundle = m_bundle;
+        let mut bad_m_bundle = m_bundle.clone();
         bad_m_bundle.parts[1].output_sha256 = Some(sha256_hex(&leaked_m_row_b));
         bad_m_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&leaked_m_row_b));
         assert!(replay(&serde_json::to_vec(&bad_m_bundle).unwrap()).is_err());
+
+        // 4. Error Geometry Audit (`error-geometry-audit@v1`) offline replay & Born-cone zero-leakage gate
+        let eg_csv = "\
+cell_id,element,structure,model_id,architecture,functional,cohort,a0_angstrom,supercell_k,coh_ev_per_atom,strain_delta,ref_c11_gpa,ref_c12_gpa,ref_c44_gpa,pred_c11_gpa,pred_c12_gpa,pred_c44_gpa
+1,Au,fcc,chgnet_matpes_pbe,CHGNet,PBE,factorial_4x2,4.17,3,-3.22,0.003,144.61,134.81,27.08,149.70,136.40,18.90
+2,Cr,bcc,m3gnet_pbe,M3GNet,PBE,factorial_4x2,2.85,3,-9.51,0.003,477.10,136.07,100.38,240.00,265.00,68.00
+";
+        let eg_rows = parse_error_geometry_csv(eg_csv.as_bytes()).unwrap();
+        let (eg_a, _, _, is_stable_a) = exact_error_geometry_row_packed(&eg_rows[0]).unwrap();
+        let (eg_b, _, _, is_stable_b) = exact_error_geometry_row_packed(&eg_rows[1]).unwrap();
+        assert!(is_stable_a && !is_stable_b);
+        let mut combined_eg = Vec::with_capacity(64);
+        combined_eg.extend_from_slice(&eg_a);
+        combined_eg.extend_from_slice(&eg_b);
+
+        let mut eg_bundle = m_bundle;
+        eg_bundle.run.task_id = ERROR_GEOMETRY_TASK_ID.into();
+        eg_bundle.run.entrypoint = ERROR_GEOMETRY_ENTRYPOINT.into();
+        eg_bundle.run.input_sha256 = sha256_hex(eg_csv.as_bytes());
+        eg_bundle.run.verified_input_base64 = Some(encode_base64(eg_csv.as_bytes()));
+        eg_bundle.run.combined_byte_length = Some(64);
+        eg_bundle.run.combined_sha256 = Some(sha256_hex(&combined_eg));
+        eg_bundle.parts[0].expected_bytes = 32;
+        eg_bundle.parts[0].input_sha256 = eg_bundle.run.input_sha256.clone();
+        eg_bundle.parts[0].byte_length = Some(32);
+        eg_bundle.parts[0].output_sha256 = Some(sha256_hex(&eg_a));
+        eg_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&eg_a));
+        eg_bundle.parts[1].expected_bytes = 32;
+        eg_bundle.parts[1].input_sha256 = eg_bundle.run.input_sha256.clone();
+        eg_bundle.parts[1].byte_length = Some(32);
+        eg_bundle.parts[1].output_sha256 = Some(sha256_hex(&eg_b));
+        eg_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&eg_b));
+
+        let checked_eg =
+            replay(&serde_json::to_vec(&eg_bundle).unwrap()).expect("error geometry replay");
+        assert_eq!(checked_eg.task_kind, DurableTaskKind::ErrorGeometryAudit);
+
+        // Leaking a non-zero gated_eigen_err_norm_gpa on Born-unstable part B must fail closed!
+        let mut leaked_eg_b = eg_b;
+        leaked_eg_b[24..32].copy_from_slice(&42.5_f64.to_le_bytes());
+        let mut bad_eg_bundle = eg_bundle;
+        bad_eg_bundle.parts[1].output_sha256 = Some(sha256_hex(&leaked_eg_b));
+        bad_eg_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&leaked_eg_b));
+        assert!(replay(&serde_json::to_vec(&bad_eg_bundle).unwrap()).is_err());
     }
 }

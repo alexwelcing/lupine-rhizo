@@ -60,6 +60,17 @@ export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurab
       "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
     units: "meV_and_whitened_sigma",
   },
+  "error-geometry-audit@v1": {
+    task_id: "error-geometry-audit@v1",
+    entrypoint: "lupine.mlip.error_geometry_audit_v1",
+    category: "scientific_batch",
+    outside_mlip_release_gate: false,
+    bytes_per_row: 32,
+    content_type: "text/csv; charset=utf-8",
+    packing:
+      "little endian <dddd (fp64_mae_gpa, fp32_t4_corruption_gpa, born_min_eigen_gpa, gated_eigen_err_norm_gpa), no header, CSV order",
+    units: "GPa",
+  },
   "partner-summary-evaluation@v1": {
     task_id: "partner-summary-evaluation@v1",
     entrypoint: "lupine.partner.on_site_summary_v1",
@@ -1139,6 +1150,232 @@ function evaluateMlipRefusalRowExact(row: MlipRefusalInputRow): [number, number,
   return [certifiedBarrierMev, mahalanobisD, fp32ReadoutErrorMev, refusedFlag];
 }
 
+interface ErrorGeometryInputRow {
+  cell_id: string;
+  element: string;
+  atoms_per_conv: number;
+  a0_angstrom: number;
+  supercell_k: number;
+  coh_ev_per_atom: number;
+  strain_delta: number;
+  ref_c11_gpa: number;
+  ref_c12_gpa: number;
+  ref_c44_gpa: number;
+  pred_c11_gpa: number;
+  pred_c12_gpa: number;
+  pred_c44_gpa: number;
+}
+
+const EV_PER_A3_TO_GPA = 160.2176634;
+
+function parseAndValidateErrorGeometryInputCsv(
+  bytes: Uint8Array,
+  parts?: DurablePartDefinitionInput[],
+): ErrorGeometryInputRow[] {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("Error geometry CSV is not valid UTF-8", "invalid_error_geometry_input", 422);
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length < 2) {
+    throw new DurableControlError(
+      "Error geometry CSV requires header and at least one cell row",
+      "invalid_error_geometry_input",
+      422,
+    );
+  }
+  const headers = lines[0].split(",").map((h) => h.trim());
+  const idx = (name: string): number => {
+    const i = headers.indexOf(name);
+    if (i < 0) {
+      throw new DurableControlError(
+        `Missing '${name}' column in Error geometry CSV`,
+        "invalid_error_geometry_input",
+        422,
+      );
+    }
+    return i;
+  };
+  const iId = idx("cell_id");
+  const iEl = idx("element");
+  const iStruct = idx("structure");
+  const iMod = idx("model_id");
+  const iA0 = idx("a0_angstrom");
+  const iK = idx("supercell_k");
+  const iCoh = idx("coh_ev_per_atom");
+  const iDelta = idx("strain_delta");
+  const iR11 = idx("ref_c11_gpa");
+  const iR12 = idx("ref_c12_gpa");
+  const iR44 = idx("ref_c44_gpa");
+  const iP11 = idx("pred_c11_gpa");
+  const iP12 = idx("pred_c12_gpa");
+  const iP44 = idx("pred_c44_gpa");
+  const maxCol = Math.max(iId, iEl, iStruct, iMod, iA0, iK, iCoh, iDelta, iR11, iR12, iR44, iP11, iP12, iP44);
+
+  const rows: ErrorGeometryInputRow[] = [];
+  for (let r = 1; r < lines.length; r += 1) {
+    const cols = lines[r].split(",").map((c) => c.trim());
+    if (cols.length <= maxCol) {
+      throw new DurableControlError(
+        `Malformed Error geometry CSV row at data line ${r}`,
+        "invalid_error_geometry_input",
+        422,
+      );
+    }
+    const cellId = cols[iId];
+    const element = cols[iEl];
+    const structStr = cols[iStruct].toLowerCase();
+    const modelId = cols[iMod];
+    if (!cellId || !element || !modelId || (structStr !== "fcc" && structStr !== "bcc")) {
+      throw new DurableControlError(
+        `Invalid structure or identifier at Error geometry CSV data line ${r}`,
+        "invalid_error_geometry_input",
+        422,
+      );
+    }
+    const atomsPerConv = structStr === "fcc" ? 4.0 : 2.0;
+    const a0 = Number(cols[iA0]);
+    const kInt = Number(cols[iK]);
+    const coh = Number(cols[iCoh]);
+    const delta = Number(cols[iDelta]);
+    const r11 = Number(cols[iR11]);
+    const r12 = Number(cols[iR12]);
+    const r44 = Number(cols[iR44]);
+    const p11 = Number(cols[iP11]);
+    const p12 = Number(cols[iP12]);
+    const p44 = Number(cols[iP44]);
+    if (
+      ![a0, coh, delta, r11, r12, r44, p11, p12, p44].every(Number.isFinite) ||
+      !Number.isInteger(kInt) ||
+      kInt < 1 ||
+      kInt > 64 ||
+      a0 <= 0 ||
+      delta <= 0 ||
+      delta > 0.1 ||
+      r11 <= 0 ||
+      r44 <= 0
+    ) {
+      throw new DurableControlError(
+        `Out-of-range physical parameters at Error geometry CSV data line ${r}`,
+        "invalid_error_geometry_input",
+        422,
+      );
+    }
+    rows.push({
+      cell_id: cellId,
+      element,
+      atoms_per_conv: atomsPerConv,
+      a0_angstrom: a0,
+      supercell_k: kInt,
+      coh_ev_per_atom: coh,
+      strain_delta: delta,
+      ref_c11_gpa: r11,
+      ref_c12_gpa: r12,
+      ref_c44_gpa: r44,
+      pred_c11_gpa: p11,
+      pred_c12_gpa: p12,
+      pred_c44_gpa: p44,
+    });
+  }
+  if (parts) {
+    for (const part of parts) {
+      if (part.end_row > rows.length) {
+        throw new DurableControlError(
+          `Part '${part.part_id}' end_row ${part.end_row} exceeds ${rows.length} Error geometry rows`,
+          "invalid_spec",
+          400,
+        );
+      }
+    }
+  }
+  return rows;
+}
+
+function evaluateErrorGeometryRowExact(row: ErrorGeometryInputRow): [number, number, number, number] {
+  const k = row.supercell_k;
+  const k2 = k * k;
+  const k3 = k2 * k;
+  const nAtoms = row.atoms_per_conv * k3;
+  const a2 = row.a0_angstrom * row.a0_angstrom;
+  const a3 = a2 * row.a0_angstrom;
+  const v0 = a3 * k3;
+  const e0 = nAtoms * row.coh_ev_per_atom;
+  const d2 = row.strain_delta * row.strain_delta;
+  const v0D2 = v0 * d2;
+
+  const kPred = (row.pred_c11_gpa + 2.0 * row.pred_c12_gpa) / 3.0;
+  const tdPred = row.pred_c11_gpa - row.pred_c12_gpa;
+  const kRef = (row.ref_c11_gpa + 2.0 * row.ref_c12_gpa) / 3.0;
+  const cpRef = (row.ref_c11_gpa - row.ref_c12_gpa) * 0.5;
+
+  const deIso = ((kPred * 4.5) / EV_PER_A3_TO_GPA) * v0D2;
+  const deVc = ((tdPred * 3.0) / EV_PER_A3_TO_GPA) * v0D2;
+  const deSh = ((row.pred_c44_gpa * 2.0) / EV_PER_A3_TO_GPA) * v0D2;
+
+  const eIso = e0 + deIso;
+  const eVc = e0 + deVc;
+  const eSh = e0 + deSh;
+
+  const den9 = v0D2 * 9.0;
+  const den6 = v0D2 * 6.0;
+  const den4 = v0D2 * 4.0;
+
+  const twoE0 = e0 * 2.0;
+  const numIso64 = (eIso - twoE0) + eIso;
+  const numVc64 = (eVc - twoE0) + eVc;
+  const numSh64 = (eSh - twoE0) + eSh;
+
+  const k64 = (numIso64 / den9) * EV_PER_A3_TO_GPA;
+  const td64 = (numVc64 / den6) * EV_PER_A3_TO_GPA;
+  const c4464 = (numSh64 / den4) * EV_PER_A3_TO_GPA;
+  const threeK64 = k64 * 3.0;
+  const twoTd64 = td64 * 2.0;
+  const c1164 = (threeK64 + twoTd64) / 3.0;
+  const c1264 = (threeK64 - td64) / 3.0;
+  const cp64 = td64 * 0.5;
+
+  const out0 = ((Math.abs(c1164 - row.ref_c11_gpa) + Math.abs(c1264 - row.ref_c12_gpa)) + Math.abs(c4464 - row.ref_c44_gpa)) / 3.0;
+
+  const e0Q = Math.fround(e0);
+  const eIsoQ = Math.fround(eIso);
+  const eVcQ = Math.fround(eVc);
+  const eShQ = Math.fround(eSh);
+  const twoE0Q = e0Q * 2.0;
+  const numIso32 = (eIsoQ - twoE0Q) + eIsoQ;
+  const numVc32 = (eVcQ - twoE0Q) + eVcQ;
+  const numSh32 = (eShQ - twoE0Q) + eShQ;
+  const k32 = (numIso32 / den9) * EV_PER_A3_TO_GPA;
+  const td32 = (numVc32 / den6) * EV_PER_A3_TO_GPA;
+  const c4432 = (numSh32 / den4) * EV_PER_A3_TO_GPA;
+  const threeK32 = k32 * 3.0;
+  const twoTd32 = td32 * 2.0;
+  const c1132 = (threeK32 + twoTd32) / 3.0;
+  const c1232 = (threeK32 - td32) / 3.0;
+
+  const d11 = Math.abs(c1132 - c1164);
+  const d12 = Math.abs(c1232 - c1264);
+  const d44 = Math.abs(c4432 - c4464);
+  const m1 = d11 >= d12 ? d11 : d12;
+  const out1 = m1 >= d44 ? m1 : d44;
+
+  const minKCp = k64 <= cp64 ? k64 : cp64;
+  const out2 = minKCp <= c4464 ? minKCp : c4464;
+
+  const dk = k64 - kRef;
+  const dcp = cp64 - cpRef;
+  const dc44 = c4464 - row.ref_c44_gpa;
+  const sqSum = ((dk * dk) + (dcp * dcp)) + (dc44 * dc44);
+  const rawNorm = Math.sqrt(sqSum);
+  const out3 = out2 > 0.0 ? rawNorm : 0.0;
+
+  return [out0, out1, out2, out3];
+}
+
 interface TrajectoryArchiveArtifactSpec {
   artifact_id: string;
   expected_bytes: number;
@@ -1277,6 +1514,8 @@ function validateTaskInputPayload(
     validateRadialSimulationInputCsv(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "mlip-refusal-audit@v1") {
     parseAndValidateMlipRefusalInputCsv(inputBytes, spec.parts);
+  } else if (allowlisted.task_id === "error-geometry-audit@v1") {
+    parseAndValidateErrorGeometryInputCsv(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "trajectory-archive-stage@v1") {
     parseAndValidateTrajectoryArchiveManifest(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "partner-summary-evaluation@v1") {
@@ -1377,6 +1616,63 @@ async function validateDurablePartPayloadBytes(
             if (bytes[offset + b] !== expectedView.getUint8(b)) {
               throw new DurableControlError(
                 `Bit-for-bit IEEE-754 replay mismatch in part '${part.part_id}' at row ${globalIdx} ('${expectedRows[globalIdx].structure_id}')`,
+                "replay_mismatch",
+                422,
+              );
+            }
+          }
+        }
+      }
+    } else if (allowlisted?.task_id === "error-geometry-audit@v1") {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const expectedRows = pinnedInputBytes ? parseAndValidateErrorGeometryInputCsv(pinnedInputBytes) : null;
+      const expectedView = new DataView(new ArrayBuffer(32));
+      for (let localIdx = 0; localIdx * 32 < bytes.byteLength; localIdx += 1) {
+        const offset = localIdx * 32;
+        const fp64Mae = view.getFloat64(offset, true);
+        const fp32T4 = view.getFloat64(offset + 8, true);
+        const bornMin = view.getFloat64(offset + 16, true);
+        const gatedNorm = view.getFloat64(offset + 24, true);
+        if (
+          !Number.isFinite(fp64Mae) ||
+          fp64Mae < 0 ||
+          !Number.isFinite(fp32T4) ||
+          fp32T4 < 0 ||
+          !Number.isFinite(bornMin) ||
+          !Number.isFinite(gatedNorm) ||
+          gatedNorm < 0
+        ) {
+          throw new DurableControlError(
+            `Malformed Error geometry <dddd values in part '${part.part_id}'`,
+            "invalid_error_geometry_payload",
+            422,
+          );
+        }
+        if (bornMin <= 0.0 && !Object.is(gatedNorm, 0.0)) {
+          throw new DurableControlError(
+            `Born-cone zero-leakage violation in part '${part.part_id}': mechanically unstable cell emitted non-zero gated residual`,
+            "unstable_born_leakage",
+            422,
+          );
+        }
+        if (expectedRows) {
+          const globalIdx = part.start_row + localIdx;
+          if (globalIdx >= expectedRows.length) {
+            throw new DurableControlError(
+              `Part '${part.part_id}' row ${globalIdx} exceeds input row count`,
+              "invalid_error_geometry_payload",
+              422,
+            );
+          }
+          const [expMae, expT4, expBorn, expGated] = evaluateErrorGeometryRowExact(expectedRows[globalIdx]);
+          expectedView.setFloat64(0, expMae, true);
+          expectedView.setFloat64(8, expT4, true);
+          expectedView.setFloat64(16, expBorn, true);
+          expectedView.setFloat64(24, expGated, true);
+          for (let b = 0; b < 32; b += 1) {
+            if (bytes[offset + b] !== expectedView.getUint8(b)) {
+              throw new DurableControlError(
+                `Bit-for-bit IEEE-754 replay mismatch in part '${part.part_id}' at row ${globalIdx} ('${expectedRows[globalIdx].cell_id}')`,
                 "replay_mismatch",
                 422,
               );
@@ -2776,7 +3072,8 @@ export async function completeDurableMultipartStage(
       let pinnedInputBytes: Uint8Array | null = null;
       if (
         ctx.allowlisted?.task_id === "partner-summary-evaluation@v1" ||
-        ctx.allowlisted?.task_id === "mlip-refusal-audit@v1"
+        ctx.allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+        ctx.allowlisted?.task_id === "error-geometry-audit@v1"
       ) {
         const inputObj = await env.ARTIFACTS.get(ctx.run.input_r2_key);
         pinnedInputBytes = inputObj ? new Uint8Array(await inputObj.arrayBuffer()) : null;
@@ -3074,6 +3371,7 @@ export async function commitDurablePartResult(
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
     allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+    allowlisted?.task_id === "error-geometry-audit@v1" ||
     allowlisted?.task_id === "trajectory-archive-stage@v1"
   ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
@@ -3929,6 +4227,7 @@ export async function rebuildDurableExperimentView(
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
     allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+    allowlisted?.task_id === "error-geometry-audit@v1" ||
     allowlisted?.task_id === "trajectory-archive-stage@v1"
   ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
@@ -3995,6 +4294,7 @@ export async function rebuildDurableExperimentView(
       if (
         (allowlisted?.task_id === "partner-summary-evaluation@v1" ||
           allowlisted?.task_id === "mlip-refusal-audit@v1" ||
+          allowlisted?.task_id === "error-geometry-audit@v1" ||
           allowlisted?.task_id === "trajectory-archive-stage@v1") &&
         !pinnedInputBytes
       ) {
@@ -4681,7 +4981,8 @@ export async function restoreDurableExperimentBundle(
         part,
         raw,
         allowlisted.task_id === "partner-summary-evaluation@v1" ||
-          allowlisted.task_id === "mlip-refusal-audit@v1"
+          allowlisted.task_id === "mlip-refusal-audit@v1" ||
+          allowlisted.task_id === "error-geometry-audit@v1"
           ? inputBytes
           : null,
       );

@@ -320,7 +320,10 @@ fn write_secret_file_0600(path: &Path, contents: &[u8]) -> Result<()> {
 
 pub fn count_task_input_rows(task_id: &str, input_bytes: &[u8]) -> Result<usize> {
     match task_id {
-        "halide-rounding-audit@v1" | "bounded-simulation-batch@v1" | "mlip-refusal-audit@v1" => {
+        "halide-rounding-audit@v1"
+        | "bounded-simulation-batch@v1"
+        | "mlip-refusal-audit@v1"
+        | "error-geometry-audit@v1" => {
             let text = std::str::from_utf8(input_bytes).context("CSV input is not valid UTF-8")?;
             let non_empty = text.lines().filter(|l| !l.trim().is_empty()).count();
             if non_empty < 2 {
@@ -446,6 +449,13 @@ pub fn build_task_spec_json(
             "fp64_supercell_barrier_and_prewhitened_mahalanobis_refusal_v1",
             "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
             "meV_and_whitened_sigma",
+            "ieee754-binary64-rn",
+        ),
+        "error-geometry-audit@v1" => (
+            "lupine.mlip.error_geometry_audit_v1",
+            "fp64_voigt_finite_strain_t4_corruption_and_born_cone_gate_v1",
+            "little endian <dddd (fp64_mae_gpa, fp32_t4_corruption_gpa, born_min_eigen_gpa, gated_eigen_err_norm_gpa), no header, CSV order",
+            "GPa",
             "ieee754-binary64-rn",
         ),
         "partner-summary-evaluation@v1" => (

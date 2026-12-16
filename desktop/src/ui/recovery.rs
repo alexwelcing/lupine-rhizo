@@ -62,6 +62,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         DurableTaskKind::MlipRefusalAudit => {
             "SCIENTIFIC BATCH   ·   FP64 BARRIER & CAUSAL REFUSAL <dddd   ·   OFFLINE VERIFIED"
         }
+        DurableTaskKind::ErrorGeometryAudit => {
+            "SCIENTIFIC BATCH   ·   CUBIC ERROR GEOMETRY & BORN CONE <dddd   ·   OFFLINE VERIFIED"
+        }
         DurableTaskKind::PartnerSummaryEvaluation => {
             "PARTNER ON-SITE SUMMARY   ·   ZERO RAW COORDINATES   ·   OFFLINE VERIFIED"
         }
@@ -101,6 +104,28 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
             "{} supercell barrier & prewhitened Mahalanobis refusal rows replayed bit-for-bit",
             run.total_rows
         ),
+        DurableTaskKind::ErrorGeometryAudit => {
+            let stable_sum: usize = run
+                .parts
+                .iter()
+                .map(|p| match p.payload_detail {
+                    PartPayloadDetail::ErrorGeometryAudit { born_stable, .. } => born_stable,
+                    _ => 0,
+                })
+                .sum();
+            let refused_sum: usize = run
+                .parts
+                .iter()
+                .map(|p| match p.payload_detail {
+                    PartPayloadDetail::ErrorGeometryAudit { born_refused, .. } => born_refused,
+                    _ => 0,
+                })
+                .sum();
+            format!(
+                "{} cubic MLIP cells replayed bit-for-bit ({stable_sum} Born-stable · {refused_sum} Born-refused)",
+                run.total_rows
+            )
+        }
         DurableTaskKind::PartnerSummaryEvaluation => format!(
             "{} on-site SHA-256 structure commitments verified · 0 raw coordinates",
             run.total_rows
@@ -119,6 +144,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         }
         DurableTaskKind::MlipRefusalAudit => {
             "Recomputed bit-for-bit: FP64 supercell barrier readout + zero-leakage causal refusal."
+        }
+        DurableTaskKind::ErrorGeometryAudit => {
+            "Recomputed bit-for-bit: FP64 vs FP32 T4 strain curvature + Born eigen-cone gate."
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
             "Raw coordinates retained on-site; summary schema & SHA-256 commitments verified."
@@ -266,6 +294,18 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             "Max prevented FP32 ULP drift",
             format!("{max_fp32_error_display} (max D = {max_mahalanobis_display})"),
         ),
+        PartPayloadDetail::ErrorGeometryAudit {
+            cells,
+            born_stable,
+            born_refused,
+            mean_fp64_mae_display,
+            max_fp32_t4_display,
+        } => (
+            "Born mechanical stability gate",
+            format!("{cells} cells ({born_stable} Born-stable · {born_refused} Born-refused)"),
+            "Mean FP64 MAE · Max T4 FP32 noise",
+            format!("{mean_fp64_mae_display} · T4 {max_fp32_t4_display}"),
+        ),
         PartPayloadDetail::PartnerSummary {
             evaluated_records,
             keep_baseline,
@@ -306,6 +346,8 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
     let download_label: &'static str = match part.part_id.as_str() {
         "A" => "Download A.bin",
         "B" => "Download B.bin",
+        "C" => "Download C.bin",
+        "D" => "Download D.bin",
         _ => "Download part.bin",
     };
 
@@ -486,7 +528,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 ),
         )
         .child(body(
-            "Dispatch real sharded GPU workloads directly to Cloudflare D1 + R2 for outbound-HTTPS Colab A100/H100/L4 CUDA PTX execution, and verify every returned <dddd shard bit-for-bit in IEEE-754 binary64 inside this client.",
+            "Dispatch sharded GPU experiments from your browser or laptop, close your lid without interrupting active runs, attach any Colab or university SLURM CUDA node over outbound HTTPS (zero inbound firewall ports), and verify every returned <dddd IEEE-754 binary64 shard bit-for-bit in this client.",
             14.5,
             MUTED,
         ))
@@ -504,8 +546,19 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .gap(px(10.0))
                 .child(
                     action(
-                        "Dispatch GPU MLIP refusal (36 supercells)",
+                        "Dispatch GPU Error-Geometry (165 cells)",
                         true,
+                        Some(Glyph::Play),
+                        move || {
+                            desk.dispatch_cloud_gpu(CloudGpuWorkload::ErrorGeometryAudit165)
+                        },
+                    )
+                    .when(cloud_busy, |v| v.opacity(0.55)),
+                )
+                .child(
+                    action(
+                        "Dispatch GPU MLIP refusal (36 supercells)",
+                        false,
                         Some(Glyph::Play),
                         move || desk.dispatch_cloud_gpu(CloudGpuWorkload::MlipRefusalAudit36),
                     )
@@ -528,7 +581,13 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         move || desk.sync_latest_cloud_run(),
                     )
                     .when(cloud_busy, |v| v.opacity(0.55)),
-                ),
+                )
+                .child(action(
+                    "Copy GPU worker command",
+                    false,
+                    Some(Glyph::Save),
+                    move || desk.copy_gpu_worker_command(),
+                )),
         );
 
     let identity_card = surface()
@@ -649,6 +708,9 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 }
                 DurableTaskKind::MlipRefusalAudit => {
                     "MLIP refusal audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 for supercell barrier readout and prewhitened Mahalanobis causal refusal, enforcing zero barrier leakage on refused out-of-distribution structures."
+                }
+                DurableTaskKind::ErrorGeometryAudit => {
+                    "Error geometry & Born-cone audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 across finite-strain second differences, Taxonomy Type T4 single-precision rounding amplification, and cubic Born eigen-stiffness (K, C′, C₄₄) screening, enforcing zero residual leakage on the 11 mechanically unstable cells."
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
                     "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."

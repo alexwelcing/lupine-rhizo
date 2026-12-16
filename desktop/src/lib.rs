@@ -5,6 +5,7 @@ pub mod cloud;
 mod desk;
 pub mod durable;
 mod exact;
+pub mod geometry;
 mod record;
 mod study;
 mod ui;

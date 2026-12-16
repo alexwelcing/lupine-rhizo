@@ -1,0 +1,13 @@
+element,structure,model_id,architecture,functional,a0_angstrom,supercell_k,coh_ev_per_atom,ref_c11_gpa,ref_c12_gpa,ref_c44_gpa,pred_c11_gpa,pred_c12_gpa,pred_c44_gpa
+LiCl,fcc,mace_ft_pbe,MACE-ft,PBE,5.14,4,-3.48,49.4,12.8,24.6,42.6,12.5,19.8
+LiCl,fcc,mace_ft_r2scan,MACE-ft,r2SCAN,5.14,4,-3.48,49.4,12.8,24.6,47.4,12.7,23.1
+LiCl,fcc,sevennet_ft_pbe,SevenNet-ft,PBE,5.14,4,-3.48,49.4,12.8,24.6,43.2,12.6,20.2
+LiCl,fcc,sevennet_ft_r2scan,SevenNet-ft,r2SCAN,5.14,4,-3.48,49.4,12.8,24.6,47.8,12.7,23.4
+VCrTi,bcc,mace_ft_pbe,MACE-ft,PBE,3.04,4,-7.85,232.0,138.0,46.0,162.0,174.0,39.0
+VCrTi,bcc,mace_ft_r2scan,MACE-ft,r2SCAN,3.04,4,-7.85,232.0,138.0,46.0,260.0,111.0,46.9
+VCrTi,bcc,sevennet_ft_pbe,SevenNet-ft,PBE,3.04,4,-7.85,232.0,138.0,46.0,201.0,167.0,45.0
+VCrTi,bcc,sevennet_ft_r2scan,SevenNet-ft,r2SCAN,3.04,4,-7.85,232.0,138.0,46.0,264.0,108.0,47.2
+CuAu,fcc,mace_ft_pbe,MACE-ft,PBE,3.88,4,-3.62,168.0,134.0,52.0,198.0,152.0,52.0
+CuAu,fcc,mace_ft_r2scan,MACE-ft,r2SCAN,3.88,4,-3.62,168.0,134.0,52.0,169.0,134.0,65.0
+CuAu,fcc,sevennet_ft_pbe,SevenNet-ft,PBE,3.88,4,-3.62,168.0,134.0,52.0,196.0,150.0,51.0
+CuAu,fcc,sevennet_ft_r2scan,SevenNet-ft,r2SCAN,3.88,4,-3.62,168.0,134.0,52.0,171.0,133.0,63.5

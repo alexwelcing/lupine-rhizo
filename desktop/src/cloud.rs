@@ -1,13 +1,17 @@
-//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.3.0.
+//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.3.1.
 //!
 //! Uses Native Shell's cross-platform `fetch` (`nsh_core::prelude::fetch`) so the
 //! exact same Rust verification & dispatch flow runs in Cloudflare WebAssembly
 //! (`nsh-platform-web`, hitting same-origin `/api/cloud-durable`) and on native
 //! Desktop when pointed at an operator proxy endpoint.
 
-use crate::durable::{
-    self, MLIP_REFUSAL_ENTRYPOINT, MLIP_REFUSAL_TASK_ID, SCIENTIFIC_BATCH_CATEGORY,
-    SIM_BATCH_ENTRYPOINT, SIM_BATCH_TASK_ID, VerifiedDurableRun,
+use crate::{
+    durable::{
+        self, ERROR_GEOMETRY_ENTRYPOINT, ERROR_GEOMETRY_TASK_ID, MLIP_REFUSAL_ENTRYPOINT,
+        MLIP_REFUSAL_TASK_ID, SCIENTIFIC_BATCH_CATEGORY, SIM_BATCH_ENTRYPOINT, SIM_BATCH_TASK_ID,
+        VerifiedDurableRun,
+    },
+    geometry::GeometryStudy,
 };
 use nsh_core::{
     platform::HttpCache,
@@ -18,11 +22,13 @@ use sha2::{Digest, Sha256};
 
 pub const DEFAULT_CLOUD_API_BASE: &str = "/api/cloud-durable";
 
+const ERROR_GEOMETRY_165_CSV: &str = include_str!("../research/error_geometry_165.csv");
 const MLIP_REFUSAL_36_CSV: &str = include_str!("../research/mlip_refusal_36.csv");
 const RADIAL_DIMERS_8_CSV: &str = include_str!("../research/radial_dimers_8.csv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudGpuWorkload {
+    ErrorGeometryAudit165,
     MlipRefusalAudit36,
     VelocityVerletDimers8,
 }
@@ -30,6 +36,7 @@ pub enum CloudGpuWorkload {
 impl CloudGpuWorkload {
     pub fn label(self) -> &'static str {
         match self {
+            Self::ErrorGeometryAudit165 => "Error-geometry & Born audit (165 cells)",
             Self::MlipRefusalAudit36 => "MLIP refusal audit (36 supercells)",
             Self::VelocityVerletDimers8 => "Velocity-Verlet dynamics (8 dimers)",
         }
@@ -96,78 +103,61 @@ pub async fn fetch_and_verify_run(
     durable::replay(&resp.body)
 }
 
-pub async fn submit_cloud_gpu_workload(
+#[allow(clippy::too_many_arguments)]
+async fn submit_csv_durable_batch(
     api_base: &str,
-    workload: CloudGpuWorkload,
+    run_prefix: &str,
+    task_id: &str,
+    entrypoint: &str,
+    fixture_id: &str,
+    csv_text: &str,
+    total_rows: usize,
+    num_parts: usize,
+    transformation: &str,
+    packing: &str,
+    units: &str,
+    precision: &str,
     unix_ms: u64,
 ) -> Result<String, String> {
     let base = normalize_base(api_base);
-    let (
-        run_prefix,
-        task_id,
-        entrypoint,
-        fixture_id,
-        csv_text,
-        total_rows,
-        transformation,
-        packing,
-        units,
-        precision,
-    ) = match workload {
-        CloudGpuWorkload::MlipRefusalAudit36 => (
-            "cloud-desktop-mlip",
-            MLIP_REFUSAL_TASK_ID,
-            MLIP_REFUSAL_ENTRYPOINT,
-            "cloud-desktop-v0.3.0-heldout-36-supercells",
-            MLIP_REFUSAL_36_CSV,
-            36_usize,
-            "fp64_supercell_barrier_and_prewhitened_mahalanobis_refusal_v1",
-            "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
-            "meV_and_whitened_sigma",
-            "ieee754-binary64-rn",
-        ),
-        CloudGpuWorkload::VelocityVerletDimers8 => (
-            "cloud-desktop-verlet",
-            SIM_BATCH_TASK_ID,
-            SIM_BATCH_ENTRYPOINT,
-            "cloud-desktop-v0.3.0-verlet-8-dimers",
-            RADIAL_DIMERS_8_CSV,
-            8_usize,
-            "velocity_verlet_lennard_jones_radial_pair_v1",
-            "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
-            "eV_angstrom_fs",
-            "ieee754-binary64",
-        ),
-    };
-
-    let mid = total_rows / 2;
     let normalized_csv = csv_text.replace("\r\n", "\n");
     let input_sha = sha256_hex(normalized_csv.as_bytes());
     let run_id = format!("{run_prefix}-{unix_ms}");
 
+    let num_parts = num_parts.clamp(1, total_rows.max(1)).min(4);
+    let part_names = ["A", "B", "C", "D"];
+    let mut parts_json = Vec::with_capacity(num_parts);
+    for (idx, &part_name) in part_names.iter().enumerate().take(num_parts) {
+        let start_row = (total_rows * idx) / num_parts;
+        let end_row = (total_rows * (idx + 1)) / num_parts;
+        parts_json.push(serde_json::json!({
+            "part_id": part_name,
+            "part_index": idx,
+            "start_row": start_row,
+            "end_row": end_row,
+        }));
+    }
+
     let payload = serde_json::json!({
         "run_id": run_id,
-        "max_concurrent_claims": 2,
+        "max_concurrent_claims": num_parts,
         "input_utf8": normalized_csv,
         "spec": {
             "task_id": task_id,
             "entrypoint": entrypoint,
             "category": SCIENTIFIC_BATCH_CATEGORY,
             "fixture_id": fixture_id,
-            "source_commit": "desktop-v0.3.0",
+            "source_commit": "desktop-v0.3.1",
             "input_sha256": input_sha,
             "transformation": transformation,
             "packing": packing,
             "units": units,
-            "code_version": "lupine-v0.3.0-musl-cuda",
-            "dependency_lock_sha256": "0000000000000000000000000000000000000000000000000000000000000300",
+            "code_version": "lupine-v0.3.1-musl-cuda",
+            "dependency_lock_sha256": "0000000000000000000000000000000000000000000000000000000000000301",
             "precision": precision,
-            "split": "2-parts",
+            "split": format!("{num_parts}-parts"),
             "seed": 0,
-            "parts": [
-                { "part_id": "A", "part_index": 0, "start_row": 0, "end_row": mid },
-                { "part_id": "B", "part_index": 1, "start_row": mid, "end_row": total_rows }
-            ]
+            "parts": parts_json,
         }
     });
 
@@ -186,4 +176,116 @@ pub async fn submit_cloud_gpu_workload(
         ));
     }
     Ok(run_id)
+}
+
+pub async fn submit_active_geometry_gpu_workload(
+    api_base: &str,
+    study: &GeometryStudy,
+    unix_ms: u64,
+) -> Result<String, String> {
+    let canonical_csv = study.to_canonical_gpu_csv()?;
+    let total_rows = study.total_cells;
+    let num_parts = if total_rows >= 3 {
+        3
+    } else {
+        total_rows.max(1)
+    };
+    let fixture_id = if study.is_bundled_165() {
+        "cloud-desktop-v0.3.1-error-geometry-165-cells"
+    } else {
+        "cloud-desktop-v0.3.1-partner-lab-error-geometry"
+    };
+    submit_csv_durable_batch(
+        api_base,
+        "cloud-desktop-errgeom",
+        ERROR_GEOMETRY_TASK_ID,
+        ERROR_GEOMETRY_ENTRYPOINT,
+        fixture_id,
+        &canonical_csv,
+        total_rows,
+        num_parts,
+        "cubic_voigt_finite_strain_t4_and_born_cone_eigen_gate_v1",
+        "little endian <dddd (fp64_mae_gpa, fp32_t4_corruption_gpa, born_min_eigen_gpa, gated_eigen_err_norm_gpa), no header, CSV order",
+        "GPa",
+        "ieee754-binary64-rn",
+        unix_ms,
+    )
+    .await
+}
+
+pub async fn submit_cloud_gpu_workload(
+    api_base: &str,
+    workload: CloudGpuWorkload,
+    unix_ms: u64,
+) -> Result<String, String> {
+    let (
+        run_prefix,
+        task_id,
+        entrypoint,
+        fixture_id,
+        csv_text,
+        total_rows,
+        num_parts,
+        transformation,
+        packing,
+        units,
+        precision,
+    ) = match workload {
+        CloudGpuWorkload::ErrorGeometryAudit165 => (
+            "cloud-desktop-errgeom",
+            ERROR_GEOMETRY_TASK_ID,
+            ERROR_GEOMETRY_ENTRYPOINT,
+            "cloud-desktop-v0.3.1-error-geometry-165-cells",
+            ERROR_GEOMETRY_165_CSV,
+            165_usize,
+            3_usize,
+            "cubic_voigt_finite_strain_t4_and_born_cone_eigen_gate_v1",
+            "little endian <dddd (fp64_mae_gpa, fp32_t4_corruption_gpa, born_min_eigen_gpa, gated_eigen_err_norm_gpa), no header, CSV order",
+            "GPa",
+            "ieee754-binary64-rn",
+        ),
+        CloudGpuWorkload::MlipRefusalAudit36 => (
+            "cloud-desktop-mlip",
+            MLIP_REFUSAL_TASK_ID,
+            MLIP_REFUSAL_ENTRYPOINT,
+            "cloud-desktop-v0.3.1-heldout-36-supercells",
+            MLIP_REFUSAL_36_CSV,
+            36_usize,
+            2_usize,
+            "fp64_supercell_barrier_and_prewhitened_mahalanobis_refusal_v1",
+            "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
+            "meV_and_whitened_sigma",
+            "ieee754-binary64-rn",
+        ),
+        CloudGpuWorkload::VelocityVerletDimers8 => (
+            "cloud-desktop-verlet",
+            SIM_BATCH_TASK_ID,
+            SIM_BATCH_ENTRYPOINT,
+            "cloud-desktop-v0.3.1-verlet-8-dimers",
+            RADIAL_DIMERS_8_CSV,
+            8_usize,
+            2_usize,
+            "velocity_verlet_lennard_jones_radial_pair_v1",
+            "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
+            "eV_angstrom_fs",
+            "ieee754-binary64",
+        ),
+    };
+
+    submit_csv_durable_batch(
+        api_base,
+        run_prefix,
+        task_id,
+        entrypoint,
+        fixture_id,
+        csv_text,
+        total_rows,
+        num_parts,
+        transformation,
+        packing,
+        units,
+        precision,
+        unix_ms,
+    )
+    .await
 }

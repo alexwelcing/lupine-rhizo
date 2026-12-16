@@ -5,6 +5,7 @@
 use crate::{
     cloud::{self, CloudGpuWorkload, DEFAULT_CLOUD_API_BASE},
     durable::{self, VerifiedDurableRun},
+    geometry::{self, GeometrySettings, GeometrySourceKind, GeometryStudy, LAB_EXAMPLE_CSV},
     record,
     study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Order, Settings},
     validation::{self, Checks},
@@ -29,6 +30,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Study,
+    Geometry,
     Recovery,
     Lab,
     Methods,
@@ -64,10 +66,17 @@ fn blocking<T, F: FnOnce() -> T>(f: F) -> WasmBlocking<T> {
 }
 
 impl Page {
-    pub const ALL: [Self; 4] = [Self::Study, Self::Recovery, Self::Lab, Self::Methods];
+    pub const ALL: [Self; 5] = [
+        Self::Study,
+        Self::Geometry,
+        Self::Recovery,
+        Self::Lab,
+        Self::Methods,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Study => "Precision study",
+            Self::Geometry => "Error geometry",
             Self::Recovery => "Run recovery",
             Self::Lab => "Dynamics lab",
             Self::Methods => "Methods",
@@ -192,6 +201,9 @@ pub struct Desk {
     owner: Owner,
     pub page: Signal<Page>,
     pub analysis: Signal<Arc<Analysis>>,
+    pub geometry_study: Signal<Arc<GeometryStudy>>,
+    pub selected_element: Signal<usize>,
+    pub geometry_guide_open: Signal<bool>,
     pub durable_run: Signal<Arc<VerifiedDurableRun>>,
     pub selected: Signal<usize>,
     pub magnify: Signal<bool>,
@@ -215,6 +227,8 @@ impl Desk {
     pub fn new() -> Result<Self, String> {
         let study = Analysis::evaluate(Settings::default())?;
         study.reference_check()?;
+        let geometry_study = GeometryStudy::evaluate(GeometrySettings::default())?;
+        let selected_element = geometry_study.index_of_element("Au").unwrap_or(0);
         let durable_run = durable::bundled()?;
         let selected = study
             .index_of(EXAMPLE_FRAME)
@@ -231,6 +245,9 @@ impl Desk {
             owner: Owner::current(),
             page: signal(Page::Study),
             analysis: signal(Arc::new(study)),
+            geometry_study: signal(Arc::new(geometry_study)),
+            selected_element: signal(selected_element),
+            geometry_guide_open: signal(true),
             durable_run: signal(Arc::new(durable_run)),
             selected: signal(selected),
             magnify: signal(false),
@@ -272,7 +289,7 @@ impl Desk {
     }
 
     fn bind_shortcuts(self) {
-        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4"]
+        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5"]
             .into_iter()
             .zip(Page::ALL)
         {
@@ -294,6 +311,7 @@ impl Desk {
         for (key, shift) in [("left", -1), ("right", 1)] {
             on_key(key, move |_| match self.page.get_untracked() {
                 Page::Study => self.step_frame(shift),
+                Page::Geometry => self.step_element(shift),
                 Page::Lab => self.move_sample(shift),
                 Page::Recovery | Page::Methods => {}
             });
@@ -335,6 +353,175 @@ impl Desk {
             self.analysis
                 .with_untracked(|s| s.step(self.selected.get_untracked(), delta)),
         );
+    }
+
+    pub fn configure_geometry(self, f: impl FnOnce(&mut GeometrySettings)) {
+        let mut settings = self.geometry_study.with_untracked(|g| g.settings);
+        f(&mut settings);
+        let next = self
+            .geometry_study
+            .with_untracked(|g| g.reconfigure(settings));
+        match next {
+            Ok(study) => {
+                let len = study.elements.len();
+                self.geometry_study.set(Arc::new(study));
+                if len > 0 && self.selected_element.get_untracked() >= len {
+                    self.selected_element.set(0);
+                }
+                self.notice.set(None);
+            }
+            Err(err) => self.error(err),
+        }
+    }
+
+    pub fn reset_geometry(self) {
+        self.configure_geometry(|s| *s = GeometrySettings::default());
+        let default_idx = self
+            .geometry_study
+            .with_untracked(|g| g.index_of_element("Au").unwrap_or(0));
+        self.selected_element.set(default_idx);
+    }
+
+    pub fn load_geometry_preset(self, lab_example: bool) {
+        let res = if lab_example {
+            GeometryStudy::lab_example(GeometrySettings::default())
+        } else {
+            GeometryStudy::evaluate(GeometrySettings::default())
+        };
+        match res {
+            Ok(study) => {
+                let idx = if lab_example {
+                    0
+                } else {
+                    study.index_of_element("Au").unwrap_or(0)
+                };
+                let n_els = study.elements.len();
+                self.go(Page::Geometry);
+                self.geometry_study.set(Arc::new(study));
+                self.selected_element.set(idx);
+                if lab_example {
+                    self.info(format!(
+                        "Loaded 12-cell partner-lab fine-tuning example ({n_els} cubic phases: LiCl consensus ribbon, VCrTi decoupled + Born refusal, CuAu multi-axis)."
+                    ));
+                } else {
+                    self.info(format!(
+                        "Loaded 165-cell empirical foundation-MLIP benchmark ({n_els} cubic metals × 11 models)."
+                    ));
+                }
+            }
+            Err(err) => self.error(err),
+        }
+    }
+
+    pub fn save_geometry_template(self) {
+        if self.file_busy.get_untracked() {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.file_busy.set(true);
+            let clip = set_clipboard_text(LAB_EXAMPLE_CSV.to_owned());
+            self.owner.run(|| {
+                spawn(async move {
+                    let _ = clip.await;
+                    self.file_busy.set(false);
+                    self.info(
+                        "Copied 12-row cubic elasticity CSV template to clipboard. Paste into a .csv file, fill your models' C11/C12/C44 in GPa, and select 'Open CSV, study or run'.",
+                    );
+                });
+            });
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.file_busy.set(true);
+            let chosen = pick_save_path(
+                SaveDialog::new()
+                    .file_name("lab-elastic-template.csv")
+                    .filter(FileFilter::new("Elastic CSV template", ["csv"]))
+                    .button_label("Save template"),
+            );
+            self.owner.run(|| {
+                spawn(async move {
+                    let result: Result<_, String> = async {
+                        let Some(path) = chosen.await? else {
+                            return Ok(false);
+                        };
+                        blocking(move || record::write(&path, LAB_EXAMPLE_CSV.as_bytes(), true))
+                            .await
+                            .map_err(|_| "Save task stopped unexpectedly.")??;
+                        Ok(true)
+                    }
+                    .await;
+                    self.file_busy.set(false);
+                    match result {
+                        Ok(true) => self.info(
+                            "Saved lab-elastic-template.csv. Replace the rows with your models' C11/C12/C44 in GPa and open it via 'Open CSV, study or run'.",
+                        ),
+                        Ok(false) => {}
+                        Err(e) => self.error(e),
+                    }
+                });
+            });
+        }
+    }
+
+    pub fn copy_gpu_worker_command(self) {
+        let cmd = "./durable_session_worker daemon --worker-url https://<YOUR_CONTROL_PLANE_HOST> --device cuda --poll-ms 1000";
+        let clip = set_clipboard_text(cmd.to_owned());
+        self.owner.run(|| {
+            spawn(async move {
+                let _ = clip.await;
+                self.info(
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.3.1 release).",
+                );
+            });
+        });
+    }
+
+    pub fn step_element(self, delta: isize) {
+        let count = self.geometry_study.with_untracked(|g| g.elements.len());
+        if count > 0 {
+            let cur = self.selected_element.get_untracked();
+            let next = (cur as isize + delta).rem_euclid(count as isize) as usize;
+            self.selected_element.set(next);
+        }
+    }
+
+    pub fn verify_geometry(self) {
+        let result = self
+            .geometry_study
+            .with_untracked(|g| g.reconfigure(g.settings));
+        match result {
+            Ok(fresh) => {
+                if fresh.factorial.available {
+                    let p_clause = match fresh.factorial.perm_p {
+                        Some(p) => format!(", exact permutation p = {p:.4}"),
+                        None => String::new(),
+                    };
+                    self.info(format!(
+                        "Verified {} cubic elastic cells ({}/{} Born-stable in active view, {} Born-refused) · S_func = {:+.3}, S_arch = {:+.3}{p_clause}.",
+                        fresh.total_cells,
+                        fresh.born_stable_cells,
+                        fresh.active_cohort_cells,
+                        fresh.born_refused_cells,
+                        fresh.factorial.s_functional,
+                        fresh.factorial.s_architecture
+                    ));
+                } else {
+                    self.info(format!(
+                        "Verified {} cubic elastic cells across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}).",
+                        fresh.total_cells,
+                        fresh.elements.len(),
+                        fresh.born_stable_cells,
+                        fresh.active_cohort_cells,
+                        fresh.born_refused_cells,
+                        fresh.median_pr
+                    ));
+                }
+            }
+            Err(err) => self.error(err),
+        }
     }
 
     pub fn order(self) -> Order {
@@ -511,6 +698,29 @@ impl Desk {
         });
     }
 
+    pub fn dispatch_active_geometry_gpu(self) {
+        if self.cloud_busy.get_untracked() {
+            return;
+        }
+        let api_base = self.cloud_api_base();
+        let active_geom = self.geometry_study.get_untracked();
+        let n_cells = active_geom.total_cells;
+        let now_ms = nsh_core::time::unix_ms() as u64;
+        self.cloud_busy.set(true);
+        self.go(Page::Recovery);
+        self.cloud_status.set(format!(
+            "Submitting {n_cells}-cell elastic error-geometry & Born-cone audit to Cloudflare D1 + R2…"
+        ));
+        self.owner.run(|| {
+            spawn(async move {
+                let submitted =
+                    cloud::submit_active_geometry_gpu_workload(&api_base, &active_geom, now_ms)
+                        .await;
+                self.await_submitted_cloud_run(api_base, submitted).await;
+            });
+        });
+    }
+
     pub fn dispatch_cloud_gpu(self, workload: CloudGpuWorkload) {
         if self.cloud_busy.get_untracked() {
             return;
@@ -526,69 +736,77 @@ impl Desk {
         self.owner.run(|| {
             spawn(async move {
                 let submitted = cloud::submit_cloud_gpu_workload(&api_base, workload, now_ms).await;
-                let run_id = match submitted {
-                    Ok(id) => id,
-                    Err(err) => {
-                        self.cloud_busy.set(false);
-                        self.cloud_status
-                            .set(format!("Submission failed: {err}"));
-                        self.error(err);
-                        return;
-                    }
-                };
-                self.cloud_status.set(format!(
-                    "Submitted {run_id} · awaiting Colab GPU pull daemon & verifying shards…"
-                ));
-                self.info(format!(
-                    "Submitted {run_id} to Cloudflare; polling live GPU execution & replay…"
-                ));
-
-                let mut completed_ok = false;
-                for poll in 0..24 {
-                    if let Ok(verified) = cloud::fetch_and_verify_run(&api_base, &run_id).await {
-                        let done = verified.bundle.run.can_claim_success;
-                        let v_count = verified.verified_parts_count;
-                        let t_count = verified.parts.len();
-                        let gpu_summary = verified
-                            .parts
-                            .iter()
-                            .find_map(|p| p.accepted_device.as_ref())
-                            .and_then(|d| {
-                                d.gpu_name.as_ref().map(|g| {
-                                    format!(
-                                        "{g} ({})",
-                                        d.compute_capability.as_deref().unwrap_or("cuda")
-                                    )
-                                })
-                            })
-                            .unwrap_or_else(|| "awaiting GPU worker".into());
-                        self.durable_run.set(Arc::new(verified));
-                        if done {
-                            self.cloud_status.set(format!(
-                                "Completed on Cloud GPU · {run_id} · {gpu_summary} · {v_count}/{t_count} parts bit-exact"
-                            ));
-                            self.info(format!(
-                                "Cloud GPU run {run_id} completed & verified bit-for-bit ({gpu_summary})."
-                            ));
-                            completed_ok = true;
-                            break;
-                        } else {
-                            self.cloud_status.set(format!(
-                                "Executing {run_id} ({v_count}/{t_count} parts verified · poll {}/24)…",
-                                poll + 1
-                            ));
-                        }
-                    }
-                    timer(Duration::from_millis(1500)).await;
-                }
-                if !completed_ok {
-                    self.cloud_status.set(format!(
-                        "Run {run_id} registered in Cloudflare (queued for Colab GPU pull daemon). Select 'Sync latest cloud run' anytime."
-                    ));
-                }
-                self.cloud_busy.set(false);
+                self.await_submitted_cloud_run(api_base, submitted).await;
             });
         });
+    }
+
+    async fn await_submitted_cloud_run(
+        self,
+        api_base: String,
+        submitted: Result<String, String>,
+    ) {
+        let run_id = match submitted {
+            Ok(id) => id,
+            Err(err) => {
+                self.cloud_busy.set(false);
+                self.cloud_status
+                    .set(format!("Submission failed: {err}"));
+                self.error(err);
+                return;
+            }
+        };
+        self.cloud_status.set(format!(
+            "Submitted {run_id} · awaiting Colab GPU pull daemon & verifying shards…"
+        ));
+        self.info(format!(
+            "Submitted {run_id} to Cloudflare; polling live GPU execution & replay…"
+        ));
+
+        let mut completed_ok = false;
+        for poll in 0..24 {
+            if let Ok(verified) = cloud::fetch_and_verify_run(&api_base, &run_id).await {
+                let done = verified.bundle.run.can_claim_success;
+                let v_count = verified.verified_parts_count;
+                let t_count = verified.parts.len();
+                let gpu_summary = verified
+                    .parts
+                    .iter()
+                    .find_map(|p| p.accepted_device.as_ref())
+                    .and_then(|d| {
+                        d.gpu_name.as_ref().map(|g| {
+                            format!(
+                                "{g} ({})",
+                                d.compute_capability.as_deref().unwrap_or("cuda")
+                            )
+                        })
+                    })
+                    .unwrap_or_else(|| "awaiting GPU worker".into());
+                self.durable_run.set(Arc::new(verified));
+                if done {
+                    self.cloud_status.set(format!(
+                        "Completed on Cloud GPU · {run_id} · {gpu_summary} · {v_count}/{t_count} parts bit-exact"
+                    ));
+                    self.info(format!(
+                        "Cloud GPU run {run_id} completed & verified bit-for-bit ({gpu_summary})."
+                    ));
+                    completed_ok = true;
+                    break;
+                } else {
+                    self.cloud_status.set(format!(
+                        "Executing {run_id} ({v_count}/{t_count} parts verified · poll {}/24)…",
+                        poll + 1
+                    ));
+                }
+            }
+            timer(Duration::from_millis(1500)).await;
+        }
+        if !completed_ok {
+            self.cloud_status.set(format!(
+                "Run {run_id} registered in Cloudflare (queued for Colab GPU pull daemon). Select 'Sync latest cloud run' anytime."
+            ));
+        }
+        self.cloud_busy.set(false);
     }
 
     pub fn save_durable_part(self, part_index: usize) {
@@ -654,6 +872,7 @@ impl Desk {
         );
         enum OpenedDocument {
             Study(Analysis, usize, String, bool),
+            Geometry(Arc<GeometryStudy>, usize, String, bool),
             Durable(Arc<VerifiedDurableRun>),
             ExperimentReceipt(String),
         }
@@ -669,6 +888,26 @@ impl Desk {
                             .extension()
                             .and_then(|x| x.to_str())
                             .is_some_and(|v| v.eq_ignore_ascii_case("csv"));
+                        if csv && geometry::is_geometry_csv(&data) {
+                            let geom =
+                                GeometryStudy::from_csv_bytes(&data, GeometrySettings::default())?;
+                            let sel = geom.index_of_element("Au").unwrap_or(0);
+                            return Ok::<_, String>(OpenedDocument::Geometry(
+                                Arc::new(geom),
+                                sel,
+                                record::digest(&data),
+                                true,
+                            ));
+                        }
+                        if !csv && geometry::is_geometry_study_json(&data) {
+                            let (geom, sel, sha) = GeometryStudy::replay_document(&data)?;
+                            return Ok::<_, String>(OpenedDocument::Geometry(
+                                Arc::new(geom),
+                                sel,
+                                sha,
+                                false,
+                            ));
+                        }
                         if !csv && durable::is_durable_run_json(&data) {
                             let verified = durable::replay(&data)?;
                             return Ok::<_, String>(OpenedDocument::Durable(Arc::new(verified)));
@@ -722,6 +961,24 @@ impl Desk {
                             )
                         });
                     }
+                    Ok(Some(OpenedDocument::Geometry(geom, sel, hash, csv))) => {
+                        let cells = geom.total_cells;
+                        let els = geom.elements.len();
+                        let stable = geom.born_stable_cells;
+                        self.go(Page::Geometry);
+                        self.geometry_study.set(geom);
+                        self.selected_element.set(sel);
+                        self.info(if csv {
+                            format!(
+                                "Imported {cells} cubic elastic predictions across {els} phases ({stable}/{cells} Born-stable). Save study includes your CSV."
+                            )
+                        } else {
+                            format!(
+                                "Verified saved error-geometry study ({cells} cells across {els} phases, {stable} Born-stable). File SHA-256 {}…",
+                                &hash[..16]
+                            )
+                        });
+                    }
                     Ok(Some(OpenedDocument::Durable(verified))) => {
                         let run_id = verified.bundle.run.run_id.clone();
                         let verified_parts = verified.verified_parts_count;
@@ -750,6 +1007,7 @@ impl Desk {
         let current_page = self.page.get_untracked();
         let lab = current_page == Page::Lab;
         let recovery = current_page == Page::Recovery;
+        let is_geom = current_page == Page::Geometry;
         let run = self.slot().result.get_untracked();
         if lab && run.is_none() {
             self.error("Complete a local run before saving a receipt.");
@@ -757,12 +1015,25 @@ impl Desk {
         }
         let durable_bytes =
             recovery.then(|| self.durable_run.with_untracked(|r| r.raw_document.clone()));
+        let geom_snapshot = is_geom.then(|| {
+            (
+                self.geometry_study.get_untracked(),
+                self.selected_element.get_untracked(),
+            )
+        });
         let study = self.analysis.get_untracked();
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
         let name = if lab {
             "lupine-run.json"
         } else if recovery {
             "recovered-run.lupine.json"
+        } else if let Some((ref g, _)) = geom_snapshot {
+            match g.source_kind {
+                GeometrySourceKind::BundledBenchmark165 => "error-geometry.lupine.json",
+                GeometrySourceKind::LabExample12 | GeometrySourceKind::CustomLabCsv => {
+                    "lab-error-geometry.lupine.json"
+                }
+            }
         } else if study.local() {
             "energy-pairs.lupine.json"
         } else {
@@ -791,6 +1062,8 @@ impl Desk {
                 }
             } else if let Some(raw) = durable_bytes {
                 Ok(raw)
+            } else if let Some((g, sel)) = geom_snapshot {
+                g.to_document_bytes(sel)
             } else {
                 record::document(&study, frame)
             };
@@ -848,6 +1121,8 @@ impl Desk {
                                 }))?
                             } else if let Some(raw) = durable_bytes {
                                 raw
+                            } else if let Some((g, sel)) = geom_snapshot {
+                                g.to_document_bytes(sel)?
                             } else {
                                 record::document(&study, frame)?
                             };

@@ -30,3 +30,4 @@ For an extreme input, compare 2⁶⁴ eV with 1 eV. The integer difference is 18
 
 * [Original record](https://archive.materialscloud.org/records/ayqpn-1h711) and `MatCloud.zip` SHA-256 `055db60891b52d9f35704c7bbbe4c38faf9e29e1aa40a821242ceb5e8db4259e`.
 * Local `halides.csv` SHA-256 `89f8483b44ee3d34fb1d0eecf53efc71ad9bceff766646ff8fa8ba68dfce953e`. The new pairing, filters, numerical experiment and interpretation are Lupine's.
+* Local `error_geometry_165.csv` SHA-256 `011618c445a1c3a1e8d1a790e1c1cbaeb395c1150d0ea9fff9cef6a029f5040c` (15 cubic metals across the 4×2 MatPES `{M3GNet, TensorNet, CHGNet-MatPES, QET} × {PBE, r2SCAN}` factorial and `{MACE-MP-0, CHGNet-0.4.2, Orb-v3}` anchors against frozen Simmons & Wang 1971 cubic elastic references; reproduces `replication/error-geometry/data/expected_results.json` to `< 10⁻⁹` while tracking Born mechanical stability and T4 finite-strain rounding sensitivity).
