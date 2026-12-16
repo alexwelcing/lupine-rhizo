@@ -1,3 +1,19 @@
+# Lupine Desktop
+
+**Can two different energies look identical and still pass your tolerance?** In the bundled lithium halide study, rounding two totals to 32 bits erases a 1.179750 meV gap. The error slips under the 1.5 meV limit. Open **Inspect 1 erased gap** and switch to **Subtract first** to see how the result changes.
+
+[Download 0.2.0 for Linux, Windows or experimental Mac](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.2.0) · [Interactive example (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-replay.html) · [Watch the walkthrough (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Try five example pairs](desktop/research/try.csv) · [Build and verify](desktop/README.md)
+
+[![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
+
+[Data, credit and scope](desktop/research/README.md) · Tisi, Pozdnyakov and Ceriotti, Materials Cloud Archive, CC BY 4.0. Lupine paired the energies and calculated the rounding errors.
+
+The Native Shell application also accepts a local CSV and saves self-contained studies. Use **Dynamics lab** to check a LAMMPS or PyTorch + TensorLean environment on a fixed dimer. See the [environment guide](desktop/engines/README.md) for the exact scope. The [research branch](https://github.com/alexwelcing/lupine-rhizo/tree/main) continues separately.
+
+The Windows preview is unsigned and the Mac build is experimental. See [test results and limitations](desktop/verification/README.md#platform-status-for-020). For test reports, include the desktop version, operating system, processor architecture, steps, expected result and what happened. Exclude private simulations, local paths and credentials from public reports.
+
+---
+
 # Lupine Rhizo
 
 Lupine Science measures where machine-learned models of atoms go wrong, against

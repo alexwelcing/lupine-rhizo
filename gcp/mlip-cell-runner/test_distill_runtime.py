@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import pathlib
-import sys
+import subprocess
 
 import numpy as np
 import pytest
@@ -17,6 +17,12 @@ from lupine_distill_runtime import (
     RustPolicyEngine,
 )
 from lupine_distill_runtime.events import RuntimeEventLog  # noqa: E402
+
+
+# The production runner passes a mounted report explicitly. A wheel has no
+# repository data directory relative to its installed policy_engine module.
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+BINDING_REPORT = ROOT / "data" / "y_matrix_runs" / "env_field_binding_report.json"
 
 
 class MockCalculator(Calculator):
@@ -71,9 +77,26 @@ def manifest(structure_id: str, offset: float = 0.0):
     }
 
 
-def distill_bin() -> pathlib.Path:
-    exe = "distill.exe" if sys.platform.startswith("win") else "distill"
-    return pathlib.Path(__file__).resolve().parents[2] / "distill" / "target" / "debug" / exe
+@pytest.fixture(scope="module")
+def distill() -> pathlib.Path:
+    """Ask Cargo for this checkout's executable, including custom target directories."""
+    cargo_manifest = ROOT / "distill" / "Cargo.toml"
+    build = subprocess.run(
+        [
+            "cargo", "build", "--locked", "--manifest-path", str(cargo_manifest),
+            "--bin", "distill", "--message-format=json-render-diagnostics",
+        ],
+        check=True, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    (binary,) = (
+        pathlib.Path(event["executable"])
+        for event in map(json.loads, build.stdout.splitlines())
+        if event["reason"] == "compiler-artifact"
+        and event["target"]["name"] == "distill"
+        and event.get("executable")
+    )
+    assert binary.is_file(), f"Missing Cargo output: {binary}"
+    return binary
 
 
 def test_leakage_guard_rejects_structural_overlap():
@@ -287,10 +310,7 @@ def test_support_model_emits_per_prediction_ribbon_distance():
     assert model.diagnostics["ribbon_feature_distance_proxy"] == pytest.approx(distance)
 
 
-def test_distill_session_can_delegate_policy_to_rust():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_distill_session_can_delegate_policy_to_rust(distill):
     session = DistillSession(
         profile="accuracy",
         run_id="run",
@@ -298,6 +318,7 @@ def test_distill_session_can_delegate_policy_to_rust():
         row_id="energy_volume",
         mlip_id="chgnet",
         policy_engine_name="rust",
+        env_field_report_path=str(BINDING_REPORT),
         distill_bin=str(distill),
         ribbon_version="hyperribbon-v1",
     )
@@ -317,10 +338,7 @@ def test_distill_session_can_delegate_policy_to_rust():
     assert not any(action["action"].startswith("delta_correct") for action in prediction["distill"]["interventions"])
 
 
-def test_distill_session_forwards_selected_policy_limits_to_rust(tmp_path):
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_distill_session_forwards_selected_policy_limits_to_rust(distill, tmp_path):
     limits_path = tmp_path / "policy_limits.json"
     limits_path.write_text(json.dumps({
         "max_energy_bias_ev_per_atom": 2.0,
@@ -336,6 +354,7 @@ def test_distill_session_forwards_selected_policy_limits_to_rust(tmp_path):
         row_id="energy_volume",
         mlip_id="chgnet",
         policy_engine_name="rust",
+        env_field_report_path=str(BINDING_REPORT),
         distill_bin=str(distill),
         ribbon_version="hyperribbon-v2-local",
         policy_limits_path=str(limits_path),
@@ -347,17 +366,23 @@ def test_distill_session_forwards_selected_policy_limits_to_rust(tmp_path):
         diagnostics={"energy_bias_candidate_ev_per_atom": -1.4},
     )
 
-    [prediction] = session.apply_row_policy([{"structure_id": "s", "energy_ev_per_atom": 1.0}])
+    prediction, blocked = session.apply_row_policy([
+        {"material_id": "Ni-fcc-conventional", "energy_ev_per_atom": 1.0},
+        {"material_id": "Pt-fcc-conventional", "energy_ev_per_atom": 1.0},
+    ])
 
+    # A generous numeric limit cannot overrule a material-specific refusal.
+    assert blocked["energy_ev_per_atom"] == 1.0
+    actions = blocked["distill"]["interventions"]
+    assert not any(a["action"].startswith("delta_correct") for a in actions)
+    reasons = [a["theorem_ref"] for a in actions if a["action"] == "skip_correction"]
+    assert len(reasons) == 1 and reasons[0].endswith(".field_refused_chgnet_Pt")
     assert prediction["energy_ev_per_atom"] == pytest.approx(-0.4)
     assert any(action["action"] == "delta_correct" for action in prediction["distill"]["interventions"])
     assert session.summary()["policy_limits_path"] == str(limits_path)
 
 
-def test_rust_policy_engine_batches_decisions():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_rust_policy_engine_batches_decisions(distill):
     engine = RustPolicyEngine(distill_bin=str(distill), ribbon_version="hyperribbon-v1")
     model = DistillSupportModel(
         row_id="energy_volume",
@@ -381,10 +406,7 @@ def test_rust_policy_engine_batches_decisions():
     assert all(decision.decision_id for decision in decisions)
 
 
-def test_rust_policy_bridge_does_not_apply_ungated_candidate_correction():
-    distill = distill_bin()
-    if not distill.exists():
-        pytest.skip("distill binary has not been built")
+def test_rust_policy_bridge_does_not_apply_ungated_candidate_correction(distill):
     engine = RustPolicyEngine(distill_bin=str(distill), ribbon_version="hyperribbon-v1")
     model = DistillSupportModel(
         row_id="forces",

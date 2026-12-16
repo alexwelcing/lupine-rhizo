@@ -1,0 +1,10 @@
+{
+  "name": "Lupine",
+  "id": "dev.lupine.Lupine",
+  "version": "0.2.0",
+  "build": 3,
+  "icon": "packaging/icons/lupine.png",
+  "appearance": "light",
+  "rust": ".",
+  "root": "App"
+}

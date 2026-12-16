@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic converter: Z1 union campaign -> lupine.visualization-bundle.v1.
+"""Deterministic converter: Z1 union campaign -> versioned visualization bundle.
 
 Phase 0 of `docs/plans/2026-07-24-visualization-pipeline-plan.md` ("science
 contract and golden bundles"). Builds one immutable visualization bundle for a
@@ -31,7 +31,10 @@ Derived scalars are recomputed from the raw sources with the frozen protocol
 (`select_extrema` / `build_anchor_set` mirrored from
 `gcp/mlip-cell-runner/z1_sparse_dft.py`; T1 gate reused from
 `tools/analysis/t1_wander.py`) and cross-checked EXACTLY against the campaign
-record of record. Any disagreement refuses the build.
+record. Any disagreement refuses the build.
+Current records emit v2. Archived records with the original policy retain v1.
+Missing source sidecars are reported separately from failed hash checks. Run
+`just path-replay` to exercise the converter using archived single-path inputs.
 
 Usage:
   python tools/analysis/build_visualization_bundle.py --path-index 16 \
@@ -60,12 +63,24 @@ from t1_wander import (  # noqa: E402
     analyze_offsets,
 )
 
-SCHEMA_ID = "lupine.visualization-bundle.v1"
-TOOL_VERSION = "1.2.0"  # 1.2.0: path-0 diagnostics absent/not-implied; stale checkout-dependent source locators are rejected
+LEGACY_SCHEMA_ID = "lupine.visualization-bundle.v1"
+SCHEMA_ID = "lupine.visualization-bundle.v2"
+TOOL_VERSION = "2.0.0"
+
+# The checked-in vocabulary migration retained the original producer ID. Only
+# this exact payload can carry that stale ID. Source evidence remains immutable.
+MIGRATED_PAYLOAD_ID = "sha256:d1d556b7c74fa5c22e27a4e0b9a572d1f91b8d90396bfbe9975c68c0743bc609"
+ARCHIVED_PAYLOAD_ID = "sha256:539ca24f3729b93aed2f6258c606ce888ff7df1c1be88f5fa2dc62f40731c05a"
+MIGRATION_WARNING = (
+    "This campaign reports the archived ID from before its vocabulary migration. "
+    "Use campaign_sha256 for the recomputed payload and campaign_reported_sha256 "
+    "for the original claim."
+)
+
 TOOL_PATH = "tools/analysis/build_visualization_bundle.py"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_PATH = REPO_ROOT / "schemas" / "visualization" / "lupine.visualization-bundle.v1.schema.json"
+SCHEMA_DIR = REPO_ROOT / "schemas" / "visualization"
 DEFAULT_PANEL = REPO_ROOT / "data" / "candidates" / "z1_nebdft2k_barriers.lock.json"
 DEFAULT_CAMPAIGN = REPO_ROOT / "data" / "candidates" / "z1-union-campaign.json"
 DEFAULT_ANCHORS_ROOT = Path("/tmp/z1-union-local/anchors")
@@ -106,7 +121,10 @@ REACTION_COORDINATE_DEFINITION = (
     "NOT time, NOT dynamics, and implies no equal elapsed time."
 )
 
-VERDICT_RANK = {"strong_win": 0, "win": 1, "loss": 2, "incomplete": 3}
+# The campaign schema id did not change with this vocabulary change. Keep the
+# archived convention separate so a current check can never become a strong win.
+CHECK_LABEL = {LEGACY_SCHEMA_ID: "strong_win", SCHEMA_ID: "self_consistency_check"}
+VERDICT_RANK = {"strong_win": 0, "self_consistency_check": 0, "win": 1, "loss": 2, "incomplete": 3}
 
 
 class BundleError(RuntimeError):
@@ -147,8 +165,8 @@ def load_json_strict(path: Path) -> dict | list:
             path.read_text(encoding="utf-8"),
             parse_constant=_reject,
         )
-    except json.JSONDecodeError as exc:
-        raise BundleError(f"{path}: invalid JSON: {exc}") from exc
+    except (OSError, ValueError) as exc:
+        raise BundleError(f"{path}: cannot read strict JSON: {exc}") from exc
 
 
 # --- Frozen protocol logic, mirrored from z1_sparse_dft.py -----------------------
@@ -193,12 +211,20 @@ def missing(status: str, note: str | None = None) -> dict:
 
 # --- Source loading + sidecar verification ----------------------------------------
 
+def _sidecar_digest(path: Path) -> str | None:
+    try:
+        fields = path.read_text(encoding="utf-8").split()
+    except (OSError, UnicodeError):
+        return None
+    return fields[0] if fields else None
+
+
 def verify_sidecar(path: Path) -> None:
-    """Fail closed when a `<file>.sha256` sidecar disagrees with the file."""
+    """Check an optional source sidecar. The producer can also emit bare JSON."""
     sidecar = path.with_name(path.name + ".sha256")
-    if not sidecar.is_file():
+    if not sidecar.exists():
         return
-    expected = sidecar.read_text(encoding="utf-8").split()[0].strip()
+    expected = _sidecar_digest(sidecar)
     actual = sha256_file(path)
     if expected != actual:
         raise BundleError(
@@ -264,6 +290,8 @@ def source_artifact(role: str, uri: str, path: Path, schema: str | None) -> dict
 def load_campaign(path: Path) -> dict:
     verify_sidecar(path)
     campaign = load_json_strict(path)
+    if not isinstance(campaign, dict):
+        raise BundleError(f"{path}: expected a campaign object")
     if campaign.get("schema") != CAMPAIGN_SCHEMA:
         raise BundleError(
             f"{path}: expected schema {CAMPAIGN_SCHEMA}, got {campaign.get('schema')!r}"
@@ -274,6 +302,8 @@ def load_campaign(path: Path) -> dict:
 def load_panel(path: Path) -> dict:
     verify_sidecar(path)
     panel = load_json_strict(path)
+    if not isinstance(panel, dict):
+        raise BundleError(f"{path}: expected a panel object")
     if panel.get("schema") != PANEL_SCHEMA:
         raise BundleError(
             f"{path}: expected schema {PANEL_SCHEMA}, got {panel.get('schema')!r}"
@@ -642,11 +672,86 @@ def build_selection(
 
 # --- Quality gates -------------------------------------------------------------------
 
-def path_verdict(abs_error_mev: float | None, complete: bool) -> str:
+def bundle_schema(schema_id: str) -> dict:
+    if not isinstance(schema_id, str) or schema_id not in CHECK_LABEL:
+        raise BundleError(f"unsupported visualization schema {schema_id!r}")
+    return json.loads((SCHEMA_DIR / f"{schema_id}.schema.json").read_bytes())
+
+
+def policy_schema(thresholds: dict) -> str:
+    """The frozen producer uses inclusive 15/40 meV and a distinct 40 meV T1 gate."""
+    if not isinstance(thresholds, dict):
+        raise BundleError("missing campaign thresholds")
+    for schema, label in CHECK_LABEL.items():
+        expected = {f"{label}_mev": 15.0, "win_mev": 40.0, "t1_gate_mev": 40.0}
+        if {k: v for k, v in thresholds.items() if k != "basis"} == expected:
+            if isinstance(thresholds.get("basis"), str) and thresholds["basis"].strip():
+                return schema
+    raise BundleError("expected one unambiguous frozen 15/40 meV threshold policy and basis")
+
+
+def campaign_policy(campaign: dict) -> str:
+    """Check the producer's vocabulary and denominator against the actual records."""
+    schema = policy_schema(campaign.get("thresholds"))
+    label = CHECK_LABEL[schema]
+    summaries = campaign.get("per_model_summary")
+    paths = campaign.get("per_path")
+    if not isinstance(summaries, dict) or set(summaries) != set(MODELS):
+        raise BundleError("missing or unexpected campaign model summaries")
+    if not isinstance(paths, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("per_model"), dict) for row in paths
+    ):
+        raise BundleError("missing or malformed campaign paths")
+    for model, summary in summaries.items():
+        if not isinstance(summary, dict) or set(CHECK_LABEL.values()).intersection(summary) != {label}:
+            raise BundleError(f"{model}: mixed or missing campaign policy labels")
+        guided = [row["per_model"][model] for row in paths if model in row["per_model"]]
+        if not all(isinstance(entry, dict) for entry in guided):
+            raise BundleError(f"{model}: malformed path summary")
+        errors = [
+            e for entry in guided if (e := entry.get("same_engine_abs_error_mev")) is not None
+        ]
+        if not all(type(e) in (int, float) and math.isfinite(e) and e >= 0 for e in errors):
+            raise BundleError(f"{model}: invalid same-engine error")
+        mae = math.fsum(errors) / len(errors) if errors else None
+        expected = path_verdict(mae, len(errors) == len(guided) > 0, schema)
+        if (
+            summary.get("paths_guided") != len(guided)
+            or summary.get("paths_with_same_engine_error") != len(errors)
+            or "same_engine_mae_mev" not in summary
+            or summary["same_engine_mae_mev"] != mae
+            or summary.get("verdict") != expected
+            or summary.get("win") is not (expected in {label, "win"})
+            or summary[label] is not (expected == label)
+        ):
+            raise BundleError(f"{model}: campaign verdict or denominator disagrees with its records")
+    return schema
+
+
+def campaign_identity(campaign: dict, schema: str) -> dict:
+    """Reproduce union_pilot.py's indent=1 payload hash, separate from the file hash."""
+    payload = {k: v for k, v in campaign.items() if k != "campaign_sha256"}
+    try:
+        raw = json.dumps(payload, indent=1, sort_keys=True, allow_nan=False) + "\n"
+    except ValueError as exc:
+        raise BundleError(f"invalid campaign payload: {exc}") from exc
+    computed = digest_id(sha256_bytes(raw.encode("utf-8")))
+    reported = campaign.get("campaign_sha256")
+    if reported != computed and (schema, computed, reported) != (
+        SCHEMA_ID, MIGRATED_PAYLOAD_ID, ARCHIVED_PAYLOAD_ID
+    ):
+        raise BundleError("campaign payload hash does not recompute")
+    fields = {"campaign_sha256": computed, "campaign_version": campaign["schema"]}
+    if schema == SCHEMA_ID:
+        fields["campaign_reported_sha256"] = reported
+    return fields
+
+
+def path_verdict(abs_error_mev: float | None, complete: bool, schema: str = SCHEMA_ID) -> str:
     if not complete or abs_error_mev is None:
         return "incomplete"
     if abs_error_mev <= 15.0:
-        return "strong_win"
+        return CHECK_LABEL[schema]
     if abs_error_mev <= 40.0:
         return "win"
     return "loss"
@@ -660,6 +765,7 @@ def build_quality_gates(
     reference_barrier_ev: float,
     selection: dict,
 ) -> dict:
+    schema = policy_schema(campaign_thresholds)
     dense_complete = len(pool) == image_count
     dense_energies = None
     dense_barrier = None
@@ -688,10 +794,15 @@ def build_quality_gates(
                 "dense_barrier_ev": dense_barrier,
                 "same_engine_signed_error_mev": se_signed,
                 "same_engine_abs_error_mev": abs(se_signed),
-                "verdict": path_verdict(abs(se_signed), True),
+                "verdict": path_verdict(abs(se_signed), True, schema),
             }
         else:
-            per_model_same[model] = {"complete": True, "verdict": "incomplete"}
+            # A complete sparse subset can exist without a complete dense reference.
+            per_model_same[model] = {
+                "complete": True,
+                "sparse_barrier_ev": sparse,
+                "verdict": "incomplete",
+            }
 
     gate = analyze_offsets(
         [
@@ -715,7 +826,7 @@ def build_quality_gates(
     return {
         "thresholds_mev": {
             "win": float(campaign_thresholds["win_mev"]),
-            "strong_win": float(campaign_thresholds["strong_win_mev"]),
+            CHECK_LABEL[schema]: float(campaign_thresholds[CHECK_LABEL[schema] + "_mev"]),
             "t1_gate": float(campaign_thresholds["t1_gate_mev"]),
         },
         "denominator_policy": (
@@ -772,6 +883,9 @@ def build_quality_gates(
             "cross_engine_contaminated": cross_engine_contaminated,
             "label": label,
             "interpretation": (
+                "A self-consistency check compares sparse and dense GPAW on this path. "
+                "It establishes no agreement with VASP. Read the T1 verdict separately."
+                if schema == SCHEMA_ID else
                 "The label combines the primary same-engine basis with the T1 "
                 "convention-wander gate. A contaminated T1 verdict means the "
                 "cross-engine numbers measure engine-convention luck; e.g. "
@@ -793,13 +907,12 @@ def crosscheck_campaign(
     path_index: int,
     image_count: int,
     pool: dict[int, dict],
-    model_predictions: dict[str, dict | None],
     models_missing: dict[str, str],
     selection: dict,
     gates: dict,
     reference_barrier_ev: float,
 ) -> None:
-    """Every derived scalar must equal the campaign record of record, exactly."""
+    """Every derived scalar must equal the campaign record exactly."""
     _expect(record.get("path_index") == path_index, "path_index mismatch")
     _expect(record.get("image_count") == image_count, "image_count mismatch")
     _expect(record.get("anchors_evaluated") == sorted(pool), "anchors_evaluated mismatch")
@@ -842,6 +955,7 @@ def crosscheck_campaign(
         record.get("reference_barrier_ev") == reference_barrier_ev,
         "reference_barrier_ev mismatch",
     )
+    _expect(set(record["per_model"]) == set(selection["per_model"]), "model coverage mismatch")
     for model, expected in record.get("per_model", {}).items():
         got = selection["per_model"][model]
         _expect(got["nominated"] == expected["anchor_indices"], f"{model}: anchor_indices")
@@ -965,6 +1079,19 @@ def build_diagnostics(
 
 # --- Model artifacts -----------------------------------------------------------------
 
+def _prediction_issue(prediction: dict | None, image_count: int) -> str | None:
+    if prediction is None:
+        return "no prediction record"
+    if prediction.get("status") != "completed":
+        return str(prediction.get("status") or "profile_length_mismatch")
+    profile = prediction.get("predicted_image_energies_ev")
+    if not isinstance(profile, list) or len(profile) != image_count or not all(
+        type(v) in (int, float) and math.isfinite(v) for v in profile
+    ):
+        return "profile_length_mismatch"
+    return None
+
+
 def load_model_predictions(
     models_root: Path | None, path_id: str, image_count: int
 ) -> tuple[dict[str, dict | None], dict[str, str], dict[str, dict], list[tuple[str, bytes, str]]]:
@@ -1022,21 +1149,8 @@ def load_model_predictions(
             "receipt_excerpt_sha256": digest_id(sha256_bytes(excerpt)),
         }
 
-        profile = prediction.get("predicted_image_energies_ev") if prediction else None
-        completed = (
-            prediction is not None
-            and prediction.get("status") == "completed"
-            and isinstance(profile, list)
-            and all(isinstance(v, (int, float)) and math.isfinite(v) for v in profile)
-        )
-        if not completed or len(profile) != image_count:
-            reason = (
-                "no prediction record"
-                if prediction is None
-                else str(prediction.get("status") or "profile_length_mismatch")
-            )
-            if completed and len(profile) != image_count:
-                reason = "profile_length_mismatch"
+        reason = _prediction_issue(prediction, image_count)
+        if reason is not None:
             missing_models[model] = reason
             provenance[model]["status"] = "failed"
             provenance[model]["failure_reason"] = (
@@ -1308,6 +1422,36 @@ def _verify_diagnostics(manifest: dict, bundle_dir: Path, check) -> None:
     check(adopted_seen, "diagnostics: no adopted-settings run is bound")
 
 
+def _frozen_campaign(manifest: dict, bundle_dir: Path) -> dict:
+    """Bind the vocabulary and both identities to the exact campaign asset."""
+    def campaign_record(entries):
+        rows = [entry for entry in entries if entry["role"] == "campaign_record"]
+        if len(rows) != 1:
+            raise BundleError("expected exactly one frozen campaign record")
+        return rows[0]
+
+    source = campaign_record(manifest["source_artifacts"])
+    asset = campaign_record(manifest["assets"])
+    params = manifest["producer"]["normalized_parameters"]
+    if not (
+        asset["sha256"] == source["sha256"] == params["campaign_sha256"]
+        and asset["bytes"] == source["bytes"]
+        and source["schema"] == CAMPAIGN_SCHEMA
+    ):
+        raise BundleError("frozen campaign disagrees with source or producer metadata")
+    campaign = load_campaign(bundle_dir / asset["uri"])
+    schema = campaign_policy(campaign)
+    if schema != manifest["schema"]:
+        raise BundleError("bundle schema disagrees with frozen campaign policy")
+    fields = campaign_identity(campaign, schema)
+    if any(manifest.get(key) != value for key, value in fields.items()):
+        raise BundleError("bundle identity disagrees with frozen campaign")
+    migrated = fields["campaign_sha256"] != campaign["campaign_sha256"]
+    if (MIGRATION_WARNING in manifest["quality"]["warnings"]) != migrated:
+        raise BundleError("campaign migration warning disagrees with frozen campaign")
+    return campaign
+
+
 def _checks_from_stored(manifest: dict, bundle_dir: Path | None = None) -> list[str]:
     """Recompute every derived scalar from the manifest's stored arrays.
 
@@ -1524,6 +1668,14 @@ def _checks_from_stored(manifest: dict, bundle_dir: Path | None = None) -> list[
     gates = manifest["quality_gates"]
     selection = manifest["selection"]
 
+    params = manifest["producer"]["normalized_parameters"]
+    check(params["schema"] == manifest["schema"], "producer schema disagrees with bundle")
+    check(params["path_index"] == manifest["path_index"], "producer path_index disagrees")
+    check(params["t1_gate_mev"] == gates["t1"]["gate_mev"] == 40.0, "wrong T1 gate")
+    check(
+        set(gates["same_engine"]["per_model"]) == set(selection["per_model"]),
+        "same-engine verdicts do not cover the selected models",
+    )
     check(selection["evaluated"] == evaluated, "selection.evaluated does not recompute")
     pool_energies = {i: gpaw["values"][i] for i in evaluated}
     dense_complete = len(evaluated) == n
@@ -1643,7 +1795,7 @@ def _checks_from_stored(manifest: dict, bundle_dir: Path | None = None) -> list[
     per_model_expected: dict[str, str] = {}
     for model, same in gates["same_engine"]["per_model"].items():
         expected_model_verdict = path_verdict(
-            same.get("same_engine_abs_error_mev"), same.get("complete", False)
+            same.get("same_engine_abs_error_mev"), same.get("complete", False), manifest["schema"]
         )
         per_model_expected[model] = expected_model_verdict
         check(
@@ -1690,6 +1842,35 @@ def _checks_from_stored(manifest: dict, bundle_dir: Path | None = None) -> list[
     if bundle_dir is not None:
         _dereference_series_sources(manifest, bundle_dir, check)
         _verify_diagnostics(manifest, bundle_dir, check)
+    if bundle_dir is not None and not failures:
+        campaign = _frozen_campaign(manifest, bundle_dir)
+        # Independent scalar checks above localize numerical errors. This
+        # reconstruction also binds the policy texts, flags and denominators.
+        pool = {i: {"gpaw_energy_ev": e} for i, e in pool_energies.items()}
+        expected = build_quality_gates(
+            campaign["thresholds"], n, pool, vasp["values"], reference_barrier, selection
+        )
+        check(gates == expected, "quality gates disagree with the frozen campaign and series")
+        records = [
+            row for row in campaign["per_path"] if row.get("path_index") == manifest["path_index"]
+        ]
+        if len(records) != 1 or records[0]["path_id"] != manifest["path_id"]:
+            raise BundleError("path identity disagrees with frozen campaign")
+        missing = {model: "no prediction record" for model in MODELS}
+        for asset in manifest["assets"]:
+            if asset["role"].startswith("model_cell_excerpt/"):
+                model = asset["role"].split("/", 1)[1]
+                prediction = load_json_strict(bundle_dir / asset["uri"])["prediction"]
+                if prediction is not None and prediction["path_id"] != manifest["path_id"]:
+                    raise BundleError(f"{model}: prediction belongs to another path")
+                reason = _prediction_issue(prediction, n)
+                if reason is None:
+                    del missing[model]
+                else:
+                    missing[model] = reason
+        crosscheck_campaign(
+            records[0], manifest["path_index"], n, pool, missing, selection, gates, reference_barrier
+        )
     return failures
 
 
@@ -1706,11 +1887,17 @@ def verify_bundle(bundle_dir: Path) -> list[str]:
         )
     except (ValueError, UnicodeDecodeError) as exc:
         return [f"manifest is not valid strict JSON: {exc}"]
-    if canonical_json(manifest) != raw:
+    if not isinstance(manifest, dict):
+        return ["manifest must be a JSON object"]
+    try:
+        canonical = canonical_json(manifest)
+    except ValueError as exc:
+        return [f"manifest cannot be represented as strict JSON: {exc}"]
+    if canonical != raw:
         failures.append("manifest is not canonical JSON (sorted keys, 2-space indent, trailing newline)")
     digest = sha256_bytes(raw)
     sidecar = manifest_path.with_name("manifest.json.sha256")
-    if not sidecar.is_file() or sidecar.read_text(encoding="utf-8").split()[0] != digest:
+    if _sidecar_digest(sidecar) != digest:
         failures.append("manifest .sha256 sidecar missing or mismatched")
     identity = {k: v for k, v in manifest.items() if k != "bundle_id"}
     expected_id = digest_id(sha256_bytes(canonical_json(identity)))
@@ -1723,14 +1910,12 @@ def verify_bundle(bundle_dir: Path) -> list[str]:
     if bundle_dir.parent.name != expected_id.removeprefix("sha256:")[:2]:
         failures.append("bundle directory shard does not match the digest prefix")
 
-    if SCHEMA_PATH.is_file():
-        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        try:
-            jsonschema.validate(manifest, schema)
-        except jsonschema.ValidationError as exc:
-            failures.append(f"schema validation failed: {exc.message}")
-    else:
-        failures.append(f"schema file missing: {SCHEMA_PATH}")
+    try:
+        jsonschema.validate(manifest, bundle_schema(manifest.get("schema")))
+    except jsonschema.ValidationError as exc:
+        failures.append(f"schema validation failed: {exc.message}")
+    except (OSError, BundleError, ValueError) as exc:
+        failures.append(f"schema validation failed: {exc}")
 
     if not failures:
         for asset in manifest.get("assets", []):
@@ -1745,12 +1930,12 @@ def verify_bundle(bundle_dir: Path) -> list[str]:
             if digest_id(hex_digest) != asset["sha256"]:
                 failures.append(f"asset {asset['uri']}: source hash changed")
             asset_sidecar = target.with_name(target.name + ".sha256")
-            if not asset_sidecar.is_file() or asset_sidecar.read_text(
-                encoding="utf-8"
-            ).split()[0] != hex_digest:
+            if _sidecar_digest(asset_sidecar) != hex_digest:
                 failures.append(f"asset {asset['uri']}: .sha256 sidecar missing/mismatched")
         try:
-            failures.extend(_checks_from_stored(manifest, bundle_dir))
+            failures.extend(_checks_from_stored(manifest, None if failures else bundle_dir))
+        except BundleError as exc:
+            failures.append(str(exc))
         except Exception as exc:  # fail closed: a crashed recompute is a failure
             failures.append(f"stored-array recomputation error: {exc!r}")
     return failures
@@ -1767,6 +1952,8 @@ def build_bundle(
     diagnostics_root: Path | None,
 ) -> tuple[dict, list[tuple[dict, bytes, str]]]:
     campaign = load_campaign(campaign_path)
+    schema_id = campaign_policy(campaign)
+    campaign_fields = campaign_identity(campaign, schema_id)
     panel = load_panel(panel_path)
 
     record = next(
@@ -1829,7 +2016,6 @@ def build_bundle(
         path_index,
         image_count,
         pool,
-        model_predictions,
         models_missing,
         selection,
         gates,
@@ -1883,8 +2069,6 @@ def build_bundle(
     )
 
     checks = [
-        {"name": "source_sidecar_hash", "status": "pass",
-         "detail": "campaign + panel bytes match their .sha256 sidecars"},
         {"name": "atom_identity_consistent", "status": "pass",
          "detail": "species/order identical across all frames"},
         {"name": "cell_and_units_declared", "status": "pass",
@@ -1901,6 +2085,15 @@ def build_bundle(
          "detail": "every displayed value carries a frozen-asset JSON pointer"},
     ]
     warnings = []
+    if all(source.with_name(source.name + ".sha256").is_file() for source in (panel_path, campaign_path)):
+        checks.insert(0, {
+            "name": "source_sidecar_hash", "status": "pass",
+            "detail": "campaign + panel bytes match their .sha256 sidecars",
+        })
+    else:
+        warnings.append("Source sidecars incomplete. No combined campaign and panel sidecar check.")
+    if campaign_fields["campaign_sha256"] != campaign["campaign_sha256"]:
+        warnings.append(MIGRATION_WARNING)
     if gates["t1"]["verdict"] == VERDICT_CONTAMINATED:
         warnings.append(
             "T1 convention-wander gate FAILED: cross-engine (VASP-referenced) "
@@ -1924,11 +2117,10 @@ def build_bundle(
     )
 
     manifest = {
-        "schema": SCHEMA_ID,
+        "schema": schema_id,
         "bundle_id": None,  # replaced after canonical hashing
         "campaign_id": "z1-union-pilot",
-        "campaign_version": campaign["schema"],
-        "campaign_sha256": campaign["campaign_sha256"],
+        **campaign_fields,
         "run_id": anchors_root.parent.name,
         "path_id": path_id,
         "path_index": path_index,
@@ -1982,7 +2174,7 @@ def build_bundle(
                     str(i): digest_id(sha256_file(receipts[i]["__file__"])) for i in sorted(receipts)
                 },
                 "t1_gate_mev": float(campaign["thresholds"]["t1_gate_mev"]),
-                "schema": SCHEMA_ID,
+                "schema": schema_id,
                 "canonicalization": "json sorted keys, 2-space indent, trailing newline",
             },
         },
@@ -2006,7 +2198,7 @@ def build_bundle(
     manifest["bundle_id"] = digest_id(sha256_bytes(canonical_json(identity)))
 
     # Schema validation is a build-time gate: an invalid manifest is refused.
-    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    schema = bundle_schema(schema_id)
     try:
         jsonschema.validate(manifest, schema)
     except jsonschema.ValidationError as exc:
@@ -2056,7 +2248,7 @@ def main() -> int:
             args.models_root,
             args.diagnostics_root,
         )
-    except BundleError as exc:
+    except (BundleError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 2
 
@@ -2068,6 +2260,8 @@ def main() -> int:
         "bundle_id": manifest["bundle_id"],
         "verdict": manifest["quality_gates"]["verdict"]["label"],
         "assets": len(asset_payloads),
+        "schema": manifest["schema"],
+        "warnings": manifest["quality"]["warnings"],
     }
     if args.dry_run:
         summary["dry_run"] = True

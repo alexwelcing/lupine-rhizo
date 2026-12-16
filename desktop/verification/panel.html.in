@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Lupine · Energy gap replay</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f3f6f3;--ink:#112f32;--muted:#526a6b;--line:#d0dfd8;--deep:#0b3035;--gold:#ffb46f;--mint:#73e6c4;--lime:#e5f9a5;--teal:#096a5e;--rust:#a7420b}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.48 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div,footer{max-width:1190px;margin:auto;padding-inline:clamp(14px,3vw,38px)}
+header{background:white;border-bottom:1px solid var(--line)}
+header>div,.focus,.bar,nav,.spread,.metrics,.legend,.calc{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header>div{min-height:69px;font-size:23px;font-weight:750;letter-spacing:-.04em}
+header img{width:38px;height:38px;border-radius:10px}
+header span{font-size:14px;font-weight:600;letter-spacing:0;margin-left:16px;color:var(--teal)}
+header small{margin-left:auto;color:var(--muted);font-size:13px;font-weight:500;letter-spacing:0}
+.spread,.bar,.calc{justify-content:space-between}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,3vw,35px);line-height:1.2;letter-spacing:-.045em}
+h2{font-size:24px;line-height:1.24;letter-spacing:-.03em}
+p,small{color:var(--muted)}
+main{padding-block:26px 10px}
+.spread>div>p{margin-top:5px}
+.kicker{font-size:12px;letter-spacing:.11em;font-weight:750;color:var(--muted)}
+button,select{font:inherit;font-weight:650;font-size:14px;border:1px solid #c6d7d0;border-radius:9px;padding:9px 13px;background:white;color:var(--ink);cursor:pointer;min-height:40px}
+button:hover,select:hover{border-color:var(--teal)}
+button:focus-visible,select:focus-visible,canvas:focus-visible,a:focus-visible{outline:3px solid #3988dc;outline-offset:3px}
+button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
+a{color:var(--teal);text-underline-offset:3px}
+nav{margin:20px 0 16px;gap:8px}
+nav label{margin-left:auto;font-size:14px;color:var(--muted)}
+nav select{margin-left:7px;padding-right:5px}
+.grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(354px,1fr);gap:18px}
+.chart,.inspect{border-radius:18px;padding:21px}
+.chart{background:var(--deep);color:white;min-width:0}
+.chart button{color:#edfffb;background:#194246;border-color:transparent}
+.chart button[aria-pressed=true]{background:var(--lime);color:var(--ink)}
+.chart button:hover{border-color:var(--mint)}
+.chart .bar:last-child{margin-top:12px}
+.chart p,.chart small{color:#bdd5d2;font-size:14px}
+.metrics{gap:23px;border-bottom:1px solid #305155;padding:18px 0;margin-bottom:14px;justify-content:space-between}
+.metrics strong{font-size:26px;line-height:1.2;display:block;letter-spacing:-.03em}
+.legend{gap:11px;justify-content:space-between}
+.legend span{font-size:14px}
+.legend b{color:var(--mint)}
+.legend .diamond{color:var(--gold)}
+canvas{display:block;width:100%;height:clamp(224px,31vh,330px);cursor:crosshair;margin-top:5px}
+.inspect{background:white;border:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
+.focus{gap:6px}
+.focus button{min-width:39px;font-size:19px;padding-block:5px}
+#label{font-size:15px;color:var(--teal);word-break:break-word;margin-top:3px}
+.cells{border-block:1px solid var(--line);padding-block:10px}
+.calc{gap:6px;font-size:14px;padding:3px 0}
+.calc strong{overflow-wrap:anywhere}
+.calc:last-child{font-size:16px;margin-top:8px}
+.rows{display:grid;gap:7px}
+.result{display:grid;grid-template-columns:1fr auto;gap:3px;padding:10px;border-radius:10px;font-size:14px;background:var(--paper)}
+.result span:nth-child(even),.result strong:nth-child(even){text-align:right}
+.result strong:nth-child(even){color:var(--teal)}
+.result.on{background:#dff3eb}
+.result.caution strong:nth-child(even){color:var(--rust)}
+.result.on.caution{background:#feebdb}
+.result span{color:var(--muted);font-size:13px}
+#explain{font-size:15px}
+#proof{font-size:13px;line-height:1.35;color:var(--teal);margin-top:auto;border-top:1px solid var(--line);padding-top:14px}
+footer{font-size:13px;padding-block:10px 26px}
+footer p+p{margin-top:7px}
+#fault{color:var(--rust);background:white;padding:15px;border:1px solid var(--line);border-radius:10px}
+[hidden]{display:none!important}
+@media(max-width:945px){.grid{grid-template-columns:minmax(0,1fr)}.inspect{gap:12px}.metrics strong{font-size:22px}.inspect .rows{grid-template-columns:1fr 1fr}nav label{margin-left:0}.metrics{gap:13px}}
+@media(max-width:680px){.inspect .rows{grid-template-columns:1fr}header small{display:none}header span{margin-left:auto}main{padding-block:17px 4px}main p{font-size:14px}.chart,.inspect{padding:14px}nav{margin-top:14px}button{padding-inline:10px}.legend p{width:100%}.chart .bar:last-child small{display:none}.metrics strong{font-size:20px}.metrics{padding:12px 0;gap:10px}.metrics small{font-size:12px}.chart .bar{gap:6px}.chart canvas{height:200px}.metrics>div:last-child{display:none}#reset{padding:6px 9px;font-size:13px;min-height:34px}
+.spread{position:relative}.spread h1{padding-right:55px}#reset{position:absolute;right:0;top:0}nav{gap:7px}nav button{font-size:13px;padding:7px 9px}nav label{font-size:13px}#tol{margin-left:4px}#to-details{display:inline-block}}
+#to-details{color:#bef5d9;font-size:14px}
+@media(min-width:681px){#to-details{display:none}}
+#label sub{vertical-align:baseline;position:relative;bottom:-.25em;font-size:76%}
+</style>
+</head>
+<body>
+<header><div><img src="data:image/png;base64,%%ICON%%" alt="">Lupine<span>Precision study</span><small>Offline replay · Desktop 0.2.0</small></div></header>
+<main>
+<div class="spread">
+  <div><h1>When can an energy gap disappear?</h1><p>Compare rounding two totals to 32 bits with rounding only their difference.</p></div>
+  <button id="reset" hidden>Reset</button>
+</div>
+<noscript><p>This replay needs JavaScript. The desktop app and the captioned video also show the experiment.</p></noscript>
+<p id="fault" role="alert" hidden>Replay stopped. The calculation disagreed with the desktop data or this browser could not draw the chart. Get a fresh copy or try the desktop replay.</p>
+<div id="panel" hidden>
+<nav aria-label="Examples">
+  <button id="erased" aria-pressed="true">Erased gap · #24</button>
+  <button id="miss" aria-pressed="false">Large error · #1402</button>
+  <button id="stress" aria-pressed="false">Large gap · Row 5</button>
+  <label>Limit in meV<select id="tol" aria-label="Tolerance in meV">
+   <option>0.001</option><option>0.5</option><option>1</option><option selected>1.5</option><option>2</option><option>3</option><option>5</option>
+  </select></label>
+</nav>
+<div class="grid">
+<section class="chart" aria-label="Errors in energy differences">
+  <div class="bar">
+    <div class="focus"><button id="early" aria-pressed="true">Round first</button><button id="late" aria-pressed="false">Subtract first</button></div>
+    <small id="source"></small>
+  </div>
+  <div class="metrics" aria-live="polite">
+    <div><small>Outside limit</small><strong id="violations"></strong></div>
+    <div><small>Erased gaps</small><strong id="loss"></strong></div>
+    <div><small>Peak error</small><strong id="peak"></strong></div>
+  </div>
+  <div class="legend"><p>Signed error (meV)</p><span><b>●</b> Within &nbsp; <b class="diamond">◆</b> Outside</span></div>
+  <canvas id="plot" tabindex="0" role="img" aria-label="Error by energy gap. Use the arrow keys to select a pair."></canvas>
+  <div class="bar"><small>Pick a point or use the arrow keys</small><button id="zoom" aria-pressed="false">Magnify errors</button><a id="to-details" href="#values">See values ↓</a></div>
+</section>
+<section class="inspect" id="values" aria-label="Selected energy pair">
+  <div class="bar">
+    <div><h2 id="title"></h2><div id="label"></div></div>
+    <div class="focus"><button id="prev" aria-label="Previous pair">‹</button><button id="next" aria-label="Next pair">›</button></div>
+  </div>
+  <div class="cells">
+    <span class="kicker">CELL ENERGIES · eV</span>
+    <div class="calc"><span id="a"></span><strong id="av"></strong></div>
+    <div class="calc"><span id="b"></span><strong id="bv"></strong></div>
+    <div class="calc"><b>64-bit gap</b><strong id="gap"></strong></div>
+  </div>
+  <div class="rows">
+    <div class="bar kicker" style="grid-column:1/-1"><b>GAP · meV</b><b>ERROR · meV</b></div>
+    <div id="row0" class="result"><strong>Round first</strong><strong></strong><span></span><span></span></div>
+    <div id="row1" class="result"><strong>Subtract first</strong><strong></strong><span></span><span></span></div>
+  </div>
+  <p id="explain" aria-live="polite"></p>
+  <p id="proof"></p>
+</section>
+</div>
+</div>
+</main>
+<footer>
+<p>The reference is the difference of two stored 64-bit numbers. A pair is outside when the absolute error exceeds the limit. A nonzero reference stored as zero counts as erased, even inside the limit. This measures numerical precision only.</p>
+<p>Lupine paired energies from D. Tisi, S. Pozdnyakov and M. Ceriotti, <a href="https://doi.org/10.24435/materialscloud:6r-r1" rel="noreferrer">Materials Cloud Archive 2026.157</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>. The five test pairs are constructed examples. <a href="https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.2.0" rel="noreferrer">Desktop downloads and CSV import</a></p>
+</footer>
+<script type="application/json" id="pairs">%%PAIRS%%</script>
+<script>
+"use strict";
+(() => {
+  const el = id => document.getElementById(id);
+  const graph = el("plot");
+  let panels, test = 0, index = 0, order = 0, magnify = false, points = [];
+  let limit = 1.5;
+  const fmt = (x, n=6) => (x !== 0 && Math.abs(x) < 1e-6 ? x.toExponential(2) : x.toFixed(n)).replace("-", "−");
+  const shown = (id, text) => { el(id).textContent = text };
+  const active = (id, on) => el(id).setAttribute("aria-pressed", String(on));
+  const f = Math.fround;
+  function read(row) {
+    const [id, base, label, a, b, ref, x, y] = row;
+    const d = b - a;
+    const gaps = [f(f(b) - f(a)), f(d)];
+    if (![a,b,d,...gaps].every(Number.isFinite) || d*1000 !== ref ||
+        gaps[0]*1000 !== x || gaps[1]*1000 !== y) throw Error("Desktop mismatch");
+    return {id, base, label, a, b, ref, gaps: gaps.map(g => g*1000),
+            errors: gaps.map(g => (g-d)*1000), erased: gaps.map(g => d !== 0 && g === 0)};
+  }
+  function total(rows, j, at) {
+    return {outside:rows.filter(r => Math.abs(r.errors[j]) > at).length,
+            erased:rows.filter(r => r.erased[j]).length,
+            peak:Math.max(...rows.map(r => Math.abs(r.errors[j])))};
+  }
+  function check() {
+    panels = JSON.parse(el("pairs").textContent).map(rows => rows.map(read));
+    if (panels.length !== 2 || panels[0].length !== 1238 || panels[1].length !== 5)
+      throw Error("Wrong panel size");
+    for (const [i,j,out,gone] of [[0,0,174,1],[0,1,0,0],[1,0,3,2],[1,1,1,0]]) {
+      const counts = total(panels[i], j, 1.5);
+      if (counts.outside !== out || counts.erased !== gone) throw Error("Unexpected totals");
+    }
+    if (panels[0].find(r => r.erased[0]).id !== 24 || panels[1][4].errors[1] !== 3.90625)
+      throw Error("Unexpected controls");
+  }
+  function draw() {
+    const rows = panels[test], row = rows[index];
+    const w = graph.clientWidth, h = graph.clientHeight;
+    if (!w || !h) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 3);
+    graph.width = Math.round(ratio*w);
+    graph.height = Math.round(ratio*h);
+    const ctx = graph.getContext("2d");
+    ctx.scale(ratio,ratio);
+    ctx.font = "12px system-ui";
+    ctx.textBaseline = "middle";
+    const peak = total(rows, order, limit).peak;
+    const range = magnify ? Math.max(peak*1.18,1e-10) : Math.max(test ? 5 : 8,limit*1.1);
+    const left = range < 0.1 ? 53 : 30;
+    const right = w-19, top=14, bottom=h-56;
+    const pY = v => top+(bottom-top)*(.5-v/(2*range));
+    const pX = t => left+(right-left)*t;
+    const line = (x0,y0,x1,y1,color) => {
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);
+      ctx.strokeStyle=color;ctx.lineWidth=1;ctx.stroke();
+    };
+    ctx.textAlign="right";
+    for(const n of [-1,-.5,0,.5,1]){
+      const v=n*range;
+      line(left,pY(v),right,pY(v),n ? "#285055" : "#6b9294");
+      ctx.fillStyle="#bdd5d2";
+      ctx.fillText(v ? Number(v.toPrecision(2)).toString().replace("-","−") : "0", left-7,pY(v));
+    }
+    ctx.textAlign="center";
+    const labels = test ? ["1","2","3","4","5"] : ["0.001","0.01","0.1","1","10","100"];
+    labels.forEach((text,i) => {
+      const x = pX(i/(labels.length-1));
+      line(x,top,x,bottom,"#285055");
+      ctx.fillStyle="#bdd5d2";
+      ctx.fillText(text,x,bottom+17);
+    });
+    ctx.fillText(test ? "Data row" : "Energy gap (eV per cell, log scale)",(left+right)/2,h-8);
+    if (limit < range) {
+      ctx.setLineDash([4,5]);
+      for (const t of [-limit,limit]) line(left,pY(t),right,pY(t),"#92b3b2");
+      ctx.setLineDash([]);
+    }
+    points=rows.map(r => [pX(test ? (r.id-1)/4 : Math.log10(r.ref)/5),pY(r.errors[order])]);
+    for (const flag of [false,true]) {
+      for (const [i,r] of rows.entries()) {
+        if ((Math.abs(r.errors[order])>limit) !== flag) continue;
+        const [x,y]=points[i];
+        ctx.beginPath();
+        if (flag) {
+          const a=test?6:3.4;
+          ctx.moveTo(x-a,y);ctx.lineTo(x,y-a);ctx.lineTo(x+a,y);ctx.lineTo(x,y+a);
+          ctx.closePath();ctx.fillStyle="#ffb46f";
+        } else {ctx.arc(x,y,test?4:1.9,0,2*Math.PI);ctx.fillStyle="#73e6c4"}
+        ctx.fill();
+      }
+    }
+    const [x,y]=points[index];
+    ctx.lineWidth=2;
+    ctx.strokeStyle="#fff";
+    ctx.beginPath();ctx.arc(x,y,8,0,2*Math.PI);ctx.stroke();
+    const sx=Math.min(Math.max(x+(x>(left+right)/2?-38:38),left+22),right-22);
+    const sy=y>top+26 ? y-17 : y+17;
+    ctx.fillStyle="#0b3035";ctx.fillRect(sx-21,sy-9,42,18);
+    ctx.fillStyle="#fff";ctx.fillText("#"+row.id,sx,sy);
+    graph.setAttribute("aria-label",(test?"Row ":"Frame ")+row.id+", error "+
+      fmt(row.errors[order])+" millielectronvolts. Arrow keys select another pair.");
+  }
+  function render() {
+    const rows=panels[test], r=rows[index], counts=total(rows,order,limit);
+    active("early",order===0);active("late",order===1);active("zoom",magnify);
+    active("erased",!test && r.id===24);active("miss",!test && r.id===1402);
+    active("stress",!!test && r.id===5);
+    shown("zoom",magnify?"Restore scale":"Magnify errors");
+    shown("source",test?"5 constructed pairs":"1,238 halide pairs");
+    for (const [id,n] of [["violations",counts.outside],["loss",counts.erased]]) {
+      shown(id,n.toLocaleString("en-US"));
+      el(id).style.color=n?"var(--gold)":"var(--mint)";
+    }
+    shown("peak",fmt(counts.peak,5)+" meV");
+    shown("title",(test?"Row ":"Frame ")+r.id);
+    shown("label",test ? r.label : "");
+    if (!test) {
+      for (const token of r.label.match(/[A-Z][a-z]?|[0-9]+/g)) {
+        if (token === "1") continue;
+        if (/^[0-9]/.test(token)) {
+          const sub=document.createElement("sub");
+          sub.textContent=token;
+          el("label").append(sub);
+        } else el("label").append(token);
+      }
+    }
+    shown("a",test?"frame_ev":"Frame "+r.id);
+    shown("b",test?"base_ev":"Reference "+r.base);
+    shown("av",fmt(r.b,10));shown("bv",fmt(r.a,10));
+    shown("gap",fmt(r.ref)+" meV");
+    const over = r.errors.map(x=>Math.abs(x)>limit);
+    for (const j of [0,1]) {
+      const box=el("row"+j);
+      box.classList.toggle("on",order===j);
+      box.classList.toggle("caution",over[j] || r.erased[j]);
+      box.children[1].textContent=(r.errors[j]>0?"+":"")+fmt(r.errors[j]);
+      box.children[2].textContent=fmt(r.gaps[j]);
+      box.children[3].textContent=(r.erased[j]?"Erased · ":"")+(over[j]?"Over limit":"Within limit");
+    }
+    let message;
+    if (!r.ref) message="The two inputs were already equal. The calculation preserved a true zero.";
+    else if (r.erased[order]) message=over[order] ?
+      "The 32-bit totals are equal. The entire gap is lost, and the error exceeds this limit." :
+      "The gap disappeared even though it passed this tolerance. Select Subtract first to recover it.";
+    else if (r.erased[0]) message="Rounding the totals erased this gap. Subtracting them at full input precision keeps it.";
+    else if (over[0] && over[1]) message="Both orders miss the limit. Keep more precision when storing the difference.";
+    else if (over[0]) message="Rounding the totals first exceeds the limit. Storing only the 32-bit difference passes.";
+    else message="Both orders are within this limit. A tighter limit can change that decision.";
+    shown("explain",message);
+    shown("proof","✓ Browser arithmetic matches all "+(3*rows.length).toLocaleString("en-US")+" stored gap values in this desktop example.");
+    draw();
+  }
+  function jump(t,id) {
+    test=t;index=panels[t].findIndex(r=>r.id===id);
+    order=0;magnify=false;limit=1.5;el("tol").value="1.5";render();
+  }
+  function step(n) {
+    const count=panels[test].length;
+    index=(index+n+count)%count;render();
+  }
+  try {
+    check();
+    el("panel").hidden=false;el("reset").hidden=false;
+    el("erased").onclick=el("reset").onclick=()=>jump(0,24);
+    el("miss").onclick=()=>jump(0,1402);
+    el("stress").onclick=()=>jump(1,5);
+    el("tol").onchange=e=>{limit=Number(e.target.value);render()};
+    el("zoom").onclick=()=>{magnify=!magnify;render()};
+    el("early").onclick=()=>{order=0;render()};
+    el("late").onclick=()=>{order=1;render()};
+    el("prev").onclick=()=>step(-1);
+    el("next").onclick=()=>step(1);
+    graph.onclick=e=>{
+      const bounds=graph.getBoundingClientRect();
+      let closest=Infinity;
+      points.forEach(([x,y],i)=>{
+        const dist=(e.clientX-bounds.left-x)**2+(e.clientY-bounds.top-y)**2;
+        if(dist<closest){closest=dist;index=i}
+      });
+      render();
+    };
+    graph.onkeydown=e=>{
+      if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
+        e.preventDefault();step(e.key==="ArrowLeft"?-1:1);
+      }
+    };
+    window.addEventListener("resize",draw);
+    jump(0,24);
+  } catch(error) {
+    el("fault").hidden=false;
+    el("panel").hidden=true;el("reset").hidden=true;
+  }
+})();
+</script>
+</body>
+</html>

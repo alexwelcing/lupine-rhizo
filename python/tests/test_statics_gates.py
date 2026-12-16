@@ -357,8 +357,9 @@ class TestDispersionsByMaterialFloored:
 
 
 class TestDynamicReturn:
-    @pytest.fixture(scope="class")
+    @pytest.fixture
     def cu_supercell(self):
+        # Give every test its own mutable ASE structure.
         lattice = compute_lattice(EMT(), "Cu", "fcc")
         return build_structure("Cu", "fcc", lattice.a0_angstrom).repeat((2, 2, 2))
 
@@ -388,11 +389,25 @@ class TestDynamicReturn:
     def test_relaxation_budget_exhaustion_is_a_failed_verdict(
         self, cu_supercell
     ) -> None:
+        start = cu_supercell.copy()
         verdict = dynamic_return(
             EMT(), cu_supercell, rattle_amplitude=0.05, seed=42, max_steps=1
         )
         assert verdict.passed is False
         assert "converge" in verdict.detail.lower()
+        assert verdict.values["max_steps"] == 1
+        assert "max_displacement_a" not in verdict.values
+        assert "energy_delta_ev_per_atom" not in verdict.values
+        np.testing.assert_array_equal(cu_supercell.positions, start.positions)
+        np.testing.assert_array_equal(cu_supercell.cell.array, start.cell.array)
+
+        # The same perturbation can return to the same basin with more steps.
+        # Exhausting the budget alone says nothing about a new minimum.
+        retry = dynamic_return(EMT(), cu_supercell, rattle_amplitude=0.05, seed=42)
+        assert retry.passed is True
+        assert retry.values["e_reference_ev"] == verdict.values["e_reference_ev"]
+        np.testing.assert_array_equal(cu_supercell.positions, start.positions)
+        np.testing.assert_array_equal(cu_supercell.cell.array, start.cell.array)
 
     def test_detail_documents_limits(self, cu_supercell) -> None:
         verdict = dynamic_return(EMT(), cu_supercell, rattle_amplitude=0.05, seed=42)

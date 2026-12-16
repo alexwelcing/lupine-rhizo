@@ -1,0 +1,27 @@
+Lupine for macOS 14 or later
+
+Experimental cross-build for Apple silicon and Intel Macs
+
+This bundle was assembled on Linux using Rust, Clang, open-source symbol
+declarations and a local ad hoc signature. It has not been launched on a Mac.
+Its CPU slices and sealed files were checked offline. These checks cannot
+establish that macOS will load the libraries, accept the signature or draw
+the interface.
+
+For normal use, build from the matching source archive on a Mac with Rust
+and Xcode command line tools. Open packaging/Build Lupine.command. The
+resulting disk image uses the Apple SDK and includes an Applications link.
+
+For a test on a Mac, use a trusted copy and check the signature with
+
+    codesign --verify --strict --verbose=2 Lupine.app
+
+If macOS allows it, run the offline check before opening the interface
+
+    ./Lupine.app/Contents/MacOS/Lupine --self-test
+
+Apple has not notarized this build. Keep macOS protections enabled. If
+macOS refuses to open it, use the local build instructions above.
+
+Quit Lupine before replacing or removing the app. Keep saved studies
+outside the app. Moving the app to the Trash leaves those files in place.
