@@ -1,10 +1,17 @@
 //! Acceptance gates for both backends. A zero exit code alone is insufficient.
-use crate::{process, Precision, Sample, DT, STEPS, STRIDE};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Precision;
+use crate::{Sample, DT, STEPS, STRIDE};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::Path};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, io::Read};
 
 pub(crate) const HALIDES: &str = include_str!("../../research/halides.csv");
 const DATA_SHA: &str = "89f8483b44ee3d34fb1d0eecf53efc71ad9bceff766646ff8fa8ba68dfce953e";
+#[cfg(not(target_arch = "wasm32"))]
 const OUTPUT_SHA: &str = "61c30f7908af1404997063bf8bb7ef9e9b9c1f64bb76723da335d3f2a91e4fd7";
 const MANIFEST: &str = include_str!("../data/tensorlean.sha256");
 const TARGETS: &str = include_str!("../data/Targets.lean");
@@ -18,6 +25,7 @@ pub(crate) fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn verify_source(root: &Path, relative: &str, expected: &str) -> Result<(), String> {
     let path = root.join(relative);
     let error = || format!("TensorLean source is missing or changed at {relative}");
@@ -50,26 +58,35 @@ pub(crate) fn evidence(checkout: Option<&Path>) -> Result<String, String> {
     let Some(root) = checkout else {
         return Ok("Recorded Lean 4.34.1 evidence matches its hashes. No live proof.".into());
     };
-    if !process::local_dir(root) {
-        return Err("Choose a local TensorLean source folder or clear its path.".into());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = root;
+        Err("Local filesystem proof checkouts require the native desktop executable.".into())
     }
-    // The portable archive removes the top-level specs/ and proofs/ prefixes.
-    let archive = root.join("Targets.lean").is_file();
-    if archive {
-        verify_source(root, "Targets.lean", TARGETS_SHA)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if !process::local_dir(root) {
+            return Err("Choose a local TensorLean source folder or clear its path.".into());
+        }
+        // The portable archive removes the top-level specs/ and proofs/ prefixes.
+        let archive = root.join("Targets.lean").is_file();
+        if archive {
+            verify_source(root, "Targets.lean", TARGETS_SHA)?;
+        }
+        for line in MANIFEST.lines() {
+            let (expected, relative) = line.split_once("  ").ok_or("Invalid source manifest.")?;
+            let name = if archive {
+                relative.split_once('/').ok_or("Invalid source path.")?.1
+            } else {
+                relative
+            };
+            verify_source(root, name, expected)?;
+        }
+        Ok("All 10 source hashes match the recorded Lean checks. No live proof.".into())
     }
-    for line in MANIFEST.lines() {
-        let (expected, relative) = line.split_once("  ").ok_or("Invalid source manifest.")?;
-        let name = if archive {
-            relative.split_once('/').ok_or("Invalid source path.")?.1
-        } else {
-            relative
-        };
-        verify_source(root, name, expected)?;
-    }
-    Ok("All 10 source hashes match the recorded Lean checks. No live proof.".into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn precision(text: &str) -> Result<Precision, String> {
     let mut lines = text
         .lines()
@@ -178,6 +195,7 @@ fn rows<'a>(mut lines: impl Iterator<Item = &'a str>) -> Result<Vec<Sample>, Str
     Ok(samples)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn trajectory(text: &str) -> Result<Vec<Sample>, String> {
     let lines = text.lines().map(str::trim).collect::<Vec<_>>();
     let marker = |name| {

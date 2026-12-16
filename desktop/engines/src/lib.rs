@@ -1,13 +1,11 @@
 //! CPU-only engine adapters for a fixed, reproducible Lennard-Jones dimer experiment.
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::Path, sync::atomic::Ordering, time::Instant};
+use std::{path::PathBuf, sync::atomic::AtomicBool};
 
 mod checks;
+#[cfg(not(target_arch = "wasm32"))]
 mod process;
 
 const PYTHON: &str = include_str!("../inputs/dimer.py");
@@ -95,6 +93,7 @@ pub const STEPS: u32 = 400;
 pub const DT: f64 = 0.005;
 pub const STRIDE: u32 = 5;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn prepare(engine: Engine, dir: &Path) -> Result<(), String> {
     let write = |name: &str, text: &str| {
         fs::write(dir.join(name), text.replace("\r\n", "\n"))
@@ -109,12 +108,14 @@ fn prepare(engine: Engine, dir: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Task {
     Probe,
     Simulate,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn version(engine: Engine, log: &str, task: Task) -> Result<String, String> {
     match engine {
         Engine::Lammps => {
@@ -156,6 +157,7 @@ fn version(engine: Engine, log: &str, task: Task) -> Result<String, String> {
 
 // Probe and run are separate user actions. A run reports the version from the
 // same process as the measurements, so it needs only one Python import.
+#[cfg(not(target_arch = "wasm32"))]
 fn execute(
     config: &Config,
     cancel: &AtomicBool,
@@ -213,6 +215,7 @@ pub fn probe(config: &Config) -> Probe {
 }
 
 /// Same check with cancellation, for use when the window or task closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn probe_with_cancel(config: &Config, cancel: &AtomicBool) -> Probe {
     let mut info = Probe::default();
     if let Err(e) = execute(config, cancel, &mut info, Task::Probe, || {}) {
@@ -221,8 +224,21 @@ pub fn probe_with_cancel(config: &Config, cancel: &AtomicBool) -> Probe {
     info
 }
 
+/// WebAssembly cloud host: local child-process engines are replaced by the Cloud GPU Lab.
+#[cfg(target_arch = "wasm32")]
+pub fn probe_with_cancel(_config: &Config, _cancel: &AtomicBool) -> Probe {
+    Probe {
+        ready: false,
+        executable: None,
+        version: String::new(),
+        detail: "Cloudflare WebAssembly host runs sandboxed without local CLI executables; dispatch datacenter GPU runs on Run recovery.".into(),
+        tensorlean: checks::evidence(None).unwrap_or_default(),
+    }
+}
+
 /// Run a fixed CPU experiment on a worker thread. A failed or cancelled run
 /// has no usable samples, and never silently substitutes the offline capture.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(config: &Config, cancel: &AtomicBool, mut progress: impl FnMut(Progress)) -> Receipt {
     let start = Instant::now();
     let mut info = Probe::default();
@@ -280,6 +296,28 @@ pub fn run(config: &Config, cancel: &AtomicBool, mut progress: impl FnMut(Progre
         samples,
         precision,
         elapsed_ms: start.elapsed().as_millis() as u64,
+        recipe_sha256: checks::sha(
+            match config.engine {
+                Engine::Lammps => LAMMPS,
+                Engine::PyTorch => PYTHON,
+            }
+            .replace("\r\n", "\n")
+            .as_bytes(),
+        ),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn run(config: &Config, _cancel: &AtomicBool, _progress: impl FnMut(Progress)) -> Receipt {
+    Receipt {
+        engine: config.engine,
+        probe: probe(config),
+        status: Status::Failed,
+        detail: "Use Cloud GPU dispatch on Run recovery when running in Cloudflare WebAssembly."
+            .into(),
+        samples: Vec::new(),
+        precision: None,
+        elapsed_ms: 0,
         recipe_sha256: checks::sha(
             match config.engine {
                 Engine::Lammps => LAMMPS,

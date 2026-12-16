@@ -3,6 +3,7 @@
 //! selecting an environment, or starting Lupine.
 
 use crate::{
+    cloud::{self, CloudGpuWorkload, DEFAULT_CLOUD_API_BASE},
     durable::{self, VerifiedDurableRun},
     record,
     study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Order, Settings},
@@ -31,6 +32,35 @@ pub enum Page {
     Recovery,
     Lab,
     Methods,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WasmBlocking<T>(Option<T>);
+
+#[cfg(target_arch = "wasm32")]
+impl<T> WasmBlocking<T> {
+    fn is_finished(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<T> Unpin for WasmBlocking<T> {}
+
+#[cfg(target_arch = "wasm32")]
+impl<T> std::future::Future for WasmBlocking<T> {
+    type Output = Result<T, ()>;
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        std::task::Poll::Ready(self.0.take().ok_or(()))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn blocking<T, F: FnOnce() -> T>(f: F) -> WasmBlocking<T> {
+    WasmBlocking(Some(f()))
 }
 
 impl Page {
@@ -83,6 +113,7 @@ struct Preferences {
     lammps: String,
     python: String,
     tensorlean: String,
+    cloud_api_base: String,
 }
 
 const PREFERENCES: &str = "lupine.environments.v1";
@@ -166,6 +197,8 @@ pub struct Desk {
     pub magnify: Signal<bool>,
     pub phase: Signal<Phase>,
     pub file_busy: Signal<bool>,
+    pub cloud_busy: Signal<bool>,
+    pub cloud_status: Signal<String>,
     pub notice: Signal<Option<(bool, String)>>,
     prefs: Signal<Preferences>,
     lammps: Slot,
@@ -203,6 +236,13 @@ impl Desk {
             magnify: signal(false),
             phase: signal(Phase::Idle),
             file_busy: signal(false),
+            cloud_busy: signal(false),
+            cloud_status: signal(if cfg!(target_arch = "wasm32") {
+                "Cloudflare WebAssembly active · connecting to durable control plane…".into()
+            } else {
+                "Offline mode · connect a Cloud Desktop proxy or open exported bundles locally."
+                    .into()
+            }),
             notice: signal(baseline.as_ref().err().map(|e| (true, e.clone()))),
             prefs: signal(prefs),
             lammps: Slot::new(),
@@ -220,6 +260,8 @@ impl Desk {
                 set_interval(Duration::from_millis(80), move || desk.advance(1));
             }
         });
+        #[cfg(target_arch = "wasm32")]
+        desk.sync_latest_cloud_run_inner(true);
         Ok(desk)
     }
 
@@ -377,6 +419,176 @@ impl Desk {
             }
             Err(e) => self.error(e),
         }
+    }
+
+    pub fn cloud_api_base(self) -> String {
+        let configured = self
+            .prefs
+            .with_untracked(|p| p.cloud_api_base.trim().to_owned());
+        if configured.is_empty() {
+            DEFAULT_CLOUD_API_BASE.to_owned()
+        } else {
+            configured
+        }
+    }
+
+    pub fn sync_latest_cloud_run(self) {
+        self.sync_latest_cloud_run_inner(false);
+    }
+
+    fn sync_latest_cloud_run_inner(self, silent_on_offline: bool) {
+        if self.cloud_busy.get_untracked() {
+            return;
+        }
+        let api_base = self.cloud_api_base();
+        self.cloud_busy.set(true);
+        self.cloud_status
+            .set("Syncing latest durable run from Cloudflare D1 & R2…".into());
+        self.owner.run(|| {
+            spawn(async move {
+                let outcome: Result<Option<VerifiedDurableRun>, String> = async {
+                    let runs = cloud::list_recent_runs(&api_base).await?;
+                    let Some(latest) = runs.first() else {
+                        return Ok(None);
+                    };
+                    let verified = cloud::fetch_and_verify_run(&api_base, &latest.run_id).await?;
+                    Ok(Some(verified))
+                }
+                .await;
+                self.cloud_busy.set(false);
+                match outcome {
+                    Ok(Some(verified)) => {
+                        let run_id = verified.bundle.run.run_id.clone();
+                        let gpu_summary = verified
+                            .parts
+                            .iter()
+                            .find_map(|p| p.accepted_device.as_ref())
+                            .and_then(|d| {
+                                d.gpu_name.as_ref().map(|g| {
+                                    format!(
+                                        "{g} ({})",
+                                        d.compute_capability.as_deref().unwrap_or("cuda")
+                                    )
+                                })
+                            })
+                            .unwrap_or_else(|| "IEEE-754 verified".into());
+                        let parts_msg = format!(
+                            "{}/{} parts verified",
+                            verified.verified_parts_count,
+                            verified.parts.len()
+                        );
+                        self.cloud_status.set(format!(
+                            "Live Cloudflare ledger · {run_id} · {gpu_summary} · {parts_msg}"
+                        ));
+                        self.durable_run.set(Arc::new(verified));
+                        if !silent_on_offline {
+                            self.go(Page::Recovery);
+                            self.info(format!(
+                                "Synced & verified cloud run {run_id} ({gpu_summary}, {parts_msg})."
+                            ));
+                        }
+                    }
+                    Ok(None) => {
+                        self.cloud_status.set(
+                            "Connected to Cloudflare ledger · 0 runs recorded for this tenant yet."
+                                .into(),
+                        );
+                        if !silent_on_offline {
+                            self.info(
+                                "Cloudflare ledger is reachable; dispatch a Cloud GPU run below.",
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        self.cloud_status
+                            .set(format!("Cloud bridge unavailable ({err})"));
+                        if !silent_on_offline {
+                            self.error(err);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn dispatch_cloud_gpu(self, workload: CloudGpuWorkload) {
+        if self.cloud_busy.get_untracked() {
+            return;
+        }
+        let api_base = self.cloud_api_base();
+        let now_ms = nsh_core::time::unix_ms() as u64;
+        self.cloud_busy.set(true);
+        self.go(Page::Recovery);
+        self.cloud_status.set(format!(
+            "Submitting {} to Cloudflare D1 + R2…",
+            workload.label()
+        ));
+        self.owner.run(|| {
+            spawn(async move {
+                let submitted = cloud::submit_cloud_gpu_workload(&api_base, workload, now_ms).await;
+                let run_id = match submitted {
+                    Ok(id) => id,
+                    Err(err) => {
+                        self.cloud_busy.set(false);
+                        self.cloud_status
+                            .set(format!("Submission failed: {err}"));
+                        self.error(err);
+                        return;
+                    }
+                };
+                self.cloud_status.set(format!(
+                    "Submitted {run_id} · awaiting Colab GPU pull daemon & verifying shards…"
+                ));
+                self.info(format!(
+                    "Submitted {run_id} to Cloudflare; polling live GPU execution & replay…"
+                ));
+
+                let mut completed_ok = false;
+                for poll in 0..24 {
+                    if let Ok(verified) = cloud::fetch_and_verify_run(&api_base, &run_id).await {
+                        let done = verified.bundle.run.can_claim_success;
+                        let v_count = verified.verified_parts_count;
+                        let t_count = verified.parts.len();
+                        let gpu_summary = verified
+                            .parts
+                            .iter()
+                            .find_map(|p| p.accepted_device.as_ref())
+                            .and_then(|d| {
+                                d.gpu_name.as_ref().map(|g| {
+                                    format!(
+                                        "{g} ({})",
+                                        d.compute_capability.as_deref().unwrap_or("cuda")
+                                    )
+                                })
+                            })
+                            .unwrap_or_else(|| "awaiting GPU worker".into());
+                        self.durable_run.set(Arc::new(verified));
+                        if done {
+                            self.cloud_status.set(format!(
+                                "Completed on Cloud GPU · {run_id} · {gpu_summary} · {v_count}/{t_count} parts bit-exact"
+                            ));
+                            self.info(format!(
+                                "Cloud GPU run {run_id} completed & verified bit-for-bit ({gpu_summary})."
+                            ));
+                            completed_ok = true;
+                            break;
+                        } else {
+                            self.cloud_status.set(format!(
+                                "Executing {run_id} ({v_count}/{t_count} parts verified · poll {}/24)…",
+                                poll + 1
+                            ));
+                        }
+                    }
+                    timer(Duration::from_millis(1500)).await;
+                }
+                if !completed_ok {
+                    self.cloud_status.set(format!(
+                        "Run {run_id} registered in Cloudflare (queued for Colab GPU pull daemon). Select 'Sync latest cloud run' anytime."
+                    ));
+                }
+                self.cloud_busy.set(false);
+            });
+        });
     }
 
     pub fn save_durable_part(self, part_index: usize) {
@@ -556,62 +768,116 @@ impl Desk {
         } else {
             "halides.lupine.json"
         };
-        self.file_busy.set(true);
-        let chosen = pick_save_path(
-            SaveDialog::new()
-                .file_name(name)
-                .filter(FileFilter::new("JSON", ["json"]))
-                .button_label("Save"),
-        );
-        self.owner.run(|| {
-            spawn(async move {
-                let result: Result<_, String> = async {
-                    let Some(path) = chosen.await? else { return Ok(None) };
-                    let hash = blocking(move || {
-                        let bytes = if lab {
-                            let valid = run.ok_or("Missing run.")?;
-                            // Environment evidence stays in the receipt. Omit the machine's path.
-                            let mut receipt = valid.receipt.clone();
-                            receipt.probe.executable = None;
-                            record::serialize(&serde_json::json!({
-                                "format": "dev.lupine.dimer-run/v1",
-                                "app_version": env!("CARGO_PKG_VERSION"),
-                                "system": "Lennard-Jones dimer, NVE, reduced units (mass, epsilon and sigma all 1)",
-                                "reference": "LAMMPS 10 Dec 2025",
-                                "dt": lupine_engines::DT,
-                                "steps": lupine_engines::STEPS,
-                                "sample_stride": lupine_engines::STRIDE,
-                                "checks": valid.checks,
-                                "run": receipt,
-                            }))?
-                        } else if let Some(raw) = durable_bytes {
-                            raw
-                        } else {
-                            record::document(&study, frame)?
-                        };
-                        record::write(&path, &bytes, true)?;
-                        Ok::<_, String>(record::digest(&bytes))
-                    }).await.map_err(|_| "Save task stopped unexpectedly.")??;
-                    Ok(Some(hash))
-                }.await;
-                self.file_busy.set(false);
-                match result {
-                    Ok(Some(hash)) => self.info(format!(
-                        "Saved {}. File SHA-256 {}…",
-                        if lab {
-                            "run receipt"
-                        } else if recovery {
-                            "durable run"
-                        } else {
-                            "study"
-                        },
-                        &hash[..16]
-                    )),
-                    Ok(None) => {}
-                    Err(error) => self.error(error),
+        #[cfg(target_arch = "wasm32")]
+        {
+            let built: Result<Vec<u8>, String> = if lab {
+                match run {
+                    Some(valid) => {
+                        let mut receipt = valid.receipt.clone();
+                        receipt.probe.executable = None;
+                        record::serialize(&serde_json::json!({
+                            "format": "dev.lupine.dimer-run/v1",
+                            "app_version": env!("CARGO_PKG_VERSION"),
+                            "system": "Lennard-Jones dimer, NVE, reduced units (mass, epsilon and sigma all 1)",
+                            "reference": "LAMMPS 10 Dec 2025",
+                            "dt": lupine_engines::DT,
+                            "steps": lupine_engines::STEPS,
+                            "sample_stride": lupine_engines::STRIDE,
+                            "checks": valid.checks,
+                            "run": receipt,
+                        }))
+                    }
+                    None => Err("Missing run.".into()),
                 }
+            } else if let Some(raw) = durable_bytes {
+                Ok(raw)
+            } else {
+                record::document(&study, frame)
+            };
+            match built {
+                Ok(bytes) => {
+                    let hash = record::digest(&bytes);
+                    let len = bytes.len();
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    self.file_busy.set(true);
+                    let clip = set_clipboard_text(text);
+                    self.owner.run(|| {
+                        spawn(async move {
+                            let _ = clip.await;
+                            self.file_busy.set(false);
+                            self.info(format!(
+                                "Copied {name} ({len} bytes, SHA-256 {}…) to clipboard.",
+                                &hash[..16]
+                            ));
+                        });
+                    });
+                }
+                Err(err) => self.error(err),
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.file_busy.set(true);
+            let chosen = pick_save_path(
+                SaveDialog::new()
+                    .file_name(name)
+                    .filter(FileFilter::new("JSON", ["json"]))
+                    .button_label("Save"),
+            );
+            self.owner.run(|| {
+                spawn(async move {
+                    let result: Result<_, String> = async {
+                        let Some(path) = chosen.await? else { return Ok(None) };
+                        let hash = blocking(move || {
+                            let bytes = if lab {
+                                let valid = run.ok_or("Missing run.")?;
+                                // Environment evidence stays in the receipt. Omit the machine's path.
+                                let mut receipt = valid.receipt.clone();
+                                receipt.probe.executable = None;
+                                record::serialize(&serde_json::json!({
+                                    "format": "dev.lupine.dimer-run/v1",
+                                    "app_version": env!("CARGO_PKG_VERSION"),
+                                    "system": "Lennard-Jones dimer, NVE, reduced units (mass, epsilon and sigma all 1)",
+                                    "reference": "LAMMPS 10 Dec 2025",
+                                    "dt": lupine_engines::DT,
+                                    "steps": lupine_engines::STEPS,
+                                    "sample_stride": lupine_engines::STRIDE,
+                                    "checks": valid.checks,
+                                    "run": receipt,
+                                }))?
+                            } else if let Some(raw) = durable_bytes {
+                                raw
+                            } else {
+                                record::document(&study, frame)?
+                            };
+                            record::write(&path, &bytes, true)?;
+                            Ok::<_, String>(record::digest(&bytes))
+                        })
+                        .await
+                        .map_err(|_| "Save task stopped unexpectedly.")??;
+                        Ok(Some(hash))
+                    }
+                    .await;
+                    self.file_busy.set(false);
+                    match result {
+                        Ok(Some(hash)) => self.info(format!(
+                            "Saved {}. File SHA-256 {}…",
+                            if lab {
+                                "run receipt"
+                            } else if recovery {
+                                "durable run"
+                            } else {
+                                "study"
+                            },
+                            &hash[..16]
+                        )),
+                        Ok(None) => {}
+                        Err(error) => self.error(error),
+                    }
+                });
             });
-        });
+        }
     }
 
     pub fn engine(self) -> Engine {

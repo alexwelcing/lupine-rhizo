@@ -680,6 +680,30 @@ enum Commands {
         #[arg(long)]
         on_site_data: Option<PathBuf>,
     },
+    /// Poll tenant-scoped claimable durable runs over outbound HTTPS and execute shards automatically (ideal for Colab A100/H100/L4 GPU sessions).
+    Daemon {
+        /// Base URL of the Cloudflare Worker.
+        #[arg(long)]
+        worker_url: String,
+        /// Environment variable containing the tenant bearer token (`lptenant_...`).
+        #[arg(long, default_value = "LUPINE_TENANT_TOKEN")]
+        tenant_token_env: String,
+        /// Execution device (`cpu` or `cuda`). `--device cuda` fails closed without a physical NVIDIA GPU.
+        #[arg(long, value_enum, default_value_t = ExecutionDevice::Cuda)]
+        device: ExecutionDevice,
+        /// Poll interval in milliseconds while waiting for claimable shards.
+        #[arg(long, default_value_t = 1500)]
+        poll_ms: u64,
+        /// Requested part lease duration in seconds.
+        #[arg(long, default_value_t = 120)]
+        lease_seconds: u64,
+        /// Exit cleanly after this many idle seconds without claimable work (capped at 3600s).
+        #[arg(long, default_value_t = 600)]
+        idle_exit_seconds: u64,
+        /// Optional maximum number of shards to execute before exiting (0 = unlimited until idle timeout).
+        #[arg(long, default_value_t = 0)]
+        max_parts: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2532,6 +2556,207 @@ fn main() -> Result<()> {
             })?;
 
             println!("{}", serde_json::to_string_pretty(&receipt)?);
+            Ok(())
+        }
+        Commands::Daemon {
+            worker_url,
+            tenant_token_env,
+            device,
+            poll_ms,
+            lease_seconds,
+            idle_exit_seconds,
+            max_parts,
+        } => {
+            if idle_exit_seconds == 0 || idle_exit_seconds > 3600 {
+                bail!("--idle-exit-seconds must be between 1 and 3600");
+            }
+            let tenant_token = env::var(&tenant_token_env).with_context(|| {
+                format!("missing tenant token in environment variable '{tenant_token_env}'")
+            })?;
+            let tenant_token = tenant_token.trim().to_string();
+            if !tenant_token.starts_with("lptenant_") {
+                bail!("tenant token in '{tenant_token_env}' must start with 'lptenant_'");
+            }
+            let initial_probe = probe_device(device)?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .context("failed initializing Tokio runtime")?;
+
+            rt.block_on(async move {
+                let base_url = worker_url.trim_end_matches('/').to_string();
+                let auth_header = format!("Bearer {tenant_token}");
+                let client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(45))
+                    .build()
+                    .context("failed building HTTPS client")?;
+
+                #[derive(Deserialize)]
+                struct ClaimableRunItem {
+                    run_id: String,
+                    task_id: String,
+                    expected_runner_revision: String,
+                    claimable_part_ids: Vec<String>,
+                }
+                #[derive(Deserialize)]
+                struct ClaimableRunsList {
+                    runs: Vec<ClaimableRunItem>,
+                }
+                #[derive(Deserialize)]
+                struct IssuedGrant {
+                    session_token: String,
+                }
+
+                let env_digest = sha256_hex(
+                    format!(
+                        "{}:{}:{}",
+                        initial_probe.runtime,
+                        initial_probe.gpu_name.as_deref().unwrap_or("cpu"),
+                        initial_probe
+                            .compute_capability
+                            .as_deref()
+                            .unwrap_or("ieee754")
+                    )
+                    .as_bytes(),
+                );
+                let mut completed_parts = 0_usize;
+                let mut last_work_at = Instant::now();
+                eprintln!(
+                    "{}",
+                    serde_json::json!({
+                        "event": "daemon_ready",
+                        "device": initial_probe,
+                        "poll_ms": poll_ms,
+                        "idle_exit_seconds": idle_exit_seconds,
+                    })
+                );
+
+                loop {
+                    if last_work_at.elapsed() >= Duration::from_secs(idle_exit_seconds) {
+                        println!(
+                            "{}",
+                            serde_json::json!({
+                                "event": "daemon_idle_exit",
+                                "completed_parts": completed_parts,
+                            })
+                        );
+                        break;
+                    }
+
+                    let list_url = format!("{base_url}/research/durable-runs?claimable=1&limit=10");
+                    let mut did_work = false;
+                    let parsed_runs = if let Ok(resp) = client
+                        .get(&list_url)
+                        .header("Authorization", &auth_header)
+                        .send()
+                        .await
+                    {
+                        if resp.status().is_success() {
+                            if let Ok(body) = resp.bytes().await {
+                                serde_json::from_slice::<ClaimableRunsList>(&body).ok()
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(parsed) = parsed_runs {
+                        for run in parsed.runs {
+                            if !matches!(
+                                run.task_id.as_str(),
+                                "halide-rounding-audit@v1"
+                                    | "bounded-simulation-batch@v1"
+                                    | "mlip-refusal-audit@v1"
+                            ) {
+                                continue;
+                            }
+                            for part_id in run.claimable_part_ids {
+                                let grant_url = format!(
+                                    "{base_url}/research/durable-runs/{}/grants",
+                                    run.run_id
+                                );
+                                let session_id = format!(
+                                    "gpu-daemon-{}-{}-{}",
+                                    run.run_id,
+                                    part_id,
+                                    uuid::Uuid::new_v4().simple()
+                                );
+                                let grant_resp = client
+                                    .post(&grant_url)
+                                    .header("Authorization", &auth_header)
+                                    .json(&serde_json::json!({
+                                        "session_id": session_id,
+                                        "runner_revision": run.expected_runner_revision,
+                                        "environment_digest": env_digest,
+                                        "device": {
+                                            "issued_by": "durable_session_worker_daemon",
+                                            "gpu_name": initial_probe.gpu_name,
+                                            "compute_capability": initial_probe.compute_capability,
+                                        },
+                                        "ttl_seconds": lease_seconds.max(120),
+                                    }))
+                                    .send()
+                                    .await;
+                                let Ok(g_resp) = grant_resp else { continue };
+                                if !g_resp.status().is_success() {
+                                    continue;
+                                }
+                                let Ok(g_bytes) = g_resp.bytes().await else {
+                                    continue;
+                                };
+                                let Ok(issued) = serde_json::from_slice::<IssuedGrant>(&g_bytes)
+                                else {
+                                    continue;
+                                };
+
+                                match execute_session_part(
+                                    base_url.clone(),
+                                    run.run_id.clone(),
+                                    part_id.clone(),
+                                    issued.session_token,
+                                    run.expected_runner_revision.clone(),
+                                    device,
+                                    lease_seconds,
+                                    0,
+                                    false,
+                                    None,
+                                )
+                                .await
+                                {
+                                    Ok(receipt) => {
+                                        did_work = true;
+                                        last_work_at = Instant::now();
+                                        completed_parts += 1;
+                                        println!("{}", serde_json::to_string(&receipt)?);
+                                        if max_parts > 0 && completed_parts >= max_parts {
+                                            return Ok::<(), anyhow::Error>(());
+                                        }
+                                    }
+                                    Err(err) => {
+                                        eprintln!(
+                                            "{}",
+                                            serde_json::json!({
+                                                "event": "part_skipped_or_failed",
+                                                "run_id": run.run_id,
+                                                "part_id": part_id,
+                                                "error": err.to_string(),
+                                            })
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !did_work {
+                        tokio::time::sleep(Duration::from_millis(poll_ms.max(250))).await;
+                    }
+                }
+                Ok(())
+            })?;
             Ok(())
         }
     }

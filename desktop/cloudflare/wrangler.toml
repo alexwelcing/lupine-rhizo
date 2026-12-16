@@ -1,0 +1,11 @@
+name = "lupine-desktop"
+main = "src/worker.mjs"
+compatibility_date = "2026-04-25"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+
+# Configure upstream durable control plane via Cloudflare secrets (never commit URLs or tokens):
+#   npx wrangler secret put UPSTREAM_CONTROL_URL
+#   npx wrangler secret put DURABLE_TENANT_BEARER_TOKEN
