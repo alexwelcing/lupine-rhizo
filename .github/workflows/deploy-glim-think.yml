@@ -55,6 +55,7 @@ jobs:
         run: |
           npm test
           node --test scripts/prepare-public-activity-import.test.mjs scripts/public-activity-archive-migration.test.mjs
+          node --test scripts/durable-session-control-migration.test.mjs
 
       # Compile src/registry/prompts/*.md → prompts.gen.ts so Evolver-committed
       # prompt variants land in the Worker bundle (wrangler can't read .md at
@@ -94,6 +95,17 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: glim-think
           command: d1 execute glim-ledger --remote --file migrations/0023_public_activity_archive.sql
+
+      # Ensure the opt-in durable session control tables and immutability
+      # triggers exist before Worker deployment (SESSION_PULL_ENABLED stays
+      # disabled by default in wrangler.toml).
+      - name: Create durable session control ledger
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: glim-think
+          command: d1 execute glim-ledger --remote --file migrations/0025_durable_session_control.sql
 
       - name: Verify public activity archive before deployment
         working-directory: glim-think
