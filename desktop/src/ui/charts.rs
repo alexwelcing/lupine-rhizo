@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     desk::Series,
     geometry::{ElementGeometryRow, GeometryStudy},
+    simulator::{SimulatorComparison, SimulatorTraceMetric},
     study::{Analysis, Measurement, Order},
 };
 use lupine_engines::Sample;
@@ -766,6 +767,313 @@ pub fn error_geometry(desk: Desk) -> CanvasView {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SimulatorDualPlot {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    max_step: usize,
+    y_min: f64,
+    y_max: f64,
+    log_scale: bool,
+}
+
+impl SimulatorDualPlot {
+    fn new(
+        width: f32,
+        height: f32,
+        comp: &SimulatorComparison,
+        metric: SimulatorTraceMetric,
+    ) -> Self {
+        let max_step = comp.max_steps().max(1);
+        let all_vals: Vec<f64> = comp
+            .doc
+            .passive_run
+            .frames
+            .iter()
+            .chain(comp.doc.active_run.frames.iter())
+            .map(|f| metric.value(comp, f))
+            .filter(|v| v.is_finite())
+            .collect();
+
+        let mut raw_min = all_vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let mut raw_max = all_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if metric == SimulatorTraceMetric::Primary && comp.doc.target_threshold.is_finite() {
+            raw_min = raw_min.min(comp.doc.target_threshold);
+            raw_max = raw_max.max(comp.doc.target_threshold);
+        }
+        if !raw_min.is_finite() || !raw_max.is_finite() {
+            raw_min = 0.0;
+            raw_max = 1.0;
+        }
+
+        let pos_min = all_vals
+            .iter()
+            .copied()
+            .filter(|&v| v > 1e-9)
+            .fold(f64::INFINITY, f64::min);
+        let use_log = metric == SimulatorTraceMetric::Primary
+            && comp.doc.lower_is_better
+            && pos_min.is_finite()
+            && raw_max / pos_min > 25.0;
+
+        let (y_min, y_max) = if use_log {
+            let lo = (pos_min * 0.65)
+                .log10()
+                .floor()
+                .min((comp.doc.target_threshold.max(1e-8) * 0.65).log10());
+            let hi = (raw_max * 1.35).log10().ceil();
+            (lo, (hi).max(lo + 1.0))
+        } else {
+            let lo = if metric == SimulatorTraceMetric::MinPairDistance {
+                (raw_min - 0.12).max(0.0)
+            } else {
+                raw_min.min(0.0)
+            };
+            let span = (raw_max - lo).max(1e-6);
+            (lo, lo + span * 1.12)
+        };
+
+        Self {
+            left: 68.0,
+            right: (width - 22.0).max(120.0),
+            top: 20.0,
+            bottom: (height - 46.0).max(70.0),
+            max_step,
+            y_min,
+            y_max,
+            log_scale: use_log,
+        }
+    }
+
+    fn x(self, step: usize) -> f32 {
+        let t = (step.min(self.max_step) as f32) / (self.max_step as f32);
+        self.left + (self.right - self.left) * t
+    }
+
+    fn y(self, raw_val: f64) -> f32 {
+        let mapped = if self.log_scale {
+            raw_val.max(10.0_f64.powf(self.y_min)).log10()
+        } else {
+            raw_val
+        };
+        let frac = ((mapped - self.y_min) / (self.y_max - self.y_min).max(1e-9)).clamp(0.0, 1.0);
+        self.bottom - (self.bottom - self.top) * (frac as f32)
+    }
+
+    fn step_at_x(self, px_x: f32) -> Option<usize> {
+        if px_x < self.left - 12.0 || px_x > self.right + 12.0 {
+            return None;
+        }
+        let t = ((px_x - self.left) / (self.right - self.left).max(1.0)).clamp(0.0, 1.0);
+        Some(((t * (self.max_step as f32)).round() as usize).min(self.max_step))
+    }
+
+    fn fmt_tick(self, mapped_val: f64) -> String {
+        let v = if self.log_scale {
+            10.0_f64.powf(mapped_val)
+        } else {
+            mapped_val
+        };
+        if v == 0.0 {
+            "0".into()
+        } else if v.abs() >= 10.0 {
+            format!("{v:.1}")
+        } else if v.abs() >= 0.1 {
+            format!("{v:.2}")
+        } else if v.abs() >= 0.001 {
+            format!("{v:.4}")
+        } else {
+            format!("{v:.1e}")
+        }
+    }
+
+    fn draw(
+        self,
+        comp: &SimulatorComparison,
+        metric: SimulatorTraceMetric,
+        selected_step: usize,
+    ) -> Painter {
+        let mut p = Painter::new();
+        for i in 0..=3 {
+            let frac = (i as f64) / 3.0;
+            let mv = self.y_min + (self.y_max - self.y_min) * frac;
+            let py = self.bottom - (self.bottom - self.top) * (frac as f32);
+            p = grid(p, (self.left, py), (self.right, py));
+            p = label(p, &self.fmt_tick(mv), self.left - 9.0, py, Align::Right);
+        }
+
+        for i in 0..=4 {
+            let st = (self.max_step * i) / 4;
+            let px_x = self.x(st);
+            p = stroke(
+                p,
+                (px_x, self.bottom),
+                (px_x, self.bottom + 5.0),
+                GRID_ZERO,
+                1.0,
+            );
+            p = label(
+                p,
+                &format!("step {st}"),
+                px_x,
+                self.bottom + 18.0,
+                if i == 0 {
+                    Align::Left
+                } else if i == 4 {
+                    Align::Right
+                } else {
+                    Align::Center
+                },
+            );
+        }
+
+        // Target threshold line on primary metric
+        if metric == SimulatorTraceMetric::Primary && comp.doc.target_threshold > 0.0 {
+            let ty = self.y(comp.doc.target_threshold);
+            if (self.top..=self.bottom).contains(&ty) {
+                p = stroke(p, (self.left, ty), (self.right, ty), LIME, 1.25);
+                let op = if comp.doc.lower_is_better { "≤" } else { ">" };
+                let target_txt = format!(
+                    "target {op} {} {}",
+                    self.fmt_tick(if self.log_scale {
+                        comp.doc.target_threshold.log10()
+                    } else {
+                        comp.doc.target_threshold
+                    }),
+                    comp.doc.primary_metric_unit
+                );
+                let badge_y = if ty > self.top + 16.0 {
+                    ty - 9.0
+                } else {
+                    ty + 10.0
+                };
+                p = p
+                    .font("600 11.5px system-ui")
+                    .fill_color(LIME)
+                    .text_align(Align::Right)
+                    .text_baseline(Baseline::Middle)
+                    .fill_text(&target_txt, self.right - 4.0, badge_y);
+            }
+        }
+
+        // Draw Passive (Baseline) polyline in APRICOT
+        if let Some(first) = comp.doc.passive_run.frames.first() {
+            let mut path = p
+                .stroke_color(APRICOT)
+                .line_width(2.1)
+                .begin_path()
+                .move_to(self.x(first.step), self.y(metric.value(comp, first)));
+            for f in comp.doc.passive_run.frames.iter().skip(1) {
+                path = path.line_to(self.x(f.step), self.y(metric.value(comp, f)));
+            }
+            p = path.stroke();
+        }
+
+        // Draw Active (With Lupine) polyline in AQUA
+        if let Some(first) = comp.doc.active_run.frames.first() {
+            let mut path = p
+                .stroke_color(AQUA)
+                .line_width(2.6)
+                .begin_path()
+                .move_to(self.x(first.step), self.y(metric.value(comp, first)));
+            for f in comp.doc.active_run.frames.iter().skip(1) {
+                path = path.line_to(self.x(f.step), self.y(metric.value(comp, f)));
+            }
+            p = path.stroke();
+        }
+
+        // Draw LIME diamond pins at Active intervention steps
+        for iv in &comp.doc.active_run.interventions {
+            let f = comp.active_frame_at_or_before(iv.step);
+            let ix = self.x(iv.step);
+            let iy = self.y(metric.value(comp, f));
+            p = p
+                .fill_color(LIME)
+                .begin_path()
+                .move_to(ix, iy - 6.0)
+                .line_to(ix + 6.0, iy)
+                .line_to(ix, iy + 6.0)
+                .line_to(ix - 6.0, iy)
+                .close_path()
+                .fill();
+        }
+
+        // Synchronized step cursor across both traces
+        let clamped_step = selected_step.min(self.max_step);
+        let cx = self.x(clamped_step);
+        p = stroke(p, (cx, self.top), (cx, self.bottom), GRID_ZERO, 1.2);
+        let pf = comp.passive_frame_at_or_before(clamped_step);
+        let af = comp.active_frame_at_or_before(clamped_step);
+        let py_pass = self.y(metric.value(comp, pf));
+        let py_act = self.y(metric.value(comp, af));
+        p = ring(p, cx, py_pass, APRICOT);
+        p = ring(p, cx, py_act, AQUA);
+
+        p.font("500 12px system-ui")
+            .fill_color(AXIS)
+            .text_align(Align::Center)
+            .text_baseline(Baseline::Middle)
+            .fill_text(
+                &format!(
+                    "Simulation trajectory ({} · {})",
+                    metric.tab_label(comp),
+                    metric.unit(comp)
+                ),
+                (self.left + self.right) * 0.5,
+                self.bottom + 35.0,
+            )
+    }
+}
+
+pub fn simulator_comparison(desk: Desk) -> CanvasView {
+    let size = signal((0.0_f32, 0.0_f32));
+    canvas(move || {
+        let (w, h) = size.get();
+        let metric = desk.simulator_metric.get();
+        let step = desk.selected_sim_step.get();
+        desk.simulator_comparison.with(|comp| {
+            SimulatorDualPlot::new(w, h, comp, metric).draw(comp, metric, step)
+        })
+    })
+    .h(move || px(plot_height(window().height.0, desk.notice.with(Option::is_some))))
+    .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
+    .cursor(Cursor::Crosshair)
+    .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
+    .role(AccessibilityRole::Adjustable)
+    .label(move || {
+        let step = desk.selected_sim_step.get();
+        let metric = desk.simulator_metric.get();
+        desk.simulator_comparison.with(|comp| {
+            let pf = comp.passive_frame_at_or_before(step);
+            let af = comp.active_frame_at_or_before(step);
+            format!(
+                "Side-by-side {} trajectory at step {step}. Passive baseline {:.5} {}, With Lupine active {:.5} {}. Left and right arrows scrub steps.",
+                comp.simulator_badge(),
+                metric.value(comp, pf),
+                metric.unit(comp),
+                metric.value(comp, af),
+                metric.unit(comp)
+            )
+        })
+    })
+    .on_press(move |e: &PressEvent| {
+        if e.clicks == 0 {
+            desk.step_sim_frame(1);
+            return;
+        }
+        let (w, h) = size.get_untracked();
+        let metric = desk.simulator_metric.get_untracked();
+        let picked = desk.simulator_comparison.with_untracked(|comp| {
+            SimulatorDualPlot::new(w, h, comp, metric).step_at_x(e.position.x.0)
+        });
+        if let Some(st) = picked {
+            desk.selected_sim_step.set(st);
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -935,6 +1243,31 @@ mod tests {
                     );
                 }
                 assert!(plane.nearest(&study, 0.0, 0.0).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn simulator_dual_plot_keeps_both_bundled_studies_in_bounds_and_scrubbable() {
+        for comp in [
+            SimulatorComparison::bundled_torchsim_a100().unwrap(),
+            SimulatorComparison::bundled_lammps_cascade().unwrap(),
+        ] {
+            for metric in SimulatorTraceMetric::ALL {
+                let plot = SimulatorDualPlot::new(640.0, 310.0, &comp, metric);
+                for f in comp
+                    .doc
+                    .passive_run
+                    .frames
+                    .iter()
+                    .chain(comp.doc.active_run.frames.iter())
+                {
+                    let px_x = plot.x(f.step);
+                    let py_y = plot.y(metric.value(&comp, f));
+                    assert!((plot.left..=plot.right).contains(&px_x));
+                    assert!((plot.top..=plot.bottom).contains(&py_y));
+                    assert_eq!(plot.step_at_x(px_x), Some(f.step));
+                }
             }
         }
     }

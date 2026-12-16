@@ -46,6 +46,10 @@ pub const TRAJECTORY_ARCHIVE_TASK_ID: &str = "trajectory-archive-stage@v1";
 pub const TRAJECTORY_ARCHIVE_ENTRYPOINT: &str = "lupine.trajectories.content_addressed_archive_v1";
 pub const TRAJECTORY_MAX_PART_BYTES: usize = 536_870_912;
 
+pub const SIMULATOR_COMPARISON_TASK_ID: &str = "simulator-comparison-audit@v1";
+pub const SIMULATOR_COMPARISON_ENTRYPOINT: &str = "lupine.simulator.side_by_side_comparison_v1";
+pub const SIMULATOR_COMPARISON_MAX_PART_BYTES: usize = 1_048_576;
+
 pub const BUNDLED_RUN_JSON: &[u8] = include_bytes!("../research/recovered-run.lupine.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +60,7 @@ pub enum DurableTaskKind {
     ErrorGeometryAudit,
     PartnerSummaryEvaluation,
     TrajectoryArchiveStage,
+    SimulatorComparisonAudit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +97,13 @@ pub enum PartPayloadDetail {
         artifact_id: String,
         verified_bytes: usize,
         delivery_mode: String,
+    },
+    SimulatorComparison {
+        simulator: String,
+        problem_profile: String,
+        atom_count: usize,
+        improvement_display: String,
+        interventions_count: usize,
     },
 }
 
@@ -1120,6 +1132,21 @@ struct TrajectoryArchiveManifest {
     artifacts: Vec<TrajectoryArtifactSpec>,
 }
 
+#[derive(Deserialize)]
+struct SimulatorComparisonManifestRecord {
+    comparison_id: String,
+    simulator: String,
+    problem_profile: String,
+    atom_count: usize,
+    initial_structure_commitment_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct SimulatorComparisonManifest {
+    schema: String,
+    records: Vec<SimulatorComparisonManifestRecord>,
+}
+
 pub fn bundled() -> Result<VerifiedDurableRun, String> {
     replay(BUNDLED_RUN_JSON)
 }
@@ -1194,6 +1221,15 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 );
             }
             DurableTaskKind::ErrorGeometryAudit
+        }
+        (SIMULATOR_COMPARISON_TASK_ID, SIMULATOR_COMPARISON_ENTRYPOINT) => {
+            if bundle.category != SCIENTIFIC_BATCH_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Simulator comparison runs must be labeled category='scientific_batch' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::SimulatorComparisonAudit
         }
         _ => {
             return Err(format!(
@@ -1284,6 +1320,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     let mut error_geometry_rows: Option<Vec<ErrorGeometryRow>> = None;
     let mut partner_manifest: Option<PartnerManifest> = None;
     let mut trajectory_manifest: Option<TrajectoryArchiveManifest> = None;
+    let mut simulator_manifest: Option<SimulatorComparisonManifest> = None;
 
     let total_rows = match task_kind {
         DurableTaskKind::HalideRoundingAudit => {
@@ -1382,6 +1419,32 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             trajectory_manifest = Some(tm);
             n
         }
+        DurableTaskKind::SimulatorComparisonAudit => {
+            let manifest_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "Simulator comparison bundle requires verified_input_base64 manifest.".to_string()
+            })?;
+            let val: serde_json::Value = serde_json::from_slice(manifest_bytes)
+                .map_err(|e| format!("Invalid simulator manifest JSON: {e}"))?;
+            assert_no_raw_coordinates(&val, "$")?;
+            let sm: SimulatorComparisonManifest = serde_json::from_value(val)
+                .map_err(|e| format!("Malformed simulator manifest schema: {e}"))?;
+            if sm.schema != "dev.lupine.simulator-comparison-manifest/v1" || sm.records.is_empty() {
+                return Err("Invalid simulator manifest schema or empty records.".into());
+            }
+            for rec in &sm.records {
+                if rec.comparison_id.trim().is_empty()
+                    || rec.simulator.trim().is_empty()
+                    || rec.problem_profile.trim().is_empty()
+                    || rec.atom_count == 0
+                    || !is_lower_hex64(&rec.initial_structure_commitment_sha256)
+                {
+                    return Err("Malformed simulator comparison manifest record.".into());
+                }
+            }
+            let n = sm.records.len();
+            simulator_manifest = Some(sm);
+            n
+        }
     };
 
     let mut seen_part_ids = HashSet::new();
@@ -1452,6 +1515,14 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 if slice_rows != 1 || part.expected_bytes != 0 {
                     return Err(format!(
                         "Trajectory archive part '{}' must map 1 artifact row with expected_bytes=0.",
+                        part.part_id
+                    ));
+                }
+            }
+            DurableTaskKind::SimulatorComparisonAudit => {
+                if slice_rows != 1 || part.expected_bytes != 0 {
+                    return Err(format!(
+                        "Simulator comparison part '{}' must map 1 record row with expected_bytes=0.",
                         part.part_id
                     ));
                 }
@@ -1590,6 +1661,14 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     if part_byte_len == 0 || part_byte_len > PARTNER_MAX_SUMMARY_BYTES {
                         return Err(format!(
                             "Verified partner summary part '{}' invalid byte length {}.",
+                            part.part_id, part_byte_len
+                        ));
+                    }
+                }
+                DurableTaskKind::SimulatorComparisonAudit => {
+                    if part_byte_len == 0 || part_byte_len > SIMULATOR_COMPARISON_MAX_PART_BYTES {
+                        return Err(format!(
+                            "Verified simulator comparison part '{}' invalid byte length {}.",
                             part.part_id, part_byte_len
                         ));
                     }
@@ -1847,6 +1926,40 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                         } else {
                             "R2 multipart streaming SHA-256".to_owned()
                         },
+                    }
+                }
+                DurableTaskKind::SimulatorComparisonAudit => {
+                    let decoded = decoded_opt.as_ref().unwrap();
+                    let sm = simulator_manifest.as_ref().unwrap();
+                    let expected = &sm.records[part.start_row];
+                    let comp = crate::simulator::SimulatorComparison::from_json_bytes(
+                        decoded,
+                        crate::simulator::SimulatorSourceKind::CloudSyncedSession,
+                        Some(bundle.run.run_id.clone()),
+                    )?;
+                    if comp.doc.comparison_id != expected.comparison_id
+                        || comp.doc.simulator != expected.simulator
+                        || comp.doc.atom_count != expected.atom_count
+                        || comp.doc.initial_structure_commitment_sha256
+                            != expected.initial_structure_commitment_sha256
+                    {
+                        return Err(format!(
+                            "Simulator comparison part '{}' disagrees with pinned manifest record '{}'.",
+                            part.part_id, expected.comparison_id
+                        ));
+                    }
+                    PartPayloadDetail::SimulatorComparison {
+                        simulator: comp.doc.simulator.clone(),
+                        problem_profile: comp.doc.problem_profile.clone(),
+                        atom_count: comp.doc.atom_count,
+                        improvement_display: format!(
+                            "{:.2}x ({:.4} -> {:.4} {})",
+                            comp.doc.summary.primary_improvement_ratio,
+                            comp.doc.passive_run.final_primary_metric,
+                            comp.doc.active_run.final_primary_metric,
+                            comp.doc.primary_metric_unit
+                        ),
+                        interventions_count: comp.doc.summary.interventions_count,
                     }
                 }
             };

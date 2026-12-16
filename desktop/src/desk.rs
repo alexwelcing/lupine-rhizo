@@ -7,6 +7,10 @@ use crate::{
     durable::{self, VerifiedDurableRun},
     geometry::{self, GeometrySettings, GeometrySourceKind, GeometryStudy, LAB_EXAMPLE_CSV},
     record,
+    simulator::{
+        self, SIMULATOR_DURABLE_TASK_ID, SimulatorComparison, SimulatorSourceKind,
+        SimulatorTraceMetric,
+    },
     study::{Analysis, EXAMPLE_CSV, EXAMPLE_FRAME, Order, Settings},
     validation::{self, Checks},
 };
@@ -29,6 +33,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Simulator,
     Study,
     Geometry,
     Recovery,
@@ -66,7 +71,8 @@ fn blocking<T, F: FnOnce() -> T>(f: F) -> WasmBlocking<T> {
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Simulator,
         Self::Study,
         Self::Geometry,
         Self::Recovery,
@@ -75,6 +81,7 @@ impl Page {
     ];
     pub fn name(self) -> &'static str {
         match self {
+            Self::Simulator => "Simulator plugin",
             Self::Study => "Precision study",
             Self::Geometry => "Error geometry",
             Self::Recovery => "Run recovery",
@@ -200,6 +207,11 @@ pub enum Series {
 pub struct Desk {
     owner: Owner,
     pub page: Signal<Page>,
+    pub simulator_comparison: Signal<Arc<SimulatorComparison>>,
+    pub simulator_metric: Signal<SimulatorTraceMetric>,
+    pub selected_sim_step: Signal<usize>,
+    pub simulator_attach_open: Signal<bool>,
+    pub simulator_lammps_busy: Signal<bool>,
     pub analysis: Signal<Arc<Analysis>>,
     pub geometry_study: Signal<Arc<GeometryStudy>>,
     pub selected_element: Signal<usize>,
@@ -227,6 +239,8 @@ impl Desk {
     pub fn new() -> Result<Self, String> {
         let study = Analysis::evaluate(Settings::default())?;
         study.reference_check()?;
+        let simulator_comparison = SimulatorComparison::bundled_torchsim_a100()?;
+        let initial_sim_step = simulator_comparison.doc.active_run.steps_executed;
         let geometry_study = GeometryStudy::evaluate(GeometrySettings::default())?;
         let selected_element = geometry_study.index_of_element("Au").unwrap_or(0);
         let durable_run = durable::bundled()?;
@@ -243,7 +257,12 @@ impl Desk {
         let baseline = validation::reference();
         let desk = Self {
             owner: Owner::current(),
-            page: signal(Page::Study),
+            page: signal(Page::Simulator),
+            simulator_comparison: signal(Arc::new(simulator_comparison)),
+            simulator_metric: signal(SimulatorTraceMetric::Primary),
+            selected_sim_step: signal(initial_sim_step),
+            simulator_attach_open: signal(false),
+            simulator_lammps_busy: signal(false),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
             selected_element: signal(selected_element),
@@ -289,7 +308,7 @@ impl Desk {
     }
 
     fn bind_shortcuts(self) {
-        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5"]
+        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6"]
             .into_iter()
             .zip(Page::ALL)
         {
@@ -310,6 +329,7 @@ impl Desk {
         });
         for (key, shift) in [("left", -1), ("right", 1)] {
             on_key(key, move |_| match self.page.get_untracked() {
+                Page::Simulator => self.step_sim_frame(shift),
                 Page::Study => self.step_frame(shift),
                 Page::Geometry => self.step_element(shift),
                 Page::Lab => self.move_sample(shift),
@@ -473,8 +493,181 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.3.1 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.4.0 release).",
                 );
+            });
+        });
+    }
+
+    pub fn load_torchsim_a100_comparison(self) {
+        match SimulatorComparison::bundled_torchsim_a100() {
+            Ok(comp) => {
+                let end_step = comp.doc.active_run.steps_executed;
+                let headline = comp.doc.summary.headline.clone();
+                self.simulator_comparison.set(Arc::new(comp));
+                self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                self.selected_sim_step.set(end_step);
+                self.info(format!(
+                    "Loaded Colab NVIDIA A100 TorchSim + orb-models 0.7.0 Cantor-alloy study. {headline}"
+                ));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn load_lammps_cascade_comparison(self) {
+        match SimulatorComparison::bundled_lammps_cascade() {
+            Ok(comp) => {
+                let end_step = comp.doc.active_run.steps_executed;
+                let headline = comp.doc.summary.headline.clone();
+                self.simulator_comparison.set(Arc::new(comp));
+                self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                self.selected_sim_step.set(end_step);
+                self.info(format!(
+                    "Loaded real LAMMPS 256-atom Cu energetic knock-on recoil study. {headline}"
+                ));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn step_sim_frame(self, delta: isize) {
+        let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
+        let cur = self.selected_sim_step.get_untracked().min(max_s);
+        let next = (cur as isize + delta).clamp(0, max_s as isize) as usize;
+        self.selected_sim_step.set(next);
+    }
+
+    pub fn copy_simulator_attach_snippet(self, torchsim: bool) {
+        let snippet = if torchsim {
+            simulator::torchsim_attach_snippet()
+        } else {
+            simulator::lammps_attach_snippet()
+        };
+        let label = if torchsim {
+            "TorchSim Python plugin snippet"
+        } else {
+            "pure-Rust LAMMPS lupinectl commands"
+        };
+        let clip = set_clipboard_text(snippet.to_owned());
+        self.owner.run(|| {
+            spawn(async move {
+                let _ = clip.await;
+                self.info(format!(
+                    "Copied {label} to clipboard. Raw atomic coordinates stay on your compute host."
+                ));
+            });
+        });
+    }
+
+    pub fn verify_simulator_comparison(self) {
+        let res = self.simulator_comparison.with_untracked(|c| {
+            SimulatorComparison::from_json_bytes(&c.raw_json, c.source_kind, c.cloud_run_id.clone())
+        });
+        match res {
+            Ok(checked) => {
+                self.info(format!(
+                    "PASS  Verified {} ({}, {} atoms, initial SHA-256 {}…, 0 raw coordinates, {:.2}x improvement, {} interventions).",
+                    checked.doc.comparison_id,
+                    checked.doc.simulator_version,
+                    checked.doc.atom_count,
+                    &checked.doc.initial_structure_commitment_sha256[..16],
+                    checked.doc.summary.primary_improvement_ratio,
+                    checked.doc.summary.interventions_count
+                ));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub fn run_live_local_lammps_side_by_side(self) {
+        if self.simulator_lammps_busy.get_untracked() {
+            return;
+        }
+        let lmp_path = self.prefs.with_untracked(|p| {
+            let trimmed = p.lammps.trim();
+            (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+        });
+        self.simulator_lammps_busy.set(true);
+        self.info("Executing live local LAMMPS side-by-side comparison (Passive vs Active inside 0700 sandbox)…");
+        let cancel = self.cancel.get();
+        self.owner.run(|| {
+            spawn(async move {
+                let res = blocking(move || {
+                    simulator::run_live_local_lammps_comparison(lmp_path, &cancel)
+                })
+                .await
+                .map_err(|_| "Local LAMMPS task stopped unexpectedly.".to_string())
+                .and_then(|r| r);
+                self.simulator_lammps_busy.set(false);
+                match res {
+                    Ok(comp) => {
+                        let end_step = comp.doc.active_run.steps_executed;
+                        let headline = comp.doc.summary.headline.clone();
+                        self.simulator_comparison.set(Arc::new(comp));
+                        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                        self.selected_sim_step.set(end_step);
+                        self.go(Page::Simulator);
+                        self.info(headline);
+                    }
+                    Err(e) => self.error(e),
+                }
+            });
+        });
+    }
+
+    pub fn sync_latest_cloud_simulator_session(self) {
+        if self.cloud_busy.get_untracked() {
+            return;
+        }
+        let api_base = self.cloud_api_base();
+        self.cloud_busy.set(true);
+        self.cloud_status.set(
+            "Syncing latest attached simulator plugin session from Cloudflare D1 & R2…".into(),
+        );
+        self.owner.run(|| {
+            spawn(async move {
+                let outcome: Result<Option<(VerifiedDurableRun, SimulatorComparison)>, String> = async {
+                    let runs = cloud::list_recent_runs(&api_base).await?;
+                    let Some(sim_item) = runs
+                        .iter()
+                        .find(|r| r.task_id == SIMULATOR_DURABLE_TASK_ID && r.status == "completed")
+                        .or_else(|| runs.iter().find(|r| r.task_id == SIMULATOR_DURABLE_TASK_ID))
+                    else {
+                        return Ok(None);
+                    };
+                    let verified = cloud::fetch_and_verify_run(&api_base, &sim_item.run_id).await?;
+                    let comp = SimulatorComparison::from_verified_durable_run(&verified)?;
+                    Ok(Some((verified, comp)))
+                }
+                .await;
+                self.cloud_busy.set(false);
+                match outcome {
+                    Ok(Some((verified, comp))) => {
+                        let run_id = verified.bundle.run.run_id.clone();
+                        let end_step = comp.doc.active_run.steps_executed;
+                        let headline = comp.doc.summary.headline.clone();
+                        let hw = comp.doc.hardware_label.clone();
+                        self.cloud_status.set(format!(
+                            "Attached simulator synced · {run_id} · {hw}"
+                        ));
+                        self.durable_run.set(Arc::new(verified));
+                        self.simulator_comparison.set(Arc::new(comp));
+                        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                        self.selected_sim_step.set(end_step);
+                        self.go(Page::Simulator);
+                        self.info(format!("Synced live attached simulator session {run_id} ({hw}). {headline}"));
+                    }
+                    Ok(None) => {
+                        self.info(
+                            "No attached simulator session recorded on this tenant yet. Stream a TorchSim or LAMMPS run using the Attach commands below.",
+                        );
+                    }
+                    Err(e) => {
+                        self.cloud_status.set(format!("Cloud simulator sync error ({e})"));
+                        self.error(e);
+                    }
+                }
             });
         });
     }
@@ -667,9 +860,20 @@ impl Desk {
                         self.cloud_status.set(format!(
                             "Live Cloudflare ledger · {run_id} · {gpu_summary} · {parts_msg}"
                         ));
+                        let maybe_sim =
+                            SimulatorComparison::from_verified_durable_run(&verified).ok();
                         self.durable_run.set(Arc::new(verified));
-                        if !silent_on_offline {
+                        if let Some(comp) = maybe_sim {
+                            let end_step = comp.doc.active_run.steps_executed;
+                            self.simulator_comparison.set(Arc::new(comp));
+                            self.selected_sim_step.set(end_step);
+                            if !silent_on_offline {
+                                self.go(Page::Simulator);
+                            }
+                        } else if !silent_on_offline {
                             self.go(Page::Recovery);
+                        }
+                        if !silent_on_offline {
                             self.info(format!(
                                 "Synced & verified cloud run {run_id} ({gpu_summary}, {parts_msg})."
                             ));
@@ -866,6 +1070,7 @@ impl Desk {
                 .button_label("Open"),
         );
         enum OpenedDocument {
+            Simulator(Arc<SimulatorComparison>),
             Study(Analysis, usize, String, bool),
             Geometry(Arc<GeometryStudy>, usize, String, bool),
             Durable(Arc<VerifiedDurableRun>),
@@ -893,6 +1098,14 @@ impl Desk {
                                 record::digest(&data),
                                 true,
                             ));
+                        }
+                        if !csv && simulator::is_simulator_comparison_json(&data) {
+                            let comp = SimulatorComparison::from_json_bytes(
+                                &data,
+                                SimulatorSourceKind::ImportedFile,
+                                None,
+                            )?;
+                            return Ok::<_, String>(OpenedDocument::Simulator(Arc::new(comp)));
                         }
                         if !csv && geometry::is_geometry_study_json(&data) {
                             let (geom, sel, sha) = GeometryStudy::replay_document(&data)?;
@@ -936,6 +1149,19 @@ impl Desk {
                 .await;
                 self.file_busy.set(false);
                 match result {
+                    Ok(Some(OpenedDocument::Simulator(comp))) => {
+                        let end_step = comp.doc.active_run.steps_executed;
+                        let id = comp.doc.comparison_id.clone();
+                        let headline = comp.doc.summary.headline.clone();
+                        let sha_pre = comp.file_sha256[..16].to_owned();
+                        self.go(Page::Simulator);
+                        self.simulator_comparison.set(comp);
+                        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                        self.selected_sim_step.set(end_step);
+                        self.info(format!(
+                            "Verified simulator comparison {id}. {headline} File SHA-256 {sha_pre}…"
+                        ));
+                    }
                     Ok(Some(OpenedDocument::Study(study, index, hash, csv))) => {
                         let n = study.rows.len();
                         let bundled = !study.local();
@@ -979,8 +1205,17 @@ impl Desk {
                         let verified_parts = verified.verified_parts_count;
                         let total_parts = verified.parts.len();
                         let hash_prefix = verified.file_sha256[..16].to_owned();
-                        self.go(Page::Recovery);
-                        self.durable_run.set(verified);
+                        if let Ok(comp) = SimulatorComparison::from_verified_durable_run(&verified) {
+                            let end_step = comp.doc.active_run.steps_executed;
+                            self.simulator_comparison.set(Arc::new(comp));
+                            self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                            self.selected_sim_step.set(end_step);
+                            self.durable_run.set(verified);
+                            self.go(Page::Simulator);
+                        } else {
+                            self.go(Page::Recovery);
+                            self.durable_run.set(verified);
+                        }
                         self.info(format!(
                             "Verified durable run {run_id} offline ({verified_parts}/{total_parts} parts verified). File SHA-256 {hash_prefix}…"
                         ));
@@ -1000,6 +1235,7 @@ impl Desk {
             return;
         }
         let current_page = self.page.get_untracked();
+        let is_sim = current_page == Page::Simulator;
         let lab = current_page == Page::Lab;
         let recovery = current_page == Page::Recovery;
         let is_geom = current_page == Page::Geometry;
@@ -1008,6 +1244,10 @@ impl Desk {
             self.error("Complete a local run before saving a receipt.");
             return;
         }
+        let sim_bytes = is_sim.then(|| {
+            self.simulator_comparison
+                .with_untracked(|c| c.raw_json.clone())
+        });
         let durable_bytes =
             recovery.then(|| self.durable_run.with_untracked(|r| r.raw_document.clone()));
         let geom_snapshot = is_geom.then(|| {
@@ -1018,7 +1258,9 @@ impl Desk {
         });
         let study = self.analysis.get_untracked();
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
-        let name = if lab {
+        let name = if is_sim {
+            "simulator-comparison.lupine.json"
+        } else if lab {
             "lupine-run.json"
         } else if recovery {
             "recovered-run.lupine.json"
@@ -1055,6 +1297,8 @@ impl Desk {
                     }
                     None => Err("Missing run.".into()),
                 }
+            } else if let Some(raw) = sim_bytes {
+                Ok(raw)
             } else if let Some(raw) = durable_bytes {
                 Ok(raw)
             } else if let Some((g, sel)) = geom_snapshot {
@@ -1114,6 +1358,8 @@ impl Desk {
                                     "checks": valid.checks,
                                     "run": receipt,
                                 }))?
+                            } else if let Some(raw) = sim_bytes {
+                                raw
                             } else if let Some(raw) = durable_bytes {
                                 raw
                             } else if let Some((g, sel)) = geom_snapshot {
@@ -1133,7 +1379,9 @@ impl Desk {
                     match result {
                         Ok(Some(hash)) => self.info(format!(
                             "Saved {}. File SHA-256 {}…",
-                            if lab {
+                            if is_sim {
+                                "simulator comparison"
+                            } else if lab {
                                 "run receipt"
                             } else if recovery {
                                 "durable run"

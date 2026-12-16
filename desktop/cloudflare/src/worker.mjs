@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker hosting Lupine Desktop 0.3.1 (Rust -> WebAssembly via nsh-platform-web)
+ * Cloudflare Worker hosting Lupine Desktop 0.4.0 (Rust -> WebAssembly via nsh-platform-web)
  * and brokering least-privilege durable run inspection & GPU run submission to the
  * Lupine Durable Session Control Plane (`UPSTREAM_CONTROL_URL`) using server-held
  * tenant credentials (`DURABLE_TENANT_BEARER_TOKEN`).
@@ -30,7 +30,7 @@ export default {
       return jsonResponse({
         ok: true,
         service: "lupine-desktop",
-        version: "0.3.1",
+        version: "0.4.0",
         runtime: "nsh-platform-web-wasm32",
         cloud_bridge_configured: Boolean(
           (env.CONTROL_PLANE || env.UPSTREAM_CONTROL_URL) &&

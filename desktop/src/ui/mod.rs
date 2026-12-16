@@ -7,6 +7,7 @@ mod lab;
 mod methods;
 mod precision;
 mod recovery;
+mod simulator;
 
 use crate::desk::{Desk, Page};
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -242,6 +243,7 @@ fn header(desk: Desk, compact: bool) -> View {
         desk.file_busy.get() || (desk.page.get() == Page::Lab && desk.slot().result.get().is_none())
     };
     let name = move || match desk.page.get() {
+        Page::Simulator => "Save comparison",
         Page::Lab | Page::Recovery => "Save run",
         Page::Study | Page::Geometry | Page::Methods => "Save study",
     };
@@ -342,6 +344,7 @@ pub fn root(desk: Desk) -> View {
             let narrow = narrow.get();
             let page = desk.page.get();
             let content = match page {
+                Page::Simulator => simulator::page(desk, narrow),
                 Page::Study => precision::page(desk, narrow),
                 Page::Geometry => geometry::page(desk, narrow),
                 Page::Recovery => recovery::page(desk, narrow),

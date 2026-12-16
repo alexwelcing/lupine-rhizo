@@ -794,14 +794,22 @@ def load_calculator(mlip_id: str, default_dtype: str = "float32", device_overrid
             calc = PESCalculator(potential)
         setattr(calc, "_glim_stress_unit", "GPa")
         return calc
-    if mlip_id == "orb-v3":
+    if mlip_id in ("orb-v3", "orb-v3-mpa", "orbmol-v2"):
         import torch._dynamo
         from orb_models.forcefield import pretrained
         from orb_models.forcefield.calculator import ORBCalculator
 
         torch._dynamo.config.suppress_errors = True
-        model = pretrained.orb_v3_conservative_inf_omat(device=dev)
-        return ORBCalculator(model, device=dev)
+        loader_name = {
+            "orb-v3": "orb_v3_conservative_inf_omat",
+            "orb-v3-mpa": "orb_v3_conservative_inf_mpa",
+            "orbmol-v2": "orbmol_v2",
+        }[mlip_id]
+        loaded = getattr(pretrained, loader_name)(device=dev)
+        if isinstance(loaded, tuple) and len(loaded) == 2:
+            orbff, atoms_adapter = loaded
+            return ORBCalculator(orbff, atoms_adapter=atoms_adapter, device=dev)
+        return ORBCalculator(loaded, device=dev)
     if mlip_id == "sevennet":
         from sevenn.sevennet_calculator import SevenNetCalculator
 

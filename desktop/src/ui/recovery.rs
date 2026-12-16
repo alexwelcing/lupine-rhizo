@@ -71,6 +71,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         DurableTaskKind::TrajectoryArchiveStage => {
             "SCIENTIFIC BATCH   ·   MULTIPART R2 TRAJECTORY ARCHIVE   ·   SHA-256 VERIFIED"
         }
+        DurableTaskKind::SimulatorComparisonAudit => {
+            "SIMULATOR PLUGIN SESSION   ·   PASSIVE VS ACTIVE SIDE-BY-SIDE   ·   ZERO RAW COORDINATES"
+        }
     };
     let bytes_summary = match run.bundle.run.combined_byte_length {
         Some(n) => format!("{n} packed bytes"),
@@ -134,6 +137,19 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
             "{} content-addressed trajectory/checkpoint slabs verified against pinned SHA-256 manifest",
             run.total_rows
         ),
+        DurableTaskKind::SimulatorComparisonAudit => {
+            match run.parts.first().map(|p| &p.payload_detail) {
+                Some(PartPayloadDetail::SimulatorComparison {
+                    simulator,
+                    atom_count,
+                    improvement_display,
+                    ..
+                }) => format!(
+                    "{simulator} ({atom_count} atoms) · Passive -> Active lift {improvement_display}"
+                ),
+                _ => "Side-by-side simulator plugin session verified".to_owned(),
+            }
+        }
     };
     let device_subline = match run.task_kind {
         DurableTaskKind::HalideRoundingAudit => {
@@ -153,6 +169,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         }
         DurableTaskKind::TrajectoryArchiveStage => {
             "Multipart R2 streaming SHA-256 verified against manifest expected_bytes & expected_sha256."
+        }
+        DurableTaskKind::SimulatorComparisonAudit => {
+            "Initial SHA-256 structure equality & zero raw coordinate leakage verified offline."
         }
     };
 
@@ -331,6 +350,20 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             format!("{artifact_id} ({verified_bytes} B)"),
             "Verification delivery mode",
             delivery_mode.clone(),
+        ),
+        PartPayloadDetail::SimulatorComparison {
+            simulator,
+            problem_profile,
+            atom_count,
+            improvement_display,
+            interventions_count,
+        } => (
+            "Attached simulator & profile",
+            format!(
+                "{simulator} · {problem_profile} ({atom_count} atoms, {interventions_count} interventions)"
+            ),
+            "Side-by-side improvement (Passive → Active)",
+            improvement_display.clone(),
         ),
     };
     let device_line = match &part.accepted_device {
@@ -717,6 +750,9 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 }
                 DurableTaskKind::TrajectoryArchiveStage => {
                     "Multipart trajectory archive verification: every part's exact byte length and streaming SHA-256 digest are verified against the immutable dev.lupine.trajectory-stage-manifest/v1 contract; slabs >8 MiB remain content-addressed in R2 for streaming retrieval via lupinectl download-part."
+                }
+                DurableTaskKind::SimulatorComparisonAudit => {
+                    "Simulator plugin verification: both Passive (unassisted baseline) and Active (With-Lupine) arms are verified to start from the identical SHA-256 atomic structure commitment while retaining all raw atomic coordinates strictly on site."
                 }
             },
             14.0,

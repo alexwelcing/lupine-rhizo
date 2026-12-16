@@ -1,4 +1,4 @@
-//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.3.1.
+//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.4.0.
 //!
 //! Uses Native Shell's cross-platform `fetch` (`nsh_core::prelude::fetch`) so the
 //! exact same Rust verification & dispatch flow runs in Cloudflare WebAssembly
@@ -147,12 +147,12 @@ async fn submit_csv_durable_batch(
             "entrypoint": entrypoint,
             "category": SCIENTIFIC_BATCH_CATEGORY,
             "fixture_id": fixture_id,
-            "source_commit": "desktop-v0.3.1",
+            "source_commit": "desktop-v0.4.0",
             "input_sha256": input_sha,
             "transformation": transformation,
             "packing": packing,
             "units": units,
-            "code_version": "lupine-v0.3.1-musl-cuda",
+            "code_version": "lupine-v0.4.0-musl-cuda",
             "dependency_lock_sha256": "0000000000000000000000000000000000000000000000000000000000000301",
             "precision": precision,
             "split": format!("{num_parts}-parts"),
@@ -191,9 +191,9 @@ pub async fn submit_active_geometry_gpu_workload(
         total_rows.max(1)
     };
     let fixture_id = if study.is_bundled_165() {
-        "cloud-desktop-v0.3.1-error-geometry-165-cells"
+        "cloud-desktop-v0.4.0-error-geometry-165-cells"
     } else {
-        "cloud-desktop-v0.3.1-partner-lab-error-geometry"
+        "cloud-desktop-v0.4.0-partner-lab-error-geometry"
     };
     submit_csv_durable_batch(
         api_base,
@@ -235,7 +235,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-errgeom",
             ERROR_GEOMETRY_TASK_ID,
             ERROR_GEOMETRY_ENTRYPOINT,
-            "cloud-desktop-v0.3.1-error-geometry-165-cells",
+            "cloud-desktop-v0.4.0-error-geometry-165-cells",
             ERROR_GEOMETRY_165_CSV,
             165_usize,
             3_usize,
@@ -248,7 +248,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-mlip",
             MLIP_REFUSAL_TASK_ID,
             MLIP_REFUSAL_ENTRYPOINT,
-            "cloud-desktop-v0.3.1-heldout-36-supercells",
+            "cloud-desktop-v0.4.0-heldout-36-supercells",
             MLIP_REFUSAL_36_CSV,
             36_usize,
             2_usize,
@@ -261,7 +261,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-verlet",
             SIM_BATCH_TASK_ID,
             SIM_BATCH_ENTRYPOINT,
-            "cloud-desktop-v0.3.1-verlet-8-dimers",
+            "cloud-desktop-v0.4.0-verlet-8-dimers",
             RADIAL_DIMERS_8_CSV,
             8_usize,
             2_usize,

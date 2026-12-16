@@ -2394,4 +2394,266 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(goodSubmit.status).toBe(200);
     expect(goodSubmit.json.run_status).toBe("completed");
   });
+
+  it("verifies simulator-comparison-audit@v1 side-by-side bundles and rejects raw coordinate or initial-commitment violations", async () => {
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    const initSha = "a".repeat(64);
+    const finPassiveSha = "b".repeat(64);
+    const finActiveSha = "c".repeat(64);
+    const manifestJson = JSON.stringify({
+      schema: "dev.lupine.simulator-comparison-manifest/v1",
+      records: [
+        {
+          comparison_id: "cantor-a100-01",
+          simulator: "torchsim",
+          problem_profile: "relaxation",
+          atom_count: 107,
+          initial_structure_commitment_sha256: initSha,
+        },
+      ],
+    });
+    const inSha = await sha256HexText(manifestJson);
+
+    const reg = await harness.callRoute("/research/durable-runs", "POST", {
+      run_id: "sim-comp-run-01",
+      owner_id: "lab-alpha",
+      max_concurrent_claims: 1,
+      input_utf8: manifestJson,
+      spec: {
+        task_id: "simulator-comparison-audit@v1",
+        entrypoint: "lupine.simulator.side_by_side_comparison_v1",
+        fixture_id: "cantor-a100-01",
+        source_commit: "ebf3c1b",
+        input_sha256: inSha,
+        transformation: "torchsim:relaxation:passive_vs_active",
+        packing: "utf8 json dev.lupine.simulator-comparison/v1 (raw coordinates retained on site)",
+        units: "eV/A",
+        code_version: "rev-sim-1",
+        dependency_lock_sha256: inSha,
+        precision: "fp64_subtract_first_vs_baseline",
+        split: "side_by_side_plugin",
+        seed: 0,
+        parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 1 }],
+      },
+    });
+    expect(reg.status).toBe(201);
+
+    const grant = await harness.callRoute("/research/durable-runs/sim-comp-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "colab-a100-sim",
+      runner_revision: "rev-sim-1",
+      environment_digest: `sha256:${inSha}`,
+      ttl_seconds: 600,
+    });
+    expect(grant.status).toBe(201);
+    const sessionAuth = { authorization: `Bearer ${String(grant.json.session_token)}` };
+
+    const claim = await harness.callRoute(
+      "/research/durable-runs/sim-comp-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "rev-sim-1" },
+      sessionAuth,
+    );
+    expect(claim.status).toBe(200);
+    const attemptId = String((claim.json.attempt as Record<string, unknown>).attempt_id);
+
+    const validComparison = {
+      schema: "dev.lupine.simulator-comparison/v1",
+      comparison_id: "cantor-a100-01",
+      simulator: "torchsim",
+      simulator_version: "torch-sim-atomistic 0.7.0 + orb-models 0.7.0",
+      problem_profile: "relaxation",
+      problem_title: "CoCrFeMnNi Cantor Alloy Vacancy Relaxation",
+      system_formula: "Co22Cr22Fe21Mn22Ni20",
+      atom_count: 107,
+      model_label: "orb-v3-conservative-inf-omat",
+      second_opinion_label: "orb-v3-conservative-inf-mpa",
+      hardware_label: "NVIDIA A100-SXM4-40GB (sm_80, CUDA)",
+      raw_coordinates_retained_on_site: true,
+      initial_structure_commitment_sha256: initSha,
+      primary_metric_key: "f_max_ev_per_a",
+      primary_metric_label: "Max atomic force f_max",
+      primary_metric_unit: "eV/A",
+      target_threshold: 0.001,
+      lower_is_better: true,
+      passive_run: {
+        mode: "passive",
+        precision_policy: "float32-high (TF32)",
+        converged_or_stable: false,
+        termination_reason: "stalled_above_force_target_t4_floor",
+        steps_executed: 40,
+        wall_ms: 820.5,
+        final_primary_metric: 0.0038,
+        peak_t4_step_erasure_mev: 14.2,
+        t4_erased_step_count: 19,
+        cumulative_work_defect_mev: 48.6,
+        min_pair_distance_a: 2.38,
+        born_min_eigen_gpa: 49.2,
+        final_structure_commitment_sha256: finPassiveSha,
+        frames: [
+          {
+            step: 0,
+            sim_time_fs: 0,
+            total_energy_ev: -751.2,
+            delta_e_fp64_mev: 0,
+            delta_e_fp32_mev: 0,
+            t4_erasure_mev: 0,
+            f_max_ev_per_a: 1.24,
+            f_rms_ev_per_a: 0.31,
+            work_defect_mev: 0,
+            symplectic_drift_mev_per_atom: 0,
+            r_min_a: 2.38,
+            born_min_eigen_gpa: 48.0,
+            ood_score: 0.42,
+            structure_commitment_sha256: initSha,
+            flags: [],
+            action: "observe_only",
+          },
+          {
+            step: 40,
+            sim_time_fs: 40,
+            total_energy_ev: -752.4,
+            delta_e_fp64_mev: -0.4,
+            delta_e_fp32_mev: 0.0,
+            t4_erasure_mev: 0.4,
+            f_max_ev_per_a: 0.0038,
+            f_rms_ev_per_a: 0.0012,
+            work_defect_mev: 1.8,
+            symplectic_drift_mev_per_atom: -11.2,
+            r_min_a: 2.42,
+            born_min_eigen_gpa: 49.2,
+            ood_score: 0.31,
+            structure_commitment_sha256: finPassiveSha,
+            flags: ["t4_fp32_step_erasure"],
+            action: "observe_only",
+          },
+        ],
+      },
+      active_run: {
+        mode: "active",
+        precision_policy: "float32-highest + fp64-readout",
+        converged_or_stable: true,
+        termination_reason: "converged_below_target_certified",
+        steps_executed: 24,
+        wall_ms: 540.2,
+        final_primary_metric: 0.00072,
+        peak_t4_step_erasure_mev: 0.8,
+        t4_erased_step_count: 1,
+        cumulative_work_defect_mev: 4.1,
+        min_pair_distance_a: 2.39,
+        born_min_eigen_gpa: 51.4,
+        final_structure_commitment_sha256: finActiveSha,
+        frames: [
+          {
+            step: 0,
+            sim_time_fs: 0,
+            total_energy_ev: -751.2,
+            delta_e_fp64_mev: 0,
+            delta_e_fp32_mev: 0,
+            t4_erasure_mev: 0,
+            f_max_ev_per_a: 1.24,
+            f_rms_ev_per_a: 0.31,
+            work_defect_mev: 0,
+            symplectic_drift_mev_per_atom: 0,
+            r_min_a: 2.38,
+            born_min_eigen_gpa: 48.0,
+            ood_score: 0.42,
+            structure_commitment_sha256: initSha,
+            flags: [],
+            action: "observe_only",
+          },
+          {
+            step: 24,
+            sim_time_fs: 24,
+            total_energy_ev: -752.412,
+            delta_e_fp64_mev: -0.05,
+            delta_e_fp32_mev: 0.0,
+            t4_erasure_mev: 0.05,
+            f_max_ev_per_a: 0.00072,
+            f_rms_ev_per_a: 0.00021,
+            work_defect_mev: 0.02,
+            symplectic_drift_mev_per_atom: -11.3,
+            r_min_a: 2.43,
+            born_min_eigen_gpa: 51.4,
+            ood_score: 0.18,
+            structure_commitment_sha256: finActiveSha,
+            flags: ["precision_upgraded"],
+            action: "upgrade_precision_fp64_readout",
+          },
+        ],
+        interventions: [
+          {
+            step: 11,
+            kind: "upgrade_precision_fp64_readout",
+            taxonomy: "T4",
+            trigger_summary: "T4 FP32 step erasure exceeded descent step",
+            action_taken: "Switched to float32-highest + FP64 subtract-first readout",
+            metric_before: 0.0041,
+            metric_after: 0.00072,
+          },
+        ],
+      },
+      summary: {
+        primary_improvement_ratio: 5.2778,
+        primary_delta: 0.00308,
+        steps_saved: 16,
+        interventions_count: 1,
+        harmful_interventions: 0,
+        t4_erasures_prevented: 18,
+        work_defect_reduction_ratio: 11.8537,
+        headline: "Lupine active plugin improved f_max by 5.28x and saved 16 steps.",
+      },
+    };
+
+    // 1. Leaking raw coordinates must fail with 422 raw_coordinates_prohibited_in_summary
+    const leaked = { ...validComparison, positions: [[0.0, 0.0, 0.0]] };
+    const leakedBytes = new TextEncoder().encode(JSON.stringify(leaked));
+    const badCoordRes = await harness.callRoute(
+      "/research/durable-runs/sim-comp-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: await sha256HexBytes(leakedBytes),
+        bytes_base64: bytesToBase64(leakedBytes),
+        runner_revision: "rev-sim-1",
+      },
+      sessionAuth,
+    );
+    expect(badCoordRes.status).toBe(422);
+    expect(badCoordRes.json.reason_code).toBe("raw_coordinates_prohibited_in_summary");
+
+    // 2. Mismatched initial frame commitment between Passive and Active must fail with 422 initial_state_commitment_mismatch
+    const wrongInit = structuredClone(validComparison);
+    wrongInit.active_run.frames[0].structure_commitment_sha256 = "d".repeat(64);
+    const wrongInitBytes = new TextEncoder().encode(JSON.stringify(wrongInit));
+    const badInitRes = await harness.callRoute(
+      "/research/durable-runs/sim-comp-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: await sha256HexBytes(wrongInitBytes),
+        bytes_base64: bytesToBase64(wrongInitBytes),
+        runner_revision: "rev-sim-1",
+      },
+      sessionAuth,
+    );
+    expect(badInitRes.status).toBe(422);
+    expect(badInitRes.json.reason_code).toBe("initial_state_commitment_mismatch");
+
+    // 3. Valid side-by-side payload succeeds and completes the durable run!
+    const validBytes = new TextEncoder().encode(JSON.stringify(validComparison));
+    const goodRes = await harness.callRoute(
+      "/research/durable-runs/sim-comp-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: await sha256HexBytes(validBytes),
+        bytes_base64: bytesToBase64(validBytes),
+        runner_revision: "rev-sim-1",
+      },
+      sessionAuth,
+    );
+    expect(goodRes.status).toBe(200);
+    expect(goodRes.json.run_status).toBe("completed");
+  });
 });

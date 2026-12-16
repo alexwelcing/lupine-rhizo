@@ -320,7 +320,31 @@ def exercise(binary, tmp):
     tampered_geom.write_bytes(geom_study.read_bytes().replace(b'"born_stable_cells": 11', b'"born_stable_cells": 12', 1))
     app("--verify", tampered_geom, accept=False)
 
-    print("Reference, CSV, partner-lab error geometry, durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
+    # Exercise Simulator Plugin side-by-side comparisons (TorchSim A100 + LAMMPS) and tamper/coordinate-leak refusal.
+    ts_comp = tmp / "torchsim-cantor.lupine.json"
+    lmp_comp = tmp / "lammps-cascade.lupine.json"
+    app("--save-simulator-comparison", "torchsim", ts_comp)
+    app("--save-simulator-comparison", "torchsim", ts_comp, accept=False)
+    app("--save-simulator-comparison", "lammps", lmp_comp)
+    ts_ver = app("--verify", ts_comp)
+    lmp_ver = app("--verify", lmp_comp)
+    require("torchsim, 107 atoms" in ts_ver and "0 raw coordinates" in ts_ver,
+            "TorchSim A100 comparison verification mismatch")
+    require("lammps, 256 atoms" in lmp_ver and "0 raw coordinates" in lmp_ver,
+            "LAMMPS comparison verification mismatch")
+
+    leaked_sim = json.loads(ts_comp.read_bytes())
+    leaked_sim["positions"] = [[0.0, 0.0, 0.0]]
+    tampered_sim = tmp / "tampered-sim.lupine.json"
+    tampered_sim.write_text(json.dumps(leaked_sim), encoding="utf-8")
+    app("--verify", tampered_sim, accept=False)
+
+    mismatch_init = json.loads(lmp_comp.read_bytes())
+    mismatch_init["active_run"]["frames"][0]["structure_commitment_sha256"] = "f" * 64
+    tampered_sim.write_text(json.dumps(mismatch_init), encoding="utf-8")
+    app("--verify", tampered_sim, accept=False)
+
+    print("Reference, CSV, partner-lab error geometry, simulator plugin (TorchSim + LAMMPS), durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
     return rows
 
 
