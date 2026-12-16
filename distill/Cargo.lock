@@ -1123,6 +1123,7 @@ dependencies = [
  "bytemuck",
  "clap",
  "env_logger",
+ "lupine-lab",
  "nalgebra",
  "num-bigint",
  "num-rational",
@@ -1140,6 +1141,15 @@ dependencies = [
  "urlencoding",
  "uuid",
  "wgpu",
+]
+
+[[package]]
+name = "lupine-lab"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
