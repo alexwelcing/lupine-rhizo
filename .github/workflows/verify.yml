@@ -96,6 +96,41 @@ jobs:
       - name: Cargo test workspace
         run: cargo test --workspace --manifest-path distill/Cargo.toml
 
+  desktop-rust:
+    name: Lupine Desktop Rust test + offline replay
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install GTK4 system headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config
+
+      - name: Install Rust stable with rustfmt
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Cache desktop cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: ${{ runner.os }}-desktop-cargo-${{ hashFiles('desktop/Cargo.lock') }}
+
+      - name: Check desktop formatting
+        run: cargo fmt --all --manifest-path desktop/Cargo.toml -- --check
+
+      - name: Test desktop workspace
+        run: cargo test --workspace --locked --manifest-path desktop/Cargo.toml
+
+      - name: Build desktop CLI/GUI binary and verify offline replay
+        run: |
+          cargo build --locked --manifest-path desktop/Cargo.toml --bin lupine
+          python3 -I -B desktop/verification/desktop.py --binary desktop/target/debug/lupine
+
   candidate-order:
     name: Candidate-order CLI and report reader
     runs-on: ubuntu-latest
@@ -183,7 +218,7 @@ jobs:
       fail-fast: false
       matrix:
         os: >-
-          ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/desktop'
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/desktop' || github.ref == 'refs/heads/main')
           && '["ubuntu-latest","windows-2025","macos-15","macos-15-intel"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
