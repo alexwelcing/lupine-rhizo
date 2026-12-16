@@ -33,8 +33,10 @@ export default {
         version: "0.3.0",
         runtime: "nsh-platform-web-wasm32",
         cloud_bridge_configured: Boolean(
-          env.UPSTREAM_CONTROL_URL && env.DURABLE_TENANT_BEARER_TOKEN,
+          (env.CONTROL_PLANE || env.UPSTREAM_CONTROL_URL) &&
+            env.DURABLE_TENANT_BEARER_TOKEN,
         ),
+        transport: env.CONTROL_PLANE ? "service-binding" : "https-upstream",
       });
     }
 
@@ -53,9 +55,14 @@ export default {
         });
       }
 
-      const upstreamBase = String(env.UPSTREAM_CONTROL_URL ?? "")
-        .trim()
-        .replace(/\/+$/, "");
+      const hasServiceBinding = Boolean(
+        env.CONTROL_PLANE && typeof env.CONTROL_PLANE.fetch === "function",
+      );
+      const upstreamBase = hasServiceBinding
+        ? "https://durable-control.internal"
+        : String(env.UPSTREAM_CONTROL_URL ?? "")
+            .trim()
+            .replace(/\/+$/, "");
       const tenantToken = String(env.DURABLE_TENANT_BEARER_TOKEN ?? "").trim();
       if (!upstreamBase || !tenantToken) {
         return jsonResponse(
@@ -98,7 +105,7 @@ export default {
       const bodyBytes =
         request.method === "POST" ? await request.arrayBuffer() : undefined;
 
-      const upstreamResp = await fetch(targetUrl, {
+      const upstreamInit = {
         method: request.method,
         headers: {
           Authorization: `Bearer ${tenantToken}`,
@@ -106,7 +113,10 @@ export default {
           Accept: "application/json",
         },
         body: bodyBytes,
-      });
+      };
+      const upstreamResp = hasServiceBinding
+        ? await env.CONTROL_PLANE.fetch(new Request(targetUrl, upstreamInit))
+        : await fetch(targetUrl, upstreamInit);
 
       const respHeaders = new Headers();
       respHeaders.set(

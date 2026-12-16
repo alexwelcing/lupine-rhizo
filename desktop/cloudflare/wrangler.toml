@@ -6,6 +6,11 @@ compatibility_date = "2026-04-25"
 directory = "./dist"
 binding = "ASSETS"
 
-# Configure upstream durable control plane via Cloudflare secrets (never commit URLs or tokens):
-#   npx wrangler secret put UPSTREAM_CONTROL_URL
+[[services]]
+binding = "CONTROL_PLANE"
+service = "glim-think-v1"
+
+# Configure server-held tenant credentials via Cloudflare secret (never commit URLs or tokens):
 #   npx wrangler secret put DURABLE_TENANT_BEARER_TOKEN
+# Optional external fallback when not using the CONTROL_PLANE Service Binding:
+#   npx wrangler secret put UPSTREAM_CONTROL_URL
