@@ -149,6 +149,12 @@ name = "mlip-baseline-grid"
 class_name = "MlipBaselineGridWorkflow"
 limits = { steps = 300 }
 
+[[workflows]]
+binding = "DURABLE_RUN_RECONCILER"
+name = "durable-run-reconciler"
+class_name = "DurableRunReconcilerWorkflow"
+limits = { steps = 200 }
+
 # ─── Secrets (set via `wrangler secret put`) ───
 # OPENAI_API_KEY
 # ANTHROPIC_API_KEY

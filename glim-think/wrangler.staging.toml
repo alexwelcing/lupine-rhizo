@@ -22,6 +22,12 @@ class_name = "DurableSessionLedgerDO"
 tag = "v1"
 new_sqlite_classes = ["DurableSessionLedgerDO"]
 
+[[workflows]]
+binding = "DURABLE_RUN_RECONCILER"
+name = "durable-run-reconciler-staging"
+class_name = "DurableRunReconcilerWorkflow"
+limits = { steps = 200 }
+
 # Operator authentication secrets:
 # - Per-lab tenant tokens (recommended): `wrangler secret put DURABLE_TENANT_TOKENS_JSON --config wrangler.staging.toml`
 # - Internal admin/reconciler secret: `wrangler secret put INTERNAL_TASK_TOKEN --config wrangler.staging.toml`

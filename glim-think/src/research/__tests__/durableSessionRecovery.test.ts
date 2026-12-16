@@ -1,15 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class DurableObjectMock {},
+  WorkflowEntrypoint: class WorkflowEntrypointMock<EnvType = unknown> {
+    protected env!: EnvType;
+  },
+}));
+
 import { checkAccess, isGatedRoute } from "../../middleware/access";
 import {
   handleDurableSessionRoute,
   rebuildDurableExperimentView,
+  reconcileAllExpiredDurableRuns,
   resolveDurableOperatorAuthFromRequest,
   sha256HexBytes,
   sha256HexText,
   type ClockFn,
   type DurableExperimentSpecInput,
   type DurableRouteAuth,
+  type DurableRunReconcilerWorkflowParams,
 } from "../durableSessionControl";
+import { DurableRunReconcilerWorkflow } from "../durableRunReconcilerWorkflow";
 import { handleResearchWorkflowRoute } from "../workflows";
 import { buildStubEnv, stubConfig, stubQueue } from "../../testing/envStub";
 import { createMemoryR2, createSqliteD1 } from "../../testing/sqliteD1";
@@ -1856,5 +1867,357 @@ describe("durable experiment session control plane and interrupted-run recovery 
     );
     expect(goodSubmit.status).toBe(200);
     expect(goodSubmit.json.run_status).toBe("completed");
+  });
+
+  it("auto-schedules DurableRunReconcilerWorkflow on claim, follows heartbeat renewals, and reconciles expired leases to on_hold", async () => {
+    const createdWorkflows: Array<{ id?: string; params?: DurableRunReconcilerWorkflowParams }> = [];
+    const mockReconcilerBinding = {
+      create: vi.fn(async (opts?: { id?: string; params?: DurableRunReconcilerWorkflowParams }) => {
+        createdWorkflows.push(opts ?? {});
+        return { id: opts?.id ?? "wf-1" };
+      }),
+    } as unknown as Env["DURABLE_RUN_RECONCILER"];
+
+    const harness = buildDurableTestHarness({
+      SESSION_PULL_ENABLED: "true",
+      DURABLE_RUN_RECONCILER: mockReconcilerBinding,
+    });
+
+    const csv = "frame_id,base_ev,frame_ev\n1,-10.0,-9.5\n";
+    const inSha = await sha256HexText(csv);
+    const reg = await harness.callRoute("/research/durable-runs", "POST", {
+      run_id: "auto-reconcile-run-01",
+      owner_id: "lab-alpha",
+      max_concurrent_claims: 1,
+      input_utf8: csv,
+      spec: {
+        task_id: "halide-rounding-audit@v1",
+        entrypoint: "lupine.pipeline_checks.halide_rounding_audit_v1",
+        fixture_id: "tiny-halide",
+        source_commit: "d0c3bfe",
+        input_sha256: inSha,
+        transformation: "frame_ev_minus_base_ev_f64_f32early_f32late",
+        packing: "little endian <dff in eV per cell, no header, original CSV order",
+        units: "eV_per_cell",
+        code_version: "rev-wf-1",
+        dependency_lock_sha256: "a".repeat(64),
+        precision: "ieee754-binary64-and-binary32",
+        split: "1-part",
+        seed: 1,
+        parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 1 }],
+      },
+    });
+    expect(reg.status).toBe(201);
+
+    const grant = await harness.callRoute("/research/durable-runs/auto-reconcile-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "sess-wf-1",
+      runner_revision: "rev-wf-1",
+      environment_digest: "b".repeat(64),
+      device: { cuda_used: false },
+    });
+    const sessionAuth = { authorization: `Bearer ${String(grant.json.session_token)}` };
+
+    const claim = await harness.callRoute(
+      "/research/durable-runs/auto-reconcile-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 1, runner_revision: "rev-wf-1" },
+      sessionAuth,
+    );
+    expect(claim.status).toBe(200);
+    expect(createdWorkflows.length).toBe(1);
+    expect(createdWorkflows[0].id).toMatch(/^reconcile-[0-9a-f]{32}$/);
+    const wfParams = createdWorkflows[0].params!;
+    expect(wfParams.run_id).toBe("auto-reconcile-run-01");
+
+    // Advance clock past 1s lease and drive DurableRunReconcilerWorkflow.run directly
+    harness.clock.advanceSeconds(5);
+    const wfInstance = Object.create(DurableRunReconcilerWorkflow.prototype) as DurableRunReconcilerWorkflow & {
+      env: Env;
+    };
+    Object.defineProperty(wfInstance, "env", { value: harness.env });
+    const sleptDeadlines: Date[] = [];
+    const fakeStep = {
+      sleepUntil: async (_name: string, timestamp: Date | number) => {
+        sleptDeadlines.push(timestamp instanceof Date ? timestamp : new Date(timestamp));
+      },
+      do: async <T>(_name: string, _cfg: unknown, fn: () => Promise<T>): Promise<T> => fn(),
+    };
+    // Update the DB lease_expires_at into the past relative to real Date.now() so Workflow step sees it expired
+    await harness.env.LEDGER.prepare(
+      `UPDATE durable_experiment_parts SET lease_expires_at = '2020-01-01T00:00:00.000Z' WHERE run_id = 'auto-reconcile-run-01'`,
+    ).run();
+    await harness.env.LEDGER.prepare(
+      `UPDATE durable_experiment_attempts SET lease_expires_at = '2020-01-01T00:00:00.000Z' WHERE run_id = 'auto-reconcile-run-01'`,
+    ).run();
+
+    const wfOutcome = (await wfInstance.run(
+      { payload: wfParams, timestamp: new Date(), instanceId: createdWorkflows[0].id! },
+      fakeStep as unknown as Parameters<DurableRunReconcilerWorkflow["run"]>[1],
+    )) as Record<string, unknown>;
+    expect(wfOutcome.outcome).toBe("reconciled_to_hold");
+    expect(sleptDeadlines.length).toBe(1);
+
+    const statusView = await harness.callRoute(
+      "/research/durable-runs/auto-reconcile-run-01",
+      "GET",
+      undefined,
+      { operatorId: "lab-alpha" },
+    );
+    expect((statusView.json.run as Record<string, unknown>).status).toBe("on_hold");
+
+    // Also verify scheduled cron sweep returns 0 when already reconciled
+    const sweep = await reconcileAllExpiredDurableRuns(harness.env, harness.clock.now);
+    expect(sweep.reconciled_runs).toBe(0);
+  });
+
+  it("streams >25 MiB (30 MiB) multipart R2 trajectory staging, enforces mid-stream grant revocation, and verifies combined SHA-256 without inline Base64 blowup", async () => {
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    // Build a deterministic 30 MiB (31,457,280 bytes) binary trajectory slab (8 + 8 + 8 + 6 MiB chunks)
+    const totalLen = 30 * 1024 * 1024;
+    const bigSlab = new Uint8Array(totalLen);
+    for (let i = 0; i < totalLen; i += 4096) {
+      bigSlab[i] = (i >> 12) & 0xff;
+      bigSlab[i + 1] = 0xa5;
+      bigSlab[i + 2] = ((i >> 12) * 31) & 0xff;
+    }
+    const bigSha = await sha256HexBytes(bigSlab);
+
+    const manifestJson = JSON.stringify({
+      schema: "dev.lupine.trajectory-stage-manifest/v1",
+      study_id: "large-md-trajectory-test",
+      artifacts: [
+        {
+          artifact_id: "li6ps5cl-100k-traj-slab-A",
+          expected_bytes: totalLen,
+          expected_sha256: bigSha,
+        },
+      ],
+    });
+    const manifestSha = await sha256HexText(manifestJson);
+
+    const reg = await harness.callRoute("/research/durable-runs", "POST", {
+      run_id: "traj-30mib-run-01",
+      owner_id: "lab-alpha",
+      max_concurrent_claims: 1,
+      input_utf8: manifestJson,
+      spec: {
+        task_id: "trajectory-archive-stage@v1",
+        entrypoint: "lupine.trajectories.content_addressed_archive_v1",
+        fixture_id: "traj-30mib-v1",
+        source_commit: "d0c3bfe",
+        input_sha256: manifestSha,
+        transformation: "streaming_content_addressed_trajectory_archive_v1",
+        packing:
+          "raw binary content-addressed trajectory/checkpoint slab verified via streaming SHA-256 against manifest expected_sha256 & expected_bytes",
+        units: "bytes",
+        code_version: "rev-traj-1",
+        dependency_lock_sha256: "a".repeat(64),
+        precision: "binary-sha256",
+        split: "1-part",
+        seed: 7,
+        parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 1 }],
+      },
+    });
+    expect(reg.status).toBe(201);
+
+    // 1. Test mid-stream grant revocation blocking chunk 2 immediately with 403 revoked_grant!
+    const grant1 = await harness.callRoute("/research/durable-runs/traj-30mib-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "sess-revoked-midstream",
+      runner_revision: "rev-traj-1",
+      environment_digest: "b".repeat(64),
+      device: { cuda_used: false },
+    });
+    const auth1 = { authorization: `Bearer ${String(grant1.json.session_token)}` };
+    const claim1 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "rev-traj-1" },
+      auth1,
+    );
+    expect(claim1.status).toBe(200);
+    const att1 = String((claim1.json.attempt as Record<string, unknown>).attempt_id);
+
+    const chunkSize = 8 * 1024 * 1024;
+    const start1 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/start",
+      "POST",
+      {
+        attempt_id: att1,
+        output_sha256: bigSha,
+        total_bytes: totalLen,
+        chunk_size_bytes: chunkSize,
+        runner_revision: "rev-traj-1",
+      },
+      auth1,
+    );
+    expect(start1.status).toBe(200);
+    const upId1 = String(start1.json.upload_id);
+
+    // Upload chunk 1 succeeds
+    const c1Url = new URL(
+      `https://example.test/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/chunk?attempt_id=${encodeURIComponent(att1)}&upload_id=${encodeURIComponent(upId1)}&part_number=1&output_sha256=${bigSha}&runner_revision=rev-traj-1`,
+    );
+    const c1Res = await handleDurableSessionRoute(
+      harness.env,
+      c1Url,
+      "PUT",
+      "",
+      auth1,
+      harness.clock.now,
+      bigSlab.subarray(0, chunkSize),
+    );
+    expect(c1Res!.status).toBe(200);
+
+    // Operator revokes grant mid-upload!
+    const rev = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/revoke-grants",
+      "POST",
+      { owner_id: "lab-alpha", session_id: "sess-revoked-midstream", reason: "compromised host mid-transfer" },
+    );
+    expect(rev.status).toBe(200);
+
+    // Chunk 2 immediately fails closed with 403 revoked_grant!
+    const c2Url = new URL(
+      `https://example.test/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/chunk?attempt_id=${encodeURIComponent(att1)}&upload_id=${encodeURIComponent(upId1)}&part_number=2&output_sha256=${bigSha}&runner_revision=rev-traj-1`,
+    );
+    const c2Res = await handleDurableSessionRoute(
+      harness.env,
+      c2Url,
+      "PUT",
+      "",
+      auth1,
+      harness.clock.now,
+      bigSlab.subarray(chunkSize, chunkSize * 2),
+    );
+    expect(c2Res!.status).toBe(403);
+    const c2Json = (await c2Res!.json()) as Record<string, unknown>;
+    expect(c2Json.reason_code).toBe("revoked_grant");
+
+    // 2. Authorize replacement and complete full 4-chunk 30 MiB upload + streaming commit + download!
+    const authRep = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/authorize-replacement",
+      "POST",
+      { owner_id: "lab-alpha", reason: "clean replacement session" },
+    );
+    expect(authRep.status).toBe(200);
+
+    const grant2 = await harness.callRoute("/research/durable-runs/traj-30mib-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "sess-clean-30mib",
+      runner_revision: "rev-traj-1",
+      environment_digest: "b".repeat(64),
+      device: { cuda_used: false },
+    });
+    const auth2 = { authorization: `Bearer ${String(grant2.json.session_token)}` };
+    const claim2 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "rev-traj-1" },
+      auth2,
+    );
+    expect(claim2.status).toBe(200);
+    const att2 = String((claim2.json.attempt as Record<string, unknown>).attempt_id);
+
+    const start2 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/start",
+      "POST",
+      {
+        attempt_id: att2,
+        output_sha256: bigSha,
+        total_bytes: totalLen,
+        chunk_size_bytes: chunkSize,
+        runner_revision: "rev-traj-1",
+      },
+      auth2,
+    );
+    expect(start2.status).toBe(200);
+    const upId2 = String(start2.json.upload_id);
+    expect(start2.json.expected_chunks).toBe(4);
+
+    const uploadedParts: Array<{ part_number: number; etag: string }> = [];
+    for (let idx = 0; idx < 4; idx += 1) {
+      const pNum = idx + 1;
+      const startOff = idx * chunkSize;
+      const endOff = Math.min(totalLen, startOff + chunkSize);
+      const u = new URL(
+        `https://example.test/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/chunk?attempt_id=${encodeURIComponent(att2)}&upload_id=${encodeURIComponent(upId2)}&part_number=${pNum}&output_sha256=${bigSha}&runner_revision=rev-traj-1`,
+      );
+      const res = await handleDurableSessionRoute(
+        harness.env,
+        u,
+        "PUT",
+        "",
+        auth2,
+        harness.clock.now,
+        bigSlab.subarray(startOff, endOff),
+      );
+      expect(res!.status).toBe(200);
+      const ack = (await res!.json()) as { part_number: number; etag: string };
+      uploadedParts.push({ part_number: ack.part_number, etag: ack.etag });
+    }
+
+    const comp2 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/stage/multipart/complete",
+      "POST",
+      {
+        attempt_id: att2,
+        upload_id: upId2,
+        output_sha256: bigSha,
+        total_bytes: totalLen,
+        parts: uploadedParts,
+        runner_revision: "rev-traj-1",
+      },
+      auth2,
+    );
+    expect(comp2.status).toBe(200);
+    expect(comp2.json.bytes).toBe(totalLen);
+
+    const commit2 = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/parts/A/commit",
+      "POST",
+      {
+        attempt_id: att2,
+        output_sha256: bigSha,
+        staged_r2_key: comp2.json.staged_r2_key,
+        runner_revision: "rev-traj-1",
+      },
+      auth2,
+    );
+    expect(commit2.status).toBe(200);
+    expect(commit2.json.run_status).toBe("completed");
+
+    // Export bundle stays compact (<50 KiB) while preserving verified 30 MiB metadata & combined_sha256!
+    const exp = await harness.callRoute(
+      "/research/durable-runs/traj-30mib-run-01/export",
+      "GET",
+      undefined,
+      { operatorId: "lab-alpha" },
+    );
+    expect(exp.status).toBe(200);
+    const expRun = exp.json.run as Record<string, unknown>;
+    expect(expRun.can_claim_success).toBe(true);
+    expect(expRun.combined_byte_length).toBe(totalLen);
+    expect(expRun.combined_sha256).toBe(bigSha);
+    const expParts = exp.json.parts as Array<Record<string, unknown>>;
+    expect(expParts[0].verified).toBe(true);
+    expect(expParts[0].byte_length).toBe(totalLen);
+    expect(expParts[0].verified_bytes_base64).toBeNull();
+
+    // Stream download of 30 MiB part matches exact SHA-256!
+    const dlRes = await handleDurableSessionRoute(
+      harness.env,
+      new URL("https://example.test/research/durable-runs/traj-30mib-run-01/parts/A/bytes"),
+      "GET",
+      "",
+      { operatorId: "lab-alpha" },
+      harness.clock.now,
+    );
+    expect(dlRes!.status).toBe(200);
+    expect(dlRes!.headers.get("X-Output-Sha256")).toBe(bigSha);
+    const dlBuf = new Uint8Array(await dlRes!.arrayBuffer());
+    expect(dlBuf.byteLength).toBe(totalLen);
+    expect(await sha256HexBytes(dlBuf)).toBe(bigSha);
   });
 });

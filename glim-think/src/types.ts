@@ -159,6 +159,7 @@ export interface Env {
   LEDGER: D1Database;
   RESEARCH_QUEUE: Queue<unknown>;
   MLIP_BASELINE_GRID?: Workflow<import("./research/mlipBaselineGrid").MlipBaselineGridWorkflowParams>;
+  DURABLE_RUN_RECONCILER?: Workflow<import("./research/durableSessionControl").DurableRunReconcilerWorkflowParams>;
   OPENAI_API_KEY?: string;
   /** OpenAI model. Default gpt-6.1-sol, using the Responses API. */
   OPENAI_MODEL?: string;

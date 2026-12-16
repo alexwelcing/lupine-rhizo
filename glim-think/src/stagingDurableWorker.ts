@@ -12,7 +12,10 @@ import {
   handleDurableSessionRoute,
   resolveDurableOperatorAuthFromRequest,
 } from "./research/durableSessionControl";
+import { DurableRunReconcilerWorkflow } from "./research/durableRunReconcilerWorkflow";
 import type { Env } from "./types";
+
+export { DurableRunReconcilerWorkflow };
 
 interface SerializedSqlOperation {
   op: "first" | "all" | "run";
@@ -137,7 +140,7 @@ interface BoundRemoteStatement extends D1PreparedStatement {
   __serialize(op: "first" | "all" | "run", colName?: string): SerializedSqlOperation;
 }
 
-function createDurableObjectD1Adapter(stub: DurableObjectStub): D1Database {
+export function createDurableObjectD1Adapter(stub: DurableObjectStub): D1Database {
   async function sendSingle<T>(operation: SerializedSqlOperation): Promise<T> {
     const resp = await stub.fetch("https://durable-ledger.internal/query", {
       method: "POST",
@@ -237,12 +240,28 @@ export default {
     }
 
     const durableAuth = await resolveDurableOperatorAuthFromRequest(request, env);
+    let bodyText = "";
+    let rawBodyBytes: Uint8Array | null = null;
+    if (request.method === "PUT") {
+      const contentLen = Number(request.headers.get("content-length") ?? "0");
+      if (Number.isFinite(contentLen) && contentLen > 67_108_864) {
+        return Response.json(
+          { error: "Multipart chunk exceeds 64 MiB limit", reason_code: "chunk_too_large" },
+          { status: 413 },
+        );
+      }
+      rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+    } else if (request.method === "POST" || request.method === "PATCH") {
+      bodyText = await request.text();
+    }
     const response = await handleDurableSessionRoute(
       env,
       url,
       request.method,
-      await request.text(),
+      bodyText,
       durableAuth,
+      undefined,
+      rawBodyBytes,
     );
 
     if (response) return response;

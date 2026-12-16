@@ -62,6 +62,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         DurableTaskKind::PartnerSummaryEvaluation => {
             "PARTNER ON-SITE SUMMARY   ·   ZERO RAW COORDINATES   ·   OFFLINE VERIFIED"
         }
+        DurableTaskKind::TrajectoryArchiveStage => {
+            "SCIENTIFIC BATCH   ·   MULTIPART R2 TRAJECTORY ARCHIVE   ·   SHA-256 VERIFIED"
+        }
     };
     let bytes_summary = match run.bundle.run.combined_byte_length {
         Some(n) => format!("{n} packed bytes"),
@@ -99,6 +102,10 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
             "{} on-site SHA-256 structure commitments verified · 0 raw coordinates",
             run.total_rows
         ),
+        DurableTaskKind::TrajectoryArchiveStage => format!(
+            "{} content-addressed trajectory/checkpoint slabs verified against pinned SHA-256 manifest",
+            run.total_rows
+        ),
     };
     let device_subline = match run.task_kind {
         DurableTaskKind::HalideRoundingAudit => {
@@ -112,6 +119,9 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
             "Raw coordinates retained on-site; summary schema & SHA-256 commitments verified."
+        }
+        DurableTaskKind::TrajectoryArchiveStage => {
+            "Multipart R2 streaming SHA-256 verified against manifest expected_bytes & expected_sha256."
         }
     };
 
@@ -268,6 +278,16 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             ),
             "Mean loss (baseline → policy)",
             format!("{mean_baseline_loss_display} → {mean_policy_loss_display} (coords on-site)"),
+        ),
+        PartPayloadDetail::TrajectoryArchive {
+            artifact_id,
+            verified_bytes,
+            delivery_mode,
+        } => (
+            "Content-addressed trajectory slab",
+            format!("{artifact_id} ({verified_bytes} B)"),
+            "Verification delivery mode",
+            delivery_mode.clone(),
         ),
     };
     let device_line = match &part.accepted_device {
@@ -562,6 +582,9 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 }
                 DurableTaskKind::PartnerSummaryEvaluation => {
                     "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."
+                }
+                DurableTaskKind::TrajectoryArchiveStage => {
+                    "Multipart trajectory archive verification: every part's exact byte length and streaming SHA-256 digest are verified against the immutable dev.lupine.trajectory-stage-manifest/v1 contract; slabs >8 MiB remain content-addressed in R2 for streaming retrieval via lupinectl download-part."
                 }
             },
             14.0,

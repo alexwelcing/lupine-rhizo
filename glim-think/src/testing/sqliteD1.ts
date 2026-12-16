@@ -286,7 +286,27 @@ export interface MemoryR2Harness {
   resetCallLog(): void;
 }
 
-function toBytes(value: unknown): Uint8Array {
+async function toBytesAsync(value: unknown): Promise<Uint8Array> {
+  if (value instanceof ReadableStream) {
+    const reader = (value as ReadableStream<Uint8Array>).getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      if (chunk) {
+        chunks.push(new Uint8Array(chunk));
+        total += chunk.byteLength;
+      }
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return merged;
+  }
   if (value instanceof Uint8Array) return new Uint8Array(value);
   if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
   if (ArrayBuffer.isView(value)) {
@@ -294,6 +314,22 @@ function toBytes(value: unknown): Uint8Array {
   }
   if (typeof value === "string") return new TextEncoder().encode(value);
   return new TextEncoder().encode(String(value ?? ""));
+}
+
+function makeChunkedStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  let cursor = 0;
+  const step = 65_536;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (cursor >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(bytes.byteLength, cursor + step);
+      controller.enqueue(bytes.subarray(cursor, end));
+      cursor = end;
+    },
+  });
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -309,6 +345,92 @@ export function createMemoryR2(): MemoryR2Harness {
   const objects = new Map<string, StoredR2Entry>();
   const puts: Array<{ key: string; bytes: number; createOnly: boolean }> = [];
   const deletes: string[] = [];
+  const multipartSessions = new Map<
+    string,
+    {
+      key: string;
+      options?: R2MultipartOptions;
+      parts: Map<number, { bytes: Uint8Array; etag: string }>;
+      aborted: boolean;
+    }
+  >();
+
+  const makeMultipartHandle = (key: string, uploadId: string): R2MultipartUpload =>
+    ({
+      key,
+      uploadId,
+      uploadPart: async (partNumber: number, value: unknown): Promise<R2UploadedPart> => {
+        const sess = multipartSessions.get(uploadId);
+        if (!sess || sess.aborted || sess.key !== key) {
+          throw new Error(`No active multipart upload '${uploadId}' for '${key}'`);
+        }
+        const bytes = await toBytesAsync(value);
+        const etag = `mp-${partNumber}-${await sha256Hex(bytes)}`;
+        sess.parts.set(partNumber, { bytes, etag });
+        return { partNumber, etag };
+      },
+      abort: async (): Promise<void> => {
+        const sess = multipartSessions.get(uploadId);
+        if (sess) sess.aborted = true;
+        multipartSessions.delete(uploadId);
+      },
+      complete: async (uploadedParts: R2UploadedPart[]): Promise<R2Object> => {
+        const sess = multipartSessions.get(uploadId);
+        if (!sess || sess.aborted || sess.key !== key) {
+          throw new Error(`No active multipart upload '${uploadId}' for '${key}'`);
+        }
+        const ordered = [...uploadedParts].sort((a, b) => a.partNumber - b.partNumber);
+        let total = 0;
+        const buffers: Uint8Array[] = [];
+        for (let i = 0; i < ordered.length; i += 1) {
+          const item = ordered[i];
+          const stored = sess.parts.get(item.partNumber);
+          if (!stored || stored.etag !== item.etag) {
+            throw new Error(`Multipart part ${item.partNumber} missing or etag mismatch`);
+          }
+          if (i + 1 < ordered.length && stored.bytes.byteLength < 5 * 1024 * 1024) {
+            throw new Error(
+              `R2 non-trailing multipart part ${item.partNumber} must be >= 5 MiB (got ${stored.bytes.byteLength})`,
+            );
+          }
+          if (i > 0 && i + 1 < ordered.length && stored.bytes.byteLength !== buffers[0].byteLength) {
+            throw new Error("R2 non-trailing multipart parts must have uniform byte size");
+          }
+          buffers.push(stored.bytes);
+          total += stored.bytes.byteLength;
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const b of buffers) {
+          merged.set(b, offset);
+          offset += b.byteLength;
+        }
+        const etag = await sha256Hex(merged);
+        const entry: StoredR2Entry = {
+          bytes: merged,
+          etag,
+          uploaded: new Date(),
+          httpMetadata: sess.options?.httpMetadata as R2HTTPMetadata | undefined,
+          customMetadata: sess.options?.customMetadata,
+        };
+        objects.set(key, entry);
+        puts.push({ key, bytes: merged.byteLength, createOnly: false });
+        multipartSessions.delete(uploadId);
+        return {
+          key,
+          version: etag,
+          size: merged.byteLength,
+          etag,
+          httpEtag: `"${etag}"`,
+          checksums: {},
+          uploaded: entry.uploaded,
+          httpMetadata: entry.httpMetadata,
+          customMetadata: entry.customMetadata,
+          storageClass: "Standard",
+          writeHttpMetadata: () => undefined,
+        } as unknown as R2Object;
+      },
+    }) as unknown as R2MultipartUpload;
 
   const bucket = {
     head: vi.fn(async (key: string): Promise<R2Object | null> => {
@@ -343,7 +465,7 @@ export function createMemoryR2(): MemoryR2Harness {
         httpMetadata: entry.httpMetadata,
         customMetadata: entry.customMetadata,
         storageClass: "Standard",
-        body: null,
+        body: makeChunkedStream(copy),
         bodyUsed: false,
         arrayBuffer: async () => {
           const out = new ArrayBuffer(copy.byteLength);
@@ -364,11 +486,11 @@ export function createMemoryR2(): MemoryR2Harness {
     ): Promise<R2Object | null> => {
       const onlyIf = options?.onlyIf as R2Conditional | undefined;
       const createOnly = Boolean(onlyIf && "etagDoesNotMatch" in onlyIf && onlyIf.etagDoesNotMatch === "*");
-      puts.push({ key, bytes: value ? toBytes(value).byteLength : 0, createOnly });
+      const bytes = value ? await toBytesAsync(value) : new Uint8Array(0);
+      puts.push({ key, bytes: bytes.byteLength, createOnly });
       if (createOnly && objects.has(key)) {
         return null;
       }
-      const bytes = toBytes(value);
       const etag = await sha256Hex(bytes);
       const entry: StoredR2Entry = {
         bytes,
@@ -421,6 +543,21 @@ export function createMemoryR2(): MemoryR2Harness {
         truncated: false,
         delimitedPrefixes: [],
       } as unknown as R2Objects;
+    }),
+    createMultipartUpload: vi.fn(
+      async (key: string, options?: R2MultipartOptions): Promise<R2MultipartUpload> => {
+        const uploadId = `upload-${crypto.randomUUID()}`;
+        multipartSessions.set(uploadId, {
+          key,
+          options,
+          parts: new Map(),
+          aborted: false,
+        });
+        return makeMultipartHandle(key, uploadId);
+      },
+    ),
+    resumeMultipartUpload: vi.fn((key: string, uploadId: string): R2MultipartUpload => {
+      return makeMultipartHandle(key, uploadId);
     }),
   } as unknown as R2Bucket;
 

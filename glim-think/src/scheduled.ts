@@ -16,6 +16,7 @@ import type { Env } from "./types";
 import { traceEnv } from "./telemetry/storage";
 import { recordCronRun, runSmoketest } from "./ops/observability";
 import { runOrchestratorTick } from "./research/orchestrator";
+import { reconcileAllExpiredDurableRuns } from "./research/durableSessionControl";
 import { submitDailyVignette, pollPendingVignettes } from "./research/vignette";
 
 const FLEET_ELEMENTS = [
@@ -304,6 +305,14 @@ export async function scheduled(
       recordCronRun(env, "vignette-poll", event.cron, async () => {
         const r = await pollPendingVignettes(env);
         console.log(`[vignette-poll] checked=${r.checked} completed=${r.completed} processing=${r.still_processing} failed=${r.failed}`);
+      }),
+    );
+    ctx.waitUntil(
+      recordCronRun(env, "durable-lease-reconciler", event.cron, async () => {
+        const r = await reconcileAllExpiredDurableRuns(env);
+        if (r.reconciled_runs > 0) {
+          console.log(`[durable-lease-reconciler] checked=${r.checked_runs} reconciled=${r.reconciled_runs} expired_parts=${r.expired_parts_total}`);
+        }
       }),
     );
     return;

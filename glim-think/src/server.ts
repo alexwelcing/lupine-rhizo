@@ -75,6 +75,7 @@ import { normalizeBenchmarkRecord } from "./research/benchmarkRecords";
 import { isContaminatedRecord } from "./research/recordValidation";
 import { listRecurringCurrentClaims } from "./research/recurringClaims";
 import { MlipBaselineGridWorkflow as MlipBaselineGridWorkflowBase } from "./research/mlipBaselineCloudflareWorkflow";
+import { DurableRunReconcilerWorkflow as DurableRunReconcilerWorkflowBase } from "./research/durableRunReconcilerWorkflow";
 import { runOrchestratorTick } from "./research/orchestrator";
 import { handleFeedRoute } from "./feed/split";
 import { handleBeatsPost, handleBeatsOptions, handleBeatsGet } from "./feed/beats";
@@ -186,6 +187,7 @@ export const CampaignConsole = instrumentDO(CampaignConsoleDO, phoenixConfig);
 // Private chat stays outside automatic DO telemetry instrumentation.
 export { ResearchWorkspaceDO as ResearchWorkspace };
 export class MlipBaselineGridWorkflow extends MlipBaselineGridWorkflowBase {}
+export class DurableRunReconcilerWorkflow extends DurableRunReconcilerWorkflowBase {}
 
 // Worker entrypoint wrapped with OpenTelemetry → Phoenix Cloud export.
 // `phoenixConfig` resolves to a localhost no-op exporter when the
@@ -2251,12 +2253,25 @@ ${narrative}
         }
 
         const durableAuth = await resolveDurableOperatorAuthFromRequest(request, env);
+        let rawBodyBytes: Uint8Array | null = null;
+        if (request.method === "PUT" && url.pathname.startsWith("/research/durable-runs/")) {
+          const contentLen = Number(request.headers.get("content-length") ?? "0");
+          if (Number.isFinite(contentLen) && contentLen > 67_108_864) {
+            return Response.json(
+              { error: "Multipart chunk exceeds 64 MiB limit", reason_code: "chunk_too_large" },
+              { status: 413 },
+            );
+          }
+          rawBodyBytes = new Uint8Array(await request.arrayBuffer());
+        }
         const workflowResponse = await handleResearchWorkflowRoute(
           env,
           url,
           request.method,
           bodyText,
           durableAuth,
+          undefined,
+          rawBodyBytes,
         );
         if (workflowResponse) return workflowResponse;
 
