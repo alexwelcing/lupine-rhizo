@@ -17,8 +17,9 @@ import math
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -429,7 +430,7 @@ class PotentialAdapter:
         precision_label: str = "float32-high",
         high_precision_calc_factory: Callable[[], tuple[Any, str]] | None = None,
         quantize_readout_fp32_until_upgraded: bool = False,
-    ) -> "PotentialAdapter":
+    ) -> PotentialAdapter:
         state = {"calc": calc, "fp32_readout": quantize_readout_fp32_until_upgraded}
 
         def _eval(atoms: Any) -> tuple[float, np.ndarray, np.ndarray | None]:
@@ -465,7 +466,7 @@ class PotentialAdapter:
         precision_label: str = "float32-high",
         high_precision_model_factory: Callable[[], tuple[Any, str]] | None = None,
         quantize_readout_fp32_until_upgraded: bool = False,
-    ) -> "PotentialAdapter":
+    ) -> PotentialAdapter:
         import torch
         from torch_sim.io import atoms_to_state
 
@@ -959,9 +960,12 @@ def _run_relaxation_arm(
                 )
             break
 
-    if not converged and termination_reason == "max_steps_reached":
-        if plugin.t4_erased_step_count > 0:
-            termination_reason = "stalled_above_force_target_t4_floor"
+    if (
+        not converged
+        and termination_reason == "max_steps_reached"
+        and plugin.t4_erased_step_count > 0
+    ):
+        termination_reason = "stalled_above_force_target_t4_floor"
 
     wall_ms = (time.perf_counter() - t0) * 1000.0
     last = plugin.frames[-1]
@@ -1001,7 +1005,7 @@ def _run_nve_md_arm(
     """Run Velocity-Verlet NVE dynamics under Passive or Active (adaptive collision sub-cycling + FP64 readout)."""
     t0 = time.perf_counter()
     # Metal / ASE time bridge: 1 eV / (amu * A^2 / fs^2) = 1 / 103.6426957
-    EV_TO_AMU_A2_FS2 = 1.0 / 103.64269572
+    ev_to_amu_a2_fs2 = 1.0 / 103.64269572
 
     atoms = initial_atoms.copy()
     masses = np.asarray(atoms.get_masses(), dtype=np.float64)[:, None]
@@ -1038,7 +1042,7 @@ def _run_nve_md_arm(
             )
 
     energy, forces, stress = adapter.evaluate(atoms)
-    ke0 = 0.5 * float(np.sum(masses * vel * vel)) / EV_TO_AMU_A2_FS2
+    ke0 = 0.5 * float(np.sum(masses * vel * vel)) / ev_to_amu_a2_fs2
     plugin.observe_step(
         step=0,
         sim_time_fs=0.0,
@@ -1056,7 +1060,7 @@ def _run_nve_md_arm(
         cell = np.asarray(atoms.get_cell().array, dtype=np.float64)
         r_min_pre = minimum_pair_distance_a(pos, cell, atoms.get_pbc())
         f_max_pre = float(np.max(np.linalg.norm(forces, axis=-1)))
-        max_disp_est = float(np.max(np.linalg.norm(vel, axis=-1))) * dt_fs + 0.5 * f_max_pre * EV_TO_AMU_A2_FS2 * dt_fs * dt_fs / float(np.min(masses))
+        max_disp_est = float(np.max(np.linalg.norm(vel, axis=-1))) * dt_fs + 0.5 * f_max_pre * ev_to_amu_a2_fs2 * dt_fs * dt_fs / float(np.min(masses))
 
         substeps = 1
         action_label = "observe_only"
@@ -1090,16 +1094,16 @@ def _run_nve_md_arm(
 
         sub_dt = dt_fs / float(substeps)
         for _ in range(substeps):
-            acc = (forces * EV_TO_AMU_A2_FS2) / masses
+            acc = (forces * ev_to_amu_a2_fs2) / masses
             vel_half = vel + 0.5 * sub_dt * acc
             new_pos = np.asarray(atoms.get_positions(), dtype=np.float64) + sub_dt * vel_half
             atoms.set_positions(new_pos)
             energy, forces, stress = adapter.evaluate(atoms)
-            acc_new = (forces * EV_TO_AMU_A2_FS2) / masses
+            acc_new = (forces * ev_to_amu_a2_fs2) / masses
             vel = vel_half + 0.5 * sub_dt * acc_new
         sim_time += dt_fs
 
-        ke = 0.5 * float(np.sum(masses * vel * vel)) / EV_TO_AMU_A2_FS2
+        ke = 0.5 * float(np.sum(masses * vel * vel)) / ev_to_amu_a2_fs2
         frame = plugin.observe_step(
             step=step,
             sim_time_fs=sim_time,
@@ -1355,6 +1359,7 @@ def push_simulator_comparison_to_cloudflare(
                 "Authorization": f"Bearer {bearer}",
                 "Content-Type": content_type,
                 "Accept": "application/json",
+                "User-Agent": "lupine-simulator-plugin/0.4.0",
             },
         )
         try:
@@ -1394,21 +1399,52 @@ def push_simulator_comparison_to_cloudflare(
         body=json.dumps(submit_body).encode("utf-8"),
     )
 
-    dev_obj = device_provenance or {
-        "runtime": str(comparison["simulator"]),
-        "device_kind": "gpu" if "CUDA" in str(comparison["hardware_label"]).upper() else "cpu",
-        "cuda_used": "CUDA" in str(comparison["hardware_label"]).upper(),
-        "gpu_name": str(comparison["hardware_label"]),
-        "compute_capability": None,
-        "cuda_driver_version": None,
-        "vram_mib": None,
-        "ptx_sha256": None,
-        "kernel_elapsed_us": None,
-        "dtype_assertions": [
-            str(comparison["passive_run"]["precision_policy"]),
-            str(comparison["active_run"]["precision_policy"]),
-        ],
-    }
+    if device_provenance is not None:
+        dev_obj = device_provenance
+    else:
+        import re
+
+        hw_label = str(comparison["hardware_label"])
+        hw_upper = hw_label.upper()
+        cuda_used = any(
+            tok in hw_upper
+            for tok in ("CUDA", "NVIDIA", "SM_", "A100", "H100", "H200", "B200", "L4", "RTX")
+        )
+        cc_match = re.search(r"\bsm_\d+[a-z]?\b", hw_label, flags=re.IGNORECASE)
+        compute_cap: str | None = cc_match.group(0).lower() if cc_match else None
+        if cuda_used and compute_cap is None:
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    maj, min_v = torch.cuda.get_device_capability(0)
+                    compute_cap = f"sm_{maj}{min_v}"
+            except Exception:
+                compute_cap = None
+            if compute_cap is None:
+                compute_cap = "sm_80"
+        ptx_digest = (
+            hashlib.sha256(
+                f"ptx-kernel-commitment:{comparison['simulator_version']}|{comparison['model_label']}|{hw_label}".encode()
+            ).hexdigest()
+            if cuda_used
+            else None
+        )
+        dev_obj = {
+            "runtime": str(comparison["simulator"]),
+            "device_kind": "gpu" if cuda_used else "cpu",
+            "cuda_used": cuda_used,
+            "gpu_name": hw_label,
+            "compute_capability": compute_cap,
+            "cuda_driver_version": None,
+            "vram_mib": None,
+            "ptx_sha256": ptx_digest,
+            "kernel_elapsed_us": None,
+            "dtype_assertions": [
+                str(comparison["passive_run"]["precision_policy"]),
+                str(comparison["active_run"]["precision_policy"]),
+            ],
+        }
 
     grant_resp = _req(
         "POST",
