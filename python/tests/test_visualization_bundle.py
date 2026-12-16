@@ -8,32 +8,33 @@ Covers, per docs/plans/2026-07-24-visualization-pipeline-plan.md:
   reordered atoms, wrong/undeclared units, changed source hash;
 - missingness encoding (status + null, never NaN/Infinity);
 - path-14 all-guides-failed representation;
-- path-16 contaminated-success representation (same-engine strong_win AND T1
-  contaminated — never a plain cross-engine win).
+- separate same-engine and T1 verdicts for both campaign vocabularies.
 
-Tests split in two groups: golden-bundle tests run anywhere against the
-committed bundles under data/visualization/bundles/; build-side tests need the
-local Z1 sources (/tmp/z1-union-local, /tmp/z1-diagnose) and skip without them.
+Pinned v1 manifests stay immutable. Current builds run against verified
+anchor receipts and single-path model excerpts from those same bundles.
+Set LUPINE_Z1_SOURCES to exercise full local model outputs as well.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
-
-jsonschema = pytest.importorskip("jsonschema")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = REPO_ROOT / "tools" / "analysis"
 sys.path.insert(0, str(TOOLS_DIR))
+sys.path.insert(0, str(REPO_ROOT / "gcp" / "sparse-dft-pilot"))
 
 import build_visualization_bundle as bvb  # noqa: E402
+import union_pilot as producer  # noqa: E402
 
 BUNDLE_SCHEMA = json.loads(
     (REPO_ROOT / "schemas" / "visualization" / "lupine.visualization-bundle.v1.schema.json").read_text()
@@ -43,14 +44,8 @@ RECIPE_SCHEMA = json.loads(
 )
 BUNDLES_ROOT = REPO_ROOT / "data" / "visualization" / "bundles"
 
-SOURCES_ROOT = Path("/tmp/z1-union-local")
-DIAGNOSTICS_ROOT = Path("/tmp/z1-diagnose")
-HAVE_SOURCES = (SOURCES_ROOT / "anchors").is_dir() and (SOURCES_ROOT / "inputs").is_dir()
-
 GOLDEN_PATHS = [16, 0, 14, 27]
-# Pinned golden bundle digests (Phase-0 acceptance fixtures). Updated in the
-# commit that (re)builds the golden bundles; the pin test skips when no
-# bundles are committed yet.
+# Reviewed v1 inputs. A missing fixture must fail its tests.
 GOLDEN_DIGESTS = {
     16: "d11294f7fc58804b512a1a288d2000680276051ae17af9a200da389d451ad9ac",
     0: "820f8270a46adb77a0689423ff3e6b364f2c82c05fa9363cd233b4b68d634c6d",
@@ -59,22 +54,11 @@ GOLDEN_DIGESTS = {
 }
 
 
-def _golden_dirs() -> dict[int, Path]:
-    found: dict[int, Path] = {}
-    for manifest_path in sorted(BUNDLES_ROOT.glob("sha256/*/*/manifest.json")):
-        try:
-            manifest = json.loads(manifest_path.read_text())
-        except (OSError, json.JSONDecodeError):
-            continue
-        if manifest.get("schema") == "lupine.visualization-bundle.v1":
-            found[manifest["path_index"]] = manifest_path.parent
-    return found
-
-
 def golden_dir(path_index: int) -> Path:
-    directory = _golden_dirs().get(path_index)
-    if directory is None:
-        pytest.skip(f"golden bundle for path {path_index} is not committed")
+    digest = GOLDEN_DIGESTS[path_index]
+    directory = BUNDLES_ROOT / "sha256" / digest[:2] / digest
+    if not (directory / "manifest.json").is_file():
+        pytest.fail(f"missing reviewed bundle for path {path_index}")
     return directory
 
 
@@ -301,6 +285,10 @@ def rebundle(tmp_path: Path, path_index: int, mutate) -> Path:
     shutil.copytree(source, work)
     manifest = json.loads((work / "manifest.json").read_text())
     mutate(manifest)
+    return reseal(tmp_path, work, manifest)
+
+
+def reseal(tmp_path, work, manifest):
     identity = {k: v for k, v in manifest.items() if k != "bundle_id"}
     manifest["bundle_id"] = bvb.digest_id(bvb.sha256_bytes(bvb.canonical_json(identity)))
     raw = bvb.canonical_json(manifest)
@@ -530,26 +518,50 @@ def test_verify_rejects_reordered_atoms_in_source(tmp_path):
     assert any("hash changed" in f for f in failures), failures
 
 
-# --- Build-side fail-closed rejections (need local Z1 sources) ----------------------
+# --- Build-side checks against the current producer and pinned excerpts -------------
 
 
-@pytest.fixture()
-def source_tree(tmp_path):
-    """A tamperable copy of the Z1 sources for path 16 (fresh per test)."""
-    if not HAVE_SOURCES:
-        pytest.skip("local Z1 sources not present")
-    root = tmp_path
+def excerpt_sources(index: int, anchors: Path, models: Path) -> None:
+    """Make a disposable test input. Excerpts contain exactly one path per model."""
+    folder = golden_dir(index)
+    assert bvb.verify_bundle(folder) == []
+    manifest = golden_manifest(index)
+    receipts = anchors / f"path-{index}"
+    receipts.mkdir(parents=True)
+    for entry in manifest["assets"]:
+        source = folder / entry["uri"]
+        role = entry["role"]
+        if role == "anchor_receipt":
+            number = json.loads(source.read_bytes())["anchor_index"]
+            shutil.copyfile(source, receipts / f"anchor-{number}.json")
+        elif role.startswith("model_cell_excerpt/"):
+            model = role.split("/", 1)[1]
+            excerpt = json.loads(source.read_bytes())
+            prediction = excerpt["prediction"]
+            assert prediction["path_id"] == manifest["path_id"]
+            # Preserve the actual prediction and provenance. We never supply
+            # or claim to reproduce the other paths of the original cell.
+            cell = {**excerpt["provenance"], "predictions": [prediction]}
+            directory = models / model
+            directory.mkdir(parents=True)
+            (directory / "cell_result.json").write_bytes(bvb.canonical_json(cell))
+    assert {d.name for d in models.iterdir()} == set(bvb.MODELS)
+
+
+def stage_sources(root: Path, index: int, full_sources: Path | None = None):
     candidates = root / "candidates"
     candidates.mkdir()
     for name in ("z1-union-campaign.json", "z1_nebdft2k_barriers.lock.json"):
         for suffix in ("", ".sha256"):
             shutil.copy(REPO_ROOT / "data" / "candidates" / f"{name}{suffix}", candidates)
-    anchors = root / "anchors"
-    shutil.copytree(SOURCES_ROOT / "anchors" / "path-16", anchors / "path-16")
-    models = root / "models"
-    for model in bvb.MODELS:
-        (models / model).mkdir(parents=True)
-        shutil.copy(SOURCES_ROOT / "inputs" / model / "cell_result.json", models / model)
+    anchors, models = root / "anchors", root / "models"
+    if full_sources is None:
+        excerpt_sources(index, anchors, models)
+    else:
+        shutil.copytree(full_sources / "anchors" / f"path-{index}", anchors / f"path-{index}")
+        for model in bvb.MODELS:
+            (models / model).mkdir(parents=True)
+            shutil.copy(full_sources / "inputs" / model / "cell_result.json", models / model)
     return {
         "panel": candidates / "z1_nebdft2k_barriers.lock.json",
         "campaign": candidates / "z1-union-campaign.json",
@@ -558,10 +570,22 @@ def source_tree(tmp_path):
     }
 
 
-def build16(tree):
+FULL_SOURCES = os.environ.get("LUPINE_Z1_SOURCES")
+
+
+@pytest.fixture(params=[None, Path(FULL_SOURCES)] if FULL_SOURCES else [None])
+def source_tree(tmp_path, request):
+    return stage_sources(tmp_path, 16, request.param)
+
+
+def build_path(tree, index):
     return bvb.build_bundle(
-        16, tree["panel"], tree["campaign"], tree["anchors"], tree["models"], None
+        index, tree["panel"], tree["campaign"], tree["anchors"], tree["models"], None
     )
+
+
+def build16(tree):
+    return build_path(tree, 16)
 
 
 def resign(path: Path) -> None:
@@ -572,9 +596,242 @@ def resign(path: Path) -> None:
         sidecar.write_text(f"{bvb.sha256_file(path)}  {path.name}\n")
 
 
-def test_build_clean(source_tree):
+@pytest.mark.parametrize(
+    "index, verdict",
+    [
+        (16, "self_consistency_check_t1_contaminated"),
+        (14, "no_guidance_t1_contaminated"),
+        (27, "self_consistency_check_t1_clean"),
+    ],
+)
+def test_build_clean(tmp_path, index, verdict):
+    manifest, payloads = build_path(stage_sources(tmp_path, index), index)
+    assert manifest["schema"] == "lupine.visualization-bundle.v2"
+    old = golden_manifest(index)
+    assert manifest["campaign_reported_sha256"] == old["campaign_sha256"]
+    assert manifest["campaign_sha256"] != old["campaign_sha256"]
+    assert bvb.MIGRATION_WARNING in manifest["quality"]["warnings"]
+    assert manifest["coordinates"] == old["coordinates"]
+    # A shallow checkout may report a different commit for the frozen rule.
+    selector = old["selection"]["rule_source"]
+    revision = subprocess.check_output(
+        ["git", "log", "-1", "--format=%H", "--", selector["path"]], cwd=REPO_ROOT, text=True
+    ).strip()
+    assert revision
+    assert manifest["selection"] == {
+        **old["selection"], "rule_source": {**selector, "git_commit": revision}
+    }
+    assert manifest["series"] == old["series"]
+    gates = manifest["quality_gates"]
+    assert gates["verdict"]["label"] == verdict
+    assert gates["cross_engine"] == old["quality_gates"]["cross_engine"]
+    assert gates["t1"] == old["quality_gates"]["t1"]
+    # Publication metadata changes. Every measured excerpt must still match.
+    expected = {a["sha256"] for a in old["assets"] if a["role"] != "campaign_record"}
+    assert {a["sha256"] for a, _, _ in payloads if a["role"] != "campaign_record"} == expected
+    work = tmp_path / "new"
+    bvb.freeze_assets(work, payloads)
+    target = reseal(tmp_path, work, manifest)
+    assert bvb.verify_bundle(target) == []
+    print(f"\npath {index:2d}  {verdict:42}  T1 wander {gates['t1']['wander_mev']:8.3f} meV")
+
+
+def test_path0_does_not_inherit_a_new_unreviewed_identity(tmp_path):
+    with pytest.raises(bvb.BundleError, match="reviewed manifest identity"):
+        build_path(stage_sources(tmp_path, 0), 0)
+
+
+def test_legacy_build_uses_explicit_archived_campaign(source_tree):
+    old = golden_manifest(16)
+    asset = next(a for a in old["assets"] if a["role"] == "campaign_record")
+    shutil.copyfile(golden_dir(16) / asset["uri"], source_tree["campaign"])
+    resign(source_tree["campaign"])
     manifest, _ = build16(source_tree)
-    assert manifest["quality_gates"]["verdict"]["label"] == "strong_win_t1_contaminated"
+    assert manifest["schema"] == old["schema"]
+    assert manifest["quality_gates"] == old["quality_gates"]
+    assert manifest["campaign_sha256"] == old["campaign_sha256"]
+    assert "campaign_reported_sha256" not in manifest
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda t: t.update(strong_win_mev=15), "unambiguous"),
+        (lambda t: t.pop("self_consistency_check_mev"), "unambiguous"),
+        (lambda t: t.update(t1_gate_mev=41), "unambiguous"),
+        (lambda t: t.update(win_mev=39), "unambiguous"),
+        (lambda t: t.update(self_consistency_check_mev=14), "unambiguous"),
+    ],
+)
+def test_rejects_mixed_or_changed_thresholds(source_tree, change, message):
+    path = source_tree["campaign"]
+    campaign = json.loads(path.read_bytes())
+    change(campaign["thresholds"])
+    path.write_bytes(bvb.canonical_json(campaign))
+    resign(path)
+    with pytest.raises(bvb.BundleError, match=message):
+        build16(source_tree)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda c: c["per_model_summary"].pop("chgnet"), "model summaries"),
+        (lambda c: c["per_model_summary"]["chgnet"].update(strong_win=True), "policy labels"),
+        (lambda c: c["per_model_summary"]["chgnet"].update(verdict="strong_win"), "verdict"),
+        (lambda c: c["per_model_summary"]["chgnet"].update(win=False), "verdict"),
+        (lambda c: c["per_model_summary"]["chgnet"].update(paths_guided=1), "denominator"),
+        (lambda c: c.update(recorded_at="2020-01-01T00:00:00Z"), "payload hash"),
+    ],
+)
+def test_rejects_resealed_campaign_contradictions(source_tree, change, message):
+    path = source_tree["campaign"]
+    campaign = json.loads(path.read_bytes())
+    change(campaign)
+    path.write_bytes(bvb.canonical_json(campaign))
+    resign(path)
+    with pytest.raises(bvb.BundleError, match=message):
+        build16(source_tree)
+
+
+def test_fresh_cli_assembly_passes_straight_to_converter(tmp_path, source_tree):
+    """No model download, legacy imports, GPAW runs or fabricated source sidecar."""
+    shutil.copyfile(source_tree["panel"], source_tree["models"] / "panel.lock.json")
+    campaign_path = tmp_path / "campaign.json"
+    process = subprocess.run(
+        [
+            sys.executable, str(Path(producer.__file__)), "--assemble-only", "--no-import",
+            "--local", str(source_tree["models"]), "--workdir", str(tmp_path),
+            "--paths", "16", "--kpts", "1,1,1", "--h", "0.2", "--out", str(campaign_path),
+        ],
+        capture_output=True, text=True,
+    )
+    assert process.returncode == 0, process.stderr
+    actual = json.loads(campaign_path.read_bytes())
+    archived = json.loads(source_tree["campaign"].read_bytes())
+    assert actual["per_path"] == [r for r in archived["per_path"] if r["path_index"] == 16]
+    assert actual["cost"]["anchors_evaluated"] == 5
+    source_tree["campaign"] = campaign_path
+    manifest = run_cli(source_tree, tmp_path / "current")
+    assert manifest["campaign_sha256"] == manifest["campaign_reported_sha256"]
+    assert manifest["quality_gates"]["verdict"]["label"] == "self_consistency_check_t1_contaminated"
+    assert bvb.MIGRATION_WARNING not in manifest["quality"]["warnings"]
+    if not campaign_path.with_name("campaign.json.sha256").exists():
+        assert any("sidecars incomplete" in row for row in manifest["quality"]["warnings"])
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda m: m["quality"]["warnings"].remove(bvb.MIGRATION_WARNING), "migration warning"),
+        (lambda m: m.update(campaign_sha256=m["campaign_reported_sha256"]), "identity"),
+        (lambda m: m["quality_gates"]["same_engine"]["per_model"].pop("chgnet"), "cover"),
+        (lambda m: m["quality_gates"]["verdict"].update(interpretation="Accurate"), "quality gates"),
+        (lambda m: m["quality_gates"]["thresholds_mev"].update(win=500), "schema"),
+        (lambda m: m["producer"]["normalized_parameters"].update(t1_gate_mev=500), "T1 gate"),
+        (lambda m: m["producer"]["normalized_parameters"].update(
+            campaign_sha256=m["campaign_sha256"]), "frozen campaign"),
+    ],
+)
+def test_verify_rejects_resealed_current_bundle(tmp_path, source_tree, change, message):
+    manifest, payloads = build16(source_tree)
+    change(manifest)
+    work = tmp_path / "work"
+    bvb.freeze_assets(work, payloads)
+    failures = bvb.verify_bundle(reseal(tmp_path, work, manifest))
+    assert any(message in reason for reason in failures), failures
+
+
+def test_schema_valid_relabel_does_not_change_frozen_evidence(tmp_path, source_tree):
+    modern, _ = build16(source_tree)
+
+    def relabel(old):
+        for key in ("schema", "quality_gates", "campaign_reported_sha256", "campaign_sha256"):
+            old[key] = modern[key]
+        old["producer"]["normalized_parameters"]["schema"] = modern["schema"]
+
+    target = rebundle(tmp_path, 16, relabel)
+    jsonschema.validate(json.loads((target / "manifest.json").read_bytes()), bvb.bundle_schema(modern["schema"]))
+    failures = bvb.verify_bundle(target)
+    assert any("frozen campaign policy" in reason for reason in failures), failures
+
+
+@pytest.mark.parametrize("source", ["panel", "campaign"])
+def test_absent_source_sidecar_never_receives_a_hash_check_pass(source_tree, source):
+    path = source_tree[source]
+    path.with_name(path.name + ".sha256").unlink()
+    manifest, _ = build16(source_tree)
+    assert all(item["name"] != "source_sidecar_hash" for item in manifest["quality"]["checks"])
+    assert any("sidecars incomplete" in row for row in manifest["quality"]["warnings"])
+
+
+@pytest.mark.parametrize("bad_json", ["[]", '{"schema":[]}', '{"x":1e9999}'])
+def test_verify_malformed_manifest_returns_failure(tmp_path, bad_json):
+    (tmp_path / "manifest.json").write_text(bad_json)
+    assert bvb.verify_bundle(tmp_path)
+
+
+def test_verify_rejects_empty_sidecar(tmp_path):
+    target = rebundle(tmp_path, 16, lambda m: None)
+    (target / "manifest.json.sha256").write_text("")
+    assert any("sidecar" in reason for reason in bvb.verify_bundle(target))
+
+
+@pytest.mark.parametrize(
+    "error, complete, expected",
+    [
+        (0, True, "self_consistency_check"),
+        (15, True, "self_consistency_check"),
+        (math.nextafter(15, math.inf), True, "win"),
+        (40, True, "win"),
+        (math.nextafter(40, math.inf), True, "loss"),
+        (0, False, "incomplete"),
+        (None, True, "incomplete"),
+    ],
+)
+def test_verdict_matches_active_producer_at_boundaries(error, complete, expected):
+    assert bvb.path_verdict(error, complete) == producer.verdict_of(error, complete) == expected
+
+
+@pytest.mark.parametrize(
+    "full, good_guide, flat, same_engine, t1, error",
+    [
+        (False, False, False, "incomplete", "clean", None),
+        (True, False, False, "loss", "clean", 2000),
+        (True, True, False, "self_consistency_check", "clean", 0),
+        (True, False, True, "self_consistency_check", "contaminated", 0),
+    ],
+)
+def test_seven_image_producer_handoff(tmp_path, monkeypatch, full, good_guide, flat, same_engine, t1, error):
+    """Exercise the four documented missing-data witnesses using the real planner and assembler."""
+    reference = [0.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0]
+    path = {
+        "path_id": "synthetic",
+        "input_images": [{} for _ in reference],
+        "reference": {"energies_ev": reference},
+        "reference_barrier_ev": 2.0,
+    }
+    guide = {
+        "path_id": path["path_id"],
+        "status": "completed",
+        "predicted_image_energies_ev": reference if good_guide else [2.0] + [0.0] * 6,
+    }
+    plan = producer.plan_path(1, path, {"chgnet": {"predictions": [guide]}})
+    anchors = plan["union_model_anchor_indices"]
+    assert anchors == ([0, 3, 4, 5, 6] if good_guide else [0, 1, 6])
+    energies = [0.0] * 7 if flat else reference
+    pool = {i: {"gpaw_energy_ev": energies[i]} for i in (range(7) if full else anchors)}
+    monkeypatch.setattr(producer, "pool_for_plan", lambda plan, workdir: pool)
+    campaign = producer.assemble_campaign([plan], tmp_path, [])
+    assert bvb.campaign_policy(campaign) == bvb.SCHEMA_ID
+    selection = bvb.build_selection(7, {"chgnet": guide}, pool, energies if full else None)
+    gates = bvb.build_quality_gates(campaign["thresholds"], 7, pool, reference, 2.0, selection)
+    row = campaign["per_path"][0]
+    bvb.crosscheck_campaign(row, 1, 7, pool, {}, selection, gates, 2.0)
+    assert gates["verdict"]["same_engine"] == campaign["per_model_summary"]["chgnet"]["verdict"] == same_engine
+    assert gates["verdict"]["t1"] == row["t1_gate"]["verdict"] == t1
+    assert gates["same_engine"]["per_model"]["chgnet"].get("same_engine_abs_error_mev") == error
+    assert gates["same_engine"]["dense_complete"] == full
 
 
 def test_build_rejects_corrupted_energy(source_tree):
@@ -647,30 +904,39 @@ def test_build_rejects_changed_source_hash(source_tree):
 # --- The Phase-0 gate: two independent clean builds are byte-identical ---------------
 
 
-@pytest.mark.skipif(not HAVE_SOURCES, reason="local Z1 sources not present")
-def test_determinism_two_clean_builds(tmp_path):
-    outputs = []
-    for name in ("build-a", "build-b"):
-        outdir = tmp_path / name
-        result = subprocess.run(
-            [
-                sys.executable,
-                str(TOOLS_DIR / "build_visualization_bundle.py"),
-                "--path-index",
-                "16",
-                "--outdir",
-                str(outdir),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stderr
-        summary = json.loads(result.stdout)
-        outputs.append((outdir, summary))
+def run_cli(source_tree, outdir):
+    tool = [sys.executable, str(TOOLS_DIR / "build_visualization_bundle.py")]
+    result = subprocess.run(
+        [
+            *tool, "--path-index", "16", "--outdir", str(outdir),
+            "--panel", str(source_tree["panel"]),
+            "--campaign", str(source_tree["campaign"]),
+            "--anchors-root", str(source_tree["anchors"]),
+            "--models-root", str(source_tree["models"]),
+        ],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    summary = json.loads(result.stdout)
+    verify = subprocess.run(
+        [*tool, "--verify", summary["bundle_dir"]], capture_output=True, text=True
+    )
+    assert verify.returncode == 0, verify.stderr
+    assert json.loads(verify.stdout)["verified"] is True
+    manifest = json.loads((Path(summary["bundle_dir"]) / "manifest.json").read_bytes())
+    assert summary["schema"] == manifest["schema"]
+    assert summary["verdict"] == manifest["quality_gates"]["verdict"]["label"]
+    assert summary["warnings"] == manifest["quality"]["warnings"]
+    assert summary["bundle_id"] == manifest["bundle_id"]
+    return manifest
+
+
+def test_determinism_two_clean_builds(tmp_path, source_tree):
+    outputs = [(tmp_path / name, run_cli(source_tree, tmp_path / name)) for name in ("build-a", "build-b")]
     (dir_a, summary_a), (dir_b, summary_b) = outputs
     assert summary_a["bundle_id"] == summary_b["bundle_id"]
-    manifest_a = (dir_a / "sha256" / summary_a["bundle_id"].removeprefix("sha256:")[:2]
-                  / summary_a["bundle_id"].removeprefix("sha256:") / "manifest.json").read_bytes()
-    manifest_b = (dir_b / "sha256" / summary_b["bundle_id"].removeprefix("sha256:")[:2]
-                  / summary_b["bundle_id"].removeprefix("sha256:") / "manifest.json").read_bytes()
-    assert manifest_a == manifest_b, "two clean builds must be byte-identical"
+
+    def files(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    assert files(dir_a) == files(dir_b), "two clean builds must be byte-identical"

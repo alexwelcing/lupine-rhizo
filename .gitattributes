@@ -12,3 +12,6 @@ data/visualization/bundles/**/assets/** -whitespace
 # (EAM *.fs tables are otherwise misdetected as Forth).
 distill/lammps_runs/** linguist-vendored
 *.fs linguist-detectable=false
+
+# Keep the dependency licenses byte-for-byte as collected by notices.py.
+desktop/packaging/THIRD-PARTY.txt -whitespace linguist-vendored

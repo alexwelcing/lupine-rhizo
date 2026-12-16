@@ -272,27 +272,41 @@ verify:
     echo "==> Diff hygiene"
     git diff --check
 
+# Requires the desktop platform libraries and Rust from desktop/README.md.
+# Compile and run the actual desktop against its independent reference checks.
+desktop-verify:
+    cd desktop && cargo test --release --workspace --locked
+    cd desktop && cargo build --release --locked --bin lupine
+    cd desktop && python -I -B verification/desktop.py --lean
+
+# Bind recorded Ni comparisons to their Lean inputs and exercise the current direction gate.
+shear-replay:
+    cd python && LUPINE_REQUIRE_LEAN=1 python -m pytest tests/neural_symbolic -q
+
+# Check the current sparse-path producer, archived bundles, and the new conversion.
+path-replay:
+    python -m pytest -q -s -rs python/tests/test_visualization_bundle.py
+    python -m pytest -q -rs gcp/sparse-dft-pilot/test_union_pilot.py
+
 # Heavy gate: optional deps, Lean build, and (when configured) backend smoke matrix.
 # Use a clean checkout and install test dependencies: python -m pip install -e './python[test]'.
 # This is intentionally not run in CI; use it before cloud bursts or releases.
 verify-heavy:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "==> Python unit + integration tests"
-    cd python && python -m pytest -q
-    cd ..
-    echo "==> Neural-symbolic tests"
-    cd python && python -m pytest tests/neural_symbolic -q
-    cd ..
+    echo "==> Python unit + integration tests, including the Lean and runtime replay"
+    (cd python && LUPINE_REQUIRE_LEAN=1 python -m pytest -q)
     echo "==> Rust engine (check/test/clippy)"
     cargo test --workspace --manifest-path distill/Cargo.toml
     cargo clippy --workspace --manifest-path distill/Cargo.toml -- -D warnings
     echo "==> Tools smoke tests"
-    python -m pytest tools/test_mlip_regime_filter.py gcp/mlip-cell-runner/test_distill_runtime.py gcp/mlip-cell-runner/test_openinference_patcher.py gcp/mlip-cell-runner/test_runner_observability.py -q
+    python -m pytest tools/test_mlip_regime_filter.py gcp/mlip-cell-runner/test_distill_runtime.py gcp/mlip-cell-runner/test_openinference_patcher.py gcp/mlip-cell-runner/test_runner_observability.py gcp/sparse-dft-pilot/test_union_pilot.py -q
+    echo "==> Build and check the generated workspace client before typechecking"
+    npm --prefix glim-think run check:workspace
     echo "==> glim-think tests"
     npm --prefix glim-think test
     echo "==> Lean build"
-    cd lean-spec && lake build && cd ..
+    (cd lean-spec && lake build)
     echo "==> Diff hygiene"
     git diff --check
 

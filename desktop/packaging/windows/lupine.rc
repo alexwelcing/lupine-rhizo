@@ -1,0 +1,26 @@
+1 ICON "lupine.ico"
+1 VERSIONINFO
+ FILEVERSION @FILEVERSION@
+ PRODUCTVERSION @FILEVERSION@
+ FILEFLAGSMASK 0x3FL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Lupine\0"
+      VALUE "FileVersion", "@VERSION@\0"
+      VALUE "OriginalFilename", "Lupine.exe\0"
+      VALUE "ProductName", "Lupine\0"
+      VALUE "ProductVersion", "@VERSION@\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

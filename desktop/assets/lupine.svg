@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Lupine</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2=".9" y2="1">
+      <stop stop-color="#154849"/>
+      <stop offset="1" stop-color="#06262d"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#tile)"/>
+  <path d="M128 188V57m0 82L76 109m52 30 52-30m-52 79L76 158m52 30 52-30" fill="none" stroke="#8feaC6" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#77e7c6" d="M128 222c-42 0-71-16-81-54 39 0 75 18 81 54Z"/>
+  <path fill="#d8f8b0" d="M128 222c42 0 71-16 81-54-39 0-75 18-81 54Z"/>
+  <circle cx="128" cy="51" r="20" fill="#ffc984"/>
+  <circle cx="83" cy="91" r="24" fill="#f3ffe7"/>
+  <circle cx="173" cy="91" r="24" fill="#e2fab0"/>
+  <circle cx="79" cy="145" r="21" fill="#b0f4d2"/>
+  <circle cx="177" cy="145" r="21" fill="#77e7c6"/>
+  <circle cx="128" cy="132" r="15" fill="#f1ffe8"/>
+</svg>

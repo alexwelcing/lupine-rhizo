@@ -1,0 +1,24 @@
+# Lupine v1. LJ pair energy and bond length in reduced units.
+units lj
+atom_style atomic
+atom_modify map array
+boundary p p p
+region cell block -4 4 -4 4 -4 4 units box
+create_box 1 cell
+create_atoms 1 single -0.6 0 0 units box
+create_atoms 1 single  0.6 0 0 units box
+mass 1 1
+velocity all set 0 0 0
+pair_style lj/cut 2.5
+pair_coeff 1 1 1 1
+neighbor 0.3 bin
+neigh_modify delay 0 every 1 check yes
+fix trajectory all nve
+timestep 0.005
+variable separation equal abs(x[2]-x[1])
+thermo 5
+thermo_style custom step v_separation pe ke etotal
+thermo_modify norm no flush yes format float %.17g
+print "LUPINE_BEGIN"
+run 400
+print "LUPINE_END"

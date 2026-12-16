@@ -1,0 +1,6 @@
+label,base_ev,frame_ev
+Small gap,-100000,-99999.998
+Reversed pair,-99999.998,-100000
+Exact gap,-100000,-99999.5
+Equal totals,-37.875,-37.875
+Large gap,-65536,16383.99609375

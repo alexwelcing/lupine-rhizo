@@ -354,7 +354,7 @@ fn chi_square_pvalue(x: f64, df: usize) -> f64 {
 /// result agrees with `scipy.stats.t.ppf` to better than 1e-6 on the tested
 /// grid (df 1–1000, p 0.025–0.9995).
 pub fn t_quantile(p: f64, df: f64) -> f64 {
-    if !(p > 0.0 && p < 1.0) || !(df > 0.0 && df.is_finite()) {
+    if !(p > 0.0 && p < 1.0 && df > 0.0 && df.is_finite()) {
         return f64::NAN;
     }
     if p == 0.5 {
@@ -1006,6 +1006,8 @@ mod tests {
         assert!(t_quantile(1.0, 5.0).is_nan());
         assert!(t_quantile(0.975, 0.0).is_nan());
         assert!(t_quantile(0.975, f64::INFINITY).is_nan());
+        assert!(t_quantile(0.975, f64::NAN).is_nan());
+        assert!(t_quantile(f64::NAN, 5.0).is_nan());
         // Large df approaches the normal quantile.
         assert!((t_quantile(0.975, 1e6) - Z_975).abs() < 1e-5);
     }
