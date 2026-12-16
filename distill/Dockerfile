@@ -11,8 +11,9 @@ RUN apt-get update && apt-get install -y \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy manifest + lockfile first for cargo layer caching
+# Copy manifest + lockfile + local workspace crates first for cargo layer caching
 COPY distill/Cargo.toml distill/Cargo.lock ./
+COPY distill/crates ./crates
 
 # Copy source
 COPY distill/src ./src

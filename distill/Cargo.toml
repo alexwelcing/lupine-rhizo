@@ -7,10 +7,11 @@ description = "Mathematical discovery engine for MD simulation data"
 license = "MIT"
 
 [workspace]
-members = ["."]
+members = [".", "crates/lupine-lab"]
 resolver = "2"
 
 [dependencies]
+lupine-lab = { path = "crates/lupine-lab" }
 nalgebra = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -56,6 +57,10 @@ path = "src/main.rs"
 [[bin]]
 name = "durable_session_worker"
 path = "src/bin/durable_session_worker.rs"
+
+[[bin]]
+name = "lupine-lab"
+path = "src/bin/lupine_lab.rs"
 
 [[bin]]
 name = "gpu_experiment"

@@ -141,7 +141,7 @@ test("actual Chrome local-file interaction and evidence boundaries", { timeout: 
   // Use the hosted runner's preinstalled browser; never download or replace it.
   const executable = process.env.CHROME_BIN || "google-chrome";
   chrome = spawn(executable, [
-    "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
+    "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
     "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
     "--disable-sync", "--disable-extensions", "--disable-default-apps", "--metrics-recording-only",
     "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -151,7 +151,7 @@ test("actual Chrome local-file interaction and evidence boundaries", { timeout: 
   chromeClosed = new Promise(resolve => chrome.once("close", resolve));
   const endpoint = await new Promise((resolve, reject) => {
     let stderr = "";
-    const timer = setTimeout(() => reject(new Error("Chrome startup timeout")), 10_000);
+    const timer = setTimeout(() => reject(new Error("Chrome startup timeout")), 30_000);
     chrome.once("error", error => { clearTimeout(timer); reject(error); });
     chrome.once("exit", code => { clearTimeout(timer); reject(new Error("Chrome exited during startup: " + code)); });
     chrome.stderr.on("data", bytes => {
