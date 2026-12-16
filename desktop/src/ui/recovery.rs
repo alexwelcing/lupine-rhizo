@@ -6,7 +6,8 @@
 
 use super::*;
 use crate::durable::{
-    DurableAttemptEntry, RefusedSubmission, VerifiedDurableRun, VerifiedPartReplay,
+    DurableAttemptEntry, DurableTaskKind, PartPayloadDetail, RefusedSubmission, VerifiedDurableRun,
+    VerifiedPartReplay,
 };
 
 fn pill(label: String, good: bool) -> View {
@@ -48,17 +49,16 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
     } else {
         "INCOMPLETE · ON HOLD"
     };
-    let early_total: usize = run.parts.iter().map(|p| p.early_outside_1_5_mev).sum();
-    let late_total: usize = run.parts.iter().map(|p| p.late_outside_1_5_mev).sum();
-    let lost_frames: Vec<String> = run
-        .parts
-        .iter()
-        .flat_map(|p| p.lost_frame_ids_early.iter().map(u32::to_string))
-        .collect();
-    let lost_summary = if lost_frames.is_empty() {
-        "0 lost".to_owned()
-    } else {
-        format!("Frame {} recovered", lost_frames.join(", "))
+    let banner_caption = match run.task_kind {
+        DurableTaskKind::HalideRoundingAudit => {
+            "PIPELINE CHECK   ·   OUTSIDE MLIP RELEASE GATE   ·   OFFLINE VERIFIED"
+        }
+        DurableTaskKind::BoundedSimulationBatch => {
+            "SCIENTIFIC BATCH   ·   VELOCITY-VERLET <dddd   ·   OFFLINE VERIFIED"
+        }
+        DurableTaskKind::PartnerSummaryEvaluation => {
+            "PARTNER ON-SITE SUMMARY   ·   ZERO RAW COORDINATES   ·   OFFLINE VERIFIED"
+        }
     };
     let bytes_summary = match run.bundle.run.combined_byte_length {
         Some(n) => format!("{n} packed bytes"),
@@ -67,6 +67,42 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
             run.verified_parts_count,
             run.parts.len()
         ),
+    };
+    let payload_subline = match run.task_kind {
+        DurableTaskKind::HalideRoundingAudit => {
+            let early_total: usize = run.parts.iter().map(|p| p.early_outside_1_5_mev).sum();
+            let late_total: usize = run.parts.iter().map(|p| p.late_outside_1_5_mev).sum();
+            let lost_frames: Vec<String> = run
+                .parts
+                .iter()
+                .flat_map(|p| p.lost_frame_ids_early.iter().map(u32::to_string))
+                .collect();
+            let lost_summary = if lost_frames.is_empty() {
+                "0 lost".to_owned()
+            } else {
+                format!("Frame {} recovered", lost_frames.join(", "))
+            };
+            format!("{early_total} → {late_total} outside 1.5 meV · {lost_summary}")
+        }
+        DurableTaskKind::BoundedSimulationBatch => format!(
+            "{} radial trajectories replayed bit-for-bit in IEEE-754 binary64",
+            run.total_rows
+        ),
+        DurableTaskKind::PartnerSummaryEvaluation => format!(
+            "{} on-site SHA-256 structure commitments verified · 0 raw coordinates",
+            run.total_rows
+        ),
+    };
+    let device_subline = match run.task_kind {
+        DurableTaskKind::HalideRoundingAudit => {
+            "Recomputed bit-for-bit against exact integer significands."
+        }
+        DurableTaskKind::BoundedSimulationBatch => {
+            "Recomputed bit-for-bit against deterministic Velocity-Verlet dynamics."
+        }
+        DurableTaskKind::PartnerSummaryEvaluation => {
+            "Raw coordinates retained on-site; summary schema & SHA-256 commitments verified."
+        }
     };
 
     view()
@@ -80,10 +116,7 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                 .justify_between()
                 .flex_wrap()
                 .gap(px(12.0))
-                .child(caption(
-                    "PIPELINE CHECK   ·   OUTSIDE MLIP RELEASE GATE   ·   OFFLINE VERIFIED",
-                    LIME,
-                ))
+                .child(caption(banner_caption, LIME))
                 .child(strong(status_label, 13.0, if ok { AQUA } else { APRICOT })),
         )
         .child(
@@ -96,13 +129,7 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                         .gap(px(4.0))
                         .child(caption("VERIFIED OUTPUT", FAINT))
                         .child(strong(bytes_summary, 22.0, ON_NIGHT).tabular_nums())
-                        .child(body(
-                            format!(
-                                "{early_total} → {late_total} outside 1.5 meV · {lost_summary}"
-                            ),
-                            14.0,
-                            AQUA,
-                        )),
+                        .child(body(payload_subline, 14.0, AQUA)),
                 )
                 .child(
                     view()
@@ -145,11 +172,7 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                             20.0,
                             ON_NIGHT,
                         ))
-                        .child(body(
-                            "Recomputed bit-for-bit against exact integer significands.",
-                            14.0,
-                            FAINT,
-                        )),
+                        .child(body(device_subline, 14.0, FAINT)),
                 ),
         )
 }
@@ -158,24 +181,72 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
     let idx = part.part_index;
     let part_name = part.part_id.clone();
     let can_download = part.verified && part.raw_bytes.is_some();
+    let actual_bytes = part
+        .raw_bytes
+        .as_ref()
+        .map(Vec::len)
+        .unwrap_or(part.expected_bytes);
     let row_span = format!(
-        "Rows {}..{} ({} pairs · {} B)",
+        "Rows {}..{} ({} records · {} B)",
         part.start_row,
         part.end_row,
         part.end_row - part.start_row,
-        part.expected_bytes
+        actual_bytes
     );
-    let lost_text = if part.lost_frame_ids_early.is_empty() {
-        "0 nonzero gaps erased".to_owned()
-    } else {
-        format!(
-            "Frame {} erased in round-first → 0 in subtract-first",
-            part.lost_frame_ids_early
-                .iter()
-                .map(u32::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+    let (metric_a_label, metric_a_val, metric_b_label, metric_b_val) = match &part.payload_detail {
+        PartPayloadDetail::Halide => {
+            let lost_text = if part.lost_frame_ids_early.is_empty() {
+                "0 nonzero gaps erased".to_owned()
+            } else {
+                format!(
+                    "Frame {} erased in round-first → 0 in subtract-first",
+                    part.lost_frame_ids_early
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            let disc = if part.verified {
+                format!(
+                    "{} round-first → {} subtract-first",
+                    part.early_outside_1_5_mev, part.late_outside_1_5_mev
+                )
+            } else {
+                "—".to_owned()
+            };
+            (
+                "Discrepancies > 1.5 meV",
+                disc,
+                "Erased nonzero gaps",
+                lost_text,
+            )
+        }
+        PartPayloadDetail::SimulationBatch {
+            configs,
+            max_abs_drift_display,
+        } => (
+            "Velocity-Verlet trajectories",
+            format!("{configs} dimers (<dddd bit-exact)"),
+            "Max |ΔE| symplectic drift",
+            max_abs_drift_display.clone(),
+        ),
+        PartPayloadDetail::PartnerSummary {
+            evaluated_records,
+            keep_baseline,
+            intervene,
+            abstain,
+            harmful_interventions,
+            mean_baseline_loss_display,
+            mean_policy_loss_display,
+        } => (
+            "Selective policy counts",
+            format!(
+                "{evaluated_records} total ({keep_baseline} keep · {intervene} act · {abstain} abstain · {harmful_interventions} harmful)"
+            ),
+            "Mean loss (baseline → policy)",
+            format!("{mean_baseline_loss_display} → {mean_policy_loss_display} (coords on-site)"),
+        ),
     };
     let device_line = match &part.accepted_device {
         Some(dev) if dev.cuda_used => format!(
@@ -214,19 +285,8 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
         )
         .child(body(row_span, 14.0, MUTED).tabular_nums())
         .child(line())
-        .child(kv_row(
-            "Discrepancies > 1.5 meV",
-            if part.verified {
-                format!(
-                    "{} round-first → {} subtract-first",
-                    part.early_outside_1_5_mev, part.late_outside_1_5_mev
-                )
-            } else {
-                "—".to_owned()
-            },
-            false,
-        ))
-        .child(kv_row("Erased nonzero gaps", lost_text, false))
+        .child(kv_row(metric_a_label, metric_a_val, false))
+        .child(kv_row(metric_b_label, metric_b_val, false))
         .child(kv_row(
             "Accepted output SHA-256",
             part.output_sha256
@@ -373,7 +433,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     row()
                         .gap(px(8.0))
                         .child(action(
-                            "Verify all 19,808 bytes",
+                            "Verify offline replay",
                             true,
                             Some(Glyph::Check),
                             move || desk.verify_durable(),
@@ -390,8 +450,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(kv_row(
             "Allowlisted task",
             format!(
-                "{} (pipeline_check — outside MLIP release gate)",
-                header_meta.task_id
+                "{} ({}, outside_mlip_release_gate={})",
+                header_meta.task_id, run.bundle.category, run.bundle.outside_mlip_release_gate
             ),
             true,
         ))
@@ -405,7 +465,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
             true,
         ))
         .child(kv_row(
-            "Input CSV SHA-256 (halides.csv)",
+            "Pinned input SHA-256",
             header_meta.input_sha256.clone(),
             true,
         ))
@@ -468,7 +528,17 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         })
         .child(line())
         .child(body(
-            "Epistemic boundary: this halide rounding audit is an infrastructure pipeline check verifying durable session recovery, stale-writer fencing, and IEEE-754 packed-byte reproducibility. It is explicitly excluded from the MLIP physical accuracy release gate.",
+            match run.task_kind {
+                DurableTaskKind::HalideRoundingAudit => {
+                    "Epistemic boundary: this halide rounding audit is an infrastructure pipeline check verifying durable session recovery, stale-writer fencing, and IEEE-754 packed-byte reproducibility. It is explicitly excluded from the MLIP physical accuracy release gate."
+                }
+                DurableTaskKind::BoundedSimulationBatch => {
+                    "Scientific batch verification: every verified part's packed <dddd trajectory is independently recomputed offline via deterministic IEEE-754 binary64 Velocity-Verlet integration."
+                }
+                DurableTaskKind::PartnerSummaryEvaluation => {
+                    "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."
+                }
+            },
             14.0,
             MUTED,
         ));

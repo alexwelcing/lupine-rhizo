@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 lupine-engines = { path = "engines" }
+lupine-lab = { path = "../distill/crates/lupine-lab" }
 nsh-core = "=0.9.0"
 nsh-base = { version = "=0.9.0", default-features = false }
 serde = { version = "1", features = ["derive"] }

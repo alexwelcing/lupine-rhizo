@@ -18,10 +18,47 @@ use std::collections::{HashMap, HashSet};
 
 pub const FORMAT: &str = "dev.lupine.durable-run/v1";
 pub const PIPELINE_CATEGORY: &str = "pipeline_check";
+pub const SCIENTIFIC_BATCH_CATEGORY: &str = "scientific_batch";
+pub const PARTNER_SUMMARY_CATEGORY: &str = "partner_on_site_summary";
+
 pub const ALLOWLISTED_TASK_ID: &str = "halide-rounding-audit@v1";
 pub const ALLOWLISTED_ENTRYPOINT: &str = "lupine.pipeline_checks.halide_rounding_audit_v1";
 pub const BYTES_PER_ROW: usize = 16;
+
+pub const SIM_BATCH_TASK_ID: &str = "bounded-simulation-batch@v1";
+pub const SIM_BATCH_ENTRYPOINT: &str = "lupine.batches.radial_pair_dynamics_v1";
+pub const SIM_BATCH_BYTES_PER_ROW: usize = 32;
+
+pub const PARTNER_SUMMARY_TASK_ID: &str = "partner-summary-evaluation@v1";
+pub const PARTNER_SUMMARY_ENTRYPOINT: &str = "lupine.partner.on_site_summary_v1";
+pub const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
+
 pub const BUNDLED_RUN_JSON: &[u8] = include_bytes!("../research/recovered-run.lupine.json");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DurableTaskKind {
+    HalideRoundingAudit,
+    BoundedSimulationBatch,
+    PartnerSummaryEvaluation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartPayloadDetail {
+    Halide,
+    SimulationBatch {
+        configs: usize,
+        max_abs_drift_display: String,
+    },
+    PartnerSummary {
+        evaluated_records: usize,
+        keep_baseline: usize,
+        intervene: usize,
+        abstain: usize,
+        harmful_interventions: usize,
+        mean_baseline_loss_display: String,
+        mean_policy_loss_display: String,
+    },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +85,15 @@ pub struct DurableRunHeader {
     pub source_commit: String,
     pub spec_sha256: String,
     pub input_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_input_base64: Option<String>,
     pub expected_runner_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transformation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency_lock_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<i64>,
     pub precision: String,
     pub packing: String,
     pub units: String,
@@ -147,6 +192,7 @@ pub struct VerifiedPartReplay {
     pub late_outside_1_5_mev: usize,
     pub lost_frame_ids_early: Vec<u32>,
     pub lost_frame_ids_late: Vec<u32>,
+    pub payload_detail: PartPayloadDetail,
     pub accepted_device: Option<DurableDeviceProvenance>,
     pub raw_bytes: Option<Vec<u8>>,
 }
@@ -163,6 +209,7 @@ pub struct RefusedSubmission {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedDurableRun {
+    pub task_kind: DurableTaskKind,
     pub bundle: DurableRunBundle,
     pub raw_document: Vec<u8>,
     pub file_sha256: String,
@@ -283,6 +330,334 @@ pub fn is_durable_run_json(bytes: &[u8]) -> bool {
         .is_some_and(|fmt| fmt == FORMAT)
 }
 
+/// Detect whether a JSON buffer declares a `lupine-lab` experiment receipt schema.
+pub fn is_experiment_receipt_json(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Probe {
+        schema: Option<String>,
+    }
+    serde_json::from_slice::<Probe>(bytes)
+        .ok()
+        .and_then(|p| p.schema)
+        .is_some_and(|s| {
+            lupine_lab::receipt::SUPPORTED_MASTER_RECEIPT_SCHEMAS.contains(&s.as_str())
+        })
+}
+
+/// Independently verify a standalone `lupine-lab` master experiment receipt offline.
+pub fn verify_experiment_receipt_offline(bytes: &[u8], check_lean: bool) -> Result<String, String> {
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("This experiment receipt exceeds the 2 MiB document limit.".into());
+    }
+    let receipt = lupine_lab::receipt::verify_master_receipt_json(bytes, check_lean, None)
+        .map_err(|e| e.to_string())?;
+    let promoted_count = receipt.ledgers.iter().filter(|l| l.promoted).count();
+    let total_cases: usize = receipt.ledgers.iter().map(|l| l.total_cases).sum();
+    let lean_status = match &receipt.lean_certificate {
+        Some(cert) => format!(
+            "true ({} negative controls rejected)",
+            cert.negative_controls_rejected
+        ),
+        None => "skipped".to_owned(),
+    };
+    let digest = record::digest(bytes);
+    Ok(format!(
+        "PASS  Experiment receipt ({}, {} domains, {}/{} promoted, {} held-out cases, Lean={lean_status}). SHA-256 {}",
+        receipt.schema,
+        receipt.ledgers.len(),
+        promoted_count,
+        receipt.ledgers.len(),
+        total_cases,
+        digest
+    ))
+}
+
+#[derive(Debug, Clone)]
+struct RadialSimRow {
+    config_id: String,
+    mass: f64,
+    r0: f64,
+    v0: f64,
+    dt: f64,
+    steps: u32,
+    eps: f64,
+    sig: f64,
+}
+
+fn parse_radial_sim_csv(bytes: &[u8]) -> Result<Vec<RadialSimRow>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "Simulation input CSV is not valid UTF-8.".to_string())?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| "Simulation input CSV is empty.".to_string())?;
+    let headers: Vec<&str> = header.split(',').map(str::trim).collect();
+    let idx = |col: &str| -> Result<usize, String> {
+        headers
+            .iter()
+            .position(|&h| h == col)
+            .ok_or_else(|| format!("Simulation CSV missing required column '{col}'."))
+    };
+    let i_id = idx("config_id")?;
+    let i_m = idx("mass_ev_fs2_per_ang2")?;
+    let i_r = idx("r0_angstrom")?;
+    let i_v = idx("v0_angstrom_per_fs")?;
+    let i_dt = idx("dt_fs")?;
+    let i_st = idx("steps")?;
+    let i_ep = idx("epsilon_ev")?;
+    let i_sg = idx("sigma_angstrom")?;
+    let max_i = *[i_id, i_m, i_r, i_v, i_dt, i_st, i_ep, i_sg]
+        .iter()
+        .max()
+        .unwrap();
+
+    let mut rows = Vec::new();
+    for (line_no, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(str::trim).collect();
+        if cols.len() <= max_i {
+            return Err(format!("Malformed simulation CSV row {}.", line_no + 1));
+        }
+        let config_id = cols[i_id].to_owned();
+        let mass: f64 = cols[i_m]
+            .parse()
+            .map_err(|_| format!("Invalid mass at row {}.", line_no + 1))?;
+        let r0: f64 = cols[i_r]
+            .parse()
+            .map_err(|_| format!("Invalid r0 at row {}.", line_no + 1))?;
+        let v0: f64 = cols[i_v]
+            .parse()
+            .map_err(|_| format!("Invalid v0 at row {}.", line_no + 1))?;
+        let dt: f64 = cols[i_dt]
+            .parse()
+            .map_err(|_| format!("Invalid dt at row {}.", line_no + 1))?;
+        let steps: u32 = cols[i_st]
+            .parse()
+            .map_err(|_| format!("Invalid steps at row {}.", line_no + 1))?;
+        let eps: f64 = cols[i_ep]
+            .parse()
+            .map_err(|_| format!("Invalid epsilon at row {}.", line_no + 1))?;
+        let sig: f64 = cols[i_sg]
+            .parse()
+            .map_err(|_| format!("Invalid sigma at row {}.", line_no + 1))?;
+        if config_id.is_empty()
+            || !mass.is_finite()
+            || mass <= 0.0
+            || !r0.is_finite()
+            || r0 <= 0.0
+            || !v0.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || steps == 0
+            || steps > 100_000
+            || !eps.is_finite()
+            || eps <= 0.0
+            || !sig.is_finite()
+            || sig <= 0.0
+        {
+            return Err(format!(
+                "Out-of-range physical parameters at simulation row {}.",
+                line_no + 1
+            ));
+        }
+        rows.push(RadialSimRow {
+            config_id,
+            mass,
+            r0,
+            v0,
+            dt,
+            steps,
+            eps,
+            sig,
+        });
+    }
+    if rows.is_empty() {
+        return Err("Simulation CSV contains zero rows.".into());
+    }
+    Ok(rows)
+}
+
+fn exact_radial_sim_row_packed(row: &RadialSimRow) -> Result<([u8; 32], f64), String> {
+    let mass = row.mass;
+    let mut r = row.r0;
+    let mut v = row.v0;
+    let dt = row.dt;
+    let eps = row.eps;
+    let sig = row.sig;
+
+    let four_eps = eps * 4.0_f64;
+    let twentyfour_eps = eps * 24.0_f64;
+    let half_dt = dt * 0.5_f64;
+    let half_mass = mass * 0.5_f64;
+
+    let u0 = sig / r;
+    let u2_0 = u0 * u0;
+    let u4_0 = u2_0 * u2_0;
+    let u6_0 = u4_0 * u2_0;
+    let u12_0 = u6_0 * u6_0;
+    let pot0 = four_eps * (u12_0 - u6_0);
+    let force0 = (twentyfour_eps * ((u12_0 * 2.0_f64) - u6_0)) / r;
+    let mut acc = force0 / mass;
+    let e0 = pot0 + (half_mass * (v * v));
+
+    for _ in 0..row.steps {
+        let v_half = v + (half_dt * acc);
+        r += dt * v_half;
+        if !r.is_finite() || r <= 0.0 {
+            return Err(format!(
+                "Non-positive separation during replay of '{}'.",
+                row.config_id
+            ));
+        }
+        let u = sig / r;
+        let u2 = u * u;
+        let u4 = u2 * u2;
+        let u6 = u4 * u2;
+        let u12 = u6 * u6;
+        let force = (twentyfour_eps * ((u12 * 2.0_f64) - u6)) / r;
+        acc = force / mass;
+        v = v_half + (half_dt * acc);
+    }
+
+    let uf = sig / r;
+    let u2_f = uf * uf;
+    let u4_f = u2_f * u2_f;
+    let u6_f = u4_f * u2_f;
+    let u12_f = u6_f * u6_f;
+    let pot_f = four_eps * (u12_f - u6_f);
+    let e_f = pot_f + (half_mass * (v * v));
+    let drift = e_f - e0;
+    if !r.is_finite() || !v.is_finite() || !e0.is_finite() || !drift.is_finite() {
+        return Err(format!("Non-finite replay output for '{}'.", row.config_id));
+    }
+
+    let mut out = [0_u8; 32];
+    out[0..8].copy_from_slice(&r.to_le_bytes());
+    out[8..16].copy_from_slice(&v.to_le_bytes());
+    out[16..24].copy_from_slice(&e0.to_le_bytes());
+    out[24..32].copy_from_slice(&drift.to_le_bytes());
+    Ok((out, drift.abs()))
+}
+
+fn assert_no_raw_coordinates(val: &serde_json::Value, path: &str) -> Result<(), String> {
+    const FORBIDDEN: &[&str] = &[
+        "positions",
+        "coords",
+        "coordinates",
+        "coordinates_xyz",
+        "xyz",
+        "atomic_positions",
+        "cartesian",
+        "frac_coords",
+        "fractional_coordinates",
+        "lattice",
+        "cell",
+        "cell_vectors",
+        "species",
+        "atomic_numbers",
+        "trajectory",
+        "poscar",
+        "cif",
+    ];
+    match val {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            Ok(())
+        }
+        serde_json::Value::String(s) => {
+            for line in s.lines() {
+                let toks: Vec<&str> = line.split_whitespace().collect();
+                if toks.len() == 4 {
+                    let el = toks[0];
+                    let ok_el = !el.is_empty()
+                        && el.len() <= 2
+                        && el.as_bytes()[0].is_ascii_uppercase()
+                        && el.bytes().skip(1).all(|b| b.is_ascii_lowercase());
+                    if ok_el
+                        && toks[1].parse::<f64>().is_ok()
+                        && toks[2].parse::<f64>().is_ok()
+                        && toks[3].parse::<f64>().is_ok()
+                    {
+                        return Err(format!(
+                            "Prohibited raw XYZ coordinates detected at '{path}'."
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        serde_json::Value::Array(items) => {
+            if !items.is_empty()
+                && items.iter().all(|it| {
+                    it.as_array().is_some_and(|arr| {
+                        arr.len() == 3 && arr.iter().all(|c| c.as_f64().is_some())
+                    })
+                })
+            {
+                return Err(format!(
+                    "Prohibited 3D coordinate array detected at '{path}'."
+                ));
+            }
+            for (idx, it) in items.iter().enumerate() {
+                assert_no_raw_coordinates(it, &format!("{path}[{idx}]"))?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let norm = k.trim().to_ascii_lowercase().replace('-', "_");
+                if FORBIDDEN.contains(&norm.as_str()) {
+                    return Err(format!(
+                        "Prohibited raw coordinate key '{k}' detected at '{path}'."
+                    ));
+                }
+                assert_no_raw_coordinates(v, &format!("{path}.{k}"))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PartnerManifestRecord {
+    record_id: String,
+    raw_coordinates_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct PartnerManifest {
+    schema: String,
+    records: Vec<PartnerManifestRecord>,
+}
+
+#[derive(Deserialize)]
+struct PartnerPartCounts {
+    keep_baseline: usize,
+    intervene: usize,
+    abstain: usize,
+    harmful_interventions: usize,
+    ambiguous_resolved_or_abstained: usize,
+}
+
+#[derive(Deserialize)]
+struct PartnerPartMetrics {
+    baseline_total_loss: f64,
+    policy_total_loss: f64,
+    mean_baseline_loss: f64,
+    mean_policy_loss: f64,
+}
+
+#[derive(Deserialize)]
+struct PartnerPartSummaryDoc {
+    schema: String,
+    part_id: String,
+    start_row: usize,
+    end_row: usize,
+    evaluated_records: usize,
+    raw_coordinates_retained_on_site: bool,
+    verified_coordinates_commitment_sha256: String,
+    counts: PartnerPartCounts,
+    metrics: PartnerPartMetrics,
+}
+
 pub fn bundled() -> Result<VerifiedDurableRun, String> {
     replay(BUNDLED_RUN_JSON)
 }
@@ -303,28 +678,60 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             bundle.format
         ));
     }
-    if bundle.category != PIPELINE_CATEGORY || !bundle.outside_mlip_release_gate {
-        return Err(
-            "Durable halide arithmetic runs must be labeled category='pipeline_check' with outside_mlip_release_gate=true."
-                .into(),
-        );
-    }
-    if bundle.run.task_id != ALLOWLISTED_TASK_ID || bundle.run.entrypoint != ALLOWLISTED_ENTRYPOINT
-    {
-        return Err(format!(
-            "Unallowlisted durable task '{}' / '{}'.",
-            bundle.run.task_id, bundle.run.entrypoint
-        ));
-    }
+    let task_kind = match (bundle.run.task_id.as_str(), bundle.run.entrypoint.as_str()) {
+        (ALLOWLISTED_TASK_ID, ALLOWLISTED_ENTRYPOINT) => {
+            if bundle.category != PIPELINE_CATEGORY || !bundle.outside_mlip_release_gate {
+                return Err(
+                    "Durable halide arithmetic runs must be labeled category='pipeline_check' with outside_mlip_release_gate=true."
+                        .into(),
+                );
+            }
+            DurableTaskKind::HalideRoundingAudit
+        }
+        (SIM_BATCH_TASK_ID, SIM_BATCH_ENTRYPOINT) => {
+            if bundle.category != SCIENTIFIC_BATCH_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Durable simulation batch runs must be labeled category='scientific_batch' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::BoundedSimulationBatch
+        }
+        (PARTNER_SUMMARY_TASK_ID, PARTNER_SUMMARY_ENTRYPOINT) => {
+            if bundle.category != PARTNER_SUMMARY_CATEGORY || bundle.outside_mlip_release_gate {
+                return Err(
+                    "Partner summary runs must be labeled category='partner_on_site_summary' with outside_mlip_release_gate=false."
+                        .into(),
+                );
+            }
+            DurableTaskKind::PartnerSummaryEvaluation
+        }
+        _ => {
+            return Err(format!(
+                "Unallowlisted durable task '{}' / '{}'.",
+                bundle.run.task_id, bundle.run.entrypoint
+            ));
+        }
+    };
     if !is_lower_hex64(&bundle.run.spec_sha256) || !is_lower_hex64(&bundle.run.input_sha256) {
         return Err("Run specification or input SHA-256 is malformed.".into());
     }
-    if bundle.run.input_sha256 != DATA_SHA256 {
-        return Err(format!(
-            "Input SHA-256 mismatch: expected bundled halides.csv {DATA_SHA256}, got {}.",
-            bundle.run.input_sha256
-        ));
-    }
+
+    let decoded_input_opt = match &bundle.run.verified_input_base64 {
+        Some(b64) => {
+            let raw = decode_base64(b64)?;
+            let actual_in_sha = sha256_hex(&raw);
+            if actual_in_sha != bundle.run.input_sha256 {
+                return Err(format!(
+                    "verified_input_base64 SHA-256 mismatch: expected {}, got {actual_in_sha}.",
+                    bundle.run.input_sha256
+                ));
+            }
+            Some(raw)
+        }
+        None => None,
+    };
+
     if bundle.run.total_parts_count == 0 || bundle.parts.len() != bundle.run.total_parts_count {
         return Err("Part count disagrees with run.total_parts_count.".into());
     }
@@ -382,9 +789,59 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
         }
     }
 
-    let study = Analysis::evaluate(Settings::default())?;
-    study.reference_check()?;
-    let total_rows = study.rows.len();
+    let mut halide_study: Option<Analysis> = None;
+    let mut radial_rows: Option<Vec<RadialSimRow>> = None;
+    let mut partner_manifest: Option<PartnerManifest> = None;
+
+    let total_rows = match task_kind {
+        DurableTaskKind::HalideRoundingAudit => {
+            let s = if bundle.run.input_sha256 == DATA_SHA256 {
+                let s = Analysis::evaluate(Settings::default())?;
+                s.reference_check()?;
+                s
+            } else if let Some(ref csv_bytes) = decoded_input_opt {
+                Analysis::from_csv(csv_bytes, Settings::default())?
+            } else {
+                return Err(format!(
+                    "Input SHA-256 {} differs from bundled halides.csv and no verified_input_base64 was provided.",
+                    bundle.run.input_sha256
+                ));
+            };
+            let n = s.rows.len();
+            halide_study = Some(s);
+            n
+        }
+        DurableTaskKind::BoundedSimulationBatch => {
+            let csv_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "Simulation batch bundle requires verified_input_base64 for offline trajectory replay.".to_string()
+            })?;
+            let rows = parse_radial_sim_csv(csv_bytes)?;
+            let n = rows.len();
+            radial_rows = Some(rows);
+            n
+        }
+        DurableTaskKind::PartnerSummaryEvaluation => {
+            let manifest_bytes = decoded_input_opt.as_ref().ok_or_else(|| {
+                "Partner summary bundle requires verified_input_base64 manifest for commitment verification.".to_string()
+            })?;
+            let val: serde_json::Value = serde_json::from_slice(manifest_bytes)
+                .map_err(|e| format!("Invalid partner manifest JSON: {e}"))?;
+            assert_no_raw_coordinates(&val, "$")?;
+            let pm: PartnerManifest = serde_json::from_value(val)
+                .map_err(|e| format!("Malformed partner manifest schema: {e}"))?;
+            if pm.schema != "dev.lupine.partner-eval-manifest/v1" || pm.records.is_empty() {
+                return Err("Invalid partner manifest schema or empty record list.".into());
+            }
+            for rec in &pm.records {
+                if rec.record_id.trim().is_empty() || !is_lower_hex64(&rec.raw_coordinates_sha256) {
+                    return Err("Malformed record commitment in partner manifest.".into());
+                }
+            }
+            let n = pm.records.len();
+            partner_manifest = Some(pm);
+            n
+        }
+    };
 
     let mut seen_part_ids = HashSet::new();
     let mut cursor_row = 0_usize;
@@ -421,11 +878,31 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
         }
         cursor_row = part.end_row;
         let slice_rows = part.end_row - part.start_row;
-        if part.expected_bytes != slice_rows * BYTES_PER_ROW {
-            return Err(format!(
-                "Part '{}' expected_bytes {} disagrees with {} rows * 16 bytes.",
-                part.part_id, part.expected_bytes, slice_rows
-            ));
+        match task_kind {
+            DurableTaskKind::HalideRoundingAudit => {
+                if part.expected_bytes != slice_rows * BYTES_PER_ROW {
+                    return Err(format!(
+                        "Part '{}' expected_bytes {} disagrees with {} rows * 16 bytes.",
+                        part.part_id, part.expected_bytes, slice_rows
+                    ));
+                }
+            }
+            DurableTaskKind::BoundedSimulationBatch => {
+                if part.expected_bytes != slice_rows * SIM_BATCH_BYTES_PER_ROW {
+                    return Err(format!(
+                        "Part '{}' expected_bytes {} disagrees with {} rows * 32 bytes.",
+                        part.part_id, part.expected_bytes, slice_rows
+                    ));
+                }
+            }
+            DurableTaskKind::PartnerSummaryEvaluation => {
+                if part.expected_bytes != 0 {
+                    return Err(format!(
+                        "Partner summary part '{}' expected_bytes must be 0, got {}.",
+                        part.part_id, part.expected_bytes
+                    ));
+                }
+            }
         }
 
         if part.verified {
@@ -514,14 +991,31 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
             }
 
             let decoded = decode_base64(b64)?;
-            if decoded.len() != part.expected_bytes || part.byte_length != Some(part.expected_bytes)
-            {
-                return Err(format!(
-                    "Verified part '{}' byte length mismatch (expected {}, got {}).",
-                    part.part_id,
-                    part.expected_bytes,
-                    decoded.len()
-                ));
+            match task_kind {
+                DurableTaskKind::HalideRoundingAudit | DurableTaskKind::BoundedSimulationBatch => {
+                    if decoded.len() != part.expected_bytes
+                        || part.byte_length != Some(part.expected_bytes)
+                    {
+                        return Err(format!(
+                            "Verified part '{}' byte length mismatch (expected {}, got {}).",
+                            part.part_id,
+                            part.expected_bytes,
+                            decoded.len()
+                        ));
+                    }
+                }
+                DurableTaskKind::PartnerSummaryEvaluation => {
+                    if decoded.is_empty()
+                        || decoded.len() > PARTNER_MAX_SUMMARY_BYTES
+                        || part.byte_length != Some(decoded.len())
+                    {
+                        return Err(format!(
+                            "Verified partner summary part '{}' invalid byte length {}.",
+                            part.part_id,
+                            decoded.len()
+                        ));
+                    }
+                }
             }
             let actual_sha = sha256_hex(&decoded);
             if actual_sha != expected_sha {
@@ -531,38 +1025,143 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 ));
             }
 
-            // Bit-for-bit integer-significand IEEE-754 verification across every row in the slice.
             let mut early_outside = 0_usize;
             let mut late_outside = 0_usize;
             let mut lost_early = Vec::new();
             let mut lost_late = Vec::new();
 
-            for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
-                let row = &study.rows[row_idx];
-                let expected_row_bytes = exact_row_packed_ev(row.pair.frame_ev, row.pair.base_ev);
-                let offset = local_i * BYTES_PER_ROW;
-                let actual_row_bytes = &decoded[offset..offset + BYTES_PER_ROW];
-                if actual_row_bytes != expected_row_bytes {
-                    return Err(format!(
-                        "Replay mismatch in part '{}' at CSV row {} (frame {}): packed <dff bytes disagree with exact IEEE-754 calculation.",
-                        part.part_id,
-                        row_idx + 1,
-                        row.pair.frame_id
-                    ));
+            let payload_detail = match task_kind {
+                DurableTaskKind::HalideRoundingAudit => {
+                    let study = halide_study.as_ref().unwrap();
+                    for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
+                        let row = &study.rows[row_idx];
+                        let expected_row_bytes =
+                            exact_row_packed_ev(row.pair.frame_ev, row.pair.base_ev);
+                        let offset = local_i * BYTES_PER_ROW;
+                        let actual_row_bytes = &decoded[offset..offset + BYTES_PER_ROW];
+                        if actual_row_bytes != expected_row_bytes {
+                            return Err(format!(
+                                "Replay mismatch in part '{}' at CSV row {} (frame {}): packed <dff bytes disagree with exact IEEE-754 calculation.",
+                                part.part_id,
+                                row_idx + 1,
+                                row.pair.frame_id
+                            ));
+                        }
+                        if row.round_first.error_mev.abs() > 1.5 {
+                            early_outside += 1;
+                        }
+                        if row.subtract_first.error_mev.abs() > 1.5 {
+                            late_outside += 1;
+                        }
+                        if row.reference_gap_mev != 0.0 && row.round_first.gap_mev == 0.0 {
+                            lost_early.push(row.pair.frame_id);
+                        }
+                        if row.reference_gap_mev != 0.0 && row.subtract_first.gap_mev == 0.0 {
+                            lost_late.push(row.pair.frame_id);
+                        }
+                    }
+                    PartPayloadDetail::Halide
                 }
-                if row.round_first.error_mev.abs() > 1.5 {
-                    early_outside += 1;
+                DurableTaskKind::BoundedSimulationBatch => {
+                    let rows = radial_rows.as_ref().unwrap();
+                    let mut max_drift = 0.0_f64;
+                    for (local_i, row_idx) in (part.start_row..part.end_row).enumerate() {
+                        let row = &rows[row_idx];
+                        let (expected_row_bytes, abs_drift) = exact_radial_sim_row_packed(row)?;
+                        let offset = local_i * SIM_BATCH_BYTES_PER_ROW;
+                        let actual_row_bytes = &decoded[offset..offset + SIM_BATCH_BYTES_PER_ROW];
+                        if actual_row_bytes != expected_row_bytes {
+                            return Err(format!(
+                                "Simulation replay mismatch in part '{}' at row {} ('{}'): packed <dddd bytes disagree with Velocity-Verlet IEEE-754 trajectory.",
+                                part.part_id,
+                                row_idx + 1,
+                                row.config_id
+                            ));
+                        }
+                        if abs_drift > max_drift {
+                            max_drift = abs_drift;
+                        }
+                    }
+                    PartPayloadDetail::SimulationBatch {
+                        configs: slice_rows,
+                        max_abs_drift_display: format!("{max_drift:.3e} eV"),
+                    }
                 }
-                if row.subtract_first.error_mev.abs() > 1.5 {
-                    late_outside += 1;
+                DurableTaskKind::PartnerSummaryEvaluation => {
+                    let pm = partner_manifest.as_ref().unwrap();
+                    let val: serde_json::Value = serde_json::from_slice(&decoded)
+                        .map_err(|e| format!("Invalid partner summary JSON: {e}"))?;
+                    assert_no_raw_coordinates(&val, "$")?;
+                    let doc: PartnerPartSummaryDoc = serde_json::from_value(val)
+                        .map_err(|e| format!("Malformed partner summary schema: {e}"))?;
+                    if doc.schema != "dev.lupine.partner-part-summary/v1"
+                        || !doc.raw_coordinates_retained_on_site
+                        || doc.part_id != part.part_id
+                        || doc.start_row != part.start_row
+                        || doc.end_row != part.end_row
+                        || doc.evaluated_records != slice_rows
+                    {
+                        return Err(format!(
+                            "Partner summary header mismatch for part '{}'.",
+                            part.part_id
+                        ));
+                    }
+                    if doc.counts.keep_baseline + doc.counts.intervene + doc.counts.abstain
+                        != slice_rows
+                        || doc.counts.harmful_interventions > doc.counts.intervene
+                        || doc.counts.ambiguous_resolved_or_abstained > slice_rows
+                    {
+                        return Err(format!(
+                            "Partner summary counts failed conservation in part '{}'.",
+                            part.part_id
+                        ));
+                    }
+                    if !doc.metrics.baseline_total_loss.is_finite()
+                        || doc.metrics.baseline_total_loss < 0.0
+                        || !doc.metrics.policy_total_loss.is_finite()
+                        || doc.metrics.policy_total_loss < 0.0
+                        || (doc.metrics.mean_baseline_loss
+                            - doc.metrics.baseline_total_loss / (slice_rows as f64))
+                            .abs()
+                            > 1e-9
+                        || (doc.metrics.mean_policy_loss
+                            - doc.metrics.policy_total_loss / (slice_rows as f64))
+                            .abs()
+                            > 1e-9
+                    {
+                        return Err(format!(
+                            "Partner summary metrics failed consistency in part '{}'.",
+                            part.part_id
+                        ));
+                    }
+                    let expected_commit = sha256_hex(
+                        pm.records[part.start_row..part.end_row]
+                            .iter()
+                            .map(|r| r.raw_coordinates_sha256.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                            .as_bytes(),
+                    );
+                    if doc.verified_coordinates_commitment_sha256 != expected_commit {
+                        return Err(format!(
+                            "On-site coordinate commitment mismatch in part '{}'.",
+                            part.part_id
+                        ));
+                    }
+                    PartPayloadDetail::PartnerSummary {
+                        evaluated_records: doc.evaluated_records,
+                        keep_baseline: doc.counts.keep_baseline,
+                        intervene: doc.counts.intervene,
+                        abstain: doc.counts.abstain,
+                        harmful_interventions: doc.counts.harmful_interventions,
+                        mean_baseline_loss_display: format!(
+                            "{:.4}",
+                            doc.metrics.mean_baseline_loss
+                        ),
+                        mean_policy_loss_display: format!("{:.4}", doc.metrics.mean_policy_loss),
+                    }
                 }
-                if row.reference_gap_mev != 0.0 && row.round_first.gap_mev == 0.0 {
-                    lost_early.push(row.pair.frame_id);
-                }
-                if row.reference_gap_mev != 0.0 && row.subtract_first.gap_mev == 0.0 {
-                    lost_late.push(row.pair.frame_id);
-                }
-            }
+            };
 
             combined.extend_from_slice(&decoded);
             verified_parts_count += 1;
@@ -583,6 +1182,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 late_outside_1_5_mev: late_outside,
                 lost_frame_ids_early: lost_early,
                 lost_frame_ids_late: lost_late,
+                payload_detail,
                 accepted_device: Some(att.device.clone()),
                 raw_bytes: Some(decoded),
             });
@@ -617,6 +1217,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 late_outside_1_5_mev: 0,
                 lost_frame_ids_early: Vec::new(),
                 lost_frame_ids_late: Vec::new(),
+                payload_detail: PartPayloadDetail::Halide,
                 accepted_device: None,
                 raw_bytes: None,
             });
@@ -625,7 +1226,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
 
     if cursor_row != total_rows {
         return Err(format!(
-            "Parts cover {cursor_row} rows instead of all {total_rows} halide pairs."
+            "Parts cover {cursor_row} rows instead of all {total_rows} records."
         ));
     }
 
@@ -669,6 +1270,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     };
 
     Ok(VerifiedDurableRun {
+        task_kind,
         bundle,
         raw_document: bytes.to_vec(),
         file_sha256: record::digest(bytes),
@@ -788,5 +1390,149 @@ mod tests {
         let mut dishonest_held = held;
         dishonest_held.run.can_claim_success = true;
         assert!(replay(&serde_json::to_vec(&dishonest_held).unwrap()).is_err());
+    }
+
+    #[test]
+    fn simulation_batch_and_partner_summary_bundles_verify_offline_and_reject_leaks() {
+        let base: DurableRunBundle = serde_json::from_slice(BUNDLED_RUN_JSON).unwrap();
+
+        // 1. Simulation batch bundle
+        let sim_csv = b"config_id,mass_ev_fs2_per_ang2,r0_angstrom,v0_angstrom_per_fs,dt_fs,steps,epsilon_ev,sigma_angstrom\nar-1,103.64269,3.82,0.0005,0.5,120,0.0103,3.405\nkr-1,217.12,4.05,-0.0003,0.5,120,0.0140,3.633\n";
+        let sim_rows = parse_radial_sim_csv(sim_csv).unwrap();
+        let (r0_bytes, _) = exact_radial_sim_row_packed(&sim_rows[0]).unwrap();
+        let (r1_bytes, _) = exact_radial_sim_row_packed(&sim_rows[1]).unwrap();
+        let mut combined_sim = Vec::new();
+        combined_sim.extend_from_slice(&r0_bytes);
+        combined_sim.extend_from_slice(&r1_bytes);
+
+        let mut sim_bundle = base.clone();
+        sim_bundle.category = SCIENTIFIC_BATCH_CATEGORY.into();
+        sim_bundle.outside_mlip_release_gate = false;
+        sim_bundle.run.task_id = SIM_BATCH_TASK_ID.into();
+        sim_bundle.run.entrypoint = SIM_BATCH_ENTRYPOINT.into();
+        sim_bundle.run.input_sha256 = sha256_hex(sim_csv);
+        sim_bundle.run.verified_input_base64 = Some(encode_base64(sim_csv));
+        sim_bundle.run.combined_byte_length = Some(64);
+        sim_bundle.run.combined_sha256 = Some(sha256_hex(&combined_sim));
+        sim_bundle.parts[0].start_row = 0;
+        sim_bundle.parts[0].end_row = 1;
+        sim_bundle.parts[0].expected_bytes = 32;
+        sim_bundle.parts[0].input_sha256 = sim_bundle.run.input_sha256.clone();
+        sim_bundle.parts[0].byte_length = Some(32);
+        sim_bundle.parts[0].output_sha256 = Some(sha256_hex(&r0_bytes));
+        sim_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&r0_bytes));
+        sim_bundle.parts[1].start_row = 1;
+        sim_bundle.parts[1].end_row = 2;
+        sim_bundle.parts[1].expected_bytes = 32;
+        sim_bundle.parts[1].input_sha256 = sim_bundle.run.input_sha256.clone();
+        sim_bundle.parts[1].byte_length = Some(32);
+        sim_bundle.parts[1].output_sha256 = Some(sha256_hex(&r1_bytes));
+        sim_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&r1_bytes));
+
+        let checked_sim =
+            replay(&serde_json::to_vec(&sim_bundle).unwrap()).expect("sim batch replay");
+        assert_eq!(
+            checked_sim.task_kind,
+            DurableTaskKind::BoundedSimulationBatch
+        );
+        assert_eq!(checked_sim.verified_parts_count, 2);
+
+        // Mutating 1 bit in <dddd trajectory must fail
+        let mut bad_sim = sim_bundle.clone();
+        let mut tampered_r1 = r1_bytes;
+        tampered_r1[3] ^= 0x04;
+        bad_sim.parts[1].output_sha256 = Some(sha256_hex(&tampered_r1));
+        bad_sim.parts[1].verified_bytes_base64 = Some(encode_base64(&tampered_r1));
+        assert!(replay(&serde_json::to_vec(&bad_sim).unwrap()).is_err());
+
+        // 2. Partner summary bundle + coordinate leak refusal
+        let h1 = sha256_hex(b"Fe 0 0 0\nO 1.98 0 0\n");
+        let h2 = sha256_hex(b"Ni 0 0 0\nO 2.08 0 0\n");
+        let manifest_json = serde_json::to_vec(&serde_json::json!({
+            "schema": "dev.lupine.partner-eval-manifest/v1",
+            "study_id": "p1",
+            "policy_id": "sel1",
+            "act_threshold": 0.4,
+            "abstain_threshold": 0.7,
+            "records": [
+                {"record_id": "c1", "domain": "e", "parent_family_id": "f1", "raw_coordinates_sha256": h1},
+                {"record_id": "c2", "domain": "e", "parent_family_id": "f2", "raw_coordinates_sha256": h2}
+            ]
+        }))
+        .unwrap();
+        let sum_a = serde_json::to_vec(&serde_json::json!({
+            "schema": "dev.lupine.partner-part-summary/v1",
+            "part_id": "A",
+            "start_row": 0,
+            "end_row": 1,
+            "evaluated_records": 1,
+            "raw_coordinates_retained_on_site": true,
+            "verified_coordinates_commitment_sha256": sha256_hex(h1.as_bytes()),
+            "counts": {"keep_baseline": 0, "intervene": 1, "abstain": 0, "harmful_interventions": 0, "ambiguous_resolved_or_abstained": 1},
+            "metrics": {"baseline_total_loss": 0.8, "policy_total_loss": 0.1, "mean_baseline_loss": 0.8, "mean_policy_loss": 0.1}
+        }))
+        .unwrap();
+        let sum_b = serde_json::to_vec(&serde_json::json!({
+            "schema": "dev.lupine.partner-part-summary/v1",
+            "part_id": "B",
+            "start_row": 1,
+            "end_row": 2,
+            "evaluated_records": 1,
+            "raw_coordinates_retained_on_site": true,
+            "verified_coordinates_commitment_sha256": sha256_hex(h2.as_bytes()),
+            "counts": {"keep_baseline": 0, "intervene": 0, "abstain": 1, "harmful_interventions": 0, "ambiguous_resolved_or_abstained": 1},
+            "metrics": {"baseline_total_loss": 1.2, "policy_total_loss": 0.0, "mean_baseline_loss": 1.2, "mean_policy_loss": 0.0}
+        }))
+        .unwrap();
+        let mut combined_p = Vec::new();
+        combined_p.extend_from_slice(&sum_a);
+        combined_p.extend_from_slice(&sum_b);
+
+        let mut p_bundle = sim_bundle;
+        p_bundle.category = PARTNER_SUMMARY_CATEGORY.into();
+        p_bundle.outside_mlip_release_gate = false;
+        p_bundle.run.task_id = PARTNER_SUMMARY_TASK_ID.into();
+        p_bundle.run.entrypoint = PARTNER_SUMMARY_ENTRYPOINT.into();
+        p_bundle.run.input_sha256 = sha256_hex(&manifest_json);
+        p_bundle.run.verified_input_base64 = Some(encode_base64(&manifest_json));
+        p_bundle.run.combined_byte_length = Some(combined_p.len());
+        p_bundle.run.combined_sha256 = Some(sha256_hex(&combined_p));
+        p_bundle.parts[0].expected_bytes = 0;
+        p_bundle.parts[0].input_sha256 = p_bundle.run.input_sha256.clone();
+        p_bundle.parts[0].byte_length = Some(sum_a.len());
+        p_bundle.parts[0].output_sha256 = Some(sha256_hex(&sum_a));
+        p_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&sum_a));
+        p_bundle.parts[1].expected_bytes = 0;
+        p_bundle.parts[1].input_sha256 = p_bundle.run.input_sha256.clone();
+        p_bundle.parts[1].byte_length = Some(sum_b.len());
+        p_bundle.parts[1].output_sha256 = Some(sha256_hex(&sum_b));
+        p_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&sum_b));
+
+        let checked_p =
+            replay(&serde_json::to_vec(&p_bundle).unwrap()).expect("partner summary replay");
+        assert_eq!(
+            checked_p.task_kind,
+            DurableTaskKind::PartnerSummaryEvaluation
+        );
+
+        // Injecting raw coordinates into summary A must be rejected offline!
+        let leaked_a = serde_json::to_vec(&serde_json::json!({
+            "schema": "dev.lupine.partner-part-summary/v1",
+            "part_id": "A",
+            "start_row": 0,
+            "end_row": 1,
+            "evaluated_records": 1,
+            "raw_coordinates_retained_on_site": true,
+            "verified_coordinates_commitment_sha256": sha256_hex(h1.as_bytes()),
+            "positions": [[0.0, 0.0, 0.0], [1.98, 0.0, 0.0]],
+            "counts": {"keep_baseline": 0, "intervene": 1, "abstain": 0, "harmful_interventions": 0, "ambiguous_resolved_or_abstained": 1},
+            "metrics": {"baseline_total_loss": 0.8, "policy_total_loss": 0.1, "mean_baseline_loss": 0.8, "mean_policy_loss": 0.1}
+        }))
+        .unwrap();
+        let mut leaked_bundle = p_bundle;
+        leaked_bundle.parts[0].byte_length = Some(leaked_a.len());
+        leaked_bundle.parts[0].output_sha256 = Some(sha256_hex(&leaked_a));
+        leaked_bundle.parts[0].verified_bytes_base64 = Some(encode_base64(&leaked_a));
+        assert!(replay(&serde_json::to_vec(&leaked_bundle).unwrap()).is_err());
     }
 }

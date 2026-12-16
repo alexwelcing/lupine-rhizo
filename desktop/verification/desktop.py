@@ -159,7 +159,152 @@ def exercise(binary, tmp):
     tampered_run.write_text(json.dumps(flipped_bundle), encoding="utf-8")
     app("--verify-durable-run", tampered_run, accept=False)
 
-    print("Reference, CSV and durable run replays matched. Edited studies, tampered runs, nonfinite input and overwrite refused.")
+    # Exercise generalized scientific simulation batch (<dddd) and partner on-site summary bundles + negative controls.
+    sim_csv = (
+        "config_id,mass_ev_fs2_per_ang2,r0_angstrom,v0_angstrom_per_fs,dt_fs,steps,epsilon_ev,sigma_angstrom\n"
+        "ar-1,103.64269,3.82,0.0005,0.5,80,0.0103,3.405\n"
+        "kr-1,217.12,4.05,-0.0003,0.5,80,0.0140,3.633\n"
+    ).encode("utf-8")
+
+    def sim_row_bytes(mass, r, v, dt, steps, eps, sig):
+        four_eps = eps * 4.0
+        tf_eps = eps * 24.0
+        hdt = dt * 0.5
+        hm = mass * 0.5
+        u0 = sig / r
+        u6 = (u0 * u0) * (u0 * u0) * (u0 * u0)
+        u12 = u6 * u6
+        e0 = four_eps * (u12 - u6) + (hm * (v * v))
+        acc = ((tf_eps * ((u12 * 2.0) - u6)) / r) / mass
+        for _ in range(steps):
+            vh = v + (hdt * acc)
+            r = r + (dt * vh)
+            u = sig / r
+            u6 = (u * u) * (u * u) * (u * u)
+            u12 = u6 * u6
+            acc = ((tf_eps * ((u12 * 2.0) - u6)) / r) / mass
+            v = vh + (hdt * acc)
+        uf = sig / r
+        u6f = (uf * uf) * (uf * uf) * (uf * uf)
+        u12f = u6f * u6f
+        ef = four_eps * (u12f - u6f) + (hm * (v * v))
+        return struct.pack("<dddd", r, v, e0, ef - e0)
+
+    s0 = sim_row_bytes(103.64269, 3.82, 0.0005, 0.5, 80, 0.0103, 3.405)
+    s1 = sim_row_bytes(217.12, 4.05, -0.0003, 0.5, 80, 0.0140, 3.633)
+    sim_bundle = json.loads(json.dumps(bundle))
+    sim_bundle["category"] = "scientific_batch"
+    sim_bundle["outside_mlip_release_gate"] = False
+    sim_bundle["run"]["task_id"] = "bounded-simulation-batch@v1"
+    sim_bundle["run"]["entrypoint"] = "lupine.batches.radial_pair_dynamics_v1"
+    sim_bundle["run"]["input_sha256"] = hashlib.sha256(sim_csv).hexdigest()
+    sim_bundle["run"]["verified_input_base64"] = base64.b64encode(sim_csv).decode("ascii")
+    sim_bundle["run"]["combined_byte_length"] = 64
+    sim_bundle["run"]["combined_sha256"] = hashlib.sha256(s0 + s1).hexdigest()
+    for idx, sb in enumerate([s0, s1]):
+        sim_bundle["parts"][idx]["start_row"] = idx
+        sim_bundle["parts"][idx]["end_row"] = idx + 1
+        sim_bundle["parts"][idx]["expected_bytes"] = 32
+        sim_bundle["parts"][idx]["input_sha256"] = sim_bundle["run"]["input_sha256"]
+        sim_bundle["parts"][idx]["byte_length"] = 32
+        sim_bundle["parts"][idx]["output_sha256"] = hashlib.sha256(sb).hexdigest()
+        sim_bundle["parts"][idx]["verified_bytes_base64"] = base64.b64encode(sb).decode("ascii")
+    sim_doc = tmp / "sim-batch.lupine.json"
+    sim_doc.write_text(json.dumps(sim_bundle), encoding="utf-8")
+    sim_out = app("--verify-durable-run", sim_doc)
+    require("scientific_batch" in sim_out and "outside_mlip_release_gate=false" in sim_out,
+            "Simulation batch durable summary mismatch")
+
+    h1 = hashlib.sha256(b"Fe 0 0 0\nO 1.98 0 0\n").hexdigest()
+    h2 = hashlib.sha256(b"Ni 0 0 0\nO 2.08 0 0\n").hexdigest()
+    p_manifest = json.dumps({
+        "schema": "dev.lupine.partner-eval-manifest/v1",
+        "study_id": "partner-check",
+        "policy_id": "sel-v1",
+        "act_threshold": 0.4,
+        "abstain_threshold": 0.7,
+        "records": [
+            {"record_id": "c1", "domain": "e", "parent_family_id": "f1", "raw_coordinates_sha256": h1},
+            {"record_id": "c2", "domain": "m", "parent_family_id": "f2", "raw_coordinates_sha256": h2},
+        ],
+    }).encode("utf-8")
+    pa = (json.dumps({
+        "schema": "dev.lupine.partner-part-summary/v1",
+        "part_id": "A", "start_row": 0, "end_row": 1, "evaluated_records": 1,
+        "raw_coordinates_retained_on_site": True,
+        "verified_coordinates_commitment_sha256": hashlib.sha256(h1.encode()).hexdigest(),
+        "counts": {"keep_baseline": 0, "intervene": 1, "abstain": 0, "harmful_interventions": 0, "ambiguous_resolved_or_abstained": 1},
+        "metrics": {"baseline_total_loss": 0.8, "policy_total_loss": 0.1, "mean_baseline_loss": 0.8, "mean_policy_loss": 0.1},
+    }) + "\n").encode("utf-8")
+    pb = (json.dumps({
+        "schema": "dev.lupine.partner-part-summary/v1",
+        "part_id": "B", "start_row": 1, "end_row": 2, "evaluated_records": 1,
+        "raw_coordinates_retained_on_site": True,
+        "verified_coordinates_commitment_sha256": hashlib.sha256(h2.encode()).hexdigest(),
+        "counts": {"keep_baseline": 0, "intervene": 0, "abstain": 1, "harmful_interventions": 0, "ambiguous_resolved_or_abstained": 1},
+        "metrics": {"baseline_total_loss": 1.0, "policy_total_loss": 0.0, "mean_baseline_loss": 1.0, "mean_policy_loss": 0.0},
+    }) + "\n").encode("utf-8")
+    p_bundle = json.loads(json.dumps(sim_bundle))
+    p_bundle["category"] = "partner_on_site_summary"
+    p_bundle["run"]["task_id"] = "partner-summary-evaluation@v1"
+    p_bundle["run"]["entrypoint"] = "lupine.partner.on_site_summary_v1"
+    p_bundle["run"]["input_sha256"] = hashlib.sha256(p_manifest).hexdigest()
+    p_bundle["run"]["verified_input_base64"] = base64.b64encode(p_manifest).decode("ascii")
+    p_bundle["run"]["combined_byte_length"] = len(pa) + len(pb)
+    p_bundle["run"]["combined_sha256"] = hashlib.sha256(pa + pb).hexdigest()
+    for idx, pbytes in enumerate([pa, pb]):
+        p_bundle["parts"][idx]["expected_bytes"] = 0
+        p_bundle["parts"][idx]["input_sha256"] = p_bundle["run"]["input_sha256"]
+        p_bundle["parts"][idx]["byte_length"] = len(pbytes)
+        p_bundle["parts"][idx]["output_sha256"] = hashlib.sha256(pbytes).hexdigest()
+        p_bundle["parts"][idx]["verified_bytes_base64"] = base64.b64encode(pbytes).decode("ascii")
+    p_doc = tmp / "partner-summary.lupine.json"
+    p_doc.write_text(json.dumps(p_bundle), encoding="utf-8")
+    p_out = app("--verify-durable-run", p_doc)
+    require("partner_on_site_summary" in p_out, "Partner summary durable check failed")
+
+    # Exercise standalone lupine-lab experiment receipt verification + forged promotion refusal.
+    exp_receipt = {
+        "schema": "dev.lupine.experiment-receipt/v1",
+        "generated_utc": "2026-12-16T00:00:00Z",
+        "domains": {
+            "electronic_state": {
+                "lean_ledger": {
+                    "domain": "electronic_state",
+                    "total_cases": 40,
+                    "abstained_cases": 4,
+                    "admissible_cases": 36,
+                    "budget_cap": 12,
+                    "purchased_cases": 10,
+                    "unpurchased_cases": 26,
+                    "total_disagreements": 9,
+                    "caught_disagreements": 8,
+                    "missed_disagreements": 1,
+                    "harmful_interventions": 0,
+                    "helpful_gain_ppm": 850000,
+                    "harmful_loss_ppm": 0,
+                    "net_saving_ppm": 850000,
+                    "ci_low_vs_scale_ppm": 120000,
+                    "ci_low_vs_nearest_ppm": 95000,
+                    "ci_low_vs_uniform_ppm": 140000,
+                    "min_control_harm": 2,
+                    "leave_one_out_min_gain_ppm": 45000,
+                    "promoted": True,
+                }
+            }
+        },
+    }
+    rcpt_doc = tmp / "experiment-receipt.json"
+    rcpt_doc.write_text(json.dumps(exp_receipt), encoding="utf-8")
+    rcpt_out = app("--verify-receipt", rcpt_doc)
+    require("1/1 promoted" in rcpt_out, "Experiment receipt check failed")
+    bad_rcpt = json.loads(json.dumps(exp_receipt))
+    bad_rcpt["domains"]["electronic_state"]["lean_ledger"]["ci_low_vs_nearest_ppm"] = -500
+    bad_rcpt_doc = tmp / "bad-receipt.json"
+    bad_rcpt_doc.write_text(json.dumps(bad_rcpt), encoding="utf-8")
+    app("--verify-receipt", bad_rcpt_doc, accept=False)
+
+    print("Reference, CSV, durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
     return rows
 
 

@@ -10,11 +10,19 @@
 import type { Env } from "../types";
 import { workflowError, workflowJson } from "./workflowTypes";
 
+export type DurableTaskCategory =
+  | "pipeline_check"
+  | "scientific_batch"
+  | "partner_on_site_summary";
+
 export interface AllowlistedDurableTask {
   task_id: string;
   entrypoint: string;
-  category: "pipeline_check";
-  bytes_per_row: number;
+  category: DurableTaskCategory;
+  outside_mlip_release_gate: boolean;
+  bytes_per_row: number | null;
+  max_variable_part_bytes?: number;
+  content_type: string;
   packing: string;
   units: string;
 }
@@ -24,9 +32,34 @@ export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurab
     task_id: "halide-rounding-audit@v1",
     entrypoint: "lupine.pipeline_checks.halide_rounding_audit_v1",
     category: "pipeline_check",
+    outside_mlip_release_gate: true,
     bytes_per_row: 16,
+    content_type: "text/csv; charset=utf-8",
     packing: "little endian <dff in eV per cell, no header, original CSV order",
     units: "eV_per_cell",
+  },
+  "bounded-simulation-batch@v1": {
+    task_id: "bounded-simulation-batch@v1",
+    entrypoint: "lupine.batches.radial_pair_dynamics_v1",
+    category: "scientific_batch",
+    outside_mlip_release_gate: false,
+    bytes_per_row: 32,
+    content_type: "text/csv; charset=utf-8",
+    packing:
+      "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
+    units: "angstrom_fs_eV",
+  },
+  "partner-summary-evaluation@v1": {
+    task_id: "partner-summary-evaluation@v1",
+    entrypoint: "lupine.partner.on_site_summary_v1",
+    category: "partner_on_site_summary",
+    outside_mlip_release_gate: false,
+    bytes_per_row: null,
+    max_variable_part_bytes: 262_144,
+    content_type: "application/json; charset=utf-8",
+    packing:
+      "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
+    units: "loss_and_counts",
   },
 };
 
@@ -498,6 +531,404 @@ async function putCreateOnlyContentAddressedR2(
   }
 }
 
+const FORBIDDEN_RAW_COORDINATE_KEYS = new Set([
+  "positions",
+  "coords",
+  "coordinates",
+  "coordinates_xyz",
+  "xyz",
+  "atomic_positions",
+  "cartesian",
+  "frac_coords",
+  "fractional_coordinates",
+  "lattice",
+  "cell",
+  "cell_vectors",
+  "species",
+  "atomic_numbers",
+  "trajectory",
+  "poscar",
+  "cif",
+]);
+
+const XYZ_LINE_PATTERN =
+  /^\s*[A-Z][a-z]?\s+[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s+[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s+[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*$/m;
+
+function isLowerHex64(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+export function assertNoRawCoordinatesInValue(value: unknown, path = "$"): void {
+  if (value === null || value === undefined) return;
+  if (typeof value === "string") {
+    if (XYZ_LINE_PATTERN.test(value)) {
+      throw new DurableControlError(
+        `Raw atomic coordinates detected in string field at '${path}'`,
+        "raw_coordinates_prohibited_in_summary",
+        422,
+      );
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (
+      value.length >= 1 &&
+      value.every(
+        (item) =>
+          Array.isArray(item) &&
+          item.length === 3 &&
+          item.every((coord) => typeof coord === "number" && Number.isFinite(coord)),
+      )
+    ) {
+      throw new DurableControlError(
+        `Raw 3D coordinate array prohibited at '${path}'`,
+        "raw_coordinates_prohibited_in_summary",
+        422,
+      );
+    }
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoRawCoordinatesInValue(value[i], `${path}[${i}]`);
+    }
+    return;
+  }
+  if (typeof value === "object") {
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = key.trim().toLowerCase().replace(/-/g, "_");
+      if (FORBIDDEN_RAW_COORDINATE_KEYS.has(normalized)) {
+        throw new DurableControlError(
+          `Raw coordinate field '${key}' is prohibited in off-site partner manifests and summaries`,
+          "raw_coordinates_prohibited_in_summary",
+          422,
+        );
+      }
+      assertNoRawCoordinatesInValue(child, `${path}.${key}`);
+    }
+  }
+}
+
+export interface PartnerEvalManifestRecord {
+  record_id: string;
+  domain: string;
+  parent_family_id: string;
+  raw_coordinates_sha256: string;
+}
+
+export interface PartnerEvalManifest {
+  schema: "dev.lupine.partner-eval-manifest/v1";
+  study_id: string;
+  policy_id: string;
+  act_threshold: number;
+  abstain_threshold: number;
+  records: PartnerEvalManifestRecord[];
+}
+
+function parseAndValidatePartnerManifest(bytes: Uint8Array): PartnerEvalManifest {
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("Partner manifest is not valid UTF-8", "invalid_partner_manifest", 422);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    throw new DurableControlError("Partner manifest is not valid JSON", "invalid_partner_manifest", 422);
+  }
+  assertNoRawCoordinatesInValue(parsed);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new DurableControlError("Partner manifest must be a JSON object", "invalid_partner_manifest", 422);
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schema !== "dev.lupine.partner-eval-manifest/v1") {
+    throw new DurableControlError(
+      "Partner manifest must declare schema 'dev.lupine.partner-eval-manifest/v1'",
+      "invalid_partner_manifest",
+      422,
+    );
+  }
+  if (typeof obj.study_id !== "string" || !obj.study_id.trim() || typeof obj.policy_id !== "string" || !obj.policy_id.trim()) {
+    throw new DurableControlError("Partner manifest requires non-empty study_id and policy_id", "invalid_partner_manifest", 422);
+  }
+  const act = obj.act_threshold;
+  const abstain = obj.abstain_threshold;
+  if (
+    typeof act !== "number" ||
+    typeof abstain !== "number" ||
+    !Number.isFinite(act) ||
+    !Number.isFinite(abstain) ||
+    act < 0 ||
+    abstain > 1 ||
+    act > abstain
+  ) {
+    throw new DurableControlError(
+      "Partner manifest requires finite thresholds 0 <= act_threshold <= abstain_threshold <= 1",
+      "invalid_partner_manifest",
+      422,
+    );
+  }
+  if (!Array.isArray(obj.records) || obj.records.length === 0) {
+    throw new DurableControlError("Partner manifest requires at least one record commitment", "invalid_partner_manifest", 422);
+  }
+  const seenIds = new Set<string>();
+  const records: PartnerEvalManifestRecord[] = [];
+  for (let i = 0; i < obj.records.length; i += 1) {
+    const rec = obj.records[i] as Record<string, unknown> | null;
+    if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+      throw new DurableControlError(`Invalid partner record at index ${i}`, "invalid_partner_manifest", 422);
+    }
+    const recordId = typeof rec.record_id === "string" ? rec.record_id.trim() : "";
+    const domain = typeof rec.domain === "string" ? rec.domain.trim() : "";
+    const family = typeof rec.parent_family_id === "string" ? rec.parent_family_id.trim() : "";
+    const rawSha = rec.raw_coordinates_sha256;
+    if (!recordId || !domain || !family || !isLowerHex64(rawSha)) {
+      throw new DurableControlError(
+        `Partner record at index ${i} requires record_id, domain, parent_family_id, and 64-hex raw_coordinates_sha256`,
+        "invalid_partner_manifest",
+        422,
+      );
+    }
+    if (seenIds.has(recordId)) {
+      throw new DurableControlError(`Duplicate partner record_id '${recordId}'`, "invalid_partner_manifest", 422);
+    }
+    seenIds.add(recordId);
+    records.push({
+      record_id: recordId,
+      domain,
+      parent_family_id: family,
+      raw_coordinates_sha256: rawSha,
+    });
+  }
+  return {
+    schema: "dev.lupine.partner-eval-manifest/v1",
+    study_id: obj.study_id.trim(),
+    policy_id: obj.policy_id.trim(),
+    act_threshold: act,
+    abstain_threshold: abstain,
+    records,
+  };
+}
+
+function validateRadialSimulationInputCsv(bytes: Uint8Array, parts: DurablePartDefinitionInput[]): void {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("Simulation input CSV is not valid UTF-8", "invalid_simulation_input", 422);
+  }
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) {
+    throw new DurableControlError("Simulation input CSV requires header and at least one configuration row", "invalid_simulation_input", 422);
+  }
+  const headers = lines[0].split(",").map((h) => h.trim());
+  const required = [
+    "config_id",
+    "mass_ev_fs2_per_ang2",
+    "r0_angstrom",
+    "v0_angstrom_per_fs",
+    "dt_fs",
+    "steps",
+    "epsilon_ev",
+    "sigma_angstrom",
+  ];
+  for (const col of required) {
+    if (!headers.includes(col)) {
+      throw new DurableControlError(`Simulation input CSV missing column '${col}'`, "invalid_simulation_input", 422);
+    }
+  }
+  const idx = Object.fromEntries(required.map((c) => [c, headers.indexOf(c)])) as Record<string, number>;
+  const rowCount = lines.length - 1;
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = lines[i].split(",").map((c) => c.trim());
+    if (cols.length < headers.length || !cols[idx.config_id]) {
+      throw new DurableControlError(`Malformed simulation CSV row ${i}`, "invalid_simulation_input", 422);
+    }
+    const mass = Number(cols[idx.mass_ev_fs2_per_ang2]);
+    const r0 = Number(cols[idx.r0_angstrom]);
+    const v0 = Number(cols[idx.v0_angstrom_per_fs]);
+    const dt = Number(cols[idx.dt_fs]);
+    const steps = Number(cols[idx.steps]);
+    const eps = Number(cols[idx.epsilon_ev]);
+    const sigma = Number(cols[idx.sigma_angstrom]);
+    if (
+      !Number.isFinite(mass) || mass <= 0 ||
+      !Number.isFinite(r0) || r0 <= 0 ||
+      !Number.isFinite(v0) ||
+      !Number.isFinite(dt) || dt <= 0 ||
+      !Number.isInteger(steps) || steps < 1 || steps > 100_000 ||
+      !Number.isFinite(eps) || eps <= 0 ||
+      !Number.isFinite(sigma) || sigma <= 0
+    ) {
+      throw new DurableControlError(`Invalid physical parameters at simulation CSV row ${i}`, "invalid_simulation_input", 422);
+    }
+  }
+  for (const part of parts) {
+    if (part.end_row > rowCount) {
+      throw new DurableControlError(
+        `Part '${part.part_id}' end_row ${part.end_row} exceeds ${rowCount} simulation configurations`,
+        "invalid_spec",
+        400,
+      );
+    }
+  }
+}
+
+function validateTaskInputPayload(
+  allowlisted: AllowlistedDurableTask,
+  spec: DurableExperimentSpecInput,
+  inputBytes: Uint8Array,
+): void {
+  if (allowlisted.task_id === "bounded-simulation-batch@v1") {
+    validateRadialSimulationInputCsv(inputBytes, spec.parts);
+  } else if (allowlisted.task_id === "partner-summary-evaluation@v1") {
+    const manifest = parseAndValidatePartnerManifest(inputBytes);
+    for (const part of spec.parts) {
+      if (part.end_row > manifest.records.length) {
+        throw new DurableControlError(
+          `Part '${part.part_id}' end_row ${part.end_row} exceeds ${manifest.records.length} partner records`,
+          "invalid_spec",
+          400,
+        );
+      }
+    }
+  }
+}
+
+async function validateDurablePartPayloadBytes(
+  allowlisted: AllowlistedDurableTask | undefined,
+  part: Pick<DurablePartRecord, "part_id" | "start_row" | "end_row" | "expected_bytes">,
+  bytes: Uint8Array,
+  partnerInputBytes?: Uint8Array | null,
+): Promise<void> {
+  if (!allowlisted || allowlisted.bytes_per_row !== null) {
+    if (bytes.byteLength !== part.expected_bytes) {
+      throw new DurableControlError(
+        `Expected ${part.expected_bytes} packed bytes for part '${part.part_id}', got ${bytes.byteLength}`,
+        "unexpected_byte_length",
+        422,
+      );
+    }
+    if (allowlisted?.task_id === "bounded-simulation-batch@v1") {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let offset = 0; offset < bytes.byteLength; offset += 32) {
+        const finalR = view.getFloat64(offset, true);
+        const finalV = view.getFloat64(offset + 8, true);
+        const e0 = view.getFloat64(offset + 16, true);
+        const drift = view.getFloat64(offset + 24, true);
+        if (
+          !Number.isFinite(finalR) ||
+          finalR <= 0 ||
+          !Number.isFinite(finalV) ||
+          !Number.isFinite(e0) ||
+          !Number.isFinite(drift)
+        ) {
+          throw new DurableControlError(
+            `Non-finite or non-positive radial trajectory value in part '${part.part_id}'`,
+            "invalid_simulation_payload",
+            422,
+          );
+        }
+      }
+    }
+    return;
+  }
+
+  const maxBytes = allowlisted.max_variable_part_bytes ?? 262_144;
+  if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
+    throw new DurableControlError(
+      `Variable summary payload for part '${part.part_id}' must be 1..=${maxBytes} bytes (got ${bytes.byteLength})`,
+      "unexpected_byte_length",
+      422,
+    );
+  }
+
+  if (allowlisted.task_id === "partner-summary-evaluation@v1") {
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    } catch {
+      throw new DurableControlError("Partner summary payload is not valid UTF-8", "invalid_partner_summary", 422);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new DurableControlError("Partner summary payload is not valid JSON", "invalid_partner_summary", 422);
+    }
+    assertNoRawCoordinatesInValue(parsed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DurableControlError("Partner summary payload must be a JSON object", "invalid_partner_summary", 422);
+    }
+    const obj = parsed as Record<string, unknown>;
+    const sliceLen = part.end_row - part.start_row;
+    if (
+      obj.schema !== "dev.lupine.partner-part-summary/v1" ||
+      obj.raw_coordinates_retained_on_site !== true ||
+      obj.part_id !== part.part_id ||
+      obj.start_row !== part.start_row ||
+      obj.end_row !== part.end_row ||
+      obj.evaluated_records !== sliceLen ||
+      !isLowerHex64(obj.verified_coordinates_commitment_sha256)
+    ) {
+      throw new DurableControlError(
+        `Partner summary header mismatch or raw_coordinates_retained_on_site !== true for part '${part.part_id}'`,
+        "invalid_partner_summary",
+        422,
+      );
+    }
+    const counts = obj.counts as Record<string, unknown> | undefined;
+    const metrics = obj.metrics as Record<string, unknown> | undefined;
+    if (!counts || typeof counts !== "object" || !metrics || typeof metrics !== "object") {
+      throw new DurableControlError("Partner summary requires counts and metrics objects", "invalid_partner_summary", 422);
+    }
+    const keep = counts.keep_baseline;
+    const intervene = counts.intervene;
+    const abstain = counts.abstain;
+    const harmful = counts.harmful_interventions;
+    const resolved = counts.ambiguous_resolved_or_abstained;
+    if (
+      typeof keep !== "number" || !Number.isInteger(keep) || keep < 0 ||
+      typeof intervene !== "number" || !Number.isInteger(intervene) || intervene < 0 ||
+      typeof abstain !== "number" || !Number.isInteger(abstain) || abstain < 0 ||
+      typeof harmful !== "number" || !Number.isInteger(harmful) || harmful < 0 || harmful > intervene ||
+      typeof resolved !== "number" || !Number.isInteger(resolved) || resolved < 0 || resolved > sliceLen ||
+      keep + intervene + abstain !== sliceLen
+    ) {
+      throw new DurableControlError("Partner summary counts failed conservation checks", "invalid_partner_summary", 422);
+    }
+    const baseTot = metrics.baseline_total_loss;
+    const polTot = metrics.policy_total_loss;
+    const baseMean = metrics.mean_baseline_loss;
+    const polMean = metrics.mean_policy_loss;
+    if (
+      typeof baseTot !== "number" || !Number.isFinite(baseTot) || baseTot < 0 ||
+      typeof polTot !== "number" || !Number.isFinite(polTot) || polTot < 0 ||
+      typeof baseMean !== "number" || !Number.isFinite(baseMean) || baseMean < 0 ||
+      typeof polMean !== "number" || !Number.isFinite(polMean) || polMean < 0 ||
+      Math.abs(baseMean - baseTot / sliceLen) > 1e-9 ||
+      Math.abs(polMean - polTot / sliceLen) > 1e-9
+    ) {
+      throw new DurableControlError("Partner summary loss metrics failed consistency checks", "invalid_partner_summary", 422);
+    }
+    if (partnerInputBytes) {
+      const manifest = parseAndValidatePartnerManifest(partnerInputBytes);
+      const expectedCommitment = await sha256HexText(
+        manifest.records
+          .slice(part.start_row, part.end_row)
+          .map((r) => r.raw_coordinates_sha256)
+          .join("\n"),
+      );
+      if (obj.verified_coordinates_commitment_sha256 !== expectedCommitment) {
+        throw new DurableControlError(
+          `On-site coordinate SHA-256 commitment mismatch for part '${part.part_id}'`,
+          "coordinate_commitment_mismatch",
+          422,
+        );
+      }
+    }
+  }
+}
+
 function validateAllowlistedTask(spec: DurableExperimentSpecInput): AllowlistedDurableTask {
   const allowlisted = ALLOWLISTED_DURABLE_TASKS[spec.task_id];
   if (!allowlisted) {
@@ -554,6 +985,7 @@ export async function registerDurableExperimentRun(
       422,
     );
   }
+  validateTaskInputPayload(allowlisted, input.spec, input.input_bytes);
 
   const { canonicalJson, specSha256 } = await computeCanonicalSpecSha256(
     input.spec,
@@ -617,7 +1049,7 @@ export async function registerDurableExperimentRun(
     inputR2Key,
     input.input_bytes,
     expectedInputSha,
-    "text/csv; charset=utf-8",
+    allowlisted.content_type,
   );
 
   const sortedParts = [...input.spec.parts].sort((a, b) => a.part_index - b.part_index);
@@ -648,7 +1080,10 @@ export async function registerDurableExperimentRun(
   ];
 
   for (const part of sortedParts) {
-    const expectedBytes = (part.end_row - part.start_row) * allowlisted.bytes_per_row;
+    const expectedBytes =
+      allowlisted.bytes_per_row === null
+        ? 0
+        : (part.end_row - part.start_row) * allowlisted.bytes_per_row;
     statements.push(
       env.LEDGER.prepare(
         `INSERT INTO durable_experiment_parts
@@ -887,6 +1322,9 @@ export async function claimDurableExperimentPart(
   attempt: DurableAttemptRecord;
   part: DurablePartRecord;
   spec_sha256: string;
+  task_id: string;
+  entrypoint: string;
+  category: string;
 }> {
   requirePullBackendEnabled(env);
   await ensureDurableSessionSchema(env);
@@ -1119,6 +1557,9 @@ export async function claimDurableExperimentPart(
     attempt: attempt!,
     part: claimedPart!,
     spec_sha256: targetRun.spec_sha256,
+    task_id: targetRun.task_id,
+    entrypoint: targetRun.entrypoint,
+    category: targetRun.category,
   };
 }
 
@@ -1400,7 +1841,19 @@ export async function stageDurablePartArtifact(
     throw new DurableControlError("Attempt is expired, superseded, or revoked", "stale_or_expired_attempt", 409);
   }
 
-  if (params.bytes.byteLength !== part.expected_bytes) {
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
+  let partnerInputBytes: Uint8Array | null = null;
+  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+    const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
+    if (!inputObj) {
+      throw new DurableControlError("Pinned partner manifest missing from R2", "missing_input_object", 502);
+    }
+    partnerInputBytes = new Uint8Array(await inputObj.arrayBuffer());
+  }
+  try {
+    await validateDurablePartPayloadBytes(allowlisted, part, params.bytes, partnerInputBytes);
+  } catch (err) {
+    const reasonCode = err instanceof DurableControlError ? err.reasonCode : "invalid_part_payload";
     await appendDecision(env, {
       run_id: params.run_id,
       part_id: params.part_id,
@@ -1408,15 +1861,11 @@ export async function stageDurablePartArtifact(
       actor_kind: "session",
       actor_id: grant.session_id,
       decision: "upload_rejected",
-      reason_code: "unexpected_byte_length",
+      reason_code: reasonCode,
       detail: { expected_bytes: part.expected_bytes, actual_bytes: params.bytes.byteLength },
       created_at: nowIso,
     });
-    throw new DurableControlError(
-      `Expected ${part.expected_bytes} packed bytes for part '${part.part_id}', got ${params.bytes.byteLength}`,
-      "unexpected_byte_length",
-      422,
-    );
+    throw err;
   }
 
   const stagedKey = `durable-runs/${params.run_id}/staged/${params.attempt_id}/sha256/${actualSha}.bin`;
@@ -1686,7 +2135,19 @@ export async function commitDurablePartResult(
     });
     throw new DurableControlError("Staged R2 bytes failed SHA-256 verification", "corrupted_blob", 422);
   }
-  if (stagedBytes.byteLength !== part.expected_bytes) {
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
+  let partnerInputBytes: Uint8Array | null = null;
+  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+    const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
+    if (!inputObj) {
+      throw new DurableControlError("Pinned partner manifest missing from R2", "missing_input_object", 502);
+    }
+    partnerInputBytes = new Uint8Array(await inputObj.arrayBuffer());
+  }
+  try {
+    await validateDurablePartPayloadBytes(allowlisted, part, stagedBytes, partnerInputBytes);
+  } catch (err) {
+    const reasonCode = err instanceof DurableControlError ? err.reasonCode : "invalid_part_payload";
     await appendDecision(env, {
       run_id: params.run_id,
       part_id: params.part_id,
@@ -1694,10 +2155,10 @@ export async function commitDurablePartResult(
       actor_kind: "session",
       actor_id: grant.session_id,
       decision: "result_rejected",
-      reason_code: "unexpected_byte_length",
+      reason_code: reasonCode,
       created_at: nowIso,
     });
-    throw new DurableControlError("Staged R2 bytes have wrong byte length", "unexpected_byte_length", 422);
+    throw err;
   }
 
   const verifiedKey = `durable-runs/${params.run_id}/verified/${params.part_id}/sha256/${actualSha}.bin`;
@@ -2301,6 +2762,18 @@ export async function rebuildDurableExperimentView(
   let allVerified = parts.length === run.total_parts_count && parts.length > 0;
   let totalBytes = 0;
 
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
+  let partnerInputBytes: Uint8Array | null = null;
+  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+    const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
+    if (inputObj) {
+      const candidate = new Uint8Array(await inputObj.arrayBuffer());
+      if ((await sha256HexBytes(candidate)) === run.input_sha256) {
+        partnerInputBytes = candidate;
+      }
+    }
+  }
+
   for (const part of parts) {
     // Follow ONLY committed accepted_r2_key pointers from D1; uncommitted staged R2 objects are ignored.
     if (
@@ -2343,9 +2816,20 @@ export async function rebuildDurableExperimentView(
 
     const rawBytes = new Uint8Array(await r2Obj.arrayBuffer());
     const actualSha = await sha256HexBytes(rawBytes);
-    const verified =
-      actualSha === part.accepted_output_sha256 &&
-      rawBytes.byteLength === part.expected_bytes;
+    let payloadValid = false;
+    if (actualSha === part.accepted_output_sha256) {
+      if (allowlisted?.task_id === "partner-summary-evaluation@v1" && !partnerInputBytes) {
+        payloadValid = false;
+      } else {
+        try {
+          await validateDurablePartPayloadBytes(allowlisted, part, rawBytes, partnerInputBytes);
+          payloadValid = true;
+        } catch {
+          payloadValid = false;
+        }
+      }
+    }
+    const verified = payloadValid;
     if (!verified) {
       allVerified = false;
     } else {
@@ -2411,8 +2895,8 @@ export interface ExportedDurableDeviceProvenance {
 
 export interface OfflineDurableRunExportBundle {
   format: "dev.lupine.durable-run/v1";
-  category: "pipeline_check";
-  outside_mlip_release_gate: true;
+  category: DurableTaskCategory;
+  outside_mlip_release_gate: boolean;
   run: {
     run_id: string;
     task_id: string;
@@ -2421,7 +2905,11 @@ export interface OfflineDurableRunExportBundle {
     source_commit: string;
     spec_sha256: string;
     input_sha256: string;
+    verified_input_base64?: string | null;
     expected_runner_revision: string;
+    transformation?: string;
+    dependency_lock_sha256?: string;
+    seed?: number;
     precision: string;
     packing: string;
     units: string;
@@ -2531,11 +3019,31 @@ export async function exportDurableExperimentBundle(
     rawPartMap.set(row.part_id, row);
   }
   const parsedSpec = JSON.parse(view.run.spec_json) as Partial<DurableExperimentSpecInput>;
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[view.run.task_id];
+  const category: DurableTaskCategory =
+    allowlisted?.category ??
+    (view.run.category === "scientific_batch" || view.run.category === "partner_on_site_summary"
+      ? view.run.category
+      : "pipeline_check");
+  const outsideMlipReleaseGate =
+    allowlisted?.outside_mlip_release_gate ?? (category === "pipeline_check");
+
+  let verifiedInputBase64: string | null = null;
+  const inputObj = await env.ARTIFACTS.get(view.run.input_r2_key);
+  if (inputObj) {
+    const inputBytes = new Uint8Array(await inputObj.arrayBuffer());
+    if (
+      inputBytes.byteLength <= 1_048_576 &&
+      (await sha256HexBytes(inputBytes)) === view.run.input_sha256
+    ) {
+      verifiedInputBase64 = bytesToBase64(inputBytes);
+    }
+  }
 
   return {
     format: "dev.lupine.durable-run/v1",
-    category: "pipeline_check",
-    outside_mlip_release_gate: true,
+    category,
+    outside_mlip_release_gate: outsideMlipReleaseGate,
     run: {
       run_id: view.run.run_id,
       task_id: view.run.task_id,
@@ -2544,7 +3052,11 @@ export async function exportDurableExperimentBundle(
       source_commit: String(parsedSpec.source_commit ?? ""),
       spec_sha256: view.run.spec_sha256,
       input_sha256: view.run.input_sha256,
+      verified_input_base64: verifiedInputBase64,
       expected_runner_revision: view.run.expected_runner_revision,
+      transformation: String(parsedSpec.transformation ?? ""),
+      dependency_lock_sha256: String(parsedSpec.dependency_lock_sha256 ?? ""),
+      seed: typeof parsedSpec.seed === "number" && Number.isFinite(parsedSpec.seed) ? Math.trunc(parsedSpec.seed) : 0,
       precision: String(parsedSpec.precision ?? ""),
       packing: String(parsedSpec.packing ?? ""),
       units: String(parsedSpec.units ?? ""),
