@@ -4966,6 +4966,19 @@ export async function handleDurableSessionRoute(
 ): Promise<Response | null> {
   if (!url.pathname.startsWith("/research/durable-runs")) return null;
 
+  if (method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+        "Access-Control-Allow-Headers":
+          "Authorization, Content-Type, X-Internal-Token, X-Lupine-Operator-Id",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
+
   try {
     if (url.pathname === "/research/durable-runs" && method === "POST") {
       const body = JSON.parse(bodyText || "{}") as {

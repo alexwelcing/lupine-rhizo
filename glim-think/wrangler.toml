@@ -7,6 +7,9 @@ compatibility_flags = ["nodejs_compat"]
 [build]
 command = "npm run build:workspace"
 
+[vars]
+SESSION_PULL_ENABLED = "true"
+
 # ─── Scheduled triggers ───
 # Hourly lab broadcast, nightly fleet sweep at 07:00 UTC (~midnight US Pacific),
 # weekly critique drain at 09:00 UTC Monday (~02:00 Pacific), and a 5-minute

@@ -2,8 +2,9 @@ import type { Env } from "../types";
 
 export const WORKFLOW_JSON_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-Internal-Token",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Authorization, Content-Type, X-Internal-Token, X-Lupine-Operator-Id",
 } as const;
 
 export function workflowJson(data: unknown, init?: ResponseInit): Response {
