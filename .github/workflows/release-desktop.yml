@@ -134,33 +134,18 @@ jobs:
         with:
           arch: x64
 
-      - name: Ensure NSIS (makensis) is on PATH
-        shell: pwsh
-        run: |
-          $nsisDir = "C:\Program Files (x86)\NSIS"
-          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-            if (-not (Test-Path "$nsisDir\makensis.exe")) {
-              choco install nsis -y --no-progress
-            }
-            if (Test-Path "$nsisDir\makensis.exe") {
-              echo "$nsisDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              $env:PATH = "$nsisDir;$env:PATH"
-            }
-          }
-          makensis /VERSION
-
       - name: Install Rust 1.98.1 MSVC toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.98.1-x86_64-pc-windows-msvc"
 
-      - name: Build and verify Windows Desktop packages
+      - name: Build and verify Windows MSVC portable package natively on Windows
         shell: pwsh
         env:
           CARGO_BUILD_JOBS: "2"
         run: |
-          python desktop/packaging/build.py --preflight
-          python desktop/packaging/build.py --out dist/release
+          python desktop/packaging/build.py --portable-only --preflight
+          python desktop/packaging/build.py --portable-only --out dist/release
           $sha = Get-ChildItem dist/release/Lupine-*-windows-x86_64.sha256 | Select-Object -First 1
           python desktop/packaging/verify.py $sha.FullName
 
@@ -210,6 +195,25 @@ jobs:
         with:
           path: dist/collected
           merge-multiple: true
+
+      - name: Build and verify amd64-unicode Windows NSIS installer from verified MSVC payload
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis unzip
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          BUILD="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["build"])')"
+          BASE="Lupine-${VERSION}-windows-x86_64"
+          WORK="/tmp/win-nsis"
+          rm -rf "${WORK}"
+          mkdir -p "${WORK}"
+          unzip -q "dist/collected/${BASE}.zip" -d "${WORK}"
+          cp desktop/packaging/icons/lupine.ico "${WORK}/lupine.ico"
+          cp desktop/packaging/windows/setup.nsi "${WORK}/setup.nsi"
+          (cd "${WORK}" && makensis -V2 "-DVERSION=${VERSION}" "-DBUILD=${BUILD}" setup.nsi)
+          cp "${WORK}/Lupine-setup.exe" "dist/collected/${BASE}-setup.exe"
+          (cd dist/collected && sha256sum "${BASE}-setup.exe" "${BASE}.zip" > "${BASE}.sha256")
+          python3 desktop/packaging/verify.py "dist/collected/${BASE}.sha256"
 
       - name: Generate and verify top-level SHA256SUMS
         run: |
