@@ -6,6 +6,9 @@
 //! `libcuda.so.1` Driver API + explicit IEEE-754 `.rn` PTX), stages and commits
 //! content-addressed `<dff` artifacts, verifies the returned receipt, and exits.
 
+#![forbid(unsafe_code)]
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
+
 use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
