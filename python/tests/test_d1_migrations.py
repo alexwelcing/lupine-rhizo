@@ -35,6 +35,11 @@ EXPECTED_TABLES = {
     "registry_snapshot",
     "literature_hypotheses",
     "literature_reprioritization_queue",
+    "durable_experiment_runs",
+    "durable_experiment_parts",
+    "durable_session_grants",
+    "durable_experiment_attempts",
+    "durable_experiment_decisions",
 }
 
 

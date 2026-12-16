@@ -130,6 +130,7 @@ jobs:
         run: |
           cargo build --locked --manifest-path desktop/Cargo.toml --bin lupine
           python3 -I -B desktop/verification/desktop.py --binary desktop/target/debug/lupine
+          python3 -I -B desktop/packaging/build.py --preflight --portable-only --binary desktop/target/debug/lupine
 
   candidate-order:
     name: Candidate-order CLI and report reader

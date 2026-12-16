@@ -132,8 +132,14 @@ NIST data sourced from the [NIST Interatomic Potentials Repository](https://www.
 
 ```
 distill/
+├── crates/
+│   └── lupine-lab/       # Pure-Rust stage sealing, grouped splits, bootstrap & Lean receipt checks
 ├── src/
-│   ├── main.rs           # CLI entrypoint (16 subcommands)
+│   ├── main.rs           # `distill` CLI entrypoint (16 subcommands)
+│   ├── bin/
+│   │   ├── lupine_lab.rs             # `lupine-lab` campaign & receipt verifier CLI
+│   │   ├── durable_session_worker.rs # Pure-Rust CPU / CUDA Driver PTX pull worker
+│   │   └── lupinectl.rs              # Multi-tenant durable run & ephemeral GPU burst CLI
 │   ├── stats.rs          # PCA, covariance, Fisher z, bootstrap CI
 │   ├── manifold.rs       # Error vector analysis, hyper-ribbon detection
 │   ├── meta_analysis.rs  # Fixed/random-effects meta-analysis
@@ -176,6 +182,14 @@ distill/
 | `scan --x --y <files...>` | Cross-run relationship scanning |
 | `pipeline [--provider]` | Hermes pipeline orchestrator |
 | `formalize` | Export to Lean 4 specification |
+
+## Durable Lab & Campaign Verification Binaries
+
+In addition to `distill`, this Cargo workspace builds three `#![forbid(unsafe_code)]` (except dynamic `libcuda.so.1` FFI in `durable_session_worker`) pure-Rust binaries for preregistered campaign verification and lease-fenced experiment execution without Python runtime dependencies:
+
+- **`lupine-lab`** (`crates/lupine-lab` + `src/bin/lupine_lab.rs`) — Seals and verifies `SHA256SUMS` trees (`verify-dir`), chronological stage manifests (`seal-stage`, `seal-inventory`), family-grouped holdout splits (`split-family`), paired block-bootstrap metrics (`score`), and Lean 4 arithmetic receipt checks (`verify-receipt [--lean]`).
+- **`durable_session_worker`** (`src/bin/durable_session_worker.rs`) — Pulls lease-fenced parts over HTTPS and executes `halide-rounding-audit@v1`, `bounded-simulation-batch@v1` (pure-Rust CPU or NVIDIA CUDA Driver API `.rn.f64` PTX), or `partner-summary-evaluation@v1` (keeping `--on-site-data` private on the local host and emitting only aggregate error metrics plus `verified_coordinates_commitment_sha256`).
+- **`lupinectl`** (`src/bin/lupinectl.rs`) — Multi-tenant operator control CLI (`gen-tenant-config`, `submit`, `status`, `grant`, `run-local`, `colab-burst`, `authorize-replacement`, `revoke-grants`, `reconcile`, `rollback`, `cancel`, `download-part`, `export`, `restore`) supporting tenant-isolated `Bearer lptenant_...` tokens, fail-closed ephemeral GPU burst teardown, and offline-verifiable disaster-recovery bundle restoration.
 
 ## Key Results
 
