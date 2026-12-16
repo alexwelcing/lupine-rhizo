@@ -19,6 +19,8 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
                               Save the bundled recovered durable run offline
   lupine --verify-durable-run PATH [A_BIN B_BIN]
                               Verify an exported durable run and optional part bytes
+  lupine --verify-receipt PATH [--lean]
+                              Verify a lupine-lab experiment receipt or campaign dir
   lupine --check-lammps [EXE] Run a trusted local LAMMPS dimer test
   lupine --check-pytorch [PYTHON] [PROOF_DIR]
                               Run the local dimer and precision tests
@@ -151,6 +153,46 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                     .unwrap_or("incomplete"),
                 checked.file_sha256
             ))
+        }
+        ("--verify-receipt", 2 | 3) => {
+            let check_lean = if args.len() == 3 {
+                if args[2].to_str() != Some("--lean") {
+                    return Err(HELP.to_owned());
+                }
+                true
+            } else {
+                false
+            };
+            let target = Path::new(&args[1]);
+            if target.is_dir() {
+                let report =
+                    lupine_lab::receipt::verify_campaign_study_dir(target, check_lean, None)
+                        .map_err(|e| e.to_string())?;
+                let promoted = report
+                    .master_receipt
+                    .ledgers
+                    .iter()
+                    .filter(|l| l.promoted)
+                    .count();
+                let lean_checked = report.master_receipt.lean_certificate.is_some();
+                let neg_controls = report
+                    .master_receipt
+                    .lean_certificate
+                    .as_ref()
+                    .map_or(0, |c| c.negative_controls_rejected);
+                Ok(format!(
+                    "PASS  Campaign study ({} SHA256SUMS files, {} stages, {}/{} domains promoted, Lean verified={}, {} negative controls).",
+                    report.files_verified,
+                    report.stages.len(),
+                    promoted,
+                    report.master_receipt.ledgers.len(),
+                    lean_checked,
+                    neg_controls
+                ))
+            } else {
+                let bytes = record::read(target)?;
+                durable::verify_experiment_receipt_offline(&bytes, check_lean)
+            }
         }
         ("--check-lammps", 1..=2) | ("--check-pytorch", 1..=3) => {
             use lupine_engines::{Config, Engine, Status};

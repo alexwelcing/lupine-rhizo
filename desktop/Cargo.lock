@@ -1362,6 +1362,7 @@ version = "0.2.0"
 dependencies = [
  "csv",
  "lupine-engines",
+ "lupine-lab",
  "nsh-base",
  "nsh-core",
  "nsh-platform-linux",
@@ -1380,6 +1381,15 @@ dependencies = [
  "serde",
  "sha2 0.10.9",
  "tempfile",
+]
+
+[[package]]
+name = "lupine-lab"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

@@ -227,7 +227,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          sparse-checkout: ${{ runner.os != 'Linux' && 'desktop' || '' }}
+          sparse-checkout: ${{ runner.os != 'Linux' && format('{0}\n{1}', 'desktop', 'distill/crates/lupine-lab') || '' }}
 
       - name: Install Python 3.11
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6

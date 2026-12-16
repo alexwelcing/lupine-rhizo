@@ -4,6 +4,7 @@ import {
   handleDurableSessionRoute,
   rebuildDurableExperimentView,
   sha256HexBytes,
+  sha256HexText,
   type ClockFn,
   type DurableExperimentSpecInput,
 } from "../durableSessionControl";
@@ -1028,5 +1029,414 @@ describe("durable experiment session control plane and interrupted-run recovery 
 
     expect(harness.fetchSpy).not.toHaveBeenCalled();
     expect(harness.queue.sent).toEqual([]);
+  });
+
+  it("executes and exports bounded-simulation-batch@v1 (<dddd radial Velocity-Verlet) and rejects non-finite trajectories", async () => {
+    const simCsv = [
+      "config_id,mass_ev_fs2_per_ang2,r0_angstrom,v0_angstrom_per_fs,dt_fs,steps,epsilon_ev,sigma_angstrom",
+      "ar-dimer-1,103.64269,3.82,0.0005,0.5,200,0.0103,3.405",
+      "ar-dimer-2,103.64269,3.75,-0.0003,0.5,200,0.0103,3.405",
+      "kr-dimer-1,217.12,4.05,0.0002,0.5,250,0.0140,3.633",
+      "xe-dimer-1,340.10,4.42,-0.0001,0.5,250,0.0198,3.975",
+    ].join("\n") + "\n";
+    const simInputBytes = new TextEncoder().encode(simCsv);
+    const simInputSha = await sha256HexBytes(simInputBytes);
+
+    function runRadialShard(startRow: number, endRow: number): Uint8Array {
+      const lines = simCsv.trim().split("\n").slice(1).slice(startRow, endRow);
+      const buf = new ArrayBuffer(lines.length * 32);
+      const dv = new DataView(buf);
+      for (let i = 0; i < lines.length; i += 1) {
+        const [, mS, rS, vS, dtS, stS, epsS, sigS] = lines[i].split(",");
+        const mass = Number(mS);
+        let r = Number(rS);
+        let v = Number(vS);
+        const dt = Number(dtS);
+        const steps = Number(stS);
+        const eps = Number(epsS);
+        const sig = Number(sigS);
+
+        const ljPotentialAndAccel = (rad: number): [number, number] => {
+          const u = sig / rad;
+          const u2 = u * u;
+          const u6 = u2 * u2 * u2;
+          const u12 = u6 * u6;
+          const pot = 4.0 * eps * (u12 - u6);
+          const force = ((24.0 * eps) / rad) * (2.0 * u12 - u6);
+          return [pot, force / mass];
+        };
+
+        let [pot0, acc] = ljPotentialAndAccel(r);
+        const e0 = pot0 + 0.5 * mass * (v * v);
+        for (let step = 0; step < steps; step += 1) {
+          const vHalf = v + 0.5 * dt * acc;
+          r = r + dt * vHalf;
+          const [, nextAcc] = ljPotentialAndAccel(r);
+          v = vHalf + 0.5 * dt * nextAcc;
+          acc = nextAcc;
+        }
+        const [potF] = ljPotentialAndAccel(r);
+        const eF = potF + 0.5 * mass * (v * v);
+        const off = i * 32;
+        dv.setFloat64(off, r, true);
+        dv.setFloat64(off + 8, v, true);
+        dv.setFloat64(off + 16, e0, true);
+        dv.setFloat64(off + 24, eF - e0, true);
+      }
+      return new Uint8Array(buf);
+    }
+
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    const createRes = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "sim-batch-01",
+        max_concurrent_claims: 2,
+        spec: {
+          task_id: "bounded-simulation-batch@v1",
+          entrypoint: "lupine.batches.radial_pair_dynamics_v1",
+          fixture_id: "noble-gas-radial-v1",
+          source_commit: PINNED_HALIDES_COMMIT,
+          input_sha256: simInputSha,
+          transformation: "velocity_verlet_lj12_6_radial_f64",
+          packing: "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
+          units: "angstrom_fs_eV",
+          code_version: "runner-rev-sim-v1",
+          dependency_lock_sha256: "0000000000000000000000000000000000000000000000000000000000000002",
+          precision: "ieee754-binary64-rn",
+          split: "two-parts-2x2",
+          seed: 0,
+          parts: [
+            { part_id: "A", part_index: 0, start_row: 0, end_row: 2 },
+            { part_id: "B", part_index: 1, start_row: 2, end_row: 4 },
+          ],
+        },
+        input_base64: bytesToBase64(simInputBytes),
+      },
+      { operatorId: "operator-sim" },
+    );
+    expect(createRes.status).toBe(201);
+
+    const grantRes = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/grants",
+      "POST",
+      {
+        session_id: "sim-worker-1",
+        runner_revision: "runner-rev-sim-v1",
+        environment_digest: "sha256:rust-worker",
+        device: { runtime: "rust-native-no-python", cuda_used: false },
+        ttl_seconds: 900,
+      },
+      { operatorId: "operator-sim" },
+    );
+    const token = String(grantRes.json.session_token);
+
+    const claimA = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(claimA.status).toBe(200);
+    expect(claimA.json.task_id).toBe("bounded-simulation-batch@v1");
+    expect(claimA.json.category).toBe("scientific_batch");
+    const attemptA = (claimA.json.attempt as { attempt_id: string }).attempt_id;
+
+    // Non-finite float64 payload is rejected fail-closed
+    const badBytes = new Uint8Array(64);
+    new DataView(badBytes.buffer).setFloat64(0, Number.NaN, true);
+    const badSha = await sha256HexBytes(badBytes);
+    const badSubmit = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: badSha, bytes_base64: bytesToBase64(badBytes) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(badSubmit.status).toBe(422);
+    expect(badSubmit.json.reason_code).toBe("invalid_simulation_payload");
+
+    const partABytes = runRadialShard(0, 2);
+    const partASha = await sha256HexBytes(partABytes);
+    const okA = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: partASha, bytes_base64: bytesToBase64(partABytes) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(okA.status).toBe(200);
+
+    const claimB = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    const attemptB = (claimB.json.attempt as { attempt_id: string }).attempt_id;
+    const partBBytes = runRadialShard(2, 4);
+    const partBSha = await sha256HexBytes(partBBytes);
+    const okB = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/parts/B/submit",
+      "POST",
+      { attempt_id: attemptB, output_sha256: partBSha, bytes_base64: bytesToBase64(partBBytes) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(okB.status).toBe(200);
+    expect(okB.json.run_status).toBe("completed");
+
+    const exported = await harness.callRoute(
+      "/research/durable-runs/sim-batch-01/export",
+      "GET",
+      undefined,
+      { operatorId: "operator-sim" },
+    );
+    expect(exported.status).toBe(200);
+    expect(exported.json.category).toBe("scientific_batch");
+    expect(exported.json.outside_mlip_release_gate).toBe(false);
+    const expRun = exported.json.run as Record<string, unknown>;
+    expect(expRun.can_claim_success).toBe(true);
+    expect(expRun.combined_byte_length).toBe(128);
+    expect(typeof expRun.verified_input_base64).toBe("string");
+    expect(await sha256HexBytes(base64ToBytes(String(expRun.verified_input_base64)))).toBe(simInputSha);
+  });
+
+  it("enforces on-site coordinate privacy for partner-summary-evaluation@v1 and rejects leaked coordinates or forged commitments", async () => {
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+
+    const coordHashes = [
+      await sha256HexText("Fe 0.0000 0.0000 0.0000\nO 1.9800 0.0000 0.0000\n"),
+      await sha256HexText("Fe 0.0000 0.0000 0.0000\nO 2.0400 0.0000 0.0000\n"),
+      await sha256HexText("Ni 0.0000 0.0000 0.0000\nO 2.0850 0.0000 0.0000\n"),
+      await sha256HexText("Co 0.0000 0.0000 0.0000\nO 2.0100 0.0000 0.0000\n"),
+    ];
+
+    // 1. Attempting to register a manifest that accidentally contains raw coordinates is rejected fail-closed!
+    const leakedManifestBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schema: "dev.lupine.partner-eval-manifest/v1",
+        study_id: "partner-leak-attempt",
+        policy_id: "selective_v1",
+        act_threshold: 0.4,
+        abstain_threshold: 0.7,
+        positions: [[0, 0, 0], [1.98, 0, 0]],
+        records: [
+          { record_id: "r1", domain: "electronic_state", parent_family_id: "f1", raw_coordinates_sha256: coordHashes[0] },
+        ],
+      }),
+    );
+    const leakedManifestSha = await sha256HexBytes(leakedManifestBytes);
+    const regLeak = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "partner-leak-manifest",
+        spec: {
+          task_id: "partner-summary-evaluation@v1",
+          entrypoint: "lupine.partner.on_site_summary_v1",
+          fixture_id: "partner-oxide-v1",
+          source_commit: PINNED_HALIDES_COMMIT,
+          input_sha256: leakedManifestSha,
+          transformation: "on_site_selective_policy_summary_v1",
+          packing: "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
+          units: "loss_and_counts",
+          code_version: "runner-rev-partner-v1",
+          dependency_lock_sha256: "0000000000000000000000000000000000000000000000000000000000000003",
+          precision: "ieee754-binary64",
+          split: "single-part",
+          seed: 0,
+          parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 1 }],
+        },
+        input_base64: bytesToBase64(leakedManifestBytes),
+      },
+      { operatorId: "partner-lab-1" },
+    );
+    expect(regLeak.status).toBe(422);
+    expect(regLeak.json.reason_code).toBe("raw_coordinates_prohibited_in_summary");
+
+    // 2. Register clean hash-only manifest
+    const cleanManifest = {
+      schema: "dev.lupine.partner-eval-manifest/v1",
+      study_id: "partner-oxide-pilot-01",
+      policy_id: "calibrated_selective_v1",
+      act_threshold: 0.45,
+      abstain_threshold: 0.70,
+      records: [
+        { record_id: "cfg-1", domain: "electronic_state", parent_family_id: "fam-1", raw_coordinates_sha256: coordHashes[0] },
+        { record_id: "cfg-2", domain: "electronic_state", parent_family_id: "fam-1", raw_coordinates_sha256: coordHashes[1] },
+        { record_id: "cfg-3", domain: "magnetic_order", parent_family_id: "fam-2", raw_coordinates_sha256: coordHashes[2] },
+        { record_id: "cfg-4", domain: "magnetic_order", parent_family_id: "fam-3", raw_coordinates_sha256: coordHashes[3] },
+      ],
+    };
+    const manifestBytes = new TextEncoder().encode(JSON.stringify(cleanManifest));
+    const manifestSha = await sha256HexBytes(manifestBytes);
+
+    const regClean = await harness.callRoute(
+      "/research/durable-runs",
+      "POST",
+      {
+        run_id: "partner-pilot-01",
+        max_concurrent_claims: 2,
+        spec: {
+          task_id: "partner-summary-evaluation@v1",
+          entrypoint: "lupine.partner.on_site_summary_v1",
+          fixture_id: "partner-oxide-v1",
+          source_commit: PINNED_HALIDES_COMMIT,
+          input_sha256: manifestSha,
+          transformation: "on_site_selective_policy_summary_v1",
+          packing: "utf8 json dev.lupine.partner-part-summary/v1 (approved aggregate metrics only; raw coordinates prohibited)",
+          units: "loss_and_counts",
+          code_version: "runner-rev-partner-v1",
+          dependency_lock_sha256: "0000000000000000000000000000000000000000000000000000000000000003",
+          precision: "ieee754-binary64",
+          split: "two-parts-2x2",
+          seed: 0,
+          parts: [
+            { part_id: "A", part_index: 0, start_row: 0, end_row: 2 },
+            { part_id: "B", part_index: 1, start_row: 2, end_row: 4 },
+          ],
+        },
+        input_base64: bytesToBase64(manifestBytes),
+      },
+      { operatorId: "partner-lab-1" },
+    );
+    expect(regClean.status).toBe(201);
+
+    const grantRes = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/grants",
+      "POST",
+      {
+        session_id: "onsite-appliance-1",
+        runner_revision: "runner-rev-partner-v1",
+        environment_digest: "sha256:partner-onsite",
+        device: { runtime: "rust-native-no-python", cuda_used: false },
+        ttl_seconds: 900,
+      },
+      { operatorId: "partner-lab-1" },
+    );
+    const token = String(grantRes.json.session_token);
+
+    const claimA = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    const attemptA = (claimA.json.attempt as { attempt_id: string }).attempt_id;
+    const commitmentA = await sha256HexText(`${coordHashes[0]}\n${coordHashes[1]}`);
+
+    // 3. Attempting to upload a summary containing raw coordinates (either forbidden key or XYZ string) is rejected!
+    const leakedSummaryBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schema: "dev.lupine.partner-part-summary/v1",
+        part_id: "A",
+        start_row: 0,
+        end_row: 2,
+        evaluated_records: 2,
+        raw_coordinates_retained_on_site: true,
+        verified_coordinates_commitment_sha256: commitmentA,
+        note: "Fe 0.0000 0.0000 0.0000",
+        counts: { keep_baseline: 1, intervene: 1, abstain: 0, harmful_interventions: 0, ambiguous_resolved_or_abstained: 1 },
+        metrics: { baseline_total_loss: 1.0, policy_total_loss: 0.2, mean_baseline_loss: 0.5, mean_policy_loss: 0.1 },
+      }),
+    );
+    const leakedSummarySha = await sha256HexBytes(leakedSummaryBytes);
+    const leakSubmit = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: leakedSummarySha, bytes_base64: bytesToBase64(leakedSummaryBytes) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(leakSubmit.status).toBe(422);
+    expect(leakSubmit.json.reason_code).toBe("raw_coordinates_prohibited_in_summary");
+
+    // 4. Forged coordinate commitment hash is rejected!
+    const forgedCommitmentBytes = new TextEncoder().encode(
+      JSON.stringify({
+        schema: "dev.lupine.partner-part-summary/v1",
+        part_id: "A",
+        start_row: 0,
+        end_row: 2,
+        evaluated_records: 2,
+        raw_coordinates_retained_on_site: true,
+        verified_coordinates_commitment_sha256: "f".repeat(64),
+        counts: { keep_baseline: 1, intervene: 1, abstain: 0, harmful_interventions: 0, ambiguous_resolved_or_abstained: 1 },
+        metrics: { baseline_total_loss: 1.0, policy_total_loss: 0.2, mean_baseline_loss: 0.5, mean_policy_loss: 0.1 },
+      }),
+    );
+    const forgedSha = await sha256HexBytes(forgedCommitmentBytes);
+    const forgedSubmit = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: forgedSha, bytes_base64: bytesToBase64(forgedCommitmentBytes) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(forgedSubmit.status).toBe(422);
+    expect(forgedSubmit.json.reason_code).toBe("coordinate_commitment_mismatch");
+
+    // 5. Approved aggregate summary (raw coordinates retained on-site) succeeds for Part A & Part B
+    const validSummaryA = new TextEncoder().encode(
+      JSON.stringify({
+        schema: "dev.lupine.partner-part-summary/v1",
+        part_id: "A",
+        start_row: 0,
+        end_row: 2,
+        evaluated_records: 2,
+        raw_coordinates_retained_on_site: true,
+        verified_coordinates_commitment_sha256: commitmentA,
+        counts: { keep_baseline: 1, intervene: 1, abstain: 0, harmful_interventions: 0, ambiguous_resolved_or_abstained: 1 },
+        metrics: { baseline_total_loss: 1.2, policy_total_loss: 0.3, mean_baseline_loss: 0.6, mean_policy_loss: 0.15 },
+      }) + "\n",
+    );
+    const validShaA = await sha256HexBytes(validSummaryA);
+    const submitA = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/A/submit",
+      "POST",
+      { attempt_id: attemptA, output_sha256: validShaA, bytes_base64: bytesToBase64(validSummaryA) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(submitA.status).toBe(200);
+
+    const claimB = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/B/claim",
+      "POST",
+      { lease_seconds: 300 },
+      { authorization: `Bearer ${token}` },
+    );
+    const attemptB = (claimB.json.attempt as { attempt_id: string }).attempt_id;
+    const commitmentB = await sha256HexText(`${coordHashes[2]}\n${coordHashes[3]}`);
+    const validSummaryB = new TextEncoder().encode(
+      JSON.stringify({
+        schema: "dev.lupine.partner-part-summary/v1",
+        part_id: "B",
+        start_row: 2,
+        end_row: 4,
+        evaluated_records: 2,
+        raw_coordinates_retained_on_site: true,
+        verified_coordinates_commitment_sha256: commitmentB,
+        counts: { keep_baseline: 0, intervene: 1, abstain: 1, harmful_interventions: 0, ambiguous_resolved_or_abstained: 2 },
+        metrics: { baseline_total_loss: 1.8, policy_total_loss: 0.4, mean_baseline_loss: 0.9, mean_policy_loss: 0.2 },
+      }) + "\n",
+    );
+    const validShaB = await sha256HexBytes(validSummaryB);
+    const submitB = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/parts/B/submit",
+      "POST",
+      { attempt_id: attemptB, output_sha256: validShaB, bytes_base64: bytesToBase64(validSummaryB) },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(submitB.status).toBe(200);
+    expect(submitB.json.run_status).toBe("completed");
+
+    const exported = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01/export",
+      "GET",
+      undefined,
+      { operatorId: "partner-lab-1" },
+    );
+    expect(exported.status).toBe(200);
+    expect(exported.json.category).toBe("partner_on_site_summary");
+    expect(exported.json.outside_mlip_release_gate).toBe(false);
+    expect((exported.json.run as Record<string, unknown>).can_claim_success).toBe(true);
+    expect(JSON.stringify(exported.json)).not.toContain("partner-lab-1");
   });
 });

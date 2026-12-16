@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -24,6 +25,122 @@ use std::time::{Duration, Instant};
 
 const MAX_ALLOWED_RUNTIME_SECONDS: u64 = 900; // Hard 15-minute ceiling per Stage 3 budget rule.
 const HALIDE_TASK_BYTES_PER_ROW: usize = 16;
+const RADIAL_SIM_BYTES_PER_ROW: usize = 32;
+const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
+
+const RADIAL_PAIR_PTX_KERNEL: &str = r#".version 6.0
+.target sm_60
+.address_size 64
+
+.visible .entry radial_pair_dynamics_v1(
+    .param .u64 param_in,
+    .param .u64 param_out,
+    .param .u32 param_n
+)
+{
+    .reg .pred %p<3>;
+    .reg .b32  %r<7>;
+    .reg .b64  %rd<8>;
+    .reg .f64  %fd<24>;
+
+    ld.param.u64 %rd1, [param_in];
+    ld.param.u64 %rd2, [param_out];
+    ld.param.u32 %r1,  [param_n];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r2, %r2, %r3, %r4;
+
+    setp.ge.u32 %p1, %r2, %r1;
+    @%p1 bra DONE;
+
+    cvta.to.global.u64 %rd3, %rd1;
+    cvta.to.global.u64 %rd4, %rd2;
+
+    mul.wide.u32 %rd5, %r2, 56;
+    add.u64 %rd6, %rd3, %rd5;
+    ld.global.f64 %fd1, [%rd6];
+    ld.global.f64 %fd2, [%rd6+8];
+    ld.global.f64 %fd3, [%rd6+16];
+    ld.global.f64 %fd4, [%rd6+24];
+    ld.global.f64 %fd5, [%rd6+32];
+    ld.global.f64 %fd6, [%rd6+40];
+    ld.global.u32 %r5,  [%rd6+48];
+
+    mul.rn.f64 %fd7,  %fd5, 0d4010000000000000;
+    mul.rn.f64 %fd8,  %fd5, 0d4038000000000000;
+    mul.rn.f64 %fd9,  %fd4, 0d3FE0000000000000;
+    mul.rn.f64 %fd10, %fd1, 0d3FE0000000000000;
+
+    div.rn.f64 %fd13, %fd6, %fd2;
+    mul.rn.f64 %fd14, %fd13, %fd13;
+    mul.rn.f64 %fd15, %fd14, %fd14;
+    mul.rn.f64 %fd16, %fd15, %fd14;
+    mul.rn.f64 %fd17, %fd16, %fd16;
+    sub.rn.f64 %fd18, %fd17, %fd16;
+    mul.rn.f64 %fd19, %fd7, %fd18;
+    mul.rn.f64 %fd20, %fd17, 0d4000000000000000;
+    sub.rn.f64 %fd21, %fd20, %fd16;
+    mul.rn.f64 %fd22, %fd8, %fd21;
+    div.rn.f64 %fd23, %fd22, %fd2;
+    div.rn.f64 %fd12, %fd23, %fd1;
+
+    mul.rn.f64 %fd20, %fd3, %fd3;
+    mul.rn.f64 %fd21, %fd10, %fd20;
+    add.rn.f64 %fd11, %fd19, %fd21;
+
+    mov.u32 %r6, 0;
+LOOP_TOP:
+    setp.ge.u32 %p2, %r6, %r5;
+    @%p2 bra LOOP_END;
+
+    mul.rn.f64 %fd13, %fd9, %fd12;
+    add.rn.f64 %fd14, %fd3, %fd13;
+    mul.rn.f64 %fd15, %fd4, %fd14;
+    add.rn.f64 %fd2,  %fd2, %fd15;
+
+    div.rn.f64 %fd16, %fd6, %fd2;
+    mul.rn.f64 %fd17, %fd16, %fd16;
+    mul.rn.f64 %fd18, %fd17, %fd17;
+    mul.rn.f64 %fd19, %fd18, %fd17;
+    mul.rn.f64 %fd20, %fd19, %fd19;
+    mul.rn.f64 %fd21, %fd20, 0d4000000000000000;
+    sub.rn.f64 %fd22, %fd21, %fd19;
+    mul.rn.f64 %fd23, %fd8, %fd22;
+    div.rn.f64 %fd23, %fd23, %fd2;
+    div.rn.f64 %fd12, %fd23, %fd1;
+
+    mul.rn.f64 %fd13, %fd9, %fd12;
+    add.rn.f64 %fd3,  %fd14, %fd13;
+
+    add.u32 %r6, %r6, 1;
+    bra LOOP_TOP;
+
+LOOP_END:
+    div.rn.f64 %fd13, %fd6, %fd2;
+    mul.rn.f64 %fd14, %fd13, %fd13;
+    mul.rn.f64 %fd15, %fd14, %fd14;
+    mul.rn.f64 %fd16, %fd15, %fd14;
+    mul.rn.f64 %fd17, %fd16, %fd16;
+    sub.rn.f64 %fd18, %fd17, %fd16;
+    mul.rn.f64 %fd19, %fd7, %fd18;
+    mul.rn.f64 %fd20, %fd3, %fd3;
+    mul.rn.f64 %fd21, %fd10, %fd20;
+    add.rn.f64 %fd22, %fd19, %fd21;
+    sub.rn.f64 %fd23, %fd22, %fd11;
+
+    mul.wide.u32 %rd5, %r2, 32;
+    add.u64 %rd7, %rd4, %rd5;
+    st.global.f64 [%rd7],    %fd2;
+    st.global.f64 [%rd7+8],  %fd3;
+    st.global.f64 [%rd7+16], %fd11;
+    st.global.f64 [%rd7+24], %fd23;
+
+DONE:
+    ret;
+}
+"#;
 
 const HALIDE_PTX_KERNEL: &str = r#".version 6.0
 .target sm_60
@@ -140,20 +257,34 @@ static uint64_t monotonic_us(void) {
 
 int main(int argc, char** argv) {
     int probe_only = (argc >= 2 && strcmp(argv[1], "--probe") == 0);
+    int generic_single_buf = 0;
     const char* ptx_path = NULL;
+    const char* kernel_name = "halide_rounding_audit_v1";
     const char* in_path = NULL;
     const char* out_path = NULL;
     uint32_t n_rows = 0;
+    size_t in_row_bytes = 0;
+    size_t out_row_bytes = 0;
 
     if (!probe_only) {
-        if (argc != 5) {
-            fprintf(stderr, "usage: helper --probe | helper <ptx> <in.bin> <out.bin> <n_rows>\n");
+        if (argc == 5) {
+            ptx_path = argv[1];
+            in_path = argv[2];
+            out_path = argv[3];
+            n_rows = (uint32_t)strtoul(argv[4], NULL, 10);
+        } else if (argc == 8) {
+            generic_single_buf = 1;
+            ptx_path = argv[1];
+            kernel_name = argv[2];
+            in_path = argv[3];
+            out_path = argv[4];
+            n_rows = (uint32_t)strtoul(argv[5], NULL, 10);
+            in_row_bytes = (size_t)strtoull(argv[6], NULL, 10);
+            out_row_bytes = (size_t)strtoull(argv[7], NULL, 10);
+        } else {
+            fprintf(stderr, "usage: helper --probe | helper <ptx> <in.bin> <out.bin> <n_rows> | helper <ptx> <kernel> <in.bin> <out.bin> <n_rows> <in_row_bytes> <out_row_bytes>\n");
             return 2;
         }
-        ptx_path = argv[1];
-        in_path = argv[2];
-        out_path = argv[3];
-        n_rows = (uint32_t)strtoul(argv[4], NULL, 10);
     }
 
     void* lib = dlopen("libcuda.so.1", RTLD_LAZY);
@@ -238,19 +369,6 @@ int main(int argc, char** argv) {
         if (fread(ptx_buf, 1, (size_t)ptx_len, fp_ptx) != (size_t)ptx_len) die("fread_ptx", -1);
         fclose(fp_ptx);
 
-        size_t in_vec_bytes = (size_t)n_rows * sizeof(double);
-        size_t out_bytes = (size_t)n_rows * 16;
-        double* h_base = (double*)malloc(in_vec_bytes);
-        double* h_frame = (double*)malloc(in_vec_bytes);
-        unsigned char* h_out = (unsigned char*)malloc(out_bytes);
-        if (!h_base || !h_frame || !h_out) die("malloc_host", -1);
-
-        FILE* fp_in = fopen(in_path, "rb");
-        if (!fp_in) die("fopen_in", -1);
-        if (fread(h_base, 1, in_vec_bytes, fp_in) != in_vec_bytes) die("fread_base", -1);
-        if (fread(h_frame, 1, in_vec_bytes, fp_in) != in_vec_bytes) die("fread_frame", -1);
-        fclose(fp_in);
-
         CUcontext ctx = NULL;
         rc = p_cuCtxCreate(&ctx, 0, dev);
         if (rc != 0) die("cuCtxCreate", rc);
@@ -260,51 +378,109 @@ int main(int argc, char** argv) {
         if (rc != 0) die("cuModuleLoadData", rc);
 
         CUfunction fn = NULL;
-        rc = p_cuModuleGetFunction(&fn, mod, "halide_rounding_audit_v1");
+        rc = p_cuModuleGetFunction(&fn, mod, kernel_name);
         if (rc != 0) die("cuModuleGetFunction", rc);
 
-        CUdeviceptr d_base = 0, d_frame = 0, d_out = 0;
-        rc = p_cuMemAlloc(&d_base, in_vec_bytes);
-        if (rc != 0) die("cuMemAlloc_base", rc);
-        rc = p_cuMemAlloc(&d_frame, in_vec_bytes);
-        if (rc != 0) die("cuMemAlloc_frame", rc);
-        rc = p_cuMemAlloc(&d_out, out_bytes);
-        if (rc != 0) die("cuMemAlloc_out", rc);
-
-        rc = p_cuMemcpyHtoD(d_base, h_base, in_vec_bytes);
-        if (rc != 0) die("cuMemcpyHtoD_base", rc);
-        rc = p_cuMemcpyHtoD(d_frame, h_frame, in_vec_bytes);
-        if (rc != 0) die("cuMemcpyHtoD_frame", rc);
-
-        void* args[4] = { &d_base, &d_frame, &d_out, &n_rows };
         unsigned int block_x = 128;
         unsigned int grid_x = (n_rows + block_x - 1) / block_x;
 
-        uint64_t t0 = monotonic_us();
-        rc = p_cuLaunchKernel(fn, grid_x, 1, 1, block_x, 1, 1, 0, NULL, args, NULL);
-        if (rc != 0) die("cuLaunchKernel", rc);
-        rc = p_cuCtxSynchronize();
-        if (rc != 0) die("cuCtxSynchronize", rc);
-        kernel_us = monotonic_us() - t0;
+        if (!generic_single_buf) {
+            size_t in_vec_bytes = (size_t)n_rows * sizeof(double);
+            size_t out_bytes = (size_t)n_rows * 16;
+            double* h_base = (double*)malloc(in_vec_bytes);
+            double* h_frame = (double*)malloc(in_vec_bytes);
+            unsigned char* h_out = (unsigned char*)malloc(out_bytes);
+            if (!h_base || !h_frame || !h_out) die("malloc_host", -1);
 
-        rc = p_cuMemcpyDtoH(h_out, d_out, out_bytes);
-        if (rc != 0) die("cuMemcpyDtoH_out", rc);
+            FILE* fp_in = fopen(in_path, "rb");
+            if (!fp_in) die("fopen_in", -1);
+            if (fread(h_base, 1, in_vec_bytes, fp_in) != in_vec_bytes) die("fread_base", -1);
+            if (fread(h_frame, 1, in_vec_bytes, fp_in) != in_vec_bytes) die("fread_frame", -1);
+            fclose(fp_in);
 
-        p_cuMemFree(d_base);
-        p_cuMemFree(d_frame);
-        p_cuMemFree(d_out);
+            CUdeviceptr d_base = 0, d_frame = 0, d_out = 0;
+            rc = p_cuMemAlloc(&d_base, in_vec_bytes);
+            if (rc != 0) die("cuMemAlloc_base", rc);
+            rc = p_cuMemAlloc(&d_frame, in_vec_bytes);
+            if (rc != 0) die("cuMemAlloc_frame", rc);
+            rc = p_cuMemAlloc(&d_out, out_bytes);
+            if (rc != 0) die("cuMemAlloc_out", rc);
+
+            rc = p_cuMemcpyHtoD(d_base, h_base, in_vec_bytes);
+            if (rc != 0) die("cuMemcpyHtoD_base", rc);
+            rc = p_cuMemcpyHtoD(d_frame, h_frame, in_vec_bytes);
+            if (rc != 0) die("cuMemcpyHtoD_frame", rc);
+
+            void* args[4] = { &d_base, &d_frame, &d_out, &n_rows };
+            uint64_t t0 = monotonic_us();
+            rc = p_cuLaunchKernel(fn, grid_x, 1, 1, block_x, 1, 1, 0, NULL, args, NULL);
+            if (rc != 0) die("cuLaunchKernel", rc);
+            rc = p_cuCtxSynchronize();
+            if (rc != 0) die("cuCtxSynchronize", rc);
+            kernel_us = monotonic_us() - t0;
+
+            rc = p_cuMemcpyDtoH(h_out, d_out, out_bytes);
+            if (rc != 0) die("cuMemcpyDtoH_out", rc);
+
+            p_cuMemFree(d_base);
+            p_cuMemFree(d_frame);
+            p_cuMemFree(d_out);
+
+            FILE* fp_out = fopen(out_path, "wb");
+            if (!fp_out) die("fopen_out", -1);
+            if (fwrite(h_out, 1, out_bytes, fp_out) != out_bytes) die("fwrite_out", -1);
+            fclose(fp_out);
+
+            free(h_base);
+            free(h_frame);
+            free(h_out);
+        } else {
+            size_t in_bytes = (size_t)n_rows * in_row_bytes;
+            size_t out_bytes = (size_t)n_rows * out_row_bytes;
+            unsigned char* h_in = (unsigned char*)malloc(in_bytes);
+            unsigned char* h_out = (unsigned char*)malloc(out_bytes);
+            if (!h_in || !h_out) die("malloc_host", -1);
+
+            FILE* fp_in = fopen(in_path, "rb");
+            if (!fp_in) die("fopen_in", -1);
+            if (fread(h_in, 1, in_bytes, fp_in) != in_bytes) die("fread_in", -1);
+            fclose(fp_in);
+
+            CUdeviceptr d_in = 0, d_out = 0;
+            rc = p_cuMemAlloc(&d_in, in_bytes);
+            if (rc != 0) die("cuMemAlloc_in", rc);
+            rc = p_cuMemAlloc(&d_out, out_bytes);
+            if (rc != 0) die("cuMemAlloc_out", rc);
+
+            rc = p_cuMemcpyHtoD(d_in, h_in, in_bytes);
+            if (rc != 0) die("cuMemcpyHtoD_in", rc);
+
+            void* args[3] = { &d_in, &d_out, &n_rows };
+            uint64_t t0 = monotonic_us();
+            rc = p_cuLaunchKernel(fn, grid_x, 1, 1, block_x, 1, 1, 0, NULL, args, NULL);
+            if (rc != 0) die("cuLaunchKernel", rc);
+            rc = p_cuCtxSynchronize();
+            if (rc != 0) die("cuCtxSynchronize", rc);
+            kernel_us = monotonic_us() - t0;
+
+            rc = p_cuMemcpyDtoH(h_out, d_out, out_bytes);
+            if (rc != 0) die("cuMemcpyDtoH_out", rc);
+
+            p_cuMemFree(d_in);
+            p_cuMemFree(d_out);
+
+            FILE* fp_out = fopen(out_path, "wb");
+            if (!fp_out) die("fopen_out", -1);
+            if (fwrite(h_out, 1, out_bytes, fp_out) != out_bytes) die("fwrite_out", -1);
+            fclose(fp_out);
+
+            free(h_in);
+            free(h_out);
+        }
+
         p_cuModuleUnload(mod);
         p_cuCtxDestroy(ctx);
-
-        FILE* fp_out = fopen(out_path, "wb");
-        if (!fp_out) die("fopen_out", -1);
-        if (fwrite(h_out, 1, out_bytes, fp_out) != out_bytes) die("fwrite_out", -1);
-        fclose(fp_out);
-
         free(ptx_buf);
-        free(h_base);
-        free(h_frame);
-        free(h_out);
     }
 
     printf(
@@ -379,6 +555,9 @@ enum Commands {
         /// Deterministically exit after R2 staging before D1 commit (fault-injection rehearsal).
         #[arg(long, default_value_t = false)]
         exit_after_stage: bool,
+        /// Local on-site private partner data file for `partner-summary-evaluation@v1` (never uploaded).
+        #[arg(long)]
+        on_site_data: Option<PathBuf>,
     },
 }
 
@@ -404,11 +583,94 @@ pub struct HalideCsvRow {
     pub frame_ev: f64,
 }
 
+#[derive(Debug, Clone)]
+pub struct RadialSimCsvRow {
+    pub config_id: String,
+    pub mass_ev_fs2_per_ang2: f64,
+    pub r0_angstrom: f64,
+    pub v0_angstrom_per_fs: f64,
+    pub dt_fs: f64,
+    pub steps: u32,
+    pub epsilon_ev: f64,
+    pub sigma_angstrom: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerEvalManifestRecord {
+    pub record_id: String,
+    pub domain: String,
+    pub parent_family_id: String,
+    pub raw_coordinates_sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerEvalManifest {
+    pub schema: String,
+    pub study_id: String,
+    pub policy_id: String,
+    pub act_threshold: f64,
+    pub abstain_threshold: f64,
+    pub records: Vec<PartnerEvalManifestRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerOnSitePrivateRecord {
+    pub record_id: String,
+    pub coordinates_xyz: String,
+    pub adviser_score: f64,
+    pub baseline_loss: f64,
+    pub intervened_loss: f64,
+    pub is_ambiguous: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerOnSitePrivateFile {
+    pub schema: String,
+    pub study_id: String,
+    pub records: Vec<PartnerOnSitePrivateRecord>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerSummaryCounts {
+    pub keep_baseline: usize,
+    pub intervene: usize,
+    pub abstain: usize,
+    pub harmful_interventions: usize,
+    pub ambiguous_resolved_or_abstained: usize,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerSummaryMetrics {
+    pub baseline_total_loss: f64,
+    pub policy_total_loss: f64,
+    pub mean_baseline_loss: f64,
+    pub mean_policy_loss: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PartnerPartSummary {
+    pub schema: String,
+    pub part_id: String,
+    pub start_row: usize,
+    pub end_row: usize,
+    pub evaluated_records: usize,
+    pub raw_coordinates_retained_on_site: bool,
+    pub verified_coordinates_commitment_sha256: String,
+    pub counts: PartnerSummaryCounts,
+    pub metrics: PartnerSummaryMetrics,
+}
+
+fn default_halide_task_id() -> String {
+    "halide-rounding-audit@v1".to_string()
+}
+
 #[derive(Debug, Deserialize)]
 struct ClaimResponse {
     attempt: ClaimAttemptInfo,
     part: ClaimPartInfo,
     spec_sha256: String,
+    #[serde(default = "default_halide_task_id")]
+    task_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -540,6 +802,375 @@ pub fn compute_halide_shard_cpu(rows: &[HalideCsvRow]) -> Vec<u8> {
         out.extend_from_slice(&late32.to_le_bytes());
     }
     out
+}
+
+pub fn parse_radial_sim_csv(bytes: &[u8]) -> Result<Vec<RadialSimCsvRow>> {
+    let text = std::str::from_utf8(bytes).context("simulation CSV is not valid UTF-8")?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines
+        .next()
+        .ok_or_else(|| anyhow!("simulation CSV is empty"))?;
+    let headers: Vec<&str> = header_line.split(',').map(|s| s.trim()).collect();
+
+    let col_idx = |name: &str| -> Result<usize> {
+        headers
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| anyhow!("missing '{name}' column in simulation CSV"))
+    };
+
+    let i_id = col_idx("config_id")?;
+    let i_mass = col_idx("mass_ev_fs2_per_ang2")?;
+    let i_r0 = col_idx("r0_angstrom")?;
+    let i_v0 = col_idx("v0_angstrom_per_fs")?;
+    let i_dt = col_idx("dt_fs")?;
+    let i_steps = col_idx("steps")?;
+    let i_eps = col_idx("epsilon_ev")?;
+    let i_sig = col_idx("sigma_angstrom")?;
+    let max_idx = *[i_id, i_mass, i_r0, i_v0, i_dt, i_steps, i_eps, i_sig]
+        .iter()
+        .max()
+        .unwrap();
+
+    let mut rows = Vec::new();
+    for (line_idx, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if cols.len() <= max_idx {
+            bail!("malformed simulation CSV row at data line {}", line_idx + 1);
+        }
+        let config_id = cols[i_id].to_string();
+        let mass: f64 = cols[i_mass].parse()?;
+        let r0: f64 = cols[i_r0].parse()?;
+        let v0: f64 = cols[i_v0].parse()?;
+        let dt: f64 = cols[i_dt].parse()?;
+        let steps: u32 = cols[i_steps].parse()?;
+        let eps: f64 = cols[i_eps].parse()?;
+        let sig: f64 = cols[i_sig].parse()?;
+        if config_id.is_empty()
+            || !mass.is_finite()
+            || mass <= 0.0
+            || !r0.is_finite()
+            || r0 <= 0.0
+            || !v0.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || steps == 0
+            || steps > 100_000
+            || !eps.is_finite()
+            || eps <= 0.0
+            || !sig.is_finite()
+            || sig <= 0.0
+        {
+            bail!(
+                "invalid physical simulation parameters at data line {}",
+                line_idx + 1
+            );
+        }
+        rows.push(RadialSimCsvRow {
+            config_id,
+            mass_ev_fs2_per_ang2: mass,
+            r0_angstrom: r0,
+            v0_angstrom_per_fs: v0,
+            dt_fs: dt,
+            steps,
+            epsilon_ev: eps,
+            sigma_angstrom: sig,
+        });
+    }
+    Ok(rows)
+}
+
+/// Pure-Rust IEEE-754 binary64 Velocity-Verlet LJ 12-6 radial trajectory integrator.
+/// Uses the exact non-FMA operation order matched in `RADIAL_PAIR_PTX_KERNEL` (`.rn.f64`).
+/// Packs little-endian `<dddd` (32 bytes/row: `final_r`, `final_v`, `initial_energy`, `energy_drift`).
+pub fn compute_radial_sim_shard_cpu(rows: &[RadialSimCsvRow]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(rows.len() * RADIAL_SIM_BYTES_PER_ROW);
+    for row in rows {
+        let mass = row.mass_ev_fs2_per_ang2;
+        let mut r = row.r0_angstrom;
+        let mut v = row.v0_angstrom_per_fs;
+        let dt = row.dt_fs;
+        let eps = row.epsilon_ev;
+        let sig = row.sigma_angstrom;
+
+        let four_eps = eps * 4.0_f64;
+        let twentyfour_eps = eps * 24.0_f64;
+        let half_dt = dt * 0.5_f64;
+        let half_mass = mass * 0.5_f64;
+
+        let u0 = sig / r;
+        let u2_0 = u0 * u0;
+        let u4_0 = u2_0 * u2_0;
+        let u6_0 = u4_0 * u2_0;
+        let u12_0 = u6_0 * u6_0;
+        let pot0 = four_eps * (u12_0 - u6_0);
+        let force0 = (twentyfour_eps * ((u12_0 * 2.0_f64) - u6_0)) / r;
+        let mut acc = force0 / mass;
+        let e0 = pot0 + (half_mass * (v * v));
+
+        for _ in 0..row.steps {
+            let v_half = v + (half_dt * acc);
+            r += dt * v_half;
+            if !r.is_finite() || r <= 0.0 {
+                bail!(
+                    "non-positive radial separation encountered for '{}'",
+                    row.config_id
+                );
+            }
+            let u = sig / r;
+            let u2 = u * u;
+            let u4 = u2 * u2;
+            let u6 = u4 * u2;
+            let u12 = u6 * u6;
+            let force = (twentyfour_eps * ((u12 * 2.0_f64) - u6)) / r;
+            acc = force / mass;
+            v = v_half + (half_dt * acc);
+        }
+
+        let uf = sig / r;
+        let u2_f = uf * uf;
+        let u4_f = u2_f * u2_f;
+        let u6_f = u4_f * u2_f;
+        let u12_f = u6_f * u6_f;
+        let pot_f = four_eps * (u12_f - u6_f);
+        let e_f = pot_f + (half_mass * (v * v));
+        let drift = e_f - e0;
+
+        if !r.is_finite() || !v.is_finite() || !e0.is_finite() || !drift.is_finite() {
+            bail!("non-finite trajectory output for '{}'", row.config_id);
+        }
+
+        out.extend_from_slice(&r.to_le_bytes());
+        out.extend_from_slice(&v.to_le_bytes());
+        out.extend_from_slice(&e0.to_le_bytes());
+        out.extend_from_slice(&drift.to_le_bytes());
+    }
+    Ok(out)
+}
+
+pub fn assert_no_raw_coordinates_in_json(value: &serde_json::Value, path: &str) -> Result<()> {
+    const FORBIDDEN: &[&str] = &[
+        "positions",
+        "coords",
+        "coordinates",
+        "coordinates_xyz",
+        "xyz",
+        "atomic_positions",
+        "cartesian",
+        "frac_coords",
+        "fractional_coordinates",
+        "lattice",
+        "cell",
+        "cell_vectors",
+        "species",
+        "atomic_numbers",
+        "trajectory",
+        "poscar",
+        "cif",
+    ];
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            Ok(())
+        }
+        serde_json::Value::String(s) => {
+            for line in s.lines() {
+                let tokens: Vec<&str> = line.split_whitespace().collect();
+                if tokens.len() == 4 {
+                    let elem = tokens[0];
+                    let is_elem = !elem.is_empty()
+                        && elem.len() <= 2
+                        && elem.as_bytes()[0].is_ascii_uppercase()
+                        && elem.bytes().skip(1).all(|b| b.is_ascii_lowercase());
+                    if is_elem
+                        && tokens[1].parse::<f64>().is_ok()
+                        && tokens[2].parse::<f64>().is_ok()
+                        && tokens[3].parse::<f64>().is_ok()
+                    {
+                        bail!("raw XYZ atomic coordinate line prohibited at '{path}'");
+                    }
+                }
+            }
+            Ok(())
+        }
+        serde_json::Value::Array(items) => {
+            if !items.is_empty()
+                && items.iter().all(|it| {
+                    it.as_array().is_some_and(|arr| {
+                        arr.len() == 3 && arr.iter().all(|c| c.as_f64().is_some())
+                    })
+                })
+            {
+                bail!("raw 3D coordinate matrix prohibited at '{path}'");
+            }
+            for (idx, item) in items.iter().enumerate() {
+                assert_no_raw_coordinates_in_json(item, &format!("{path}[{idx}]"))?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let norm = k.trim().to_ascii_lowercase().replace('-', "_");
+                if FORBIDDEN.contains(&norm.as_str()) {
+                    bail!("prohibited raw-coordinate key '{k}' at '{path}'");
+                }
+                assert_no_raw_coordinates_in_json(v, &format!("{path}.{k}"))?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Evaluate `partner-summary-evaluation@v1` locally against private on-site coordinates.
+/// Verifies every structure's SHA-256 against the public manifest commitment without ever
+/// including raw coordinates in the outgoing summary bytes.
+pub fn compute_partner_summary_cpu(
+    manifest_bytes: &[u8],
+    part_id: &str,
+    start_row: usize,
+    end_row: usize,
+    on_site_path: &Path,
+) -> Result<Vec<u8>> {
+    let manifest_val: serde_json::Value =
+        serde_json::from_slice(manifest_bytes).context("invalid partner manifest JSON")?;
+    assert_no_raw_coordinates_in_json(&manifest_val, "$")?;
+    let manifest: PartnerEvalManifest =
+        serde_json::from_value(manifest_val).context("malformed partner manifest schema")?;
+    if manifest.schema != "dev.lupine.partner-eval-manifest/v1" {
+        bail!("unexpected partner manifest schema '{}'", manifest.schema);
+    }
+    if start_row >= end_row || end_row > manifest.records.len() {
+        bail!(
+            "part row slice [{}..{}) out of bounds for {} partner manifest records",
+            start_row,
+            end_row,
+            manifest.records.len()
+        );
+    }
+
+    let private_raw = fs::read(on_site_path).with_context(|| {
+        format!(
+            "failed reading local on-site private data '{}'",
+            on_site_path.display()
+        )
+    })?;
+    let private_file: PartnerOnSitePrivateFile =
+        serde_json::from_slice(&private_raw).context("malformed on-site private JSON file")?;
+    if private_file.schema != "dev.lupine.partner-onsite-private/v1" {
+        bail!(
+            "unexpected on-site private data schema '{}'",
+            private_file.schema
+        );
+    }
+    if private_file.study_id != manifest.study_id {
+        bail!(
+            "on-site study_id '{}' disagrees with manifest study_id '{}'",
+            private_file.study_id,
+            manifest.study_id
+        );
+    }
+
+    let mut private_by_id: HashMap<&str, &PartnerOnSitePrivateRecord> = HashMap::new();
+    let mut seen = HashSet::new();
+    for rec in &private_file.records {
+        if !seen.insert(rec.record_id.as_str()) {
+            bail!("duplicate record_id '{}' in on-site data", rec.record_id);
+        }
+        private_by_id.insert(rec.record_id.as_str(), rec);
+    }
+
+    let mut keep_baseline = 0_usize;
+    let mut intervene = 0_usize;
+    let mut abstain = 0_usize;
+    let mut harmful_interventions = 0_usize;
+    let mut ambiguous_resolved_or_abstained = 0_usize;
+    let mut baseline_total_loss = 0.0_f64;
+    let mut policy_total_loss = 0.0_f64;
+    let mut verified_shas = Vec::with_capacity(end_row - start_row);
+
+    for manifest_rec in &manifest.records[start_row..end_row] {
+        let local_rec = private_by_id
+            .get(manifest_rec.record_id.as_str())
+            .copied()
+            .ok_or_else(|| {
+                anyhow!(
+                    "on-site data missing pre-committed record '{}'",
+                    manifest_rec.record_id
+                )
+            })?;
+        let actual_coord_sha = sha256_hex(local_rec.coordinates_xyz.as_bytes());
+        if actual_coord_sha != manifest_rec.raw_coordinates_sha256 {
+            bail!(
+                "on-site coordinate SHA-256 mismatch for '{}': expected {}, got {}",
+                manifest_rec.record_id,
+                manifest_rec.raw_coordinates_sha256,
+                actual_coord_sha
+            );
+        }
+        if !local_rec.adviser_score.is_finite()
+            || !local_rec.baseline_loss.is_finite()
+            || local_rec.baseline_loss < 0.0
+            || !local_rec.intervened_loss.is_finite()
+            || local_rec.intervened_loss < 0.0
+        {
+            bail!(
+                "non-finite or negative loss in on-site record '{}'",
+                local_rec.record_id
+            );
+        }
+
+        verified_shas.push(actual_coord_sha);
+        baseline_total_loss += local_rec.baseline_loss;
+
+        if local_rec.adviser_score >= manifest.abstain_threshold {
+            abstain += 1;
+            if local_rec.is_ambiguous {
+                ambiguous_resolved_or_abstained += 1;
+            }
+        } else if local_rec.adviser_score >= manifest.act_threshold {
+            intervene += 1;
+            policy_total_loss += local_rec.intervened_loss;
+            if local_rec.intervened_loss > local_rec.baseline_loss + 1e-12 {
+                harmful_interventions += 1;
+            }
+            if local_rec.is_ambiguous && local_rec.intervened_loss <= local_rec.baseline_loss {
+                ambiguous_resolved_or_abstained += 1;
+            }
+        } else {
+            keep_baseline += 1;
+            policy_total_loss += local_rec.baseline_loss;
+        }
+    }
+
+    let n = end_row - start_row;
+    let commitment = sha256_hex(verified_shas.join("\n").as_bytes());
+    let summary = PartnerPartSummary {
+        schema: "dev.lupine.partner-part-summary/v1".to_string(),
+        part_id: part_id.to_string(),
+        start_row,
+        end_row,
+        evaluated_records: n,
+        raw_coordinates_retained_on_site: true,
+        verified_coordinates_commitment_sha256: commitment,
+        counts: PartnerSummaryCounts {
+            keep_baseline,
+            intervene,
+            abstain,
+            harmful_interventions,
+            ambiguous_resolved_or_abstained,
+        },
+        metrics: PartnerSummaryMetrics {
+            baseline_total_loss,
+            policy_total_loss,
+            mean_baseline_loss: baseline_total_loss / (n as f64),
+            mean_policy_loss: policy_total_loss / (n as f64),
+        },
+    };
+
+    let summary_val = serde_json::to_value(&summary)?;
+    assert_no_raw_coordinates_in_json(&summary_val, "$")?;
+    let mut out = serde_json::to_vec(&summary)?;
+    out.push(b'\n');
+    Ok(out)
 }
 
 fn ensure_cuda_helper_binary(work_dir: &Path) -> Result<PathBuf> {
@@ -740,6 +1371,108 @@ pub fn compute_halide_shard_cuda(rows: &[HalideCsvRow]) -> Result<(Vec<u8>, Devi
     Ok((packed, provenance))
 }
 
+pub fn compute_radial_sim_shard_cuda(
+    rows: &[RadialSimCsvRow],
+) -> Result<(Vec<u8>, DeviceProvenance)> {
+    if rows.is_empty() {
+        bail!("cannot execute CUDA simulation shard on empty row slice");
+    }
+    let root = cuda_scratch_root();
+    let helper = ensure_cuda_helper_binary(&root)?;
+    let run_tag = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
+    let job_dir = root.join(format!("job-sim-{run_tag}"));
+    fs::create_dir_all(&job_dir)?;
+
+    struct CleanupDir(PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = CleanupDir(job_dir.clone());
+
+    let ptx_path = job_dir.join("radial_pair_dynamics_v1.ptx");
+    let in_path = job_dir.join("inputs.sim56.bin");
+    let out_path = job_dir.join("outputs.dddd.bin");
+
+    fs::write(&ptx_path, RADIAL_PAIR_PTX_KERNEL.as_bytes())?;
+
+    let mut input_blob = Vec::with_capacity(rows.len() * 56);
+    for r in rows {
+        input_blob.extend_from_slice(&r.mass_ev_fs2_per_ang2.to_le_bytes());
+        input_blob.extend_from_slice(&r.r0_angstrom.to_le_bytes());
+        input_blob.extend_from_slice(&r.v0_angstrom_per_fs.to_le_bytes());
+        input_blob.extend_from_slice(&r.dt_fs.to_le_bytes());
+        input_blob.extend_from_slice(&r.epsilon_ev.to_le_bytes());
+        input_blob.extend_from_slice(&r.sigma_angstrom.to_le_bytes());
+        input_blob.extend_from_slice(&r.steps.to_le_bytes());
+        input_blob.extend_from_slice(&0_u32.to_le_bytes());
+    }
+    fs::write(&in_path, &input_blob)?;
+
+    let output = Command::new(&helper)
+        .arg(&ptx_path)
+        .arg("radial_pair_dynamics_v1")
+        .arg(&in_path)
+        .arg(&out_path)
+        .arg(rows.len().to_string())
+        .arg("56")
+        .arg("32")
+        .output()
+        .context("failed launching CUDA Driver PTX radial simulation kernel")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("CUDA PTX simulation execution failed: {}", stderr.trim());
+    }
+
+    let meta: CudaHelperMeta = serde_json::from_slice(&output.stdout)
+        .context("malformed JSON telemetry from CUDA PTX simulation execution")?;
+    if !meta.cuda_used || meta.gpu_name.trim().is_empty() {
+        bail!("CUDA PTX runner returned without confirming physical GPU execution");
+    }
+
+    let packed = fs::read(&out_path).context("missing CUDA PTX simulation output file")?;
+    let expected_len = rows.len() * RADIAL_SIM_BYTES_PER_ROW;
+    if packed.len() != expected_len {
+        bail!(
+            "CUDA PTX simulation output byte count mismatch: expected {expected_len}, got {}",
+            packed.len()
+        );
+    }
+
+    for (idx, chunk) in packed.chunks_exact(RADIAL_SIM_BYTES_PER_ROW).enumerate() {
+        let r = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
+        let v = f64::from_le_bytes(chunk[8..16].try_into().unwrap());
+        let e0 = f64::from_le_bytes(chunk[16..24].try_into().unwrap());
+        let drift = f64::from_le_bytes(chunk[24..32].try_into().unwrap());
+        if !r.is_finite() || r <= 0.0 || !v.is_finite() || !e0.is_finite() || !drift.is_finite() {
+            bail!("non-finite or non-positive radial trajectory detected in CUDA PTX row {idx}");
+        }
+    }
+
+    let provenance = DeviceProvenance {
+        runtime: "rust-native-cuda-driver-ptx-no-python",
+        device_kind: ExecutionDevice::Cuda,
+        cuda_used: true,
+        gpu_name: Some(meta.gpu_name),
+        gpu_uuid: Some(meta.gpu_uuid),
+        compute_capability: Some(meta.compute_capability),
+        cuda_driver_version: Some(meta.cuda_driver_version),
+        vram_mib: Some(meta.vram_mib),
+        ptx_sha256: Some(sha256_hex(RADIAL_PAIR_PTX_KERNEL.as_bytes())),
+        kernel_elapsed_us: Some(meta.kernel_elapsed_us),
+        dtype_assertions: vec![
+            "ieee754-binary64-ptx-add.rn.f64",
+            "ieee754-binary64-ptx-sub.rn.f64",
+            "ieee754-binary64-ptx-mul.rn.f64",
+            "ieee754-binary64-ptx-div.rn.f64",
+        ],
+    };
+
+    Ok((packed, provenance))
+}
+
 #[derive(Debug, Serialize)]
 struct SessionExecutionReceipt {
     status: &'static str,
@@ -771,6 +1504,7 @@ async fn execute_session_part(
     lease_seconds: u64,
     hold_after_stage_seconds: u64,
     exit_after_stage: bool,
+    on_site_data: Option<PathBuf>,
 ) -> Result<SessionExecutionReceipt> {
     let started = Instant::now();
     // Fail closed upfront if `--device cuda` was requested and no physical GPU is available.
@@ -880,28 +1614,84 @@ async fn execute_session_part(
             );
         }
 
-        // 4. Parse rows and execute shard on verified target device
-        let all_rows = parse_halides_csv(&raw_csv)?;
-        if claim.part.end_row > all_rows.len() || claim.part.start_row >= claim.part.end_row {
-            bail!(
-                "part row slice [{}..{}) out of bounds for {} CSV rows",
-                claim.part.start_row,
-                claim.part.end_row,
-                all_rows.len()
-            );
-        }
-        let slice = &all_rows[claim.part.start_row..claim.part.end_row];
-        let (packed_bytes, final_device) = match device {
-            ExecutionDevice::Cpu => (compute_halide_shard_cpu(slice), initial_probe),
-            ExecutionDevice::Cuda => compute_halide_shard_cuda(slice)?,
+        // 4. Dispatch allowlisted task on verified target device
+        let (packed_bytes, final_device) = match claim.task_id.as_str() {
+            "halide-rounding-audit@v1" => {
+                let all_rows = parse_halides_csv(&raw_csv)?;
+                if claim.part.end_row > all_rows.len() || claim.part.start_row >= claim.part.end_row
+                {
+                    bail!(
+                        "part row slice [{}..{}) out of bounds for {} CSV rows",
+                        claim.part.start_row,
+                        claim.part.end_row,
+                        all_rows.len()
+                    );
+                }
+                let slice = &all_rows[claim.part.start_row..claim.part.end_row];
+                let res = match device {
+                    ExecutionDevice::Cpu => (compute_halide_shard_cpu(slice), initial_probe),
+                    ExecutionDevice::Cuda => compute_halide_shard_cuda(slice)?,
+                };
+                if res.0.len() != claim.part.expected_bytes {
+                    bail!(
+                        "computed shard byte count {} disagrees with part expected_bytes {}",
+                        res.0.len(),
+                        claim.part.expected_bytes
+                    );
+                }
+                res
+            }
+            "bounded-simulation-batch@v1" => {
+                let all_rows = parse_radial_sim_csv(&raw_csv)?;
+                if claim.part.end_row > all_rows.len() || claim.part.start_row >= claim.part.end_row
+                {
+                    bail!(
+                        "part row slice [{}..{}) out of bounds for {} simulation rows",
+                        claim.part.start_row,
+                        claim.part.end_row,
+                        all_rows.len()
+                    );
+                }
+                let slice = &all_rows[claim.part.start_row..claim.part.end_row];
+                let res = match device {
+                    ExecutionDevice::Cpu => (compute_radial_sim_shard_cpu(slice)?, initial_probe),
+                    ExecutionDevice::Cuda => compute_radial_sim_shard_cuda(slice)?,
+                };
+                if res.0.len() != claim.part.expected_bytes {
+                    bail!(
+                        "computed simulation shard byte count {} disagrees with part expected_bytes {}",
+                        res.0.len(),
+                        claim.part.expected_bytes
+                    );
+                }
+                res
+            }
+            "partner-summary-evaluation@v1" => {
+                if device != ExecutionDevice::Cpu {
+                    bail!("partner-summary-evaluation@v1 requires --device cpu on-site execution");
+                }
+                let local_path = on_site_data.as_deref().ok_or_else(|| {
+                    anyhow!(
+                        "--on-site-data <LOCAL_PATH> is required for partner-summary-evaluation@v1"
+                    )
+                })?;
+                let summary_bytes = compute_partner_summary_cpu(
+                    &raw_csv,
+                    &claim.part.part_id,
+                    claim.part.start_row,
+                    claim.part.end_row,
+                    local_path,
+                )?;
+                if summary_bytes.is_empty() || summary_bytes.len() > PARTNER_MAX_SUMMARY_BYTES {
+                    bail!(
+                        "partner summary byte length {} outside allowed 1..={PARTNER_MAX_SUMMARY_BYTES}",
+                        summary_bytes.len()
+                    );
+                }
+                (summary_bytes, initial_probe)
+            }
+            other => bail!("unsupported durable task_id '{other}'"),
         };
-        if packed_bytes.len() != claim.part.expected_bytes {
-            bail!(
-                "computed shard byte count {} disagrees with part expected_bytes {}",
-                packed_bytes.len(),
-                claim.part.expected_bytes
-            );
-        }
         let output_sha256 = sha256_hex(&packed_bytes);
 
         // 5. Stage content-addressed bytes to R2
@@ -1056,6 +1846,7 @@ fn main() -> Result<()> {
             max_runtime_seconds,
             hold_after_stage_seconds,
             exit_after_stage,
+            on_site_data,
         } => {
             if max_runtime_seconds == 0 || max_runtime_seconds > MAX_ALLOWED_RUNTIME_SECONDS {
                 bail!(
@@ -1087,6 +1878,7 @@ fn main() -> Result<()> {
                         lease_seconds,
                         hold_after_stage_seconds,
                         exit_after_stage,
+                        on_site_data,
                     ),
                 )
                 .await
@@ -1155,5 +1947,100 @@ mod tests {
         assert!(prov_a.cuda_used && prov_b.cuda_used);
         assert_eq!(sha256_hex(&cuda_a), EXPECTED_SHARD_A_SHA256);
         assert_eq!(sha256_hex(&cuda_b), EXPECTED_SHARD_B_SHA256);
+    }
+
+    #[test]
+    fn radial_simulation_batch_conserves_energy_and_matches_cuda_ptx_when_present() {
+        let csv = "\
+config_id,mass_ev_fs2_per_ang2,r0_angstrom,v0_angstrom_per_fs,dt_fs,steps,epsilon_ev,sigma_angstrom
+ar-1,103.64269,3.82,0.0005,0.5,250,0.0103,3.405
+kr-1,217.12,4.05,-0.0003,0.5,300,0.0140,3.633
+xe-1,340.10,4.42,0.0002,0.5,300,0.0198,3.975
+";
+        let rows = parse_radial_sim_csv(csv.as_bytes()).expect("parse radial sim CSV");
+        assert_eq!(rows.len(), 3);
+        let cpu_bytes = compute_radial_sim_shard_cpu(&rows).expect("CPU radial sim");
+        assert_eq!(cpu_bytes.len(), 3 * 32);
+
+        for chunk in cpu_bytes.chunks_exact(32) {
+            let final_r = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
+            let drift = f64::from_le_bytes(chunk[24..32].try_into().unwrap());
+            assert!(final_r > 3.0 && final_r < 5.0);
+            assert!(
+                drift.abs() < 1e-6,
+                "Velocity-Verlet energy drift too large: {drift}"
+            );
+        }
+
+        if probe_device(ExecutionDevice::Cuda).is_ok() {
+            let (cuda_bytes, prov) =
+                compute_radial_sim_shard_cuda(&rows).expect("CUDA PTX radial sim");
+            assert!(prov.cuda_used);
+            assert_eq!(
+                cpu_bytes, cuda_bytes,
+                "CUDA .rn.f64 PTX must match CPU IEEE-754 binary64 bit-for-bit"
+            );
+        }
+    }
+
+    #[test]
+    fn partner_summary_keeps_coordinates_on_site_and_rejects_commitment_tampering() {
+        let coord1 = "Fe 0.0000 0.0000 0.0000\nO 1.9800 0.0000 0.0000\n";
+        let coord2 = "Ni 0.0000 0.0000 0.0000\nO 2.0850 0.0000 0.0000\n";
+        let h1 = sha256_hex(coord1.as_bytes());
+        let h2 = sha256_hex(coord2.as_bytes());
+
+        let manifest = serde_json::json!({
+            "schema": "dev.lupine.partner-eval-manifest/v1",
+            "study_id": "partner-unit-test",
+            "policy_id": "selective_v1",
+            "act_threshold": 0.45,
+            "abstain_threshold": 0.75,
+            "records": [
+                {"record_id": "r1", "domain": "electronic_state", "parent_family_id": "f1", "raw_coordinates_sha256": h1},
+                {"record_id": "r2", "domain": "magnetic_order", "parent_family_id": "f2", "raw_coordinates_sha256": h2}
+            ]
+        });
+        let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+
+        let dir = env::temp_dir().join(format!("lupine-partner-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let onsite_path = dir.join("private_onsite.json");
+        let onsite = serde_json::json!({
+            "schema": "dev.lupine.partner-onsite-private/v1",
+            "study_id": "partner-unit-test",
+            "records": [
+                {"record_id": "r1", "coordinates_xyz": coord1, "adviser_score": 0.55, "baseline_loss": 0.80, "intervened_loss": 0.12, "is_ambiguous": true},
+                {"record_id": "r2", "coordinates_xyz": coord2, "adviser_score": 0.82, "baseline_loss": 1.10, "intervened_loss": 0.90, "is_ambiguous": true}
+            ]
+        });
+        fs::write(&onsite_path, serde_json::to_vec(&onsite).unwrap()).unwrap();
+
+        let summary_bytes =
+            compute_partner_summary_cpu(&manifest_bytes, "A", 0, 2, &onsite_path).unwrap();
+        let summary_text = std::str::from_utf8(&summary_bytes).unwrap();
+        assert!(!summary_text.contains("1.9800"));
+        assert!(!summary_text.contains("2.0850"));
+        let parsed: PartnerPartSummary = serde_json::from_slice(&summary_bytes).unwrap();
+        assert!(parsed.raw_coordinates_retained_on_site);
+        assert_eq!(parsed.counts.intervene, 1);
+        assert_eq!(parsed.counts.abstain, 1);
+        assert_eq!(parsed.counts.harmful_interventions, 0);
+
+        // Tampering with local coordinates must fail the pre-committed SHA-256 check!
+        let tampered_onsite = serde_json::json!({
+            "schema": "dev.lupine.partner-onsite-private/v1",
+            "study_id": "partner-unit-test",
+            "records": [
+                {"record_id": "r1", "coordinates_xyz": "Fe 0.0 0.0 0.0\nO 2.5000 0.0 0.0\n", "adviser_score": 0.55, "baseline_loss": 0.80, "intervened_loss": 0.12, "is_ambiguous": true},
+                {"record_id": "r2", "coordinates_xyz": coord2, "adviser_score": 0.82, "baseline_loss": 1.10, "intervened_loss": 0.90, "is_ambiguous": true}
+            ]
+        });
+        fs::write(&onsite_path, serde_json::to_vec(&tampered_onsite).unwrap()).unwrap();
+        let err =
+            compute_partner_summary_cpu(&manifest_bytes, "A", 0, 2, &onsite_path).unwrap_err();
+        assert!(err.to_string().contains("SHA-256 mismatch"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

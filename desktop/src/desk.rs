@@ -355,7 +355,8 @@ impl Desk {
                         .sum()
                 });
                 self.info(format!(
-                    "Offline integer check matched {bytes} packed <dff bytes across {}/{} parts ({} attempts, {} hold, {} refused late).",
+                    "Offline verification matched {bytes} bytes ({}) across {}/{} parts ({} attempts, {} hold, {} refused late).",
+                    checked.bundle.run.task_id,
                     checked.verified_parts_count,
                     checked.parts.len(),
                     checked.bundle.attempts.len(),
@@ -442,6 +443,7 @@ impl Desk {
         enum OpenedDocument {
             Study(Analysis, usize, String, bool),
             Durable(Arc<VerifiedDurableRun>),
+            ExperimentReceipt(String),
         }
         self.owner.run(|| {
             spawn(async move {
@@ -458,6 +460,10 @@ impl Desk {
                         if !csv && durable::is_durable_run_json(&data) {
                             let verified = durable::replay(&data)?;
                             return Ok::<_, String>(OpenedDocument::Durable(Arc::new(verified)));
+                        }
+                        if !csv && durable::is_experiment_receipt_json(&data) {
+                            let summary = durable::verify_experiment_receipt_offline(&data, false)?;
+                            return Ok::<_, String>(OpenedDocument::ExperimentReceipt(summary));
                         }
                         let (study, index) = if csv {
                             let study = Analysis::from_csv(&data, Settings::default())?;
@@ -514,6 +520,9 @@ impl Desk {
                         self.info(format!(
                             "Verified durable run {run_id} offline ({verified_parts}/{total_parts} parts verified). File SHA-256 {hash_prefix}…"
                         ));
+                    }
+                    Ok(Some(OpenedDocument::ExperimentReceipt(summary))) => {
+                        self.info(summary);
                     }
                     Ok(None) => {}
                     Err(err) => self.error(err),
