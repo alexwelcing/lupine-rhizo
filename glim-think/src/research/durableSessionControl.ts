@@ -1581,7 +1581,7 @@ export async function heartbeatDurableAttempt(
   if (grant.run_id !== params.run_id) {
     throw new DurableControlError("Session grant belongs to a different run", "foreign_run", 403);
   }
-  if (grant.revoked_at || Date.parse(grant.expires_at) <= now.getTime()) {
+  if (grant.revoked_at) {
     await appendDecision(env, {
       run_id: params.run_id,
       part_id: params.part_id,
@@ -1589,7 +1589,20 @@ export async function heartbeatDurableAttempt(
       actor_kind: "session",
       actor_id: grant.session_id,
       decision: "heartbeat_rejected",
-      reason_code: grant.revoked_at ? "revoked_grant" : "expired_grant",
+      reason_code: "revoked_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant has been revoked", "revoked_grant", 403);
+  }
+  if (Date.parse(grant.expires_at) <= now.getTime()) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "heartbeat_rejected",
+      reason_code: "expired_grant",
       created_at: nowIso,
     });
     throw new DurableControlError("Session grant is no longer active", "stale_heartbeat", 409);
@@ -1818,8 +1831,21 @@ export async function stageDurablePartArtifact(
     throw new DurableControlError("Part already has an accepted result from another attempt", "part_already_accepted", 409);
   }
 
+  if (grant.revoked_at !== null) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "upload_rejected",
+      reason_code: "revoked_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant has been revoked", "revoked_grant", 403);
+  }
+
   if (
-    grant.revoked_at !== null ||
     Date.parse(grant.expires_at) <= now.getTime() ||
     part.status !== "claimed" ||
     part.active_attempt_id !== attempt.attempt_id ||
@@ -2069,9 +2095,21 @@ export async function commitDurablePartResult(
     );
   }
 
-  // Case C: Stale, expired, or superseded attempt (e.g. late answer before replacement finishes).
+  // Case C: Explicitly revoked grant vs stale/expired/superseded attempt.
+  if (grant.revoked_at !== null) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      part_id: params.part_id,
+      attempt_id: params.attempt_id,
+      actor_kind: "session",
+      actor_id: grant.session_id,
+      decision: "result_rejected",
+      reason_code: "revoked_grant",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Session grant has been revoked", "revoked_grant", 403);
+  }
   if (
-    grant.revoked_at !== null ||
     Date.parse(grant.expires_at) <= now.getTime() ||
     part.status !== "claimed" ||
     part.active_attempt_id !== attempt.attempt_id ||
@@ -2541,7 +2579,18 @@ export async function cancelDurableExperimentRun(
     `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
   ).bind(params.run_id).first<DurableRunRecord>();
   if (!run) throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  if (!params.owner_id.trim()) {
+    throw new DurableControlError("Operator owner identity is required", "missing_operator_owner", 403);
+  }
   if (run.owner_id !== params.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      actor_kind: "operator",
+      actor_id: params.owner_id,
+      decision: "cancel_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
     throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
   }
   if (run.status === "completed") {
@@ -2615,7 +2664,18 @@ export async function rollbackDurableExperimentRun(
     `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
   ).bind(params.run_id).first<DurableRunRecord>();
   if (!run) throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  if (!params.owner_id.trim()) {
+    throw new DurableControlError("Operator owner identity is required", "missing_operator_owner", 403);
+  }
   if (run.owner_id !== params.owner_id) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      actor_kind: "operator",
+      actor_id: params.owner_id,
+      decision: "rollback_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
     throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
   }
 
@@ -2700,6 +2760,149 @@ export async function rollbackDurableExperimentRun(
     preserved_verified_parts: preservedVerifiedParts,
     unresolved_parts: unresolvedParts,
     forwarded_to_billable_provider: false,
+  };
+}
+
+export async function revokeDurableSessionGrants(
+  env: Pick<Env, "LEDGER">,
+  params: {
+    run_id: string;
+    owner_id: string;
+    grant_id?: string;
+    session_id?: string;
+    reason?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  run_id: string;
+  revoked_grant_ids: string[];
+  closed_attempts: string[];
+  held_parts: string[];
+  run_status: DurableRunStatus;
+}> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const ownerId = params.owner_id.trim();
+  if (!ownerId) {
+    throw new DurableControlError("Operator owner identity is required", "missing_operator_owner", 403);
+  }
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${params.run_id}' not found`, "run_not_found", 404);
+  }
+  if (run.owner_id !== ownerId) {
+    await appendDecision(env, {
+      run_id: params.run_id,
+      actor_kind: "operator",
+      actor_id: ownerId,
+      decision: "revoke_grants_rejected",
+      reason_code: "wrong_owner",
+      created_at: nowIso,
+    });
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+
+  const grantFilter = params.grant_id?.trim() || null;
+  const sessionFilter = params.session_id?.trim() || null;
+  const grantsRows = await env.LEDGER.prepare(
+    `SELECT * FROM durable_session_grants
+      WHERE run_id = ?1
+        AND revoked_at IS NULL
+        AND (?2 IS NULL OR grant_id = ?2)
+        AND (?3 IS NULL OR session_id = ?3)`,
+  ).bind(params.run_id, grantFilter, sessionFilter).all<DurableGrantRecord>();
+  const targetGrants = grantsRows.results ?? [];
+  const revokedGrantIds = targetGrants.map((g) => g.grant_id);
+  const revokeReason = params.reason?.trim() || "operator_revoked";
+
+  const closedAttempts: string[] = [];
+  const heldParts: string[] = [];
+
+  for (const g of targetGrants) {
+    await env.LEDGER.prepare(
+      `UPDATE durable_session_grants
+          SET revoked_at = ?2, revoke_reason = ?3
+        WHERE grant_id = ?1 AND revoked_at IS NULL`,
+    ).bind(g.grant_id, nowIso, revokeReason).run();
+
+    const activeAtts = await env.LEDGER.prepare(
+      `SELECT attempt_id, part_id
+         FROM durable_experiment_attempts
+        WHERE run_id = ?1 AND grant_id = ?2 AND status = 'active'`,
+    ).bind(params.run_id, g.grant_id).all<{ attempt_id: string; part_id: string }>();
+
+    for (const att of activeAtts.results ?? []) {
+      const batchRes = await env.LEDGER.batch([
+        env.LEDGER.prepare(
+          `UPDATE durable_experiment_parts
+              SET status = 'on_hold',
+                  active_attempt_id = NULL,
+                  lease_expires_at = NULL,
+                  updated_at = ?4
+            WHERE run_id = ?1
+              AND part_id = ?2
+              AND active_attempt_id = ?3
+              AND accepted_attempt_id IS NULL`,
+        ).bind(params.run_id, att.part_id, att.attempt_id, nowIso),
+        env.LEDGER.prepare(
+          `UPDATE durable_experiment_attempts
+              SET status = 'expired_hold',
+                  close_reason = 'grant_revoked',
+                  updated_at = ?3
+            WHERE attempt_id = ?1 AND run_id = ?2 AND status = 'active'`,
+        ).bind(att.attempt_id, params.run_id, nowIso),
+      ]);
+      if (Number(batchRes[1]?.meta?.changes ?? 0) === 1) {
+        closedAttempts.push(att.attempt_id);
+      }
+      if (Number(batchRes[0]?.meta?.changes ?? 0) === 1) {
+        heldParts.push(att.part_id);
+      }
+    }
+  }
+
+  await env.LEDGER.prepare(
+    `UPDATE durable_experiment_runs
+        SET status = 'on_hold', updated_at = ?2
+      WHERE run_id = ?1
+        AND status IN ('pending', 'active')
+        AND rollback_active = 0
+        AND EXISTS (
+          SELECT 1 FROM durable_experiment_parts p WHERE p.run_id = ?1 AND p.status = 'on_hold'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM durable_experiment_parts p
+           WHERE p.run_id = ?1 AND p.status = 'claimed' AND p.lease_expires_at > ?2
+        )`,
+  ).bind(params.run_id, nowIso).run();
+
+  const updatedRun = await env.LEDGER.prepare(
+    `SELECT status FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(params.run_id).first<{ status: DurableRunStatus }>();
+
+  await appendDecision(env, {
+    run_id: params.run_id,
+    actor_kind: "operator",
+    actor_id: ownerId,
+    decision: "session_grants_revoked",
+    reason_code: "operator_revoked_grant",
+    detail: {
+      revoked_grant_ids: revokedGrantIds,
+      closed_attempts: closedAttempts,
+      held_parts: heldParts,
+      reason: revokeReason,
+    },
+    created_at: nowIso,
+  });
+
+  return {
+    run_id: params.run_id,
+    revoked_grant_ids: revokedGrantIds,
+    closed_attempts: closedAttempts,
+    held_parts: heldParts,
+    run_status: updatedRun?.status ?? run.status,
   };
 }
 
@@ -3136,6 +3339,589 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+function timingSafeEqualFixed(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function resolveDurableTenantOperatorId(
+  authorization: string | undefined,
+  env: Pick<Env, "DURABLE_TENANT_TOKENS_JSON">,
+): Promise<string | null> {
+  const rawJson = env.DURABLE_TENANT_TOKENS_JSON?.trim();
+  if (!rawJson) return null;
+  const bearer = extractBearerToken(authorization);
+  if (!bearer.startsWith("lptenant_") || bearer.length < 24) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+
+  const presentedSha = await sha256HexText(bearer);
+  let matchedTenant: string | null = null;
+  for (const [rawKey, rawTenant] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof rawTenant !== "string" || !rawTenant.trim()) continue;
+    const expectedSha = rawKey.startsWith("sha256:")
+      ? rawKey.slice(7).trim().toLowerCase()
+      : /^[0-9a-f]{64}$/i.test(rawKey.trim())
+        ? rawKey.trim().toLowerCase()
+        : await sha256HexText(rawKey.trim());
+    if (timingSafeEqualFixed(expectedSha, presentedSha)) {
+      matchedTenant = rawTenant.trim();
+    }
+  }
+  return matchedTenant;
+}
+
+export interface DurableRouteAuth {
+  authorization?: string;
+  operatorId?: string;
+  internalTrusted?: boolean;
+  tenantScoped?: boolean;
+}
+
+export async function resolveDurableOperatorAuthFromRequest(
+  request: Request,
+  env: Pick<Env, "DURABLE_TENANT_TOKENS_JSON" | "INTERNAL_TASK_TOKEN" | "DEV_MODE">,
+): Promise<DurableRouteAuth> {
+  const authorization = request.headers.get("Authorization") ?? undefined;
+  const tenantOperatorId = await resolveDurableTenantOperatorId(authorization, env);
+  if (tenantOperatorId) {
+    return {
+      authorization,
+      operatorId: tenantOperatorId,
+      tenantScoped: true,
+      internalTrusted: false,
+    };
+  }
+  const internalToken = env.INTERNAL_TASK_TOKEN?.trim();
+  const presentedInternal = request.headers.get("X-Internal-Token") ?? "";
+  const internalTrusted = Boolean(
+    internalToken && presentedInternal && timingSafeEqualFixed(presentedInternal, internalToken),
+  );
+  if (internalTrusted || env.DEV_MODE === "true") {
+    return {
+      authorization,
+      operatorId:
+        request.headers.get("X-Lupine-Operator-Id")?.trim() ||
+        request.headers.get("Cf-Access-Authenticated-User-Email")?.trim() ||
+        undefined,
+      internalTrusted,
+      tenantScoped: false,
+    };
+  }
+  return {
+    authorization,
+    operatorId: request.headers.get("Cf-Access-Authenticated-User-Email")?.trim() || undefined,
+    internalTrusted: false,
+    tenantScoped: false,
+  };
+}
+
+function resolveAuthenticatedOwnerId(
+  auth: DurableRouteAuth,
+  bodyOwnerId?: unknown,
+): string {
+  const bodyStr = typeof bodyOwnerId === "string" ? bodyOwnerId.trim() : "";
+  if (auth.operatorId && auth.operatorId.trim().length > 0) {
+    const op = auth.operatorId.trim();
+    if (bodyStr && bodyStr !== op) {
+      throw new DurableControlError(
+        "Authenticated operator cannot spoof a different owner_id",
+        "wrong_owner",
+        403,
+      );
+    }
+    return op;
+  }
+  if (auth.tenantScoped) {
+    throw new DurableControlError("Missing scoped tenant identity", "missing_operator_owner", 403);
+  }
+  return bodyStr;
+}
+
+async function assertOperatorOwnsRun(
+  env: Pick<Env, "LEDGER">,
+  runId: string,
+  ownerId: string,
+  rejectionDecision: string,
+  clock: ClockFn,
+): Promise<DurableRunRecord> {
+  await ensureDurableSessionSchema(env);
+  const trimmedOwner = ownerId.trim();
+  if (!trimmedOwner) {
+    throw new DurableControlError(
+      "Authenticated operator owner identity is required",
+      "missing_operator_owner",
+      403,
+    );
+  }
+  const run = await env.LEDGER.prepare(
+    `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(runId).first<DurableRunRecord>();
+  if (!run) {
+    throw new DurableControlError(`Durable run '${runId}' not found`, "run_not_found", 404);
+  }
+  if (run.owner_id !== trimmedOwner) {
+    await appendDecision(env, {
+      run_id: runId,
+      actor_kind: "operator",
+      actor_id: trimmedOwner,
+      decision: rejectionDecision,
+      reason_code: "wrong_owner",
+      created_at: clock().toISOString(),
+    });
+    throw new DurableControlError("Operator does not own this run", "wrong_owner", 403);
+  }
+  return run;
+}
+
+/**
+ * Cryptographically verify an exported `dev.lupine.durable-run/v1` bundle and
+ * restore it into D1 + create-only content-addressed R2 under the authenticated
+ * tenant (`owner_id`), refusing existing run collisions, tampered digests, or
+ * leaked partner coordinates.
+ */
+export async function restoreDurableExperimentBundle(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  params: {
+    owner_id: string;
+    bundle: OfflineDurableRunExportBundle;
+    target_run_id?: string;
+    input_base64?: string;
+    reason?: string;
+  },
+  clock: ClockFn = DEFAULT_CLOCK,
+): Promise<{
+  run_id: string;
+  source_run_id: string;
+  owner_id: string;
+  status: DurableRunStatus;
+  can_claim_success: boolean;
+  restored_verified_parts: string[];
+  combined_sha256: string | null;
+}> {
+  await ensureDurableSessionSchema(env);
+  const nowIso = clock().toISOString();
+  const ownerId = params.owner_id.trim();
+  if (!ownerId) {
+    throw new DurableControlError("Operator owner identity is required", "missing_operator_owner", 403);
+  }
+
+  const bundle = params.bundle;
+  if (!bundle || typeof bundle !== "object" || bundle.format !== "dev.lupine.durable-run/v1" || !bundle.run) {
+    throw new DurableControlError("Restore requires a valid dev.lupine.durable-run/v1 bundle", "invalid_restore_bundle", 422);
+  }
+  const allowlisted = ALLOWLISTED_DURABLE_TASKS[bundle.run.task_id];
+  if (!allowlisted) {
+    throw new DurableControlError(`Task '${bundle.run.task_id}' is not allowlisted`, "unallowlisted_task", 403);
+  }
+  if (
+    bundle.run.entrypoint !== allowlisted.entrypoint ||
+    bundle.category !== allowlisted.category ||
+    bundle.outside_mlip_release_gate !== allowlisted.outside_mlip_release_gate
+  ) {
+    throw new DurableControlError(
+      "Restore bundle task category or release-gate boundary disagrees with allowlist",
+      "invalid_restore_bundle",
+      422,
+    );
+  }
+
+  const sourceRunId = String(bundle.run.run_id ?? "").trim();
+  const targetRunId = (params.target_run_id?.trim() || sourceRunId).trim();
+  if (!sourceRunId || !targetRunId) {
+    throw new DurableControlError("Bundle run_id must be non-empty", "invalid_restore_bundle", 422);
+  }
+  if (!isLowerHex64(bundle.run.spec_sha256) || !isLowerHex64(bundle.run.input_sha256)) {
+    throw new DurableControlError("Bundle spec_sha256 or input_sha256 is malformed", "invalid_restore_bundle", 422);
+  }
+
+  const existing = await env.LEDGER.prepare(
+    `SELECT run_id FROM durable_experiment_runs WHERE run_id = ?1`,
+  ).bind(targetRunId).first<{ run_id: string }>();
+  if (existing) {
+    throw new DurableControlError(
+      `Durable run '${targetRunId}' already exists; pass a fresh target_run_id for non-destructive restore`,
+      "run_already_exists",
+      409,
+    );
+  }
+
+  const inputB64 = params.input_base64 ?? bundle.run.verified_input_base64 ?? null;
+  if (!inputB64 || typeof inputB64 !== "string") {
+    throw new DurableControlError(
+      "Restore requires verified_input_base64 in bundle or explicit input_base64",
+      "missing_input_payload",
+      422,
+    );
+  }
+  const inputBytes = base64ToBytes(inputB64);
+  const actualInputSha = await sha256HexBytes(inputBytes);
+  if (actualInputSha !== bundle.run.input_sha256) {
+    throw new DurableControlError(
+      `Input SHA-256 mismatch during restore: expected ${bundle.run.input_sha256}, got ${actualInputSha}`,
+      "input_sha256_mismatch",
+      422,
+    );
+  }
+
+  if (!Array.isArray(bundle.parts) || bundle.parts.length === 0 || bundle.parts.length !== bundle.run.total_parts_count) {
+    throw new DurableControlError("Restore bundle parts count disagrees with total_parts_count", "invalid_restore_bundle", 422);
+  }
+  const sortedParts = [...bundle.parts].sort((a, b) => a.part_index - b.part_index);
+  for (let i = 0; i < sortedParts.length; i += 1) {
+    const p = sortedParts[i];
+    if (p.part_index !== i || !p.part_id.trim() || p.input_sha256 !== bundle.run.input_sha256) {
+      throw new DurableControlError(`Invalid part metadata at index ${i}`, "invalid_restore_bundle", 422);
+    }
+    const expectedPartBytes =
+      allowlisted.bytes_per_row === null ? 0 : (p.end_row - p.start_row) * allowlisted.bytes_per_row;
+    if (p.expected_bytes !== expectedPartBytes) {
+      throw new DurableControlError(`Part '${p.part_id}' expected_bytes mismatch`, "invalid_restore_bundle", 422);
+    }
+  }
+
+  const reconstructedSpec: DurableExperimentSpecInput = {
+    task_id: bundle.run.task_id,
+    entrypoint: bundle.run.entrypoint,
+    fixture_id: bundle.run.fixture_id,
+    source_commit: bundle.run.source_commit,
+    input_sha256: bundle.run.input_sha256,
+    transformation: bundle.run.transformation ?? "",
+    packing: bundle.run.packing,
+    units: bundle.run.units,
+    code_version: bundle.run.expected_runner_revision,
+    dependency_lock_sha256:
+      bundle.run.dependency_lock_sha256 && bundle.run.dependency_lock_sha256.length > 0
+        ? bundle.run.dependency_lock_sha256
+        : "0".repeat(64),
+    precision: bundle.run.precision,
+    split: bundle.run.split,
+    seed: typeof bundle.run.seed === "number" ? bundle.run.seed : 0,
+    parts: sortedParts.map((p) => ({
+      part_id: p.part_id,
+      part_index: p.part_index,
+      start_row: p.start_row,
+      end_row: p.end_row,
+    })),
+  };
+  validateAllowlistedTask(reconstructedSpec);
+  validateTaskInputPayload(allowlisted, reconstructedSpec, inputBytes);
+
+  const computedSpec = await computeCanonicalSpecSha256(reconstructedSpec, allowlisted.category);
+  if (
+    bundle.run.transformation !== undefined &&
+    bundle.run.dependency_lock_sha256 !== undefined &&
+    bundle.run.transformation !== "" &&
+    computedSpec.specSha256 !== bundle.run.spec_sha256
+  ) {
+    throw new DurableControlError(
+      `Canonical spec_sha256 mismatch during restore: expected ${bundle.run.spec_sha256}, got ${computedSpec.specSha256}`,
+      "spec_sha256_mismatch",
+      422,
+    );
+  }
+
+  let prevSeq = 0;
+  let finishDecisions = 0;
+  for (const dec of bundle.decisions ?? []) {
+    if (typeof dec.seq !== "number" || dec.seq <= prevSeq) {
+      throw new DurableControlError("Bundle decisions must have strictly increasing seq", "invalid_restore_bundle", 422);
+    }
+    prevSeq = dec.seq;
+    if (dec.decision === "run_completed") finishDecisions += 1;
+  }
+
+  const rekey = targetRunId !== sourceRunId;
+  const mapAttemptId = (id: string) => (rekey ? `restored:${targetRunId}:${id}` : id);
+  const mapDecisionId = (id: string) => (rekey ? `restored:${targetRunId}:${id}` : id);
+
+  const attemptByOrigId = new Map<string, OfflineDurableRunExportBundle["attempts"][number]>();
+  for (const att of bundle.attempts ?? []) {
+    if (attemptByOrigId.has(att.attempt_id)) {
+      throw new DurableControlError(`Duplicate attempt_id '${att.attempt_id}' in restore bundle`, "invalid_restore_bundle", 422);
+    }
+    attemptByOrigId.set(att.attempt_id, att);
+  }
+
+  const decodedPartBytes = new Map<string, Uint8Array>();
+  const restoredVerifiedParts: string[] = [];
+  let allVerified = sortedParts.length === bundle.run.total_parts_count;
+  let totalCombinedLen = 0;
+
+  for (const part of sortedParts) {
+    if (part.verified) {
+      if (
+        part.status !== "completed" ||
+        !part.accepted_attempt_id ||
+        !part.accepted_receipt_id ||
+        !isLowerHex64(part.output_sha256) ||
+        typeof part.verified_bytes_base64 !== "string"
+      ) {
+        throw new DurableControlError(`Verified part '${part.part_id}' missing required fields`, "invalid_restore_bundle", 422);
+      }
+      const att = attemptByOrigId.get(part.accepted_attempt_id);
+      if (!att || att.part_id !== part.part_id || att.status !== "completed") {
+        throw new DurableControlError(`Verified part '${part.part_id}' references invalid attempt`, "invalid_restore_bundle", 422);
+      }
+      const raw = base64ToBytes(part.verified_bytes_base64);
+      const actualSha = await sha256HexBytes(raw);
+      if (actualSha !== part.output_sha256 || part.byte_length !== raw.byteLength) {
+        throw new DurableControlError(`Verified part '${part.part_id}' failed SHA-256 verification`, "corrupted_blob", 422);
+      }
+      await validateDurablePartPayloadBytes(
+        allowlisted,
+        part,
+        raw,
+        allowlisted.task_id === "partner-summary-evaluation@v1" ? inputBytes : null,
+      );
+      decodedPartBytes.set(part.part_id, raw);
+      restoredVerifiedParts.push(part.part_id);
+      totalCombinedLen += raw.byteLength;
+    } else {
+      allVerified = false;
+      if (part.status === "completed" || part.verified_bytes_base64 !== null) {
+        throw new DurableControlError(`Unverified part '${part.part_id}' has inconsistent state`, "invalid_restore_bundle", 422);
+      }
+    }
+  }
+
+  const expectedSuccess =
+    allVerified &&
+    bundle.run.status === "completed" &&
+    !bundle.run.rollback_active &&
+    finishDecisions === 1;
+  if (bundle.run.is_complete_and_verified !== allVerified || bundle.run.can_claim_success !== expectedSuccess) {
+    throw new DurableControlError("Bundle completion flags violate durable ledger invariants", "invalid_restore_bundle", 422);
+  }
+  if (expectedSuccess) {
+    const combined = new Uint8Array(totalCombinedLen);
+    let offset = 0;
+    for (const p of sortedParts) {
+      const b = decodedPartBytes.get(p.part_id)!;
+      combined.set(b, offset);
+      offset += b.byteLength;
+    }
+    const actualCombinedSha = await sha256HexBytes(combined);
+    if (bundle.run.combined_sha256 !== actualCombinedSha || bundle.run.combined_byte_length !== totalCombinedLen) {
+      throw new DurableControlError("Bundle combined_sha256 disagrees with verified part bytes", "corrupted_blob", 422);
+    }
+  }
+
+  const inputR2Key = `durable-runs/inputs/sha256/${bundle.run.input_sha256}`;
+  await putCreateOnlyContentAddressedR2(
+    env.ARTIFACTS,
+    inputR2Key,
+    inputBytes,
+    bundle.run.input_sha256,
+    allowlisted.content_type,
+  );
+
+  const partR2Keys = new Map<string, string>();
+  for (const part of sortedParts) {
+    if (part.verified && part.output_sha256) {
+      const key = `durable-runs/${targetRunId}/verified/${part.part_id}/sha256/${part.output_sha256}.bin`;
+      await putCreateOnlyContentAddressedR2(
+        env.ARTIFACTS,
+        key,
+        decodedPartBytes.get(part.part_id)!,
+        part.output_sha256,
+      );
+      partR2Keys.set(part.part_id, key);
+    }
+  }
+
+  const stmts: D1PreparedStatement[] = [
+    env.LEDGER.prepare(
+      `INSERT INTO durable_experiment_runs
+        (run_id, owner_id, task_id, entrypoint, category, spec_json, spec_sha256,
+         input_sha256, input_r2_key, expected_runner_revision, max_concurrent_claims,
+         total_parts_count, status, rollback_active, created_at, updated_at, finished_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`,
+    ).bind(
+      targetRunId,
+      ownerId,
+      allowlisted.task_id,
+      allowlisted.entrypoint,
+      allowlisted.category,
+      computedSpec.canonicalJson,
+      bundle.run.spec_sha256,
+      bundle.run.input_sha256,
+      inputR2Key,
+      bundle.run.expected_runner_revision,
+      Math.max(1, Math.trunc(bundle.run.max_concurrent_claims)),
+      bundle.run.total_parts_count,
+      bundle.run.status,
+      bundle.run.rollback_active ? 1 : 0,
+      bundle.run.created_at,
+      nowIso,
+      bundle.run.finished_at,
+    ),
+  ];
+
+  for (const part of sortedParts) {
+    const restoredPartStatus: DurablePartStatus =
+      part.status === "claimed" ? "on_hold" : part.status;
+    stmts.push(
+      env.LEDGER.prepare(
+        `INSERT INTO durable_experiment_parts
+          (run_id, part_id, part_index, start_row, end_row, expected_bytes, input_sha256,
+           status, active_attempt_id, lease_expires_at, accepted_attempt_id, accepted_output_sha256,
+           accepted_r2_key, accepted_receipt_id, accepted_at, attempt_count,
+           replacement_authorized_generation, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
+      ).bind(
+        targetRunId,
+        part.part_id,
+        part.part_index,
+        part.start_row,
+        part.end_row,
+        part.expected_bytes,
+        part.input_sha256,
+        restoredPartStatus,
+        part.verified && part.accepted_attempt_id ? mapAttemptId(part.accepted_attempt_id) : null,
+        part.verified ? part.output_sha256 : null,
+        part.verified ? (partR2Keys.get(part.part_id) ?? null) : null,
+        part.verified ? part.accepted_receipt_id : null,
+        part.verified ? (bundle.run.finished_at ?? nowIso) : null,
+        part.attempt_count,
+        part.replacement_authorized_generation,
+        nowIso,
+      ),
+    );
+  }
+
+  for (const att of bundle.attempts ?? []) {
+    const mappedAttemptId = mapAttemptId(att.attempt_id);
+    const syntheticGrantId = `grant:restored:${targetRunId}:${crypto.randomUUID()}`;
+    const syntheticTokenSha = await sha256HexText(`restored-grant:${syntheticGrantId}`);
+    stmts.push(
+      env.LEDGER.prepare(
+        `INSERT INTO durable_session_grants
+          (grant_id, token_sha256, run_id, owner_id, session_id, runner_revision,
+           environment_digest, device_json, issued_at, expires_at, revoked_at, revoke_reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'restored_historical_grant')`,
+      ).bind(
+        syntheticGrantId,
+        syntheticTokenSha,
+        targetRunId,
+        ownerId,
+        att.session_id,
+        att.runner_revision,
+        att.environment_digest,
+        JSON.stringify(att.device ?? {}),
+        att.claimed_at,
+        att.lease_expires_at,
+        nowIso,
+      ),
+    );
+    const restoredAttStatus: DurableAttemptStatus =
+      att.status === "active" ? "expired_hold" : att.status;
+    stmts.push(
+      env.LEDGER.prepare(
+        `INSERT INTO durable_experiment_attempts
+          (attempt_id, run_id, part_id, generation, session_id, grant_id, owner_id,
+           runner_revision, environment_digest, device_json, status, claimed_at,
+           heartbeat_at, lease_expires_at, staged_r2_key, output_sha256, receipt_id,
+           close_reason, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16, ?17, ?18)`,
+      ).bind(
+        mappedAttemptId,
+        targetRunId,
+        att.part_id,
+        att.generation,
+        att.session_id,
+        syntheticGrantId,
+        ownerId,
+        att.runner_revision,
+        att.environment_digest,
+        JSON.stringify(att.device ?? {}),
+        restoredAttStatus,
+        att.claimed_at,
+        att.heartbeat_at,
+        att.lease_expires_at,
+        att.status === "completed"
+          ? (sortedParts.find((p) => p.part_id === att.part_id)?.output_sha256 ?? null)
+          : null,
+        att.receipt_id,
+        att.status === "active" ? "restored_without_live_lease" : att.close_reason,
+        nowIso,
+      ),
+    );
+  }
+
+  for (const dec of bundle.decisions ?? []) {
+    stmts.push(
+      env.LEDGER.prepare(
+        `INSERT INTO durable_experiment_decisions
+          (decision_id, run_id, part_id, attempt_id, actor_kind, actor_id, decision, reason_code, detail_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '{}', ?9)`,
+      ).bind(
+        mapDecisionId(dec.decision_id),
+        targetRunId,
+        dec.part_id,
+        dec.attempt_id ? mapAttemptId(dec.attempt_id) : null,
+        dec.actor_kind,
+        dec.actor_kind === "operator" ? ownerId : "restored-bundle",
+        dec.decision,
+        dec.reason_code,
+        dec.created_at,
+      ),
+    );
+  }
+
+  stmts.push(
+    env.LEDGER.prepare(
+      `INSERT INTO durable_experiment_decisions
+        (decision_id, run_id, part_id, attempt_id, actor_kind, actor_id, decision, reason_code, detail_json, created_at)
+       VALUES (?1, ?2, NULL, NULL, 'operator', ?3, 'run_restored_from_bundle', 'verified_bundle_restore', ?4, ?5)`,
+    ).bind(
+      `dec:${targetRunId}:${crypto.randomUUID()}`,
+      targetRunId,
+      ownerId,
+      JSON.stringify({
+        source_run_id: sourceRunId,
+        restored_verified_parts: restoredVerifiedParts,
+        reason: params.reason ?? null,
+      }),
+      nowIso,
+    ),
+  );
+
+  await env.LEDGER.batch(stmts);
+
+  const rebuilt = await rebuildDurableExperimentView(env, targetRunId);
+  if (
+    rebuilt.can_claim_success !== bundle.run.can_claim_success ||
+    rebuilt.combined_sha256 !== bundle.run.combined_sha256
+  ) {
+    throw new DurableControlError(
+      "Post-restore verification view disagreed with bundle state",
+      "restore_verification_failed",
+      500,
+    );
+  }
+
+  return {
+    run_id: targetRunId,
+    source_run_id: sourceRunId,
+    owner_id: ownerId,
+    status: rebuilt.run.status,
+    can_claim_success: rebuilt.can_claim_success,
+    restored_verified_parts: restoredVerifiedParts,
+    combined_sha256: rebuilt.combined_sha256,
+  };
+}
+
 function extractBearerToken(authorization: string | undefined): string {
   if (!authorization || !authorization.startsWith("Bearer ")) return "";
   return authorization.slice(7).trim();
@@ -3166,7 +3952,7 @@ export async function handleDurableSessionRoute(
   url: URL,
   method: string,
   bodyText: string,
-  auth: { authorization?: string; operatorId?: string } = {},
+  auth: DurableRouteAuth = {},
   clock: ClockFn = DEFAULT_CLOCK,
 ): Promise<Response | null> {
   if (!url.pathname.startsWith("/research/durable-runs")) return null;
@@ -3181,7 +3967,7 @@ export async function handleDurableSessionRoute(
         input_base64?: string;
         input_utf8?: string;
       };
-      const ownerId = (auth.operatorId ?? body.owner_id ?? "").trim();
+      const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
       const inputBytes =
         typeof body.input_base64 === "string"
           ? base64ToBytes(body.input_base64)
@@ -3200,9 +3986,34 @@ export async function handleDurableSessionRoute(
       return workflowJson(registered, { status: registered.idempotent_replay ? 200 : 201 });
     }
 
+    if (url.pathname === "/research/durable-runs/restore" && method === "POST") {
+      const body = JSON.parse(bodyText || "{}") as {
+        owner_id?: string;
+        bundle: OfflineDurableRunExportBundle;
+        target_run_id?: string;
+        input_base64?: string;
+        reason?: string;
+      };
+      const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
+      const restored = await restoreDurableExperimentBundle(
+        env,
+        {
+          owner_id: ownerId,
+          bundle: body.bundle,
+          target_run_id: body.target_run_id,
+          input_base64: body.input_base64,
+          reason: body.reason,
+        },
+        clock,
+      );
+      return workflowJson(restored, { status: 201 });
+    }
+
     const runOnlyMatch = url.pathname.match(/^\/research\/durable-runs\/([^/]+)$/);
     if (runOnlyMatch && method === "GET") {
       const runId = decodeURIComponent(runOnlyMatch[1]);
+      const ownerId = resolveAuthenticatedOwnerId(auth);
+      await assertOperatorOwnsRun(env, runId, ownerId, "inspect_rejected", clock);
       const view = await rebuildDurableExperimentView(env, runId);
       return workflowJson({
         run: view.run,
@@ -3226,6 +4037,8 @@ export async function handleDurableSessionRoute(
       const action = decodeURIComponent(runActionMatch[2]);
 
       if (action === "export" && method === "GET") {
+        const ownerId = resolveAuthenticatedOwnerId(auth);
+        await assertOperatorOwnsRun(env, runId, ownerId, "export_rejected", clock);
         const bundle = await exportDurableExperimentBundle(env, runId);
         return workflowJson(bundle, {
           headers: {
@@ -3248,11 +4061,12 @@ export async function handleDurableSessionRoute(
 
       if (action === "grants" && method === "POST") {
         const body = JSON.parse(bodyText || "{}") as Omit<IssueSessionGrantInput, "run_id"> & { owner_id?: string };
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
         const grant = await issueDurableSessionGrant(
           env,
           {
             run_id: runId,
-            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            owner_id: ownerId,
             session_id: body.session_id,
             runner_revision: body.runner_revision,
             environment_digest: body.environment_digest,
@@ -3264,18 +4078,49 @@ export async function handleDurableSessionRoute(
         return workflowJson(grant, { status: 201 });
       }
 
+      if (action === "revoke-grants" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as {
+          owner_id?: string;
+          grant_id?: string;
+          session_id?: string;
+          reason?: string;
+        };
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
+        const revoked = await revokeDurableSessionGrants(
+          env,
+          {
+            run_id: runId,
+            owner_id: ownerId,
+            grant_id: body.grant_id,
+            session_id: body.session_id,
+            reason: body.reason,
+          },
+          clock,
+        );
+        return workflowJson(revoked);
+      }
+
       if (action === "reconcile" && method === "POST") {
+        const body = JSON.parse(bodyText || "{}") as { owner_id?: string };
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
+        if (
+          !auth.internalTrusted &&
+          (auth.tenantScoped || Boolean(ownerId) || Boolean(env.DURABLE_TENANT_TOKENS_JSON?.trim()))
+        ) {
+          await assertOperatorOwnsRun(env, runId, ownerId, "reconcile_rejected", clock);
+        }
         const reconciled = await reconcileDurableExperimentRun(env, runId, clock);
         return workflowJson(reconciled);
       }
 
       if (action === "cancel" && method === "POST") {
         const body = JSON.parse(bodyText || "{}") as { owner_id?: string; reason?: string };
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
         const cancelled = await cancelDurableExperimentRun(
           env,
           {
             run_id: runId,
-            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            owner_id: ownerId,
             reason: body.reason,
           },
           clock,
@@ -3285,11 +4130,12 @@ export async function handleDurableSessionRoute(
 
       if (action === "rollback" && method === "POST") {
         const body = JSON.parse(bodyText || "{}") as { owner_id?: string; reason?: string };
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
         const rolledBack = await rollbackDurableExperimentRun(
           env,
           {
             run_id: runId,
-            owner_id: (auth.operatorId ?? body.owner_id ?? "").trim(),
+            owner_id: ownerId,
             reason: body.reason,
           },
           clock,
@@ -3304,6 +4150,8 @@ export async function handleDurableSessionRoute(
     if (partActionMatch && method === "GET" && decodeURIComponent(partActionMatch[3]) === "bytes") {
       const runId = decodeURIComponent(partActionMatch[1]);
       const partId = decodeURIComponent(partActionMatch[2]);
+      const ownerId = resolveAuthenticatedOwnerId(auth);
+      await assertOperatorOwnsRun(env, runId, ownerId, "part_download_rejected", clock);
       const view = await rebuildDurableExperimentView(env, runId);
       const part = view.parts.find((item) => item.part_id === partId);
       if (!part) {
@@ -3337,12 +4185,13 @@ export async function handleDurableSessionRoute(
       const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
 
       if (action === "authorize-replacement") {
+        const ownerId = resolveAuthenticatedOwnerId(auth, body.owner_id);
         const authorized = await authorizeDurablePartReplacement(
           env,
           {
             run_id: runId,
             part_id: partId,
-            owner_id: (auth.operatorId ?? (typeof body.owner_id === "string" ? body.owner_id : "")).trim(),
+            owner_id: ownerId,
             reason: typeof body.reason === "string" ? body.reason : undefined,
           },
           clock,
