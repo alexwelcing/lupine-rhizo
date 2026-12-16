@@ -2,7 +2,7 @@
 
 **Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens directly on 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
 
-**[Download 0.3.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.0)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/Lupine-0.3.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
+**[Download 0.3.1](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.1)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/Lupine-0.3.1-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
 
 ## Find the gap the tolerance missed
 
@@ -46,14 +46,14 @@ The [independent replay](verification/README.md) generates a Lean check of both 
 
 ## Install
 
-Download the [0.3.0 preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.0) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/SHA256SUMS). Studies saved in 0.1.x and 0.2.x remain readable.
+Download the [0.3.1 preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.1) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/SHA256SUMS). Studies saved in 0.1.x, 0.2.x and 0.3.0 remain readable.
 
 | Platform | Local & cloud packages and requirements |
 | --- | --- |
 | Cloudflare WebAssembly | Build with `python3 cloudflare/build_web.py` and deploy via `wrangler deploy` in `desktop/cloudflare` (`nsh-platform-web` Rust-to-WASM with live Cloud GPU dispatch and streaming IEEE-754 replay). |
-| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-0.3.0-durable-tools-linux-x86_64-musl.tar.gz`. |
+| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-0.3.1-durable-tools-linux-x86_64-musl.tar.gz`. |
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
-| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-0.3.0-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
+| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-0.3.1-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
 
 The [published packages and both live CPU engines](verification/README.md#platform-status-for-020) passed on Ubuntu x64, Windows Server x64, Apple silicon and Intel Mac. Windows is unsigned. The experimental universal Mac ZIP is ad hoc signed and lacks notarization. Keep system protections enabled. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
 
@@ -68,7 +68,7 @@ Choose an environment, browse for a trusted executable or leave the path blank f
 * **LAMMPS** runs a fixed 400-step Lennard-Jones dimer. The adapter checks 81 samples against an independent velocity-Verlet calculation. The desktop also compares them with the archived trace.
 * **PyTorch + TensorLean** uses a Python environment with CPU-capable PyTorch. It runs the dimer and repeats the original precision study at zero offset and 1.5 meV, regardless of the current exploratory settings. Lupine compares the SHA-256 digest of all 3,714 computed gaps against its own calculation and checks hashes of recorded TensorLean evidence. You can optionally compare the research archive's proof folder. No Lean compiler runs in the app and no end-to-end proof is claimed.
 
-**Save run** on **Dynamics lab** exports a separate JSON receipt of a successful local dimer run, including the trajectory, version, input fingerprint and acceptance measurements. On **Run recovery** (`dev.lupine.durable-run/v1`), Lupine opens exported durable experiment bundles and sealed `lupine-lab` campaign receipts offline—and when hosted on Cloudflare WebAssembly (`desktop/cloudflare`) or connected to a durable control plane, dispatches and live-syncs GPU runs directly against remote datacenter accelerators (such as Colab `A100` / `H100` / `L4` sessions running static `musl` `durable_session_worker daemon --device cuda`). It verifies input identity, per-part leases, mid-flight interruption and hold state, refused late submissions, hardware provenance, and local part replay across `halide-rounding-audit@v1` (`pipeline_check`, outside the MLIP release gate), `bounded-simulation-batch@v1` (`scientific_batch` Velocity-Verlet radial dynamics replay), `mlip-refusal-audit@v1` (`scientific_batch` `FP64` supercell barrier readout and prewhitened Mahalanobis causal refusal with zero OOD barrier leakage), `trajectory-archive-stage@v1` (`>8 MiB` attempt-scoped R2 multipart streaming SHA-256 verification), and `partner-summary-evaluation@v1` (`partner_on_site_summary`, verifying coordinate commitment digests while rejecting raw coordinates). See [engine setup and validation](engines/README.md).
+**Save run** on **Dynamics lab** exports a separate JSON receipt of a successful local dimer run, including the trajectory, version, input fingerprint and acceptance measurements. On **Error geometry**, Lupine evaluates 165 empirical cubic elastic predictions across 15 metals and 11 foundation MLIPs offline and on GPU (`error-geometry-audit@v1`), plotting Ribbon/Consensus Decoupling, the MatPES 4×2 functional-vs-architecture contrast (`S_functional = +0.317`, `p = 0.0286`), fail-closed cubic Born stability screening, and Taxonomy Type T4 second-difference `FP32` curvature rounding noise. On **Run recovery** (`dev.lupine.durable-run/v1`), Lupine opens exported durable experiment bundles and sealed `lupine-lab` campaign receipts offline—and when hosted on Cloudflare WebAssembly (`desktop/cloudflare`) or connected to a durable control plane, dispatches and live-syncs GPU runs directly against remote datacenter accelerators (such as Colab `A100` / `H100` / `L4` sessions running static `musl` `durable_session_worker daemon --device cuda`). It verifies input identity, per-part leases, mid-flight interruption and hold state, refused late submissions, hardware provenance, and local part replay across `error-geometry-audit@v1` (3-shard 165-cell cubic finite-strain & Born-cone audit), `halide-rounding-audit@v1` (`pipeline_check`, outside the MLIP release gate), `bounded-simulation-batch@v1` (`scientific_batch` Velocity-Verlet radial dynamics replay), `mlip-refusal-audit@v1` (`scientific_batch` `FP64` supercell barrier readout and prewhitened Mahalanobis causal refusal with zero OOD barrier leakage), `trajectory-archive-stage@v1` (`>8 MiB` attempt-scoped R2 multipart streaming SHA-256 verification), and `partner-summary-evaluation@v1` (`partner_on_site_summary`, verifying coordinate commitment digests while rejecting raw coordinates). See [engine setup and validation](engines/README.md).
 
 ## Build and verify
 
@@ -90,9 +90,13 @@ A display is unnecessary for the command-line checks. All commands except the la
 ./target/release/lupine --verify-durable-run recovered-run.lupine.json A.bin B.bin
 ./target/release/lupine --verify-receipt campaign-receipt.json
 ./target/release/lupine --save-example pairs.csv
+./target/release/lupine --save-geometry-template lab-elastic.csv
 ./target/release/lupine --check-csv pairs.csv
+./target/release/lupine --check-csv lab-elastic.csv
 ./target/release/lupine --import-csv pairs.csv local.lupine.json
+./target/release/lupine --import-csv lab-elastic.csv geometry.lupine.json
 ./target/release/lupine --verify local.lupine.json
+./target/release/lupine --verify geometry.lupine.json
 ./target/release/lupine --check-lammps /absolute/path/to/lmp
 ./target/release/lupine --check-pytorch /absolute/path/to/venv/bin/python
 ```

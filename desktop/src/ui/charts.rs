@@ -4,6 +4,7 @@
 use super::*;
 use crate::{
     desk::Series,
+    geometry::{ElementGeometryRow, GeometryStudy},
     study::{Analysis, Measurement, Order},
 };
 use lupine_engines::Sample;
@@ -467,6 +468,304 @@ pub fn dimer(desk: Desk) -> CanvasView {
     .label("Two identical particles at the sampled separation, each drawn one sigma across")
 }
 
+#[derive(Debug, Clone, Copy)]
+struct GeometryPlane {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+impl GeometryPlane {
+    const X_MIN: f64 = 0.35;
+    const X_MAX: f64 = 1.02;
+
+    fn new(width: f32, height: f32) -> Self {
+        Self {
+            left: 52.0,
+            right: (width - 22.0).max(56.0),
+            top: 16.0,
+            bottom: (height - 54.0).max(24.0),
+        }
+    }
+
+    fn x(self, rank1_share: f64) -> f32 {
+        let clamped = rank1_share.clamp(Self::X_MIN, Self::X_MAX);
+        let t = ((clamped - Self::X_MIN) / (Self::X_MAX - Self::X_MIN)) as f32;
+        self.left + (self.right - self.left) * t
+    }
+
+    fn y(self, cosine: f64) -> f32 {
+        let clamped = cosine.clamp(-1.0, 1.0);
+        let t = ((1.0 - clamped) * 0.5) as f32;
+        self.top + (self.bottom - self.top) * t
+    }
+
+    fn point(self, row: &ElementGeometryRow) -> (f32, f32) {
+        (self.x(row.rank1_share), self.y(row.mean_pairwise_cosine))
+    }
+
+    fn nearest(self, study: &GeometryStudy, x: f32, y: f32) -> Option<usize> {
+        if x < self.left - 8.0
+            || x > self.right + 8.0
+            || y < self.top - 8.0
+            || y > self.bottom + 8.0
+        {
+            return None;
+        }
+        study
+            .elements
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let (ax, ay) = self.point(a);
+                let (bx, by) = self.point(b);
+                let da = (ax - x).powi(2) + (ay - y).powi(2);
+                let db = (bx - x).powi(2) + (by - y).powi(2);
+                da.total_cmp(&db)
+            })
+            .map(|(i, _)| i)
+    }
+
+    fn draw(self, study: &GeometryStudy, selected: usize) -> Painter {
+        let mut p = Painter::new();
+        if self.right <= self.left + 10.0 || self.bottom <= self.top + 10.0 {
+            return p;
+        }
+
+        // Shade the Ribbon Confinement Zone (Rank-1 share >= 0.72).
+        let x_ribbon = self.x(0.72);
+        p = p.fill_color(rgb(0x103e41)).fill_rect(
+            x_ribbon,
+            self.top,
+            self.right - x_ribbon,
+            self.bottom - self.top,
+        );
+
+        // Horizontal cosine grid lines (-1.0 .. +1.0)
+        for (val, text) in [
+            (-1.0, "−1.0"),
+            (-0.5, "−0.5"),
+            (0.0, "0"),
+            (0.5, "+0.5"),
+            (1.0, "+1.0"),
+        ] {
+            let y = self.y(val);
+            p = stroke(
+                p,
+                (self.left, y),
+                (self.right, y),
+                if val == 0.0 { GRID_ZERO } else { GRID },
+                1.0,
+            );
+            p = label(p, text, self.left - 10.0, y, Align::Right);
+        }
+
+        // Vertical Rank-1 share grid lines (0.4 .. 1.0)
+        for (val, text) in [
+            (0.4, "0.4"),
+            (0.5, "0.5"),
+            (0.6, "0.6"),
+            (0.7, "0.7"),
+            (0.8, "0.8"),
+            (0.9, "0.9"),
+            (1.0, "1.0"),
+        ] {
+            let x = self.x(val);
+            p = grid(p, (x, self.top), (x, self.bottom));
+            p = label(p, text, x, self.bottom + 18.0, Align::Center);
+        }
+
+        p = label(
+            p,
+            "Rank-1 ribbon share  λ₁ / Tr(M)",
+            (self.left + self.right) * 0.5,
+            self.bottom + 42.0,
+            Align::Center,
+        );
+
+        // Dashed Ribbon & Consensus decision boundaries (Rank-1 = 0.72, Cosine = +0.50)
+        let y_cons = self.y(0.50);
+        p = p.save().line_dash(&[px(4.0), px(4.0)]);
+        p = stroke(
+            p,
+            (x_ribbon, self.top),
+            (x_ribbon, self.bottom),
+            rgb(0x81a9a3),
+            1.0,
+        );
+        p = stroke(
+            p,
+            (x_ribbon, y_cons),
+            (self.right, y_cons),
+            rgb(0x81a9a3),
+            1.0,
+        );
+        p = p.restore();
+
+        if self.right - x_ribbon > 115.0 {
+            let zone_x = (x_ribbon + self.right) * 0.5;
+            p = p
+                .font("600 10.5px system-ui")
+                .fill_color(rgb(0x88b8b0))
+                .text_align(Align::Center)
+                .text_baseline(Baseline::Middle)
+                .fill_text("CONSENSUS RIBBON", zone_x, self.top + 12.0)
+                .fill_text("DECOUPLED / SIGN-FLIPPED", zone_x, self.bottom - 12.0);
+        }
+
+        let pts: Vec<(f32, f32, bool)> = study
+            .elements
+            .iter()
+            .map(|row| {
+                let (x, y) = self.point(row);
+                (x, y, row.decoupled_ribbon)
+            })
+            .collect();
+
+        // Draw markers by class (AQUA circles first, APRICOT diamonds on top)
+        for decoupled in [false, true] {
+            if !pts.iter().any(|&(_, _, d)| d == decoupled) {
+                continue;
+            }
+            p = p
+                .fill_color(if decoupled { APRICOT } else { AQUA })
+                .begin_path();
+            for &(x, y, d) in &pts {
+                if d != decoupled {
+                    continue;
+                }
+                p = if decoupled {
+                    p.move_to(x, y - 5.2)
+                        .line_to(x + 5.2, y)
+                        .line_to(x, y + 5.2)
+                        .line_to(x - 5.2, y)
+                        .close_path()
+                } else {
+                    p.move_to(x + 4.1, y).arc(x, y, 4.1, 0.0, TAU).close_path()
+                };
+            }
+            p = p.fill();
+        }
+
+        // Draw subtle chemical symbol callouts for unselected points where clear
+        let selected = selected.min(pts.len().saturating_sub(1));
+        let mut placed_labels: Vec<(f32, f32)> = Vec::with_capacity(pts.len());
+        let (sel_x, sel_y, sel_decoupled) = pts[selected];
+        placed_labels.push((sel_x, sel_y));
+
+        for (idx, row) in study.elements.iter().enumerate() {
+            if idx == selected {
+                continue;
+            }
+            let (px_pt, py_pt, dec) = pts[idx];
+            let candidates = [
+                (px_pt + 13.0, py_pt - 1.0),
+                (px_pt - 13.0, py_pt - 1.0),
+                (px_pt, py_pt - 13.0),
+                (px_pt, py_pt + 13.0),
+            ];
+            if let Some(&(lx, ly)) = candidates.iter().find(|&&(cx, cy)| {
+                cx > self.left + 12.0
+                    && cx < self.right - 12.0
+                    && cy > self.top + 8.0
+                    && cy < self.bottom - 8.0
+                    && pts
+                        .iter()
+                        .enumerate()
+                        .all(|(j, &(ox, oy, _))| j == idx || (ox - cx).hypot(oy - cy) > 13.0)
+                    && placed_labels
+                        .iter()
+                        .all(|&(ox, oy)| (ox - cx).abs() > 19.0 || (oy - cy).abs() > 12.0)
+            }) {
+                placed_labels.push((lx, ly));
+                p = p
+                    .font("600 11.5px system-ui")
+                    .fill_color(if dec { APRICOT } else { AXIS })
+                    .text_align(Align::Center)
+                    .text_baseline(Baseline::Middle)
+                    .fill_text(&row.element, lx, ly);
+            }
+        }
+
+        // Highlight active selected element
+        let sel_row = &study.elements[selected];
+        let badge = format!("{} · {}", sel_row.element, sel_row.structure.to_uppercase());
+        let dx = if sel_x > (self.left + self.right) * 0.62 {
+            -46.0
+        } else {
+            46.0
+        };
+        let dy = if sel_y < self.top + 34.0 { 22.0 } else { -22.0 };
+        let tx = (sel_x + dx).clamp(self.left + 38.0, self.right - 38.0);
+        let ty = (sel_y + dy).clamp(self.top + 14.0, self.bottom - 14.0);
+        p = stroke(p, (sel_x, sel_y), (tx, ty), AXIS, 1.1);
+        let p = p
+            .fill_color(NIGHT)
+            .fill_rect(tx - 35.0, ty - 11.0, 70.0, 22.0)
+            .stroke_color(if sel_decoupled { APRICOT } else { AQUA })
+            .line_width(1.2)
+            .begin_path()
+            .move_to(tx - 35.0, ty - 11.0)
+            .line_to(tx + 35.0, ty - 11.0)
+            .line_to(tx + 35.0, ty + 11.0)
+            .line_to(tx - 35.0, ty + 11.0)
+            .close_path()
+            .stroke()
+            .font("600 12.5px system-ui")
+            .fill_color(ON_NIGHT)
+            .text_align(Align::Center)
+            .text_baseline(Baseline::Middle)
+            .fill_text(&badge, tx, ty);
+        ring(p, sel_x, sel_y, if sel_decoupled { APRICOT } else { AQUA })
+    }
+}
+
+pub fn error_geometry(desk: Desk) -> CanvasView {
+    let size = signal((0.0_f32, 0.0_f32));
+    canvas(move || {
+        let (w, h) = size.get();
+        desk.geometry_study.with(|study| {
+            GeometryPlane::new(w, h).draw(study, desk.selected_element.get())
+        })
+    })
+    .h(move || px(plot_height(window().height.0, desk.notice.with(Option::is_some))))
+    .on_layout(move |b: &Bounds<Points>| size.set((b.size.width.0, b.size.height.0)))
+    .cursor(Cursor::Crosshair)
+    .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
+    .role(AccessibilityRole::Adjustable)
+    .label(move || {
+        desk.geometry_study.with(|study| {
+            let idx = desk
+                .selected_element
+                .get()
+                .min(study.elements.len().saturating_sub(1));
+            let row = &study.elements[idx];
+            format!(
+                "Elastic error geometry decoupling plane. {} ({}), Rank-1 share {:.3}, participation ratio {:.2}, mean signed cosine {:+.3}. Left and right arrows select other cubic metals.",
+                row.element,
+                row.structure.to_uppercase(),
+                row.rank1_share,
+                row.participation_ratio,
+                row.mean_pairwise_cosine
+            )
+        })
+    })
+    .on_press(move |e: &PressEvent| {
+        if e.clicks == 0 {
+            desk.step_element(1);
+            return;
+        }
+        let (w, h) = size.get_untracked();
+        let nearest = desk.geometry_study.with_untracked(|study| {
+            GeometryPlane::new(w, h).nearest(study, e.position.x.0, e.position.y.0)
+        });
+        if let Some(i) = nearest {
+            desk.selected_element.set(i);
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -606,6 +905,36 @@ mod tests {
                     assert_eq!(plot.nearest(&analysis, x, y), Some(i));
                     assert!(plot.nearest(&analysis, 0.0, 0.0).is_none());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn geometry_plane_keeps_all_15_cubic_metals_in_bounds_and_selectable() {
+        use crate::geometry::{GeometryCohort, GeometryGauge, GeometrySettings};
+        for gauge in GeometryGauge::ALL {
+            for cohort in GeometryCohort::ALL {
+                let study = GeometryStudy::evaluate(GeometrySettings {
+                    gauge,
+                    cohort,
+                    ..GeometrySettings::default()
+                })
+                .unwrap();
+                let plane = GeometryPlane::new(620.0, 320.0);
+                assert_eq!(study.elements.len(), 15);
+                for (idx, row) in study.elements.iter().enumerate() {
+                    let (x, y) = plane.point(row);
+                    assert!((plane.left..=plane.right).contains(&x));
+                    assert!((plane.top..=plane.bottom).contains(&y));
+                    let picked = plane.nearest(&study, x, y).unwrap();
+                    let (px_picked, py_picked) = plane.point(&study.elements[picked]);
+                    assert!(
+                        (px_picked - x).hypot(py_picked - y) < 1e-4,
+                        "element {idx} ({}) point pick mismatch",
+                        row.element
+                    );
+                }
+                assert!(plane.nearest(&study, 0.0, 0.0).is_none());
             }
         }
     }

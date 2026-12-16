@@ -2240,4 +2240,158 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(betaList.status).toBe(200);
     expect((betaList.json.runs as unknown[]).length).toBe(0);
   });
+
+  it("verifies error-geometry-audit@v1 bit-for-bit and rejects Born-unstable residual leakage", async () => {
+    const harness = buildDurableTestHarness({ SESSION_PULL_ENABLED: "true" });
+    const egCsv =
+      [
+        "cell_id,element,structure,model_id,architecture,functional,cohort,a0_angstrom,supercell_k,coh_ev_per_atom,strain_delta,ref_c11_gpa,ref_c12_gpa,ref_c44_gpa,pred_c11_gpa,pred_c12_gpa,pred_c44_gpa",
+        "0,Au,fcc,tensornet_pbe,TensorNet,PBE,factorial_4x2,4.165213644029,4,-3.2700,0.003000,192.4000,162.9000,39.8000,144.807621755568,111.217003233285,31.412576396848",
+        "1,V,bcc,mace,MACE-MP-0,PBE,anchor,3.001200000000,4,-8.9400,0.003000,232.4000,119.4000,43.7000,235.076048818229,139.574852720847,-13.949418694029",
+      ].join("\n") + "\n";
+    const inputBytes = new TextEncoder().encode(egCsv);
+    const inputSha = await sha256HexBytes(inputBytes);
+
+    const reg = await harness.callRoute("/research/durable-runs", "POST", {
+      run_id: "err-geom-run-01",
+      owner_id: "lab-alpha",
+      max_concurrent_claims: 1,
+      input_utf8: egCsv,
+      spec: {
+        task_id: "error-geometry-audit@v1",
+        entrypoint: "lupine.mlip.error_geometry_audit_v1",
+        fixture_id: "error-geometry-165-v1",
+        source_commit: "a4e55e6",
+        input_sha256: inputSha,
+        transformation: "fp64_voigt_finite_strain_t4_corruption_and_born_cone_gate_v1",
+        packing:
+          "little endian <dddd (fp64_mae_gpa, fp32_t4_corruption_gpa, born_min_eigen_gpa, gated_eigen_err_norm_gpa), no header, CSV order",
+        units: "GPa",
+        code_version: "rev-eg-1",
+        dependency_lock_sha256: "a".repeat(64),
+        precision: "ieee754-binary64-rn",
+        split: "1-part",
+        seed: 42,
+        parts: [{ part_id: "A", part_index: 0, start_row: 0, end_row: 2 }],
+      },
+    });
+    expect(reg.status).toBe(201);
+
+    const grant = await harness.callRoute("/research/durable-runs/err-geom-run-01/grants", "POST", {
+      owner_id: "lab-alpha",
+      session_id: "sess-eg-1",
+      runner_revision: "rev-eg-1",
+      environment_digest: "b".repeat(64),
+      device: { cuda_used: true, gpu_name: "NVIDIA A100-SXM4-40GB", compute_capability: "sm_80", ptx_sha256: "c".repeat(64) },
+    });
+    expect(grant.status).toBe(201);
+    const sessionAuth = { authorization: `Bearer ${String(grant.json.session_token)}` };
+
+    const claim = await harness.callRoute(
+      "/research/durable-runs/err-geom-run-01/parts/A/claim",
+      "POST",
+      { lease_seconds: 300, runner_revision: "rev-eg-1" },
+      sessionAuth,
+    );
+    expect(claim.status).toBe(200);
+    const attemptId = String((claim.json.attempt as Record<string, unknown>).attempt_id);
+
+    const evalRow = (
+      apc: number,
+      a0: number,
+      k: number,
+      coh: number,
+      delta: number,
+      r11: number,
+      r12: number,
+      r44: number,
+      p11: number,
+      p12: number,
+      p44: number,
+    ): [number, number, number, number] => {
+      const EV = 160.2176634;
+      const k3 = k * k * k;
+      const v0 = a0 * a0 * a0 * k3;
+      const e0 = apc * k3 * coh;
+      const v0d2 = v0 * (delta * delta);
+      const kp = (p11 + 2.0 * p12) / 3.0;
+      const tdp = p11 - p12;
+      const kr = (r11 + 2.0 * r12) / 3.0;
+      const cpr = (r11 - r12) * 0.5;
+      const eIso = e0 + ((kp * 4.5) / EV) * v0d2;
+      const eVc = e0 + ((tdp * 3.0) / EV) * v0d2;
+      const eSh = e0 + ((p44 * 2.0) / EV) * v0d2;
+      const twoE0 = e0 * 2.0;
+      const k64 = (((eIso - twoE0) + eIso) / (v0d2 * 9.0)) * EV;
+      const td64 = (((eVc - twoE0) + eVc) / (v0d2 * 6.0)) * EV;
+      const c4464 = (((eSh - twoE0) + eSh) / (v0d2 * 4.0)) * EV;
+      const c1164 = (k64 * 3.0 + td64 * 2.0) / 3.0;
+      const c1264 = (k64 * 3.0 - td64) / 3.0;
+      const cp64 = td64 * 0.5;
+      const out0 = (Math.abs(c1164 - r11) + Math.abs(c1264 - r12) + Math.abs(c4464 - r44)) / 3.0;
+      const e0q = Math.fround(e0);
+      const eIsoQ = Math.fround(eIso);
+      const eVcQ = Math.fround(eVc);
+      const eShQ = Math.fround(eSh);
+      const twoE0Q = e0q * 2.0;
+      const k32 = (((eIsoQ - twoE0Q) + eIsoQ) / (v0d2 * 9.0)) * EV;
+      const td32 = (((eVcQ - twoE0Q) + eVcQ) / (v0d2 * 6.0)) * EV;
+      const c4432 = (((eShQ - twoE0Q) + eShQ) / (v0d2 * 4.0)) * EV;
+      const c1132 = (k32 * 3.0 + td32 * 2.0) / 3.0;
+      const c1232 = (k32 * 3.0 - td32) / 3.0;
+      const d11 = Math.abs(c1132 - c1164);
+      const d12 = Math.abs(c1232 - c1264);
+      const d44 = Math.abs(c4432 - c4464);
+      const m1 = d11 >= d12 ? d11 : d12;
+      const out1 = m1 >= d44 ? m1 : d44;
+      const minKCp = k64 <= cp64 ? k64 : cp64;
+      const out2 = minKCp <= c4464 ? minKCp : c4464;
+      const sq = (k64 - kr) ** 2 + (cp64 - cpr) ** 2 + (c4464 - r44) ** 2;
+      const out3 = out2 > 0.0 ? Math.sqrt(sq) : 0.0;
+      return [out0, out1, out2, out3];
+    };
+
+    const r0 = evalRow(4.0, 4.165213644029, 4, -3.27, 0.003, 192.4, 162.9, 39.8, 144.807621755568, 111.217003233285, 31.412576396848);
+    const r1 = evalRow(2.0, 3.0012, 4, -8.94, 0.003, 232.4, 119.4, 43.7, 235.076048818229, 139.574852720847, -13.949418694029);
+    expect(r1[2]).toBeLessThan(0.0);
+    expect(Object.is(r1[3], 0.0)).toBe(true);
+
+    // Leaking a non-zero residual norm on Born-unstable V (C44 = -13.95 GPa < 0) must fail with 422 unstable_born_leakage!
+    const badBuf = new ArrayBuffer(64);
+    const badDv = new DataView(badBuf);
+    [r0[0], r0[1], r0[2], r0[3], r1[0], r1[1], r1[2], 42.5].forEach((val, idx) => badDv.setFloat64(idx * 8, val, true));
+    const badBytes = new Uint8Array(badBuf);
+    const badSubmit = await harness.callRoute(
+      "/research/durable-runs/err-geom-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: await sha256HexBytes(badBytes),
+        bytes_base64: bytesToBase64(badBytes),
+        runner_revision: "rev-eg-1",
+      },
+      sessionAuth,
+    );
+    expect(badSubmit.status).toBe(422);
+    expect(badSubmit.json.reason_code).toBe("unstable_born_leakage");
+
+    // Exact zero-leakage payload succeeds!
+    const goodBuf = new ArrayBuffer(64);
+    const goodDv = new DataView(goodBuf);
+    [r0[0], r0[1], r0[2], r0[3], r1[0], r1[1], r1[2], r1[3]].forEach((val, idx) => goodDv.setFloat64(idx * 8, val, true));
+    const goodBytes = new Uint8Array(goodBuf);
+    const goodSubmit = await harness.callRoute(
+      "/research/durable-runs/err-geom-run-01/parts/A/submit",
+      "POST",
+      {
+        attempt_id: attemptId,
+        output_sha256: await sha256HexBytes(goodBytes),
+        bytes_base64: bytesToBase64(goodBytes),
+        runner_revision: "rev-eg-1",
+      },
+      sessionAuth,
+    );
+    expect(goodSubmit.status).toBe(200);
+    expect(goodSubmit.json.run_status).toBe("completed");
+  });
 });

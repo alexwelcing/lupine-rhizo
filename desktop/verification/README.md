@@ -1,6 +1,6 @@
 # Reproduce the desktop result
 
-[Offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/Lupine-0.3.0-replay.html) · [Captioned recording (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reference study](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/reference.lupine.json) · [Five examples](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/try.csv) · [Source and units](../research/README.md)
+[Offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/Lupine-0.3.1-replay.html) · [Captioned recording (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reference study](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/reference.lupine.json) · [Five examples](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/try.csv) · [Source and units](../research/README.md)
 
 Download the HTML file, open it locally with JavaScript enabled and select **Subtract first**. It includes both sample datasets. It runs without a server, network request or installed simulation software. Only the links in the credits lead outside the file. Use the [desktop application](../README.md) to open your own data.
 

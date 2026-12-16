@@ -30,6 +30,201 @@ const MAX_ALLOWED_RUNTIME_SECONDS: u64 = 900; // Hard 15-minute ceiling per Stag
 const HALIDE_TASK_BYTES_PER_ROW: usize = 16;
 const RADIAL_SIM_BYTES_PER_ROW: usize = 32;
 const MLIP_REFUSAL_BYTES_PER_ROW: usize = 32;
+const ERROR_GEOMETRY_BYTES_PER_ROW: usize = 32;
+const EV_PER_A3_TO_GPA: f64 = 160.2176634;
+
+const ERROR_GEOMETRY_AUDIT_PTX_KERNEL: &str = r#".version 6.0
+.target sm_60
+.address_size 64
+
+.visible .entry error_geometry_audit_v1(
+    .param .u64 param_in,
+    .param .u64 param_out,
+    .param .u32 param_n
+)
+{
+    .reg .pred %p<8>;
+    .reg .b32  %r<6>;
+    .reg .b64  %rd<8>;
+    .reg .f32  %f<5>;
+    .reg .f64  %fd<46>;
+
+    ld.param.u64 %rd1, [param_in];
+    ld.param.u64 %rd2, [param_out];
+    ld.param.u32 %r1,  [param_n];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r2, %r2, %r3, %r4;
+
+    setp.ge.u32 %p1, %r2, %r1;
+    @%p1 bra DONE;
+
+    cvta.to.global.u64 %rd3, %rd1;
+    cvta.to.global.u64 %rd4, %rd2;
+
+    mul.wide.u32 %rd5, %r2, 88;
+    add.u64 %rd6, %rd3, %rd5;
+
+    ld.global.f64 %fd1,  [%rd6];
+    ld.global.f64 %fd2,  [%rd6+8];
+    ld.global.f64 %fd3,  [%rd6+16];
+    ld.global.f64 %fd4,  [%rd6+24];
+    ld.global.f64 %fd5,  [%rd6+32];
+    ld.global.f64 %fd6,  [%rd6+40];
+    ld.global.f64 %fd7,  [%rd6+48];
+    ld.global.f64 %fd8,  [%rd6+56];
+    ld.global.f64 %fd9,  [%rd6+64];
+    ld.global.f64 %fd10, [%rd6+72];
+    ld.global.f64 %fd11, [%rd6+80];
+
+    mul.rn.f64 %fd12, %fd3,  %fd3;
+    mul.rn.f64 %fd12, %fd12, %fd3;
+    mul.rn.f64 %fd13, %fd1,  %fd12;
+    mul.rn.f64 %fd14, %fd2,  %fd2;
+    mul.rn.f64 %fd14, %fd14, %fd2;
+    mul.rn.f64 %fd14, %fd14, %fd12;
+    mul.rn.f64 %fd15, %fd13, %fd4;
+    mul.rn.f64 %fd16, %fd5,  %fd5;
+    mul.rn.f64 %fd16, %fd14, %fd16;
+
+    mul.rn.f64 %fd17, %fd10, 0d4000000000000000;
+    add.rn.f64 %fd17, %fd9,  %fd17;
+    div.rn.f64 %fd17, %fd17, 0d4008000000000000;
+    sub.rn.f64 %fd18, %fd9,  %fd10;
+
+    mul.rn.f64 %fd19, %fd7,  0d4000000000000000;
+    add.rn.f64 %fd19, %fd6,  %fd19;
+    div.rn.f64 %fd19, %fd19, 0d4008000000000000;
+    sub.rn.f64 %fd20, %fd6,  %fd7;
+    mul.rn.f64 %fd20, %fd20, 0d3FE0000000000000;
+
+    mul.rn.f64 %fd21, %fd17, 0d4012000000000000;
+    div.rn.f64 %fd21, %fd21, 0d406406F7193C1128;
+    mul.rn.f64 %fd21, %fd21, %fd16;
+
+    mul.rn.f64 %fd22, %fd18, 0d4008000000000000;
+    div.rn.f64 %fd22, %fd22, 0d406406F7193C1128;
+    mul.rn.f64 %fd22, %fd22, %fd16;
+
+    mul.rn.f64 %fd23, %fd11, 0d4000000000000000;
+    div.rn.f64 %fd23, %fd23, 0d406406F7193C1128;
+    mul.rn.f64 %fd23, %fd23, %fd16;
+
+    add.rn.f64 %fd21, %fd15, %fd21;
+    add.rn.f64 %fd22, %fd15, %fd22;
+    add.rn.f64 %fd23, %fd15, %fd23;
+
+    mul.rn.f64 %fd24, %fd16, 0d4022000000000000;
+    mul.rn.f64 %fd25, %fd16, 0d4018000000000000;
+    mul.rn.f64 %fd26, %fd16, 0d4010000000000000;
+
+    mul.rn.f64 %fd27, %fd15, 0d4000000000000000;
+    sub.rn.f64 %fd28, %fd21, %fd27;
+    add.rn.f64 %fd28, %fd28, %fd21;
+    sub.rn.f64 %fd29, %fd22, %fd27;
+    add.rn.f64 %fd29, %fd29, %fd22;
+    sub.rn.f64 %fd30, %fd23, %fd27;
+    add.rn.f64 %fd30, %fd30, %fd23;
+
+    div.rn.f64 %fd28, %fd28, %fd24;
+    mul.rn.f64 %fd28, %fd28, 0d406406F7193C1128;
+    div.rn.f64 %fd29, %fd29, %fd25;
+    mul.rn.f64 %fd29, %fd29, 0d406406F7193C1128;
+    div.rn.f64 %fd30, %fd30, %fd26;
+    mul.rn.f64 %fd30, %fd30, 0d406406F7193C1128;
+
+    mul.rn.f64 %fd31, %fd28, 0d4008000000000000;
+    mul.rn.f64 %fd32, %fd29, 0d4000000000000000;
+    add.rn.f64 %fd32, %fd31, %fd32;
+    div.rn.f64 %fd32, %fd32, 0d4008000000000000;
+    sub.rn.f64 %fd33, %fd31, %fd29;
+    div.rn.f64 %fd33, %fd33, 0d4008000000000000;
+    mul.rn.f64 %fd34, %fd29, 0d3FE0000000000000;
+
+    sub.rn.f64 %fd35, %fd32, %fd6;
+    abs.f64    %fd35, %fd35;
+    sub.rn.f64 %fd36, %fd33, %fd7;
+    abs.f64    %fd36, %fd36;
+    add.rn.f64 %fd35, %fd35, %fd36;
+    sub.rn.f64 %fd36, %fd30, %fd8;
+    abs.f64    %fd36, %fd36;
+    add.rn.f64 %fd35, %fd35, %fd36;
+    div.rn.f64 %fd35, %fd35, 0d4008000000000000;
+
+    cvt.rn.f32.f64 %f1, %fd15;
+    cvt.f64.f32    %fd36, %f1;
+    cvt.rn.f32.f64 %f2, %fd21;
+    cvt.f64.f32    %fd37, %f2;
+    cvt.rn.f32.f64 %f3, %fd22;
+    cvt.f64.f32    %fd38, %f3;
+    cvt.rn.f32.f64 %f4, %fd23;
+    cvt.f64.f32    %fd39, %f4;
+
+    mul.rn.f64 %fd36, %fd36, 0d4000000000000000;
+    sub.rn.f64 %fd40, %fd37, %fd36;
+    add.rn.f64 %fd40, %fd40, %fd37;
+    sub.rn.f64 %fd41, %fd38, %fd36;
+    add.rn.f64 %fd41, %fd41, %fd38;
+    sub.rn.f64 %fd42, %fd39, %fd36;
+    add.rn.f64 %fd42, %fd42, %fd39;
+
+    div.rn.f64 %fd40, %fd40, %fd24;
+    mul.rn.f64 %fd40, %fd40, 0d406406F7193C1128;
+    div.rn.f64 %fd41, %fd41, %fd25;
+    mul.rn.f64 %fd41, %fd41, 0d406406F7193C1128;
+    div.rn.f64 %fd42, %fd42, %fd26;
+    mul.rn.f64 %fd42, %fd42, 0d406406F7193C1128;
+
+    mul.rn.f64 %fd43, %fd40, 0d4008000000000000;
+    mul.rn.f64 %fd44, %fd41, 0d4000000000000000;
+    add.rn.f64 %fd44, %fd43, %fd44;
+    div.rn.f64 %fd44, %fd44, 0d4008000000000000;
+    sub.rn.f64 %fd45, %fd43, %fd41;
+    div.rn.f64 %fd45, %fd45, 0d4008000000000000;
+
+    sub.rn.f64 %fd43, %fd44, %fd32;
+    abs.f64    %fd43, %fd43;
+    sub.rn.f64 %fd44, %fd45, %fd33;
+    abs.f64    %fd44, %fd44;
+    sub.rn.f64 %fd45, %fd42, %fd30;
+    abs.f64    %fd45, %fd45;
+
+    setp.ge.f64 %p2, %fd43, %fd44;
+    selp.f64    %fd36, %fd43, %fd44, %p2;
+    setp.ge.f64 %p3, %fd36, %fd45;
+    selp.f64    %fd36, %fd36, %fd45, %p3;
+
+    setp.le.f64 %p4, %fd28, %fd34;
+    selp.f64    %fd37, %fd28, %fd34, %p4;
+    setp.le.f64 %p5, %fd37, %fd30;
+    selp.f64    %fd37, %fd37, %fd30, %p5;
+
+    sub.rn.f64 %fd40, %fd28, %fd19;
+    mul.rn.f64 %fd40, %fd40, %fd40;
+    sub.rn.f64 %fd41, %fd34, %fd20;
+    mul.rn.f64 %fd41, %fd41, %fd41;
+    add.rn.f64 %fd40, %fd40, %fd41;
+    sub.rn.f64 %fd41, %fd30, %fd8;
+    mul.rn.f64 %fd41, %fd41, %fd41;
+    add.rn.f64 %fd40, %fd40, %fd41;
+    sqrt.rn.f64 %fd40, %fd40;
+
+    setp.gt.f64 %p6, %fd37, 0d0000000000000000;
+    selp.f64    %fd38, %fd40, 0d0000000000000000, %p6;
+
+    mul.wide.u32 %rd5, %r2, 32;
+    add.u64 %rd7, %rd4, %rd5;
+    st.global.f64 [%rd7],    %fd35;
+    st.global.f64 [%rd7+8],  %fd36;
+    st.global.f64 [%rd7+16], %fd37;
+    st.global.f64 [%rd7+24], %fd38;
+
+DONE:
+    ret;
+}
+"#;
 const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
 const MULTIPART_STAGE_THRESHOLD_BYTES: usize = 8 * 1024 * 1024;
 const MULTIPART_CHUNK_BYTES: usize = 8 * 1024 * 1024;
@@ -765,6 +960,23 @@ pub struct MlipRefusalCsvRow {
     pub tau_shifted: f64,
 }
 
+#[derive(Debug, Clone)]
+pub struct ErrorGeometryCsvRow {
+    pub cell_id: String,
+    pub element: String,
+    pub atoms_per_conv: f64,
+    pub a0_angstrom: f64,
+    pub supercell_k: u32,
+    pub coh_ev_per_atom: f64,
+    pub strain_delta: f64,
+    pub ref_c11_gpa: f64,
+    pub ref_c12_gpa: f64,
+    pub ref_c44_gpa: f64,
+    pub pred_c11_gpa: f64,
+    pub pred_c12_gpa: f64,
+    pub pred_c44_gpa: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PartnerEvalManifestRecord {
     pub record_id: String,
@@ -1312,6 +1524,209 @@ pub fn compute_mlip_refusal_shard_cpu(rows: &[MlipRefusalCsvRow]) -> Result<Vec<
         out.extend_from_slice(&mahalanobis_d.to_le_bytes());
         out.extend_from_slice(&fp32_readout_error_mev.to_le_bytes());
         out.extend_from_slice(&refused_flag.to_le_bytes());
+    }
+    Ok(out)
+}
+
+pub fn parse_error_geometry_csv(bytes: &[u8]) -> Result<Vec<ErrorGeometryCsvRow>> {
+    let text = std::str::from_utf8(bytes).context("Error geometry CSV is not valid UTF-8")?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines
+        .next()
+        .ok_or_else(|| anyhow!("Error geometry CSV is empty"))?;
+    let headers: Vec<&str> = header_line.split(',').map(|s| s.trim()).collect();
+
+    let col_idx = |name: &str| -> Result<usize> {
+        headers
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| anyhow!("missing '{name}' column in Error geometry CSV"))
+    };
+
+    let i_id = col_idx("cell_id")?;
+    let i_el = col_idx("element")?;
+    let i_st = col_idx("structure")?;
+    let i_mod = col_idx("model_id")?;
+    let i_a0 = col_idx("a0_angstrom")?;
+    let i_k = col_idx("supercell_k")?;
+    let i_coh = col_idx("coh_ev_per_atom")?;
+    let i_del = col_idx("strain_delta")?;
+    let i_r11 = col_idx("ref_c11_gpa")?;
+    let i_r12 = col_idx("ref_c12_gpa")?;
+    let i_r44 = col_idx("ref_c44_gpa")?;
+    let i_p11 = col_idx("pred_c11_gpa")?;
+    let i_p12 = col_idx("pred_c12_gpa")?;
+    let i_p44 = col_idx("pred_c44_gpa")?;
+
+    let all_idx = [
+        i_id, i_el, i_st, i_mod, i_a0, i_k, i_coh, i_del, i_r11, i_r12, i_r44, i_p11, i_p12, i_p44,
+    ];
+    let max_idx = *all_idx.iter().max().unwrap();
+
+    let mut rows = Vec::new();
+    for (line_idx, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if cols.len() <= max_idx {
+            bail!(
+                "malformed Error geometry CSV row at data line {}",
+                line_idx + 1
+            );
+        }
+        let cell_id = cols[i_id].to_string();
+        let element = cols[i_el].to_string();
+        let struct_lc = cols[i_st].to_ascii_lowercase();
+        let model_id = cols[i_mod];
+        let atoms_per_conv = match struct_lc.as_str() {
+            "fcc" => 4.0_f64,
+            "bcc" => 2.0_f64,
+            _ => bail!(
+                "unsupported crystal structure '{}' at Error geometry data line {}",
+                cols[i_st],
+                line_idx + 1
+            ),
+        };
+        let a0: f64 = cols[i_a0].parse()?;
+        let supercell_k: u32 = cols[i_k].parse()?;
+        let coh: f64 = cols[i_coh].parse()?;
+        let delta: f64 = cols[i_del].parse()?;
+        let r11: f64 = cols[i_r11].parse()?;
+        let r12: f64 = cols[i_r12].parse()?;
+        let r44: f64 = cols[i_r44].parse()?;
+        let p11: f64 = cols[i_p11].parse()?;
+        let p12: f64 = cols[i_p12].parse()?;
+        let p44: f64 = cols[i_p44].parse()?;
+
+        let floats = [a0, coh, delta, r11, r12, r44, p11, p12, p44];
+        if cell_id.is_empty()
+            || element.is_empty()
+            || model_id.is_empty()
+            || supercell_k == 0
+            || supercell_k > 64
+            || floats.iter().any(|v| !v.is_finite())
+            || a0 <= 0.0
+            || delta <= 0.0
+            || delta > 0.1
+            || r11 <= 0.0
+            || r44 <= 0.0
+        {
+            bail!(
+                "invalid physical parameters at Error geometry data line {}",
+                line_idx + 1
+            );
+        }
+        rows.push(ErrorGeometryCsvRow {
+            cell_id,
+            element,
+            atoms_per_conv,
+            a0_angstrom: a0,
+            supercell_k,
+            coh_ev_per_atom: coh,
+            strain_delta: delta,
+            ref_c11_gpa: r11,
+            ref_c12_gpa: r12,
+            ref_c44_gpa: r44,
+            pred_c11_gpa: p11,
+            pred_c12_gpa: p12,
+            pred_c44_gpa: p44,
+        });
+    }
+    if rows.is_empty() {
+        bail!("Error geometry CSV contains zero data rows");
+    }
+    Ok(rows)
+}
+
+/// Pure-Rust IEEE-754 binary64/binary32 Voigt finite-strain T4 corruption + Born-cone
+/// zero-leakage gate evaluator matching `ERROR_GEOMETRY_AUDIT_PTX_KERNEL` bit-for-bit.
+pub fn compute_error_geometry_shard_cpu(rows: &[ErrorGeometryCsvRow]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(rows.len() * ERROR_GEOMETRY_BYTES_PER_ROW);
+    for row in rows {
+        let k = row.supercell_k as f64;
+        let k2 = k * k;
+        let k3 = k2 * k;
+        let n_atoms = row.atoms_per_conv * k3;
+        let a2 = row.a0_angstrom * row.a0_angstrom;
+        let a3 = a2 * row.a0_angstrom;
+        let v0 = a3 * k3;
+        let e0 = n_atoms * row.coh_ev_per_atom;
+        let d2 = row.strain_delta * row.strain_delta;
+        let v0_d2 = v0 * d2;
+
+        let k_pred = (row.pred_c11_gpa + (row.pred_c12_gpa * 2.0_f64)) / 3.0_f64;
+        let td_pred = row.pred_c11_gpa - row.pred_c12_gpa;
+        let k_ref = (row.ref_c11_gpa + (row.ref_c12_gpa * 2.0_f64)) / 3.0_f64;
+        let cp_ref = (row.ref_c11_gpa - row.ref_c12_gpa) * 0.5_f64;
+
+        let de_iso = ((k_pred * 4.5_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+        let de_vc = ((td_pred * 3.0_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+        let de_sh = ((row.pred_c44_gpa * 2.0_f64) / EV_PER_A3_TO_GPA) * v0_d2;
+
+        let e_iso = e0 + de_iso;
+        let e_vc = e0 + de_vc;
+        let e_sh = e0 + de_sh;
+
+        let den_9 = v0_d2 * 9.0_f64;
+        let den_6 = v0_d2 * 6.0_f64;
+        let den_4 = v0_d2 * 4.0_f64;
+
+        let two_e0 = e0 * 2.0_f64;
+        let num_iso_64 = (e_iso - two_e0) + e_iso;
+        let num_vc_64 = (e_vc - two_e0) + e_vc;
+        let num_sh_64 = (e_sh - two_e0) + e_sh;
+
+        let k_64 = (num_iso_64 / den_9) * EV_PER_A3_TO_GPA;
+        let td_64 = (num_vc_64 / den_6) * EV_PER_A3_TO_GPA;
+        let c44_64 = (num_sh_64 / den_4) * EV_PER_A3_TO_GPA;
+        let three_k_64 = k_64 * 3.0_f64;
+        let two_td_64 = td_64 * 2.0_f64;
+        let c11_64 = (three_k_64 + two_td_64) / 3.0_f64;
+        let c12_64 = (three_k_64 - td_64) / 3.0_f64;
+        let cp_64 = td_64 * 0.5_f64;
+
+        let out0 = (((c11_64 - row.ref_c11_gpa).abs() + (c12_64 - row.ref_c12_gpa).abs())
+            + (c44_64 - row.ref_c44_gpa).abs())
+            / 3.0_f64;
+
+        let e0_q = (e0 as f32) as f64;
+        let e_iso_q = (e_iso as f32) as f64;
+        let e_vc_q = (e_vc as f32) as f64;
+        let e_sh_q = (e_sh as f32) as f64;
+        let two_e0_q = e0_q * 2.0_f64;
+        let num_iso_32 = (e_iso_q - two_e0_q) + e_iso_q;
+        let num_vc_32 = (e_vc_q - two_e0_q) + e_vc_q;
+        let num_sh_32 = (e_sh_q - two_e0_q) + e_sh_q;
+        let k_32 = (num_iso_32 / den_9) * EV_PER_A3_TO_GPA;
+        let td_32 = (num_vc_32 / den_6) * EV_PER_A3_TO_GPA;
+        let c44_32 = (num_sh_32 / den_4) * EV_PER_A3_TO_GPA;
+        let three_k_32 = k_32 * 3.0_f64;
+        let two_td_32 = td_32 * 2.0_f64;
+        let c11_32 = (three_k_32 + two_td_32) / 3.0_f64;
+        let c12_32 = (three_k_32 - td_32) / 3.0_f64;
+
+        let d11 = (c11_32 - c11_64).abs();
+        let d12 = (c12_32 - c12_64).abs();
+        let d44 = (c44_32 - c44_64).abs();
+        let m1 = if d11 >= d12 { d11 } else { d12 };
+        let out1 = if m1 >= d44 { m1 } else { d44 };
+
+        let min_k_cp = if k_64 <= cp_64 { k_64 } else { cp_64 };
+        let out2 = if min_k_cp <= c44_64 { min_k_cp } else { c44_64 };
+
+        let dk = k_64 - k_ref;
+        let dcp = cp_64 - cp_ref;
+        let dc44 = c44_64 - row.ref_c44_gpa;
+        let sq_sum = ((dk * dk) + (dcp * dcp)) + (dc44 * dc44);
+        let raw_norm = sq_sum.sqrt();
+        let out3 = if out2 > 0.0_f64 { raw_norm } else { 0.0_f64 };
+
+        if !out0.is_finite() || !out1.is_finite() || !out2.is_finite() || !out3.is_finite() {
+            bail!("non-finite Error geometry output for '{}'", row.cell_id);
+        }
+
+        out.extend_from_slice(&out0.to_le_bytes());
+        out.extend_from_slice(&out1.to_le_bytes());
+        out.extend_from_slice(&out2.to_le_bytes());
+        out.extend_from_slice(&out3.to_le_bytes());
     }
     Ok(out)
 }
@@ -1963,6 +2378,128 @@ pub fn compute_mlip_refusal_shard_cuda(
     Ok((packed, provenance))
 }
 
+pub fn compute_error_geometry_shard_cuda(
+    rows: &[ErrorGeometryCsvRow],
+) -> Result<(Vec<u8>, DeviceProvenance)> {
+    if rows.is_empty() {
+        bail!("cannot execute CUDA Error geometry shard on empty row slice");
+    }
+    let root = cuda_scratch_root();
+    let helper = ensure_cuda_helper_binary(&root)?;
+    let run_tag = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
+    let job_dir = root.join(format!("job-error-geom-{run_tag}"));
+    fs::create_dir_all(&job_dir)?;
+
+    struct CleanupDir(PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = CleanupDir(job_dir.clone());
+
+    let ptx_path = job_dir.join("error_geometry_audit_v1.ptx");
+    let in_path = job_dir.join("inputs.errgeom88.bin");
+    let out_path = job_dir.join("outputs.dddd.bin");
+
+    fs::write(&ptx_path, ERROR_GEOMETRY_AUDIT_PTX_KERNEL.as_bytes())?;
+
+    let mut input_blob = Vec::with_capacity(rows.len() * 88);
+    for r in rows {
+        input_blob.extend_from_slice(&r.atoms_per_conv.to_le_bytes());
+        input_blob.extend_from_slice(&r.a0_angstrom.to_le_bytes());
+        input_blob.extend_from_slice(&(r.supercell_k as f64).to_le_bytes());
+        input_blob.extend_from_slice(&r.coh_ev_per_atom.to_le_bytes());
+        input_blob.extend_from_slice(&r.strain_delta.to_le_bytes());
+        input_blob.extend_from_slice(&r.ref_c11_gpa.to_le_bytes());
+        input_blob.extend_from_slice(&r.ref_c12_gpa.to_le_bytes());
+        input_blob.extend_from_slice(&r.ref_c44_gpa.to_le_bytes());
+        input_blob.extend_from_slice(&r.pred_c11_gpa.to_le_bytes());
+        input_blob.extend_from_slice(&r.pred_c12_gpa.to_le_bytes());
+        input_blob.extend_from_slice(&r.pred_c44_gpa.to_le_bytes());
+    }
+    fs::write(&in_path, &input_blob)?;
+
+    let output = Command::new(&helper)
+        .arg(&ptx_path)
+        .arg("error_geometry_audit_v1")
+        .arg(&in_path)
+        .arg(&out_path)
+        .arg(rows.len().to_string())
+        .arg("88")
+        .arg("32")
+        .output()
+        .context("failed launching CUDA Driver PTX Error geometry kernel")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "CUDA PTX Error geometry execution failed: {}",
+            stderr.trim()
+        );
+    }
+
+    let meta: CudaHelperMeta = serde_json::from_slice(&output.stdout)
+        .context("malformed JSON telemetry from CUDA PTX Error geometry execution")?;
+    if !meta.cuda_used || meta.gpu_name.trim().is_empty() {
+        bail!("CUDA PTX runner returned without confirming physical GPU execution");
+    }
+
+    let packed = fs::read(&out_path).context("missing CUDA PTX Error geometry output file")?;
+    let expected_len = rows.len() * ERROR_GEOMETRY_BYTES_PER_ROW;
+    if packed.len() != expected_len {
+        bail!(
+            "CUDA PTX Error geometry output byte count mismatch: expected {expected_len}, got {}",
+            packed.len()
+        );
+    }
+
+    for (idx, chunk) in packed
+        .chunks_exact(ERROR_GEOMETRY_BYTES_PER_ROW)
+        .enumerate()
+    {
+        let fp64_mae = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
+        let fp32_t4 = f64::from_le_bytes(chunk[8..16].try_into().unwrap());
+        let born_min = f64::from_le_bytes(chunk[16..24].try_into().unwrap());
+        let gated_norm = f64::from_le_bytes(chunk[24..32].try_into().unwrap());
+        if !fp64_mae.is_finite()
+            || fp64_mae < 0.0
+            || !fp32_t4.is_finite()
+            || fp32_t4 < 0.0
+            || !born_min.is_finite()
+            || !gated_norm.is_finite()
+            || gated_norm < 0.0
+            || (born_min <= 0.0 && gated_norm.to_bits() != 0)
+        {
+            bail!("invalid or leaked Born-cone value detected in CUDA PTX row {idx}");
+        }
+    }
+
+    let provenance = DeviceProvenance {
+        runtime: "rust-native-cuda-driver-ptx-no-python",
+        device_kind: ExecutionDevice::Cuda,
+        cuda_used: true,
+        gpu_name: Some(meta.gpu_name),
+        gpu_uuid: Some(meta.gpu_uuid),
+        compute_capability: Some(meta.compute_capability),
+        cuda_driver_version: Some(meta.cuda_driver_version),
+        vram_mib: Some(meta.vram_mib),
+        ptx_sha256: Some(sha256_hex(ERROR_GEOMETRY_AUDIT_PTX_KERNEL.as_bytes())),
+        kernel_elapsed_us: Some(meta.kernel_elapsed_us),
+        dtype_assertions: vec![
+            "ieee754-binary64-ptx-add.rn.f64",
+            "ieee754-binary64-ptx-sub.rn.f64",
+            "ieee754-binary64-ptx-mul.rn.f64",
+            "ieee754-binary64-ptx-div.rn.f64",
+            "ieee754-binary64-ptx-sqrt.rn.f64",
+            "ieee754-binary32-ptx-cvt.rn.f32.f64",
+            "ieee754-binary64-ptx-selp.f64-born-zero-leak",
+        ],
+    };
+
+    Ok((packed, provenance))
+}
+
 #[derive(Debug, Serialize)]
 struct SessionExecutionReceipt {
     status: &'static str,
@@ -2175,6 +2712,33 @@ async fn execute_session_part(
                 if res.0.len() != claim.part.expected_bytes {
                     bail!(
                         "computed MLIP refusal shard byte count {} disagrees with part expected_bytes {}",
+                        res.0.len(),
+                        claim.part.expected_bytes
+                    );
+                }
+                res
+            }
+            "error-geometry-audit@v1" => {
+                let all_rows = parse_error_geometry_csv(&raw_csv)?;
+                if claim.part.end_row > all_rows.len() || claim.part.start_row >= claim.part.end_row
+                {
+                    bail!(
+                        "part row slice [{}..{}) out of bounds for {} Error geometry rows",
+                        claim.part.start_row,
+                        claim.part.end_row,
+                        all_rows.len()
+                    );
+                }
+                let slice = &all_rows[claim.part.start_row..claim.part.end_row];
+                let res = match device {
+                    ExecutionDevice::Cpu => {
+                        (compute_error_geometry_shard_cpu(slice)?, initial_probe)
+                    }
+                    ExecutionDevice::Cuda => compute_error_geometry_shard_cuda(slice)?,
+                };
+                if res.0.len() != claim.part.expected_bytes {
+                    bail!(
+                        "computed Error geometry shard byte count {} disagrees with part expected_bytes {}",
                         res.0.len(),
                         claim.part.expected_bytes
                     );
@@ -2670,6 +3234,7 @@ fn main() -> Result<()> {
                                 "halide-rounding-audit@v1"
                                     | "bounded-simulation-batch@v1"
                                     | "mlip-refusal-audit@v1"
+                                    | "error-geometry-audit@v1"
                             ) {
                                 continue;
                             }
@@ -2975,6 +3540,55 @@ cascade-ood-c,ood-cascade-shock,64000,-6.25,0.0,1.850,1.2,0.03,2.0e-4,2.5e-8,1.0
             assert_eq!(
                 cpu_bytes, cuda_bytes,
                 "CUDA .rn.f64 PTX mlip_refusal_audit_v1 must match CPU IEEE-754 bit-for-bit"
+            );
+        }
+    }
+
+    #[test]
+    fn error_geometry_audit_verifies_165_cells_born_gate_and_matches_cuda_ptx() {
+        let csv_bytes = include_bytes!("../../../desktop/research/error_geometry_165.csv");
+        let rows = parse_error_geometry_csv(csv_bytes).expect("parse 165-cell error geometry CSV");
+        assert_eq!(rows.len(), 165);
+        let cpu_bytes =
+            compute_error_geometry_shard_cpu(&rows).expect("CPU error geometry 165 cells");
+        assert_eq!(cpu_bytes.len(), 165 * 32);
+
+        let mut born_refused = 0_usize;
+        let mut max_t4_err = 0.0_f64;
+        for chunk in cpu_bytes.chunks_exact(32) {
+            let fp64_mae = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
+            let fp32_t4 = f64::from_le_bytes(chunk[8..16].try_into().unwrap());
+            let born_min = f64::from_le_bytes(chunk[16..24].try_into().unwrap());
+            let gated_bits = u64::from_le_bytes(chunk[24..32].try_into().unwrap());
+            assert!(fp64_mae.is_finite() && fp64_mae >= 0.0);
+            assert!(fp32_t4.is_finite() && fp32_t4 >= 0.0);
+            if fp32_t4 > max_t4_err {
+                max_t4_err = fp32_t4;
+            }
+            if born_min <= 0.0 {
+                born_refused += 1;
+                assert_eq!(
+                    gated_bits, 0,
+                    "Born-unstable cell must emit exact +0.0 zero-leakage residual"
+                );
+            }
+        }
+        assert_eq!(
+            born_refused, 11,
+            "expected exact 11 Born-unstable cells out of 165"
+        );
+        assert!(
+            max_t4_err > 0.5,
+            "expected >0.5 GPa T4 finite-strain rounding corruption, got {max_t4_err}"
+        );
+
+        if probe_device(ExecutionDevice::Cuda).is_ok() {
+            let (cuda_bytes, prov) =
+                compute_error_geometry_shard_cuda(&rows).expect("CUDA PTX error geometry");
+            assert!(prov.cuda_used);
+            assert_eq!(
+                cpu_bytes, cuda_bytes,
+                "CUDA .rn.f64 PTX error_geometry_audit_v1 must match CPU IEEE-754 bit-for-bit across all 165 cells!"
             );
         }
     }

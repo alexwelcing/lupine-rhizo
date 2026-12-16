@@ -12,9 +12,11 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine --self-test          Check bundled data and arithmetic offline
   lupine --save-study PATH    Save the reference study to a new JSON file
   lupine --save-example PATH  Save five example energy pairs as CSV
-  lupine --check-csv PATH     Compare local energy gaps in eV
-  lupine --import-csv IN OUT  Save a replayable JSON study from a CSV
-  lupine --verify PATH        Recalculate a saved study and compare its bytes
+  lupine --save-geometry-template PATH
+                              Save the 12-row partner-lab cubic elasticity CSV template
+  lupine --check-csv PATH     Compare local energy gaps or cubic elastic predictions
+  lupine --import-csv IN OUT  Save a replayable JSON study from an energy or elastic CSV
+  lupine --verify PATH        Recalculate a saved precision or error-geometry study offline
   lupine --save-durable-run PATH
                               Save the bundled recovered durable run offline
   lupine --verify-durable-run PATH [A_BIN B_BIN]
@@ -43,6 +45,12 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             }
             record::replay(&bytes)?;
             durable::bundled()?;
+            let geom = crate::geometry::GeometryStudy::evaluate(
+                crate::geometry::GeometrySettings::default(),
+            )?;
+            if geom.total_cells != 165 || geom.born_stable_cells != 154 {
+                return Err("Bundled 165-cell error geometry verification failed.".into());
+            }
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
                 analysis.rows.len(),
@@ -55,9 +63,42 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             record::write(Path::new(&args[1]), EXAMPLE_CSV, false)?;
             Ok("Saved five constructed energy pairs, in eV per cell.".into())
         }
+        ("--save-geometry-template", 2) => {
+            record::write(
+                Path::new(&args[1]),
+                crate::geometry::LAB_EXAMPLE_CSV.as_bytes(),
+                false,
+            )?;
+            Ok("Saved 12-row partner-lab cubic elasticity CSV template (in GPa).".into())
+        }
         ("--check-csv", 2) | ("--import-csv", 3) => {
-            let study =
-                Analysis::from_csv(&record::read(Path::new(&args[1]))?, Settings::default())?;
+            let raw = record::read(Path::new(&args[1]))?;
+            if crate::geometry::is_geometry_csv(&raw) {
+                let geom = crate::geometry::GeometryStudy::from_csv_bytes(
+                    &raw,
+                    crate::geometry::GeometrySettings::default(),
+                )?;
+                let mut result = format!(
+                    "PASS  {} cubic elastic predictions across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}). Input SHA-256 {}",
+                    geom.total_cells,
+                    geom.elements.len(),
+                    geom.born_stable_cells,
+                    geom.active_cohort_cells,
+                    geom.born_refused_cells,
+                    geom.median_pr,
+                    geom.input_sha256
+                );
+                if command == "--import-csv" {
+                    let bytes = geom.to_document_bytes(0)?;
+                    record::write(Path::new(&args[2]), &bytes, false)?;
+                    result.push_str(&format!(
+                        " Saved error-geometry study. File SHA-256 {}",
+                        record::digest(&bytes)
+                    ));
+                }
+                return Ok(result);
+            }
+            let study = Analysis::from_csv(&raw, Settings::default())?;
             let check = crate::exact::verify(&study)?;
             let mut result = format!(
                 "{check} Tolerance ±1.5 meV. Output SHA-256 {}",
@@ -87,6 +128,22 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         }
         ("--verify", 2) => {
             let bytes = record::read(Path::new(&args[1]))?;
+            if crate::geometry::is_geometry_study_json(&bytes) {
+                let (geom, sel, sha) = crate::geometry::GeometryStudy::replay_document(&bytes)?;
+                return Ok(format!(
+                    "PASS  Recomputed {} cubic elastic cells across {} phases ({}/{} Born-stable, {} Born-refused). Selected {}. SHA-256 {}",
+                    geom.total_cells,
+                    geom.elements.len(),
+                    geom.born_stable_cells,
+                    geom.active_cohort_cells,
+                    geom.born_refused_cells,
+                    geom.elements
+                        .get(sel)
+                        .map(|e| e.element.as_str())
+                        .unwrap_or("—"),
+                    sha
+                ));
+            }
             let (study, index) = record::replay(&bytes)?;
             crate::exact::verify(&study)?;
             Ok(format!(

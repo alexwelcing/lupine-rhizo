@@ -304,7 +304,23 @@ def exercise(binary, tmp):
     bad_rcpt_doc.write_text(json.dumps(bad_rcpt), encoding="utf-8")
     app("--verify-receipt", bad_rcpt_doc, accept=False)
 
-    print("Reference, CSV, durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
+    # Exercise Partner Lab elastic error-geometry CSV template, import, offline study replay, and tamper refusal.
+    geom_tpl = tmp / "lab-elastic.csv"
+    geom_study = tmp / "lab-geometry.lupine.json"
+    app("--save-geometry-template", geom_tpl)
+    app("--save-geometry-template", geom_tpl, accept=False)
+    geom_check = app("--check-csv", geom_tpl)
+    require("12 cubic elastic predictions across 3 phases (11/12 Born-stable, 1 Born-refused" in geom_check,
+            "Partner lab elastic geometry CSV check mismatch")
+    app("--import-csv", geom_tpl, geom_study)
+    geom_verified = app("--verify", geom_study)
+    require("Recomputed 12 cubic elastic cells across 3 phases" in geom_verified,
+            "Saved error-geometry study verification mismatch")
+    tampered_geom = tmp / "tampered-geometry.lupine.json"
+    tampered_geom.write_bytes(geom_study.read_bytes().replace(b'"born_stable_cells": 11', b'"born_stable_cells": 12', 1))
+    app("--verify", tampered_geom, accept=False)
+
+    print("Reference, CSV, partner-lab error geometry, durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
     return rows
 
 
