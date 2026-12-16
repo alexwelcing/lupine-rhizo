@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "../lammps_plugin.rs"]
+mod lammps_plugin;
+
 const MAX_COLAB_BURST_MINUTES: u64 = 15;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -278,6 +281,47 @@ enum Commands {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Attach the pure-Rust Lupine simulator plugin to a LAMMPS input script in `passive` or `active` mode.
+    AttachLammps {
+        /// Optional path to `lmp` executable (discovers `lmp` on PATH by default).
+        #[arg(long)]
+        lammps_bin: Option<PathBuf>,
+        /// Optional LAMMPS input script (`in.lammps`); uses `--preset` when omitted.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = lammps_plugin::LammpsBenchmarkPreset::CuRecoilCascadeNve)]
+        preset: lammps_plugin::LammpsBenchmarkPreset,
+        #[arg(long, value_enum, default_value_t = lammps_plugin::LammpsPluginMode::Active)]
+        mode: lammps_plugin::LammpsPluginMode,
+        #[arg(long, value_enum, default_value_t = lammps_plugin::LammpsProblemProfile::Auto)]
+        profile: lammps_plugin::LammpsProblemProfile,
+        /// Optional output JSON file path.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Execute a side-by-side `Passive` (unassisted) vs `Active` (With-Lupine) LAMMPS comparison (`dev.lupine.simulator-comparison/v1`).
+    CompareLammps {
+        #[command(flatten)]
+        auth: AuthArgs,
+        /// Optional path to `lmp` executable (discovers `lmp` on PATH by default).
+        #[arg(long)]
+        lammps_bin: Option<PathBuf>,
+        /// Optional LAMMPS input script (`in.lammps`); uses `--preset` when omitted.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = lammps_plugin::LammpsBenchmarkPreset::CuRecoilCascadeNve)]
+        preset: lammps_plugin::LammpsBenchmarkPreset,
+        #[arg(long, value_enum, default_value_t = lammps_plugin::LammpsProblemProfile::Auto)]
+        profile: lammps_plugin::LammpsProblemProfile,
+        #[arg(long)]
+        comparison_id: Option<String>,
+        /// Optional output path for `dev.lupine.simulator-comparison/v1` JSON.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Optional durable Cloudflare `run_id` to register, claim, and commit (`simulator-comparison-audit@v1`).
+        #[arg(long)]
+        push_run_id: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,15 +375,15 @@ pub fn count_task_input_rows(task_id: &str, input_bytes: &[u8]) -> Result<usize>
             }
             Ok(non_empty - 1)
         }
-        "partner-summary-evaluation@v1" => {
-            let doc: Value = serde_json::from_slice(input_bytes)
-                .context("partner manifest is not valid JSON")?;
+        "partner-summary-evaluation@v1" | "simulator-comparison-audit@v1" => {
+            let doc: Value =
+                serde_json::from_slice(input_bytes).context("manifest is not valid JSON")?;
             let recs = doc
                 .get("records")
                 .and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("partner manifest missing 'records' array"))?;
+                .ok_or_else(|| anyhow!("manifest missing 'records' array"))?;
             if recs.is_empty() {
-                bail!("partner manifest contains zero records");
+                bail!("manifest contains zero records");
             }
             Ok(recs.len())
         }
@@ -471,6 +515,13 @@ pub fn build_task_spec_json(
             "raw binary content-addressed trajectory/checkpoint slab verified via streaming SHA-256 against manifest expected_sha256 & expected_bytes",
             "bytes",
             "binary-sha256",
+        ),
+        "simulator-comparison-audit@v1" => (
+            "lupine.simulator.side_by_side_comparison_v1",
+            "simulator_plugin_passive_vs_active_side_by_side_v1",
+            "utf8 json dev.lupine.simulator-comparison/v1 (raw coordinates retained on site)",
+            "problem_adaptive_metric",
+            "fp64_subtract_first_vs_baseline",
         ),
         other => bail!("unallowlisted task_id '{other}'"),
     };
@@ -1252,6 +1303,177 @@ async fn run_async(cli: Cli) -> Result<()> {
             .await?;
             println!("{}", serde_json::to_string_pretty(&res)?);
         }
+        Commands::AttachLammps {
+            lammps_bin,
+            input,
+            preset,
+            mode,
+            profile,
+            output,
+        } => {
+            let receipt = lammps_plugin::run_lammps_single_attach(
+                lammps_bin.as_deref(),
+                input.as_deref(),
+                preset,
+                mode,
+                profile,
+            )?;
+            let pretty = serde_json::to_string_pretty(&receipt)?;
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&out_path, &pretty)?;
+            }
+            println!("{pretty}");
+        }
+        Commands::CompareLammps {
+            auth,
+            lammps_bin,
+            input,
+            preset,
+            profile,
+            comparison_id,
+            output,
+            push_run_id,
+        } => {
+            let comparison = lammps_plugin::run_lammps_side_by_side_comparison(
+                lammps_bin.as_deref(),
+                input.as_deref(),
+                preset,
+                profile,
+                comparison_id.as_deref(),
+            )?;
+            let pretty = serde_json::to_string_pretty(&comparison)?;
+            if let Some(out_path) = &output {
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(out_path, &pretty)?;
+            }
+            if let Some(run_id) = push_run_id {
+                let base = resolve_worker_url(&auth)?;
+                let manifest_bytes =
+                    lammps_plugin::build_simulator_comparison_manifest(&comparison)?;
+                let input_sha = sha256_hex(&manifest_bytes);
+                let runner_rev = "lupine-rust-lammps-plugin-v0.4.0";
+                let parts = parse_part_definitions("1", 1)?;
+                let fixture_id = comparison
+                    .get("comparison_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("lammps-side-by-side");
+                let spec = build_task_spec_json(
+                    "simulator-comparison-audit@v1",
+                    fixture_id,
+                    "0000000000000000000000000000000000000000",
+                    &input_sha,
+                    runner_rev,
+                    &input_sha,
+                    0,
+                    &parts,
+                )?;
+                let _ = send_operator_json(
+                    &client,
+                    Method::POST,
+                    &format!("{base}/research/durable-runs"),
+                    &auth,
+                    Some(&json!({
+                        "run_id": run_id,
+                        "max_concurrent_claims": 1,
+                        "input_base64": BASE64.encode(&manifest_bytes),
+                        "spec": spec,
+                    })),
+                )
+                .await?;
+                let dev_json = json!({
+                    "runtime": "lammps-rust-plugin",
+                    "device_kind": "cpu",
+                    "cuda_used": false,
+                    "gpu_name": comparison.get("hardware_label").and_then(Value::as_str).unwrap_or("CPU"),
+                    "compute_capability": null,
+                    "cuda_driver_version": null,
+                    "vram_mib": null,
+                    "ptx_sha256": null,
+                    "kernel_elapsed_us": null,
+                    "dtype_assertions": ["lammps_fp64_thermo_17g", "fix_dt_reset_xmax_0.015A"],
+                });
+                let grant = send_operator_json(
+                    &client,
+                    Method::POST,
+                    &format!("{base}/research/durable-runs/{run_id}/grants"),
+                    &auth,
+                    Some(&json!({
+                        "session_id": "lammps-rust-plugin-session",
+                        "runner_revision": runner_rev,
+                        "environment_digest": format!("sha256:{input_sha}"),
+                        "ttl_seconds": 900,
+                        "device": dev_json,
+                    })),
+                )
+                .await?;
+                let session_tok = grant
+                    .get("session_token")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("missing session_token from grant"))?;
+                let claim_res = client
+                    .post(format!(
+                        "{base}/research/durable-runs/{run_id}/parts/A/claim"
+                    ))
+                    .bearer_auth(session_tok)
+                    .json(&json!({
+                        "lease_seconds": 300,
+                        "runner_revision": runner_rev,
+                        "device": dev_json,
+                    }))
+                    .send()
+                    .await?;
+                if !claim_res.status().is_success() {
+                    bail!("claim failed: {}", claim_res.text().await?);
+                }
+                let claim_val: Value = claim_res.json().await?;
+                let attempt_id = claim_val
+                    .get("attempt")
+                    .and_then(|a| a.get("attempt_id"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("missing attempt_id from claim"))?;
+                let payload_bytes = serde_json::to_vec(&comparison)?;
+                let out_sha = sha256_hex(&payload_bytes);
+                let sub_res = client
+                    .post(format!(
+                        "{base}/research/durable-runs/{run_id}/parts/A/submit"
+                    ))
+                    .bearer_auth(session_tok)
+                    .json(&json!({
+                        "attempt_id": attempt_id,
+                        "output_sha256": out_sha,
+                        "bytes_base64": BASE64.encode(&payload_bytes),
+                        "runner_revision": runner_rev,
+                        "device": dev_json,
+                    }))
+                    .send()
+                    .await?;
+                if !sub_res.status().is_success() {
+                    bail!("submit failed: {}", sub_res.text().await?);
+                }
+                let sub_val: Value = sub_res.json().await?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "pushed_run_id": run_id,
+                        "task_id": "simulator-comparison-audit@v1",
+                        "output_sha256": out_sha,
+                        "run_status": sub_val.get("run_status"),
+                        "summary": comparison.get("summary"),
+                    }))?
+                );
+            } else {
+                println!("{pretty}");
+            }
+        }
     }
     Ok(())
 }
@@ -1398,5 +1620,40 @@ mod tests {
 
         // Missing ccu must fail closed rather than silently defaulting to 0 active runtimes!
         assert!(parse_colab_status_bytes(b"{}").is_err());
+    }
+
+    #[test]
+    fn simulator_comparison_spec_and_lammps_profile_detection_work() {
+        let parts = parse_part_definitions("1", 1).unwrap();
+        let spec = build_task_spec_json(
+            "simulator-comparison-audit@v1",
+            "lammps-cu-pka-cascade-nve",
+            "ebf3c1b",
+            &"a".repeat(64),
+            "rev-1",
+            &"a".repeat(64),
+            0,
+            &parts,
+        )
+        .unwrap();
+        assert_eq!(
+            spec["entrypoint"],
+            "lupine.simulator.side_by_side_comparison_v1"
+        );
+
+        let (prof_min, key_min, _, _, _) = lammps_plugin::resolve_lammps_profile(
+            lammps_plugin::LammpsProblemProfile::Auto,
+            "units metal\nminimize 1e-4 1e-3 50 200\n",
+        );
+        assert_eq!((prof_min, key_min), ("relaxation", "f_max_ev_per_a"));
+
+        let (prof_nve, key_nve, _, _, _) = lammps_plugin::resolve_lammps_profile(
+            lammps_plugin::LammpsProblemProfile::Auto,
+            "units metal\nfix 1 all nve\nrun 20\n",
+        );
+        assert_eq!(
+            (prof_nve, key_nve),
+            ("md_nve", "abs_energy_drift_mev_per_atom")
+        );
     }
 }

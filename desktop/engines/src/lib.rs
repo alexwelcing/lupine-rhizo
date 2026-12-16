@@ -333,3 +333,199 @@ pub fn run(config: &Config, _cancel: &AtomicBool, _progress: impl FnMut(Progress
 pub fn sample() -> Vec<Sample> {
     checks::sample()
 }
+
+/// Captured step commitment and minimum pair distance from a sandboxed LAMMPS run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LammpsFrameCommitment {
+    pub step: usize,
+    pub commitment_sha256: String,
+    pub r_min_a: f64,
+}
+
+/// Result of running an instrumented LAMMPS input script inside a private 0700 workspace.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LammpsInstrumentedOutput {
+    pub version: String,
+    pub atom_count: usize,
+    pub stdout: String,
+    pub commitments: Vec<LammpsFrameCommitment>,
+    pub elapsed_ms: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_dump_commitments(dump_path: &Path) -> Result<(usize, Vec<LammpsFrameCommitment>), String> {
+    use sha2::{Digest, Sha256};
+
+    let raw = fs::read_to_string(dump_path)
+        .map_err(|e| format!("Could not read LAMMPS commitment dump. {e}"))?;
+    let _ = fs::remove_file(dump_path);
+
+    let mut lines = raw.lines();
+    let mut atom_count = 0_usize;
+    let mut out = Vec::new();
+
+    while let Some(line) = lines.next() {
+        if line.trim() == "ITEM: TIMESTEP" {
+            let step: usize = lines.next().unwrap_or("0").trim().parse().unwrap_or(0);
+            let _ = lines.next();
+            let n_atoms: usize = lines.next().unwrap_or("0").trim().parse().unwrap_or(0);
+            if atom_count == 0 {
+                atom_count = n_atoms;
+            }
+            let mut hasher = Sha256::new();
+            let box_hdr = lines.next().unwrap_or("");
+            let is_triclinic = box_hdr.contains("xy xz yz");
+            hasher.update(box_hdr.trim().as_bytes());
+            hasher.update(b"\n");
+            let mut box_rows = [[0.0_f64; 3]; 3];
+            for row in &mut box_rows {
+                let b_line = lines.next().unwrap_or("");
+                let vals: Vec<f64> = b_line
+                    .split_whitespace()
+                    .filter_map(|tok| tok.parse::<f64>().ok())
+                    .collect();
+                for (c, &v) in vals.iter().take(3).enumerate() {
+                    row[c] = v;
+                }
+                let canon: Vec<String> = vals
+                    .iter()
+                    .map(|&v| {
+                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
+                        format!("{clean:.6}")
+                    })
+                    .collect();
+                hasher.update(canon.join(",").as_bytes());
+                hasher.update(b"\n");
+            }
+            let (lx, ly, lz) = if is_triclinic {
+                let (xy, xz, yz) = (box_rows[0][2], box_rows[1][2], box_rows[2][2]);
+                let xlo = box_rows[0][0] - 0.0_f64.min(xy).min(xz).min(xy + xz);
+                let xhi = box_rows[0][1] - 0.0_f64.max(xy).max(xz).max(xy + xz);
+                let ylo = box_rows[1][0] - 0.0_f64.min(yz);
+                let yhi = box_rows[1][1] - 0.0_f64.max(yz);
+                (xhi - xlo, yhi - ylo, box_rows[2][1] - box_rows[2][0])
+            } else {
+                (
+                    box_rows[0][1] - box_rows[0][0],
+                    box_rows[1][1] - box_rows[1][0],
+                    box_rows[2][1] - box_rows[2][0],
+                )
+            };
+            let _ = lines.next();
+            let mut pos: Vec<[f64; 3]> = Vec::with_capacity(n_atoms);
+            for _ in 0..n_atoms {
+                let a_line = lines.next().unwrap_or("");
+                let mut parts = a_line.split_whitespace();
+                let id_tok = parts.next().unwrap_or("0");
+                let ty_tok = parts.next().unwrap_or("1");
+                let xyz: Vec<f64> = parts
+                    .take(3)
+                    .filter_map(|tok| tok.parse::<f64>().ok())
+                    .collect();
+                if xyz.len() == 3 {
+                    pos.push([xyz[0], xyz[1], xyz[2]]);
+                }
+                let coords: Vec<String> = xyz
+                    .iter()
+                    .map(|&v| {
+                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
+                        format!("{clean:.6}")
+                    })
+                    .collect();
+                hasher.update(format!("{id_tok}:{ty_tok}:{}\n", coords.join(",")).as_bytes());
+            }
+            let mut min_d2 = f64::INFINITY;
+            for i in 0..pos.len() {
+                for j in (i + 1)..pos.len() {
+                    let mut dx = pos[i][0] - pos[j][0];
+                    let mut dy = pos[i][1] - pos[j][1];
+                    let mut dz = pos[i][2] - pos[j][2];
+                    if lx > 1e-6 {
+                        dx -= (dx / lx).round() * lx;
+                    }
+                    if ly > 1e-6 {
+                        dy -= (dy / ly).round() * ly;
+                    }
+                    if lz > 1e-6 {
+                        dz -= (dz / lz).round() * lz;
+                    }
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < min_d2 {
+                        min_d2 = d2;
+                    }
+                }
+            }
+            out.push(LammpsFrameCommitment {
+                step,
+                commitment_sha256: format!("{:x}", hasher.finalize()),
+                r_min_a: if min_d2.is_finite() {
+                    min_d2.sqrt()
+                } else {
+                    99.0
+                },
+            });
+        }
+    }
+    if atom_count == 0 || out.is_empty() {
+        return Err("LAMMPS run produced zero committed dump frames.".into());
+    }
+    Ok((atom_count, out))
+}
+
+/// Execute an instrumented LAMMPS script in a private 0700 workspace and return
+/// thermo stdout plus on-site SHA-256 atomic structure commitments.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_instrumented_lammps(
+    executable: Option<PathBuf>,
+    script_text: &str,
+    cancel: &AtomicBool,
+) -> Result<LammpsInstrumentedOutput, String> {
+    process::check_cancel(cancel)?;
+    let cfg = Config {
+        engine: Engine::Lammps,
+        executable,
+        tensorlean: None,
+    };
+    let program = process::resolve(&cfg)?;
+    let mut scratch = tempfile::Builder::new();
+    scratch.prefix("lupine-sim-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        scratch.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let dir = scratch
+        .tempdir()
+        .map_err(|e| format!("Could not create a private LAMMPS work directory. {e}"))?;
+    fs::write(
+        dir.path().join("plugin.in"),
+        script_text.replace("\r\n", "\n"),
+    )
+    .map_err(|e| format!("Could not stage LAMMPS plugin script. {e}"))?;
+    let start = Instant::now();
+    let stdout = process::invoke(
+        &program,
+        dir.path(),
+        &["-log", "none", "-echo", "none", "-in", "plugin.in"],
+        cancel,
+    )?;
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let ver = version(Engine::Lammps, &stdout, Task::Simulate)?;
+    let (atom_count, commitments) = parse_dump_commitments(&dir.path().join("lupine_commit.dump"))?;
+    Ok(LammpsInstrumentedOutput {
+        version: ver,
+        atom_count,
+        stdout,
+        commitments,
+        elapsed_ms,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn run_instrumented_lammps(
+    _executable: Option<PathBuf>,
+    _script_text: &str,
+    _cancel: &AtomicBool,
+) -> Result<LammpsInstrumentedOutput, String> {
+    Err("Local LAMMPS child processes are unavailable in Cloudflare WebAssembly; sync a cloud simulator session instead.".into())
+}

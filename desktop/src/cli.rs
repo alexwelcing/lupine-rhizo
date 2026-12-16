@@ -14,9 +14,11 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine --save-example PATH  Save five example energy pairs as CSV
   lupine --save-geometry-template PATH
                               Save the 12-row partner-lab cubic elasticity CSV template
+  lupine --save-simulator-comparison <torchsim|lammps> PATH
+                              Save a bundled verified side-by-side simulator comparison
   lupine --check-csv PATH     Compare local energy gaps or cubic elastic predictions
   lupine --import-csv IN OUT  Save a replayable JSON study from an energy or elastic CSV
-  lupine --verify PATH        Recalculate a saved precision or error-geometry study offline
+  lupine --verify PATH        Recalculate a saved precision, error-geometry, or simulator comparison offline
   lupine --save-durable-run PATH
                               Save the bundled recovered durable run offline
   lupine --verify-durable-run PATH [A_BIN B_BIN]
@@ -51,6 +53,13 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             if geom.total_cells != 165 || geom.born_stable_cells != 154 {
                 return Err("Bundled 165-cell error geometry verification failed.".into());
             }
+            let ts_sim = crate::simulator::SimulatorComparison::bundled_torchsim_a100()?;
+            let lmp_sim = crate::simulator::SimulatorComparison::bundled_lammps_cascade()?;
+            if ts_sim.doc.atom_count != 107 || lmp_sim.doc.atom_count != 256 {
+                return Err(
+                    "Bundled side-by-side simulator comparison verification failed.".into(),
+                );
+            }
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
                 analysis.rows.len(),
@@ -70,6 +79,25 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 false,
             )?;
             Ok("Saved 12-row partner-lab cubic elasticity CSV template (in GPa).".into())
+        }
+        ("--save-simulator-comparison", 3) => {
+            let which = args[1].to_str().unwrap_or_default();
+            let comp = match which {
+                "torchsim" => crate::simulator::SimulatorComparison::bundled_torchsim_a100()?,
+                "lammps" => crate::simulator::SimulatorComparison::bundled_lammps_cascade()?,
+                other => {
+                    return Err(format!(
+                        "Unknown simulator comparison preset '{other}'; choose 'torchsim' or 'lammps'."
+                    ));
+                }
+            };
+            record::write(Path::new(&args[2]), &comp.raw_json, false)?;
+            Ok(format!(
+                "Saved {} side-by-side simulator comparison ({} atoms, SHA-256 {}).",
+                comp.doc.simulator,
+                comp.doc.atom_count,
+                record::digest(&comp.raw_json)
+            ))
         }
         ("--check-csv", 2) | ("--import-csv", 3) => {
             let raw = record::read(Path::new(&args[1]))?;
@@ -128,6 +156,22 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         }
         ("--verify", 2) => {
             let bytes = record::read(Path::new(&args[1]))?;
+            if crate::simulator::is_simulator_comparison_json(&bytes) {
+                let comp = crate::simulator::SimulatorComparison::from_json_bytes(
+                    &bytes,
+                    crate::simulator::SimulatorSourceKind::ImportedFile,
+                    None,
+                )?;
+                return Ok(format!(
+                    "PASS  Verified simulator comparison {} ({}, {} atoms, {:.2}x improvement, {} interventions, 0 raw coordinates). SHA-256 {}",
+                    comp.doc.comparison_id,
+                    comp.doc.simulator,
+                    comp.doc.atom_count,
+                    comp.doc.summary.primary_improvement_ratio,
+                    comp.doc.summary.interventions_count,
+                    comp.file_sha256
+                ));
+            }
             if crate::geometry::is_geometry_study_json(&bytes) {
                 let (geom, sel, sha) = crate::geometry::GeometryStudy::replay_document(&bytes)?;
                 return Ok(format!(

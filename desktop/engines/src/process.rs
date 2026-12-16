@@ -183,6 +183,9 @@ fn invoke_for(
         .env("LC_ALL", "C")
         .env("HWLOC_COMPONENTS", "-gl,-cuda,-nvml,-opencl")
         .env("UCX_VFS_ENABLE", "n") // Disable the optional UCX diagnostics socket.
+        .env("OMPI_MCA_mtl", "^ofi") // Prevent single-rank OpenMPI libfabric VPN/RDMA probe hangs.
+        .env("OMPI_MCA_pml", "ob1")
+        .env("OMPI_MCA_btl", "self,vader")
         .env_remove("LAMMPS_PLUGIN_PATH");
     #[cfg(windows)]
     {

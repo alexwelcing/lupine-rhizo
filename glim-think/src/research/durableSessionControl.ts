@@ -95,6 +95,17 @@ export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurab
       "raw binary content-addressed trajectory/checkpoint slab verified via streaming SHA-256 against manifest expected_sha256 & expected_bytes",
     units: "bytes",
   },
+  "simulator-comparison-audit@v1": {
+    task_id: "simulator-comparison-audit@v1",
+    entrypoint: "lupine.simulator.side_by_side_comparison_v1",
+    category: "scientific_batch",
+    outside_mlip_release_gate: false,
+    bytes_per_row: null,
+    max_variable_part_bytes: 1_048_576,
+    content_type: "application/json; charset=utf-8",
+    packing: "utf8 json dev.lupine.simulator-comparison/v1 (raw coordinates retained on site)",
+    units: "problem_adaptive_metric",
+  },
 };
 
 export const INLINE_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
@@ -1505,6 +1516,198 @@ function validateTrajectoryPartMetadata(
   }
 }
 
+interface SimulatorComparisonManifestRecord {
+  comparison_id: string;
+  simulator: string;
+  problem_profile: string;
+  atom_count: number;
+  initial_structure_commitment_sha256: string;
+}
+
+interface SimulatorComparisonManifest {
+  schema: "dev.lupine.simulator-comparison-manifest/v1";
+  records: SimulatorComparisonManifestRecord[];
+}
+
+function parseAndValidateSimulatorComparisonManifest(
+  bytes: Uint8Array,
+  parts?: DurablePartDefinitionInput[],
+): SimulatorComparisonManifest {
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("Simulator comparison manifest is not valid UTF-8", "invalid_simulator_manifest", 422);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch {
+    throw new DurableControlError("Simulator comparison manifest is not valid JSON", "invalid_simulator_manifest", 422);
+  }
+  assertNoRawCoordinatesInValue(parsed);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new DurableControlError("Simulator comparison manifest must be a JSON object", "invalid_simulator_manifest", 422);
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schema !== "dev.lupine.simulator-comparison-manifest/v1" || !Array.isArray(obj.records) || obj.records.length === 0) {
+    throw new DurableControlError(
+      "Simulator comparison manifest must declare schema 'dev.lupine.simulator-comparison-manifest/v1' and non-empty records",
+      "invalid_simulator_manifest",
+      422,
+    );
+  }
+  const records: SimulatorComparisonManifestRecord[] = [];
+  for (let i = 0; i < obj.records.length; i += 1) {
+    const rec = obj.records[i] as Record<string, unknown> | null;
+    if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+      throw new DurableControlError(`Invalid simulator comparison record at index ${i}`, "invalid_simulator_manifest", 422);
+    }
+    const cid = typeof rec.comparison_id === "string" ? rec.comparison_id.trim() : "";
+    const sim = typeof rec.simulator === "string" ? rec.simulator.trim() : "";
+    const prof = typeof rec.problem_profile === "string" ? rec.problem_profile.trim() : "";
+    const atoms = rec.atom_count;
+    const initSha = rec.initial_structure_commitment_sha256;
+    if (
+      !cid ||
+      !sim ||
+      !prof ||
+      typeof atoms !== "number" ||
+      !Number.isInteger(atoms) ||
+      atoms < 1 ||
+      !isLowerHex64(initSha)
+    ) {
+      throw new DurableControlError(
+        `Simulator comparison manifest record ${i} failed schema validation`,
+        "invalid_simulator_manifest",
+        422,
+      );
+    }
+    records.push({
+      comparison_id: cid,
+      simulator: sim,
+      problem_profile: prof,
+      atom_count: atoms,
+      initial_structure_commitment_sha256: initSha,
+    });
+  }
+  if (parts) {
+    for (const part of parts) {
+      if (part.end_row - part.start_row !== 1 || part.end_row > records.length) {
+        throw new DurableControlError(
+          `Simulator comparison part '${part.part_id}' must map to 1 comparison record within 0..${records.length}`,
+          "invalid_spec",
+          400,
+        );
+      }
+    }
+  }
+  return {
+    schema: "dev.lupine.simulator-comparison-manifest/v1",
+    records,
+  };
+}
+
+function validateSimulatorComparisonArm(
+  armRaw: unknown,
+  expectedMode: "passive" | "active",
+  expectedInitSha: string,
+): { framesCount: number; interventionsCount: number } {
+  if (!armRaw || typeof armRaw !== "object" || Array.isArray(armRaw)) {
+    throw new DurableControlError(`Missing '${expectedMode}_run' object`, "invalid_simulator_comparison", 422);
+  }
+  const arm = armRaw as Record<string, unknown>;
+  if (
+    arm.mode !== expectedMode ||
+    typeof arm.converged_or_stable !== "boolean" ||
+    typeof arm.steps_executed !== "number" ||
+    !Number.isInteger(arm.steps_executed) ||
+    arm.steps_executed < 0 ||
+    typeof arm.final_primary_metric !== "number" ||
+    !Number.isFinite(arm.final_primary_metric) ||
+    typeof arm.peak_t4_step_erasure_mev !== "number" ||
+    !Number.isFinite(arm.peak_t4_step_erasure_mev) ||
+    arm.peak_t4_step_erasure_mev < 0 ||
+    typeof arm.t4_erased_step_count !== "number" ||
+    !Number.isInteger(arm.t4_erased_step_count) ||
+    arm.t4_erased_step_count < 0 ||
+    typeof arm.cumulative_work_defect_mev !== "number" ||
+    !Number.isFinite(arm.cumulative_work_defect_mev) ||
+    arm.cumulative_work_defect_mev < 0 ||
+    typeof arm.min_pair_distance_a !== "number" ||
+    !Number.isFinite(arm.min_pair_distance_a) ||
+    arm.min_pair_distance_a <= 0 ||
+    !isLowerHex64(arm.final_structure_commitment_sha256) ||
+    !Array.isArray(arm.frames) ||
+    arm.frames.length < 2
+  ) {
+    throw new DurableControlError(
+      `Simulator '${expectedMode}_run' failed header or trajectory frame count validation`,
+      "invalid_simulator_comparison",
+      422,
+    );
+  }
+  for (let i = 0; i < arm.frames.length; i += 1) {
+    const f = arm.frames[i] as Record<string, unknown> | null;
+    if (
+      !f ||
+      typeof f !== "object" ||
+      typeof f.step !== "number" ||
+      !Number.isInteger(f.step) ||
+      f.step < 0 ||
+      typeof f.total_energy_ev !== "number" ||
+      !Number.isFinite(f.total_energy_ev) ||
+      typeof f.t4_erasure_mev !== "number" ||
+      !Number.isFinite(f.t4_erasure_mev) ||
+      f.t4_erasure_mev < 0 ||
+      typeof f.f_max_ev_per_a !== "number" ||
+      !Number.isFinite(f.f_max_ev_per_a) ||
+      f.f_max_ev_per_a < 0 ||
+      typeof f.r_min_a !== "number" ||
+      !Number.isFinite(f.r_min_a) ||
+      f.r_min_a <= 0 ||
+      !isLowerHex64(f.structure_commitment_sha256)
+    ) {
+      throw new DurableControlError(
+        `Invalid frame ${i} in '${expectedMode}_run'`,
+        "invalid_simulator_comparison",
+        422,
+      );
+    }
+    if (i === 0 && f.structure_commitment_sha256 !== expectedInitSha) {
+      throw new DurableControlError(
+        `Initial frame commitment in '${expectedMode}_run' does not match initial_structure_commitment_sha256`,
+        "initial_state_commitment_mismatch",
+        422,
+      );
+    }
+  }
+  let interventionsCount = 0;
+  if (expectedMode === "active") {
+    if (!Array.isArray(arm.interventions)) {
+      throw new DurableControlError("active_run must contain an interventions array", "invalid_simulator_comparison", 422);
+    }
+    for (let i = 0; i < arm.interventions.length; i += 1) {
+      const iv = arm.interventions[i] as Record<string, unknown> | null;
+      if (
+        !iv ||
+        typeof iv !== "object" ||
+        typeof iv.step !== "number" ||
+        !Number.isInteger(iv.step) ||
+        iv.step < 0 ||
+        typeof iv.kind !== "string" ||
+        !iv.kind.trim() ||
+        typeof iv.taxonomy !== "string" ||
+        !iv.taxonomy.trim()
+      ) {
+        throw new DurableControlError(`Invalid intervention ${i} in active_run`, "invalid_simulator_comparison", 422);
+      }
+    }
+    interventionsCount = arm.interventions.length;
+  }
+  return { framesCount: arm.frames.length, interventionsCount };
+}
+
 function validateTaskInputPayload(
   allowlisted: AllowlistedDurableTask,
   spec: DurableExperimentSpecInput,
@@ -1518,6 +1721,8 @@ function validateTaskInputPayload(
     parseAndValidateErrorGeometryInputCsv(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "trajectory-archive-stage@v1") {
     parseAndValidateTrajectoryArchiveManifest(inputBytes, spec.parts);
+  } else if (allowlisted.task_id === "simulator-comparison-audit@v1") {
+    parseAndValidateSimulatorComparisonManifest(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "partner-summary-evaluation@v1") {
     const manifest = parseAndValidatePartnerManifest(inputBytes);
     for (const part of spec.parts) {
@@ -1696,6 +1901,87 @@ async function validateDurablePartPayloadBytes(
   if (allowlisted.task_id === "trajectory-archive-stage@v1") {
     const actualSha = await sha256HexBytes(bytes);
     validateTrajectoryPartMetadata(part, bytes.byteLength, actualSha, pinnedInputBytes);
+    return;
+  }
+
+  if (allowlisted.task_id === "simulator-comparison-audit@v1") {
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    } catch {
+      throw new DurableControlError("Simulator comparison payload is not valid UTF-8", "invalid_simulator_comparison", 422);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new DurableControlError("Simulator comparison payload is not valid JSON", "invalid_simulator_comparison", 422);
+    }
+    assertNoRawCoordinatesInValue(parsed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DurableControlError("Simulator comparison payload must be a JSON object", "invalid_simulator_comparison", 422);
+    }
+    const obj = parsed as Record<string, unknown>;
+    const initSha = obj.initial_structure_commitment_sha256;
+    if (
+      obj.schema !== "dev.lupine.simulator-comparison/v1" ||
+      obj.raw_coordinates_retained_on_site !== true ||
+      typeof obj.comparison_id !== "string" ||
+      !obj.comparison_id.trim() ||
+      typeof obj.simulator !== "string" ||
+      !obj.simulator.trim() ||
+      typeof obj.problem_profile !== "string" ||
+      !obj.problem_profile.trim() ||
+      typeof obj.atom_count !== "number" ||
+      !Number.isInteger(obj.atom_count) ||
+      obj.atom_count < 1 ||
+      !isLowerHex64(initSha)
+    ) {
+      throw new DurableControlError(
+        `Simulator comparison header invalid or raw_coordinates_retained_on_site !== true for part '${part.part_id}'`,
+        "invalid_simulator_comparison",
+        422,
+      );
+    }
+    validateSimulatorComparisonArm(obj.passive_run, "passive", initSha);
+    const activeStats = validateSimulatorComparisonArm(obj.active_run, "active", initSha);
+    const summary = obj.summary as Record<string, unknown> | null;
+    if (
+      !summary ||
+      typeof summary !== "object" ||
+      typeof summary.primary_improvement_ratio !== "number" ||
+      !Number.isFinite(summary.primary_improvement_ratio) ||
+      summary.primary_improvement_ratio <= 0 ||
+      summary.interventions_count !== activeStats.interventionsCount ||
+      typeof summary.harmful_interventions !== "number" ||
+      !Number.isInteger(summary.harmful_interventions) ||
+      summary.harmful_interventions < 0
+    ) {
+      throw new DurableControlError(
+        "Simulator comparison summary failed consistency checks",
+        "invalid_simulator_comparison",
+        422,
+      );
+    }
+    if (pinnedInputBytes) {
+      const manifest = parseAndValidateSimulatorComparisonManifest(pinnedInputBytes);
+      if (part.end_row - part.start_row !== 1 || part.start_row >= manifest.records.length) {
+        throw new DurableControlError("Invalid part row slice for simulator comparison", "invalid_simulator_comparison", 422);
+      }
+      const expected = manifest.records[part.start_row];
+      if (
+        obj.comparison_id !== expected.comparison_id ||
+        obj.simulator !== expected.simulator ||
+        obj.atom_count !== expected.atom_count ||
+        initSha !== expected.initial_structure_commitment_sha256
+      ) {
+        throw new DurableControlError(
+          `Simulator comparison metadata mismatch against pinned manifest record '${expected.comparison_id}'`,
+          "simulator_manifest_mismatch",
+          422,
+        );
+      }
+    }
     return;
   }
 
@@ -2742,10 +3028,13 @@ export async function stageDurablePartArtifact(
 
   const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
   let partnerInputBytes: Uint8Array | null = null;
-  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+  if (
+    allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+    allowlisted?.task_id === "simulator-comparison-audit@v1"
+  ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
     if (!inputObj) {
-      throw new DurableControlError("Pinned partner manifest missing from R2", "missing_input_object", 502);
+      throw new DurableControlError("Pinned manifest missing from R2", "missing_input_object", 502);
     }
     partnerInputBytes = new Uint8Array(await inputObj.arrayBuffer());
   }
@@ -3072,6 +3361,7 @@ export async function completeDurableMultipartStage(
       let pinnedInputBytes: Uint8Array | null = null;
       if (
         ctx.allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+        ctx.allowlisted?.task_id === "simulator-comparison-audit@v1" ||
         ctx.allowlisted?.task_id === "mlip-refusal-audit@v1" ||
         ctx.allowlisted?.task_id === "error-geometry-audit@v1"
       ) {
@@ -3370,6 +3660,7 @@ export async function commitDurablePartResult(
   let pinnedInputBytes: Uint8Array | null = null;
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+    allowlisted?.task_id === "simulator-comparison-audit@v1" ||
     allowlisted?.task_id === "mlip-refusal-audit@v1" ||
     allowlisted?.task_id === "error-geometry-audit@v1" ||
     allowlisted?.task_id === "trajectory-archive-stage@v1"
@@ -4226,6 +4517,7 @@ export async function rebuildDurableExperimentView(
   let pinnedInputBytes: Uint8Array | null = null;
   if (
     allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+    allowlisted?.task_id === "simulator-comparison-audit@v1" ||
     allowlisted?.task_id === "mlip-refusal-audit@v1" ||
     allowlisted?.task_id === "error-geometry-audit@v1" ||
     allowlisted?.task_id === "trajectory-archive-stage@v1"
@@ -4293,6 +4585,7 @@ export async function rebuildDurableExperimentView(
     if (actualSha === part.accepted_output_sha256) {
       if (
         (allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+          allowlisted?.task_id === "simulator-comparison-audit@v1" ||
           allowlisted?.task_id === "mlip-refusal-audit@v1" ||
           allowlisted?.task_id === "error-geometry-audit@v1" ||
           allowlisted?.task_id === "trajectory-archive-stage@v1") &&
@@ -4981,6 +5274,7 @@ export async function restoreDurableExperimentBundle(
         part,
         raw,
         allowlisted.task_id === "partner-summary-evaluation@v1" ||
+          allowlisted.task_id === "simulator-comparison-audit@v1" ||
           allowlisted.task_id === "mlip-refusal-audit@v1" ||
           allowlisted.task_id === "error-geometry-audit@v1"
           ? inputBytes

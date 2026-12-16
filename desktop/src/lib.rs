@@ -7,6 +7,7 @@ pub mod durable;
 mod exact;
 pub mod geometry;
 mod record;
+pub mod simulator;
 mod study;
 mod ui;
 mod validation;
