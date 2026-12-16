@@ -320,7 +320,7 @@ fn write_secret_file_0600(path: &Path, contents: &[u8]) -> Result<()> {
 
 pub fn count_task_input_rows(task_id: &str, input_bytes: &[u8]) -> Result<usize> {
     match task_id {
-        "halide-rounding-audit@v1" | "bounded-simulation-batch@v1" => {
+        "halide-rounding-audit@v1" | "bounded-simulation-batch@v1" | "mlip-refusal-audit@v1" => {
             let text = std::str::from_utf8(input_bytes).context("CSV input is not valid UTF-8")?;
             let non_empty = text.lines().filter(|l| !l.trim().is_empty()).count();
             if non_empty < 2 {
@@ -427,6 +427,13 @@ pub fn build_task_spec_json(
             "velocity_verlet_lj12_6_radial_f64",
             "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
             "angstrom_fs_eV",
+            "ieee754-binary64-rn",
+        ),
+        "mlip-refusal-audit@v1" => (
+            "lupine.mlip.refusal_audit_v1",
+            "fp64_supercell_barrier_and_prewhitened_mahalanobis_refusal_v1",
+            "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
+            "meV_and_whitened_sigma",
             "ieee754-binary64-rn",
         ),
         "partner-summary-evaluation@v1" => (

@@ -49,6 +49,17 @@ export const ALLOWLISTED_DURABLE_TASKS: Readonly<Record<string, AllowlistedDurab
       "little endian <dddd (final_r_angstrom, final_v_angstrom_per_fs, initial_energy_ev, energy_drift_ev), no header, CSV order",
     units: "angstrom_fs_eV",
   },
+  "mlip-refusal-audit@v1": {
+    task_id: "mlip-refusal-audit@v1",
+    entrypoint: "lupine.mlip.refusal_audit_v1",
+    category: "scientific_batch",
+    outside_mlip_release_gate: false,
+    bytes_per_row: 32,
+    content_type: "text/csv; charset=utf-8",
+    packing:
+      "little endian <dddd (certified_barrier_mev, mahalanobis_distance, fp32_readout_error_mev, refused_flag), no header, CSV order",
+    units: "meV_and_whitened_sigma",
+  },
   "partner-summary-evaluation@v1": {
     task_id: "partner-summary-evaluation@v1",
     entrypoint: "lupine.partner.on_site_summary_v1",
@@ -773,6 +784,190 @@ function validateRadialSimulationInputCsv(bytes: Uint8Array, parts: DurablePartD
   }
 }
 
+interface MlipRefusalInputRow {
+  structure_id: string;
+  family: string;
+  n_atoms: number;
+  bulk_per_atom_ev: number;
+  min_local_ev: number;
+  saddle_local_ev: number;
+  d0: number;
+  d1: number;
+  d2: number;
+  d3: number;
+  w00: number;
+  w01: number;
+  w02: number;
+  w03: number;
+  w11: number;
+  w12: number;
+  w13: number;
+  w22: number;
+  w23: number;
+  w33: number;
+  tau_shifted: number;
+}
+
+function parseAndValidateMlipRefusalInputCsv(
+  bytes: Uint8Array,
+  parts?: DurablePartDefinitionInput[],
+): MlipRefusalInputRow[] {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    throw new DurableControlError("MLIP refusal input CSV is not valid UTF-8", "invalid_mlip_refusal_input", 422);
+  }
+  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) {
+    throw new DurableControlError(
+      "MLIP refusal input CSV requires header and at least one structure row",
+      "invalid_mlip_refusal_input",
+      422,
+    );
+  }
+  const headers = lines[0].split(",").map((h) => h.trim());
+  const required = [
+    "structure_id",
+    "family",
+    "n_atoms",
+    "bulk_per_atom_ev",
+    "min_local_ev",
+    "saddle_local_ev",
+    "d0",
+    "d1",
+    "d2",
+    "d3",
+    "w00",
+    "w01",
+    "w02",
+    "w03",
+    "w11",
+    "w12",
+    "w13",
+    "w22",
+    "w23",
+    "w33",
+    "tau_shifted",
+  ];
+  for (const col of required) {
+    if (!headers.includes(col)) {
+      throw new DurableControlError(
+        `MLIP refusal input CSV missing column '${col}'`,
+        "invalid_mlip_refusal_input",
+        422,
+      );
+    }
+  }
+  const idx = Object.fromEntries(required.map((c) => [c, headers.indexOf(c)])) as Record<string, number>;
+  const rows: MlipRefusalInputRow[] = [];
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = lines[i].split(",").map((c) => c.trim());
+    if (cols.length < headers.length || !cols[idx.structure_id] || !cols[idx.family]) {
+      throw new DurableControlError(`Malformed MLIP refusal CSV row ${i}`, "invalid_mlip_refusal_input", 422);
+    }
+    const nAtoms = Number(cols[idx.n_atoms]);
+    const bulk = Number(cols[idx.bulk_per_atom_ev]);
+    const minLoc = Number(cols[idx.min_local_ev]);
+    const sadLoc = Number(cols[idx.saddle_local_ev]);
+    const d0 = Number(cols[idx.d0]);
+    const d1 = Number(cols[idx.d1]);
+    const d2 = Number(cols[idx.d2]);
+    const d3 = Number(cols[idx.d3]);
+    const w00 = Number(cols[idx.w00]);
+    const w01 = Number(cols[idx.w01]);
+    const w02 = Number(cols[idx.w02]);
+    const w03 = Number(cols[idx.w03]);
+    const w11 = Number(cols[idx.w11]);
+    const w12 = Number(cols[idx.w12]);
+    const w13 = Number(cols[idx.w13]);
+    const w22 = Number(cols[idx.w22]);
+    const w23 = Number(cols[idx.w23]);
+    const w33 = Number(cols[idx.w33]);
+    const tau = Number(cols[idx.tau_shifted]);
+    const floats = [bulk, minLoc, sadLoc, d0, d1, d2, d3, w00, w01, w02, w03, w11, w12, w13, w22, w23, w33, tau];
+    if (
+      !Number.isInteger(nAtoms) ||
+      nAtoms < 1 ||
+      nAtoms > 1_000_000 ||
+      floats.some((v) => !Number.isFinite(v)) ||
+      w00 <= 0 ||
+      w11 <= 0 ||
+      w22 <= 0 ||
+      w33 <= 0 ||
+      tau <= 0
+    ) {
+      throw new DurableControlError(
+        `Invalid physical or whitening parameters at MLIP refusal CSV row ${i}`,
+        "invalid_mlip_refusal_input",
+        422,
+      );
+    }
+    rows.push({
+      structure_id: cols[idx.structure_id],
+      family: cols[idx.family],
+      n_atoms: nAtoms,
+      bulk_per_atom_ev: bulk,
+      min_local_ev: minLoc,
+      saddle_local_ev: sadLoc,
+      d0,
+      d1,
+      d2,
+      d3,
+      w00,
+      w01,
+      w02,
+      w03,
+      w11,
+      w12,
+      w13,
+      w22,
+      w23,
+      w33,
+      tau_shifted: tau,
+    });
+  }
+  if (parts) {
+    for (const part of parts) {
+      if (part.end_row > rows.length) {
+        throw new DurableControlError(
+          `Part '${part.part_id}' end_row ${part.end_row} exceeds ${rows.length} MLIP refusal rows`,
+          "invalid_spec",
+          400,
+        );
+      }
+    }
+  }
+  return rows;
+}
+
+function evaluateMlipRefusalRowExact(row: MlipRefusalInputRow): [number, number, number, number] {
+  const eBulk = row.n_atoms * row.bulk_per_atom_ev;
+  const eMinTot = eBulk + row.min_local_ev;
+  const eSaddleTot = eBulk + row.saddle_local_ev;
+  const barrierFp64Ev = eSaddleTot - eMinTot;
+  const barrierFp64MevRaw = barrierFp64Ev * 1000.0;
+  const barrierFp64Mev = barrierFp64MevRaw + 0.0;
+
+  const eMinF32 = Math.fround(eMinTot);
+  const eSaddleF32 = Math.fround(eSaddleTot);
+  const barrierFp32Ev = Math.fround(eSaddleF32 - eMinF32);
+  const barrierFp32Mev = barrierFp32Ev * 1000.0;
+  const fp32ReadoutErrorMev = Math.abs(barrierFp32Mev - barrierFp64Mev);
+
+  const z0 = ((row.w00 * row.d0 + row.w01 * row.d1) + row.w02 * row.d2) + row.w03 * row.d3;
+  const z1 = (row.w11 * row.d1 + row.w12 * row.d2) + row.w13 * row.d3;
+  const z2 = row.w22 * row.d2 + row.w23 * row.d3;
+  const z3 = row.w33 * row.d3;
+  const normSq = ((z0 * z0 + z1 * z1) + z2 * z2) + z3 * z3;
+  const mahalanobisD = Math.sqrt(normSq);
+
+  const isRefused = mahalanobisD > row.tau_shifted;
+  const certifiedBarrierMev = isRefused ? 0.0 : barrierFp64Mev;
+  const refusedFlag = isRefused ? 1.0 : 0.0;
+  return [certifiedBarrierMev, mahalanobisD, fp32ReadoutErrorMev, refusedFlag];
+}
+
 function validateTaskInputPayload(
   allowlisted: AllowlistedDurableTask,
   spec: DurableExperimentSpecInput,
@@ -780,6 +975,8 @@ function validateTaskInputPayload(
 ): void {
   if (allowlisted.task_id === "bounded-simulation-batch@v1") {
     validateRadialSimulationInputCsv(inputBytes, spec.parts);
+  } else if (allowlisted.task_id === "mlip-refusal-audit@v1") {
+    parseAndValidateMlipRefusalInputCsv(inputBytes, spec.parts);
   } else if (allowlisted.task_id === "partner-summary-evaluation@v1") {
     const manifest = parseAndValidatePartnerManifest(inputBytes);
     for (const part of spec.parts) {
@@ -798,7 +995,7 @@ async function validateDurablePartPayloadBytes(
   allowlisted: AllowlistedDurableTask | undefined,
   part: Pick<DurablePartRecord, "part_id" | "start_row" | "end_row" | "expected_bytes">,
   bytes: Uint8Array,
-  partnerInputBytes?: Uint8Array | null,
+  pinnedInputBytes?: Uint8Array | null,
 ): Promise<void> {
   if (!allowlisted || allowlisted.bytes_per_row !== null) {
     if (bytes.byteLength !== part.expected_bytes) {
@@ -827,6 +1024,62 @@ async function validateDurablePartPayloadBytes(
             "invalid_simulation_payload",
             422,
           );
+        }
+      }
+    } else if (allowlisted?.task_id === "mlip-refusal-audit@v1") {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const expectedRows = pinnedInputBytes ? parseAndValidateMlipRefusalInputCsv(pinnedInputBytes) : null;
+      const expectedView = new DataView(new ArrayBuffer(32));
+      for (let localIdx = 0; localIdx * 32 < bytes.byteLength; localIdx += 1) {
+        const offset = localIdx * 32;
+        const certBar = view.getFloat64(offset, true);
+        const mahaD = view.getFloat64(offset + 8, true);
+        const fp32Err = view.getFloat64(offset + 16, true);
+        const refFlag = view.getFloat64(offset + 24, true);
+        if (
+          !Number.isFinite(certBar) ||
+          !Number.isFinite(mahaD) ||
+          mahaD < 0 ||
+          !Number.isFinite(fp32Err) ||
+          fp32Err < 0 ||
+          (refFlag !== 0.0 && refFlag !== 1.0)
+        ) {
+          throw new DurableControlError(
+            `Malformed MLIP refusal <dddd values in part '${part.part_id}'`,
+            "invalid_mlip_refusal_payload",
+            422,
+          );
+        }
+        if (refFlag === 1.0 && !Object.is(certBar, 0.0)) {
+          throw new DurableControlError(
+            `Causal refusal zero-leakage violation in part '${part.part_id}': refused structure emitted non-zero barrier`,
+            "refused_barrier_leakage",
+            422,
+          );
+        }
+        if (expectedRows) {
+          const globalIdx = part.start_row + localIdx;
+          if (globalIdx >= expectedRows.length) {
+            throw new DurableControlError(
+              `Part '${part.part_id}' row ${globalIdx} exceeds input row count`,
+              "invalid_mlip_refusal_payload",
+              422,
+            );
+          }
+          const [expBar, expD, expErr, expRef] = evaluateMlipRefusalRowExact(expectedRows[globalIdx]);
+          expectedView.setFloat64(0, expBar, true);
+          expectedView.setFloat64(8, expD, true);
+          expectedView.setFloat64(16, expErr, true);
+          expectedView.setFloat64(24, expRef, true);
+          for (let b = 0; b < 32; b += 1) {
+            if (bytes[offset + b] !== expectedView.getUint8(b)) {
+              throw new DurableControlError(
+                `Bit-for-bit IEEE-754 replay mismatch in part '${part.part_id}' at row ${globalIdx} ('${expectedRows[globalIdx].structure_id}')`,
+                "replay_mismatch",
+                422,
+              );
+            }
+          }
         }
       }
     }
@@ -910,8 +1163,8 @@ async function validateDurablePartPayloadBytes(
     ) {
       throw new DurableControlError("Partner summary loss metrics failed consistency checks", "invalid_partner_summary", 422);
     }
-    if (partnerInputBytes) {
-      const manifest = parseAndValidatePartnerManifest(partnerInputBytes);
+    if (pinnedInputBytes) {
+      const manifest = parseAndValidatePartnerManifest(pinnedInputBytes);
       const expectedCommitment = await sha256HexText(
         manifest.records
           .slice(part.start_row, part.end_row)
@@ -2174,16 +2427,19 @@ export async function commitDurablePartResult(
     throw new DurableControlError("Staged R2 bytes failed SHA-256 verification", "corrupted_blob", 422);
   }
   const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
-  let partnerInputBytes: Uint8Array | null = null;
-  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+  let pinnedInputBytes: Uint8Array | null = null;
+  if (
+    allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+    allowlisted?.task_id === "mlip-refusal-audit@v1"
+  ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
     if (!inputObj) {
-      throw new DurableControlError("Pinned partner manifest missing from R2", "missing_input_object", 502);
+      throw new DurableControlError("Pinned input manifest missing from R2", "missing_input_object", 502);
     }
-    partnerInputBytes = new Uint8Array(await inputObj.arrayBuffer());
+    pinnedInputBytes = new Uint8Array(await inputObj.arrayBuffer());
   }
   try {
-    await validateDurablePartPayloadBytes(allowlisted, part, stagedBytes, partnerInputBytes);
+    await validateDurablePartPayloadBytes(allowlisted, part, stagedBytes, pinnedInputBytes);
   } catch (err) {
     const reasonCode = err instanceof DurableControlError ? err.reasonCode : "invalid_part_payload";
     await appendDecision(env, {
@@ -2966,13 +3222,16 @@ export async function rebuildDurableExperimentView(
   let totalBytes = 0;
 
   const allowlisted = ALLOWLISTED_DURABLE_TASKS[run.task_id];
-  let partnerInputBytes: Uint8Array | null = null;
-  if (allowlisted?.task_id === "partner-summary-evaluation@v1") {
+  let pinnedInputBytes: Uint8Array | null = null;
+  if (
+    allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+    allowlisted?.task_id === "mlip-refusal-audit@v1"
+  ) {
     const inputObj = await env.ARTIFACTS.get(run.input_r2_key);
     if (inputObj) {
       const candidate = new Uint8Array(await inputObj.arrayBuffer());
       if ((await sha256HexBytes(candidate)) === run.input_sha256) {
-        partnerInputBytes = candidate;
+        pinnedInputBytes = candidate;
       }
     }
   }
@@ -3021,11 +3280,15 @@ export async function rebuildDurableExperimentView(
     const actualSha = await sha256HexBytes(rawBytes);
     let payloadValid = false;
     if (actualSha === part.accepted_output_sha256) {
-      if (allowlisted?.task_id === "partner-summary-evaluation@v1" && !partnerInputBytes) {
+      if (
+        (allowlisted?.task_id === "partner-summary-evaluation@v1" ||
+          allowlisted?.task_id === "mlip-refusal-audit@v1") &&
+        !pinnedInputBytes
+      ) {
         payloadValid = false;
       } else {
         try {
-          await validateDurablePartPayloadBytes(allowlisted, part, rawBytes, partnerInputBytes);
+          await validateDurablePartPayloadBytes(allowlisted, part, rawBytes, pinnedInputBytes);
           payloadValid = true;
         } catch {
           payloadValid = false;
@@ -3682,7 +3945,10 @@ export async function restoreDurableExperimentBundle(
         allowlisted,
         part,
         raw,
-        allowlisted.task_id === "partner-summary-evaluation@v1" ? inputBytes : null,
+        allowlisted.task_id === "partner-summary-evaluation@v1" ||
+          allowlisted.task_id === "mlip-refusal-audit@v1"
+          ? inputBytes
+          : null,
       );
       decodedPartBytes.set(part.part_id, raw);
       restoredVerifiedParts.push(part.part_id);

@@ -29,7 +29,122 @@ use std::time::{Duration, Instant};
 const MAX_ALLOWED_RUNTIME_SECONDS: u64 = 900; // Hard 15-minute ceiling per Stage 3 budget rule.
 const HALIDE_TASK_BYTES_PER_ROW: usize = 16;
 const RADIAL_SIM_BYTES_PER_ROW: usize = 32;
+const MLIP_REFUSAL_BYTES_PER_ROW: usize = 32;
 const PARTNER_MAX_SUMMARY_BYTES: usize = 262_144;
+
+const MLIP_REFUSAL_AUDIT_PTX_KERNEL: &str = r#".version 6.0
+.target sm_60
+.address_size 64
+
+.visible .entry mlip_refusal_audit_v1(
+    .param .u64 param_in,
+    .param .u64 param_out,
+    .param .u32 param_n
+)
+{
+    .reg .pred %p<3>;
+    .reg .b32  %r<6>;
+    .reg .b64  %rd<8>;
+    .reg .f32  %f<4>;
+    .reg .f64  %fd<33>;
+
+    ld.param.u64 %rd1, [param_in];
+    ld.param.u64 %rd2, [param_out];
+    ld.param.u32 %r1,  [param_n];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.u32 %r2, %r2, %r3, %r4;
+
+    setp.ge.u32 %p1, %r2, %r1;
+    @%p1 bra DONE;
+
+    cvta.to.global.u64 %rd3, %rd1;
+    cvta.to.global.u64 %rd4, %rd2;
+
+    mul.wide.u32 %rd5, %r2, 152;
+    add.u64 %rd6, %rd3, %rd5;
+
+    ld.global.f64 %fd1,  [%rd6];
+    ld.global.f64 %fd2,  [%rd6+8];
+    ld.global.f64 %fd3,  [%rd6+16];
+    ld.global.f64 %fd4,  [%rd6+24];
+    ld.global.f64 %fd5,  [%rd6+32];
+    ld.global.f64 %fd6,  [%rd6+40];
+    ld.global.f64 %fd7,  [%rd6+48];
+    ld.global.f64 %fd8,  [%rd6+56];
+    ld.global.f64 %fd9,  [%rd6+64];
+    ld.global.f64 %fd10, [%rd6+72];
+    ld.global.f64 %fd11, [%rd6+80];
+    ld.global.f64 %fd12, [%rd6+88];
+    ld.global.f64 %fd13, [%rd6+96];
+    ld.global.f64 %fd14, [%rd6+104];
+    ld.global.f64 %fd15, [%rd6+112];
+    ld.global.f64 %fd16, [%rd6+120];
+    ld.global.f64 %fd17, [%rd6+128];
+    ld.global.f64 %fd18, [%rd6+136];
+    ld.global.f64 %fd19, [%rd6+144];
+
+    mul.rn.f64 %fd20, %fd1,  %fd2;
+    add.rn.f64 %fd21, %fd20, %fd3;
+    add.rn.f64 %fd22, %fd20, %fd4;
+    sub.rn.f64 %fd23, %fd22, %fd21;
+    mul.rn.f64 %fd24, %fd23, 0d408F400000000000;
+    add.rn.f64 %fd24, %fd24, 0d0000000000000000;
+
+    cvt.rn.f32.f64 %f1,   %fd21;
+    cvt.rn.f32.f64 %f2,   %fd22;
+    sub.rn.f32     %f3,   %f2, %f1;
+    cvt.f64.f32    %fd25, %f3;
+    mul.rn.f64     %fd25, %fd25, 0d408F400000000000;
+    sub.rn.f64     %fd26, %fd25, %fd24;
+    abs.f64        %fd26, %fd26;
+
+    mul.rn.f64 %fd27, %fd9,  %fd5;
+    mul.rn.f64 %fd28, %fd10, %fd6;
+    add.rn.f64 %fd27, %fd27, %fd28;
+    mul.rn.f64 %fd28, %fd11, %fd7;
+    add.rn.f64 %fd27, %fd27, %fd28;
+    mul.rn.f64 %fd28, %fd12, %fd8;
+    add.rn.f64 %fd27, %fd27, %fd28;
+
+    mul.rn.f64 %fd28, %fd13, %fd6;
+    mul.rn.f64 %fd29, %fd14, %fd7;
+    add.rn.f64 %fd28, %fd28, %fd29;
+    mul.rn.f64 %fd29, %fd15, %fd8;
+    add.rn.f64 %fd28, %fd28, %fd29;
+
+    mul.rn.f64 %fd29, %fd16, %fd7;
+    mul.rn.f64 %fd30, %fd17, %fd8;
+    add.rn.f64 %fd29, %fd29, %fd30;
+
+    mul.rn.f64 %fd30, %fd18, %fd8;
+
+    mul.rn.f64 %fd27, %fd27, %fd27;
+    mul.rn.f64 %fd28, %fd28, %fd28;
+    add.rn.f64 %fd27, %fd27, %fd28;
+    mul.rn.f64 %fd29, %fd29, %fd29;
+    add.rn.f64 %fd27, %fd27, %fd29;
+    mul.rn.f64 %fd30, %fd30, %fd30;
+    add.rn.f64 %fd27, %fd27, %fd30;
+    sqrt.rn.f64 %fd27, %fd27;
+
+    setp.gt.f64 %p2, %fd27, %fd19;
+    selp.f64 %fd31, 0d0000000000000000, %fd24, %p2;
+    selp.f64 %fd32, 0d3FF0000000000000, 0d0000000000000000, %p2;
+
+    mul.wide.u32 %rd5, %r2, 32;
+    add.u64 %rd7, %rd4, %rd5;
+    st.global.f64 [%rd7],    %fd31;
+    st.global.f64 [%rd7+8],  %fd27;
+    st.global.f64 [%rd7+16], %fd26;
+    st.global.f64 [%rd7+24], %fd32;
+
+DONE:
+    ret;
+}
+"#;
 
 const RADIAL_PAIR_PTX_KERNEL: &str = r#".version 6.0
 .target sm_60
@@ -598,6 +713,31 @@ pub struct RadialSimCsvRow {
     pub sigma_angstrom: f64,
 }
 
+#[derive(Debug, Clone)]
+pub struct MlipRefusalCsvRow {
+    pub structure_id: String,
+    pub family: String,
+    pub n_atoms: u32,
+    pub bulk_per_atom_ev: f64,
+    pub min_local_ev: f64,
+    pub saddle_local_ev: f64,
+    pub d0: f64,
+    pub d1: f64,
+    pub d2: f64,
+    pub d3: f64,
+    pub w00: f64,
+    pub w01: f64,
+    pub w02: f64,
+    pub w03: f64,
+    pub w11: f64,
+    pub w12: f64,
+    pub w13: f64,
+    pub w22: f64,
+    pub w23: f64,
+    pub w33: f64,
+    pub tau_shifted: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PartnerEvalManifestRecord {
     pub record_id: String,
@@ -947,6 +1087,178 @@ pub fn compute_radial_sim_shard_cpu(rows: &[RadialSimCsvRow]) -> Result<Vec<u8>>
         out.extend_from_slice(&v.to_le_bytes());
         out.extend_from_slice(&e0.to_le_bytes());
         out.extend_from_slice(&drift.to_le_bytes());
+    }
+    Ok(out)
+}
+
+pub fn parse_mlip_refusal_csv(bytes: &[u8]) -> Result<Vec<MlipRefusalCsvRow>> {
+    let text = std::str::from_utf8(bytes).context("MLIP refusal CSV is not valid UTF-8")?;
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header_line = lines
+        .next()
+        .ok_or_else(|| anyhow!("MLIP refusal CSV is empty"))?;
+    let headers: Vec<&str> = header_line.split(',').map(|s| s.trim()).collect();
+
+    let col_idx = |name: &str| -> Result<usize> {
+        headers
+            .iter()
+            .position(|&h| h == name)
+            .ok_or_else(|| anyhow!("missing '{name}' column in MLIP refusal CSV"))
+    };
+
+    let i_id = col_idx("structure_id")?;
+    let i_fam = col_idx("family")?;
+    let i_n = col_idx("n_atoms")?;
+    let i_bulk = col_idx("bulk_per_atom_ev")?;
+    let i_min = col_idx("min_local_ev")?;
+    let i_sad = col_idx("saddle_local_ev")?;
+    let i_d0 = col_idx("d0")?;
+    let i_d1 = col_idx("d1")?;
+    let i_d2 = col_idx("d2")?;
+    let i_d3 = col_idx("d3")?;
+    let i_w00 = col_idx("w00")?;
+    let i_w01 = col_idx("w01")?;
+    let i_w02 = col_idx("w02")?;
+    let i_w03 = col_idx("w03")?;
+    let i_w11 = col_idx("w11")?;
+    let i_w12 = col_idx("w12")?;
+    let i_w13 = col_idx("w13")?;
+    let i_w22 = col_idx("w22")?;
+    let i_w23 = col_idx("w23")?;
+    let i_w33 = col_idx("w33")?;
+    let i_tau = col_idx("tau_shifted")?;
+
+    let all_indices = [
+        i_id, i_fam, i_n, i_bulk, i_min, i_sad, i_d0, i_d1, i_d2, i_d3, i_w00, i_w01, i_w02, i_w03,
+        i_w11, i_w12, i_w13, i_w22, i_w23, i_w33, i_tau,
+    ];
+    let max_idx = *all_indices.iter().max().unwrap();
+
+    let mut rows = Vec::new();
+    for (line_idx, line) in lines.enumerate() {
+        let cols: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
+        if cols.len() <= max_idx {
+            bail!(
+                "malformed MLIP refusal CSV row at data line {}",
+                line_idx + 1
+            );
+        }
+        let structure_id = cols[i_id].to_string();
+        let family = cols[i_fam].to_string();
+        let n_atoms: u32 = cols[i_n].parse()?;
+        let bulk: f64 = cols[i_bulk].parse()?;
+        let min_loc: f64 = cols[i_min].parse()?;
+        let sad_loc: f64 = cols[i_sad].parse()?;
+        let d0: f64 = cols[i_d0].parse()?;
+        let d1: f64 = cols[i_d1].parse()?;
+        let d2: f64 = cols[i_d2].parse()?;
+        let d3: f64 = cols[i_d3].parse()?;
+        let w00: f64 = cols[i_w00].parse()?;
+        let w01: f64 = cols[i_w01].parse()?;
+        let w02: f64 = cols[i_w02].parse()?;
+        let w03: f64 = cols[i_w03].parse()?;
+        let w11: f64 = cols[i_w11].parse()?;
+        let w12: f64 = cols[i_w12].parse()?;
+        let w13: f64 = cols[i_w13].parse()?;
+        let w22: f64 = cols[i_w22].parse()?;
+        let w23: f64 = cols[i_w23].parse()?;
+        let w33: f64 = cols[i_w33].parse()?;
+        let tau: f64 = cols[i_tau].parse()?;
+
+        let floats = [
+            bulk, min_loc, sad_loc, d0, d1, d2, d3, w00, w01, w02, w03, w11, w12, w13, w22, w23,
+            w33, tau,
+        ];
+        if structure_id.is_empty()
+            || family.is_empty()
+            || n_atoms == 0
+            || n_atoms > 1_000_000
+            || floats.iter().any(|v| !v.is_finite())
+            || w00 <= 0.0
+            || w11 <= 0.0
+            || w22 <= 0.0
+            || w33 <= 0.0
+            || tau <= 0.0
+        {
+            bail!(
+                "invalid physical or whitening parameters at MLIP refusal data line {}",
+                line_idx + 1
+            );
+        }
+        rows.push(MlipRefusalCsvRow {
+            structure_id,
+            family,
+            n_atoms,
+            bulk_per_atom_ev: bulk,
+            min_local_ev: min_loc,
+            saddle_local_ev: sad_loc,
+            d0,
+            d1,
+            d2,
+            d3,
+            w00,
+            w01,
+            w02,
+            w03,
+            w11,
+            w12,
+            w13,
+            w22,
+            w23,
+            w33,
+            tau_shifted: tau,
+        });
+    }
+    if rows.is_empty() {
+        bail!("MLIP refusal CSV contains zero data rows");
+    }
+    Ok(rows)
+}
+
+/// Pure-Rust IEEE-754 binary64/binary32 supercell barrier + prewhitened Mahalanobis
+/// causal refusal evaluator matching `MLIP_REFUSAL_AUDIT_PTX_KERNEL` bit-for-bit.
+pub fn compute_mlip_refusal_shard_cpu(rows: &[MlipRefusalCsvRow]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(rows.len() * MLIP_REFUSAL_BYTES_PER_ROW);
+    for row in rows {
+        let e_bulk = (row.n_atoms as f64) * row.bulk_per_atom_ev;
+        let e_min_tot = e_bulk + row.min_local_ev;
+        let e_saddle_tot = e_bulk + row.saddle_local_ev;
+        let barrier_fp64_ev = e_saddle_tot - e_min_tot;
+        let barrier_fp64_mev = (barrier_fp64_ev * 1000.0_f64) + 0.0_f64;
+
+        let e_min_f32 = e_min_tot as f32;
+        let e_saddle_f32 = e_saddle_tot as f32;
+        let barrier_fp32_ev = (e_saddle_f32 - e_min_f32) as f64;
+        let barrier_fp32_mev = barrier_fp32_ev * 1000.0_f64;
+        let fp32_readout_error_mev = (barrier_fp32_mev - barrier_fp64_mev).abs();
+
+        let z0 =
+            (((row.w00 * row.d0) + (row.w01 * row.d1)) + (row.w02 * row.d2)) + (row.w03 * row.d3);
+        let z1 = ((row.w11 * row.d1) + (row.w12 * row.d2)) + (row.w13 * row.d3);
+        let z2 = (row.w22 * row.d2) + (row.w23 * row.d3);
+        let z3 = row.w33 * row.d3;
+        let norm_sq = (((z0 * z0) + (z1 * z1)) + (z2 * z2)) + (z3 * z3);
+        let mahalanobis_d = norm_sq.sqrt();
+
+        let is_refused = mahalanobis_d > row.tau_shifted;
+        let certified_barrier_mev = if is_refused {
+            0.0_f64
+        } else {
+            barrier_fp64_mev
+        };
+        let refused_flag = if is_refused { 1.0_f64 } else { 0.0_f64 };
+
+        if !certified_barrier_mev.is_finite()
+            || !mahalanobis_d.is_finite()
+            || !fp32_readout_error_mev.is_finite()
+        {
+            bail!("non-finite MLIP refusal output for '{}'", row.structure_id);
+        }
+
+        out.extend_from_slice(&certified_barrier_mev.to_le_bytes());
+        out.extend_from_slice(&mahalanobis_d.to_le_bytes());
+        out.extend_from_slice(&fp32_readout_error_mev.to_le_bytes());
+        out.extend_from_slice(&refused_flag.to_le_bytes());
     }
     Ok(out)
 }
@@ -1476,6 +1788,128 @@ pub fn compute_radial_sim_shard_cuda(
     Ok((packed, provenance))
 }
 
+pub fn compute_mlip_refusal_shard_cuda(
+    rows: &[MlipRefusalCsvRow],
+) -> Result<(Vec<u8>, DeviceProvenance)> {
+    if rows.is_empty() {
+        bail!("cannot execute CUDA MLIP refusal shard on empty row slice");
+    }
+    let root = cuda_scratch_root();
+    let helper = ensure_cuda_helper_binary(&root)?;
+    let run_tag = format!("{}-{}", std::process::id(), uuid::Uuid::new_v4());
+    let job_dir = root.join(format!("job-mlip-refusal-{run_tag}"));
+    fs::create_dir_all(&job_dir)?;
+
+    struct CleanupDir(PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = CleanupDir(job_dir.clone());
+
+    let ptx_path = job_dir.join("mlip_refusal_audit_v1.ptx");
+    let in_path = job_dir.join("inputs.mlip152.bin");
+    let out_path = job_dir.join("outputs.dddd.bin");
+
+    fs::write(&ptx_path, MLIP_REFUSAL_AUDIT_PTX_KERNEL.as_bytes())?;
+
+    let mut input_blob = Vec::with_capacity(rows.len() * 152);
+    for r in rows {
+        input_blob.extend_from_slice(&(r.n_atoms as f64).to_le_bytes());
+        input_blob.extend_from_slice(&r.bulk_per_atom_ev.to_le_bytes());
+        input_blob.extend_from_slice(&r.min_local_ev.to_le_bytes());
+        input_blob.extend_from_slice(&r.saddle_local_ev.to_le_bytes());
+        input_blob.extend_from_slice(&r.d0.to_le_bytes());
+        input_blob.extend_from_slice(&r.d1.to_le_bytes());
+        input_blob.extend_from_slice(&r.d2.to_le_bytes());
+        input_blob.extend_from_slice(&r.d3.to_le_bytes());
+        input_blob.extend_from_slice(&r.w00.to_le_bytes());
+        input_blob.extend_from_slice(&r.w01.to_le_bytes());
+        input_blob.extend_from_slice(&r.w02.to_le_bytes());
+        input_blob.extend_from_slice(&r.w03.to_le_bytes());
+        input_blob.extend_from_slice(&r.w11.to_le_bytes());
+        input_blob.extend_from_slice(&r.w12.to_le_bytes());
+        input_blob.extend_from_slice(&r.w13.to_le_bytes());
+        input_blob.extend_from_slice(&r.w22.to_le_bytes());
+        input_blob.extend_from_slice(&r.w23.to_le_bytes());
+        input_blob.extend_from_slice(&r.w33.to_le_bytes());
+        input_blob.extend_from_slice(&r.tau_shifted.to_le_bytes());
+    }
+    fs::write(&in_path, &input_blob)?;
+
+    let output = Command::new(&helper)
+        .arg(&ptx_path)
+        .arg("mlip_refusal_audit_v1")
+        .arg(&in_path)
+        .arg(&out_path)
+        .arg(rows.len().to_string())
+        .arg("152")
+        .arg("32")
+        .output()
+        .context("failed launching CUDA Driver PTX MLIP refusal kernel")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("CUDA PTX MLIP refusal execution failed: {}", stderr.trim());
+    }
+
+    let meta: CudaHelperMeta = serde_json::from_slice(&output.stdout)
+        .context("malformed JSON telemetry from CUDA PTX MLIP refusal execution")?;
+    if !meta.cuda_used || meta.gpu_name.trim().is_empty() {
+        bail!("CUDA PTX runner returned without confirming physical GPU execution");
+    }
+
+    let packed = fs::read(&out_path).context("missing CUDA PTX MLIP refusal output file")?;
+    let expected_len = rows.len() * MLIP_REFUSAL_BYTES_PER_ROW;
+    if packed.len() != expected_len {
+        bail!(
+            "CUDA PTX MLIP refusal output byte count mismatch: expected {expected_len}, got {}",
+            packed.len()
+        );
+    }
+
+    for (idx, chunk) in packed.chunks_exact(MLIP_REFUSAL_BYTES_PER_ROW).enumerate() {
+        let cert_bar = f64::from_le_bytes(chunk[0..8].try_into().unwrap());
+        let maha_d = f64::from_le_bytes(chunk[8..16].try_into().unwrap());
+        let fp32_err = f64::from_le_bytes(chunk[16..24].try_into().unwrap());
+        let ref_flag = f64::from_le_bytes(chunk[24..32].try_into().unwrap());
+        if !cert_bar.is_finite()
+            || !maha_d.is_finite()
+            || maha_d < 0.0
+            || !fp32_err.is_finite()
+            || fp32_err < 0.0
+            || (ref_flag != 0.0 && ref_flag != 1.0)
+            || (ref_flag == 1.0 && cert_bar.to_bits() != 0)
+        {
+            bail!("invalid or leaked MLIP refusal value detected in CUDA PTX row {idx}");
+        }
+    }
+
+    let provenance = DeviceProvenance {
+        runtime: "rust-native-cuda-driver-ptx-no-python",
+        device_kind: ExecutionDevice::Cuda,
+        cuda_used: true,
+        gpu_name: Some(meta.gpu_name),
+        gpu_uuid: Some(meta.gpu_uuid),
+        compute_capability: Some(meta.compute_capability),
+        cuda_driver_version: Some(meta.cuda_driver_version),
+        vram_mib: Some(meta.vram_mib),
+        ptx_sha256: Some(sha256_hex(MLIP_REFUSAL_AUDIT_PTX_KERNEL.as_bytes())),
+        kernel_elapsed_us: Some(meta.kernel_elapsed_us),
+        dtype_assertions: vec![
+            "ieee754-binary64-ptx-add.rn.f64",
+            "ieee754-binary64-ptx-sub.rn.f64",
+            "ieee754-binary64-ptx-mul.rn.f64",
+            "ieee754-binary64-ptx-sqrt.rn.f64",
+            "ieee754-binary32-ptx-cvt.rn.f32.f64",
+            "ieee754-binary64-ptx-selp.f64-zero-leak",
+        ],
+    };
+
+    Ok((packed, provenance))
+}
+
 #[derive(Debug, Serialize)]
 struct SessionExecutionReceipt {
     status: &'static str,
@@ -1663,6 +2097,31 @@ async fn execute_session_part(
                 if res.0.len() != claim.part.expected_bytes {
                     bail!(
                         "computed simulation shard byte count {} disagrees with part expected_bytes {}",
+                        res.0.len(),
+                        claim.part.expected_bytes
+                    );
+                }
+                res
+            }
+            "mlip-refusal-audit@v1" => {
+                let all_rows = parse_mlip_refusal_csv(&raw_csv)?;
+                if claim.part.end_row > all_rows.len() || claim.part.start_row >= claim.part.end_row
+                {
+                    bail!(
+                        "part row slice [{}..{}) out of bounds for {} MLIP refusal rows",
+                        claim.part.start_row,
+                        claim.part.end_row,
+                        all_rows.len()
+                    );
+                }
+                let slice = &all_rows[claim.part.start_row..claim.part.end_row];
+                let res = match device {
+                    ExecutionDevice::Cpu => (compute_mlip_refusal_shard_cpu(slice)?, initial_probe),
+                    ExecutionDevice::Cuda => compute_mlip_refusal_shard_cuda(slice)?,
+                };
+                if res.0.len() != claim.part.expected_bytes {
+                    bail!(
+                        "computed MLIP refusal shard byte count {} disagrees with part expected_bytes {}",
                         res.0.len(),
                         claim.part.expected_bytes
                     );
@@ -2045,5 +2504,69 @@ xe-1,340.10,4.42,0.0002,0.5,300,0.0198,3.975
         assert!(err.to_string().contains("SHA-256 mismatch"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mlip_refusal_audit_eliminates_fp32_supercell_cancellation_and_matches_cuda_ptx() {
+        // Row 1: 100,000-atom argyrodite Li6PS5Cl supercell (-5.5 eV/atom => -550,000 eV total).
+        // True barrier = 38.0 meV (0.038 eV), within chi2 threshold tau_shifted = 4.501.
+        // At -550,000 eV, binary32 ULP = 2^-4 = 62.5 meV => FP32 rounds 38 meV barrier to 62.5 meV (24.5 meV error)!
+        // Row 2: 100,000-atom structure with 25.0 meV barrier => FP32 erases the barrier completely to 0.0 meV!
+        // Row 3: Sloppy hyper-ribbon kappa(L) = 4e8 OOD cascade shock (d3 = 2.5e-8 * 4e8 = 10.0 sigma > 4.501) => REFUSED with exact +0.0 barrier!
+        let csv = "\
+structure_id,family,n_atoms,bulk_per_atom_ev,min_local_ev,saddle_local_ev,d0,d1,d2,d3,w00,w01,w02,w03,w11,w12,w13,w22,w23,w33,tau_shifted
+argy-100k-a,argyrodite-sulfide,100000,-5.5,0.0,0.038,0.8,-0.012,1.2e-4,3.0e-9,1.0,0.2,10.0,100.0,100.0,500.0,1000.0,10000.0,50000.0,400000000.0,4.501
+halide-100k-b,halide-spinel,100000,-5.5,0.0,0.025,0.5,0.01,-0.5e-4,1.0e-9,1.0,0.0,0.0,0.0,100.0,0.0,0.0,10000.0,0.0,400000000.0,4.501
+cascade-ood-c,ood-cascade-shock,64000,-6.25,0.0,1.850,1.2,0.03,2.0e-4,2.5e-8,1.0,0.1,5.0,50.0,100.0,200.0,500.0,10000.0,20000.0,400000000.0,4.501
+";
+        let rows = parse_mlip_refusal_csv(csv.as_bytes()).expect("parse MLIP refusal CSV");
+        assert_eq!(rows.len(), 3);
+        let cpu_bytes = compute_mlip_refusal_shard_cpu(&rows).expect("CPU MLIP refusal");
+        assert_eq!(cpu_bytes.len(), 3 * 32);
+
+        // Check row 0 (accepted, 38.0 meV certified FP64 barrier, ~24.5 meV prevented FP32 drift)
+        let b0 = f64::from_le_bytes(cpu_bytes[0..8].try_into().unwrap());
+        let d0 = f64::from_le_bytes(cpu_bytes[8..16].try_into().unwrap());
+        let err0 = f64::from_le_bytes(cpu_bytes[16..24].try_into().unwrap());
+        let ref0 = f64::from_le_bytes(cpu_bytes[24..32].try_into().unwrap());
+        assert!(
+            (b0 - 38.0).abs() < 1e-4,
+            "expected 38.0 meV FP64 barrier, got {b0}"
+        );
+        assert!(d0 < 4.501);
+        assert!(
+            err0 > 20.0,
+            "expected >20 meV FP32 supercell ULP drift, got {err0}"
+        );
+        assert_eq!(ref0, 0.0);
+
+        // Check row 1 (accepted, 25.0 meV barrier completely erased in FP32 -> 25.0 meV prevented error)
+        let b1 = f64::from_le_bytes(cpu_bytes[32..40].try_into().unwrap());
+        let err1 = f64::from_le_bytes(cpu_bytes[48..56].try_into().unwrap());
+        let ref1 = f64::from_le_bytes(cpu_bytes[56..64].try_into().unwrap());
+        assert!((b1 - 25.0).abs() < 1e-4);
+        assert!(
+            (err1 - 25.0).abs() < 1e-4,
+            "expected 25 meV erased-barrier FP32 error, got {err1}"
+        );
+        assert_eq!(ref1, 0.0);
+
+        // Check row 2 (refused OOD at kappa=4e8 -> exact +0.0 bits, zero leakage)
+        let b2_bits = u64::from_le_bytes(cpu_bytes[64..72].try_into().unwrap());
+        let d2 = f64::from_le_bytes(cpu_bytes[72..80].try_into().unwrap());
+        let ref2 = f64::from_le_bytes(cpu_bytes[88..96].try_into().unwrap());
+        assert_eq!(b2_bits, 0, "refused OOD row must emit exact IEEE +0.0 bits");
+        assert!(d2 > 10.0);
+        assert_eq!(ref2, 1.0);
+
+        if probe_device(ExecutionDevice::Cuda).is_ok() {
+            let (cuda_bytes, prov) =
+                compute_mlip_refusal_shard_cuda(&rows).expect("CUDA PTX MLIP refusal");
+            assert!(prov.cuda_used);
+            assert_eq!(
+                cpu_bytes, cuda_bytes,
+                "CUDA .rn.f64 PTX mlip_refusal_audit_v1 must match CPU IEEE-754 bit-for-bit"
+            );
+        }
     }
 }

@@ -81,6 +81,38 @@ theorem born_c11_projection_exact_saving
   unfold iabs
   repeat (first | split | omega)
 
+theorem shifted_refusal_threshold_sound
+    (d_true d_ptx tau eps : Int)
+    (h_tol : iabs (d_ptx - d_true) ≤ eps) :
+    (d_true ≤ tau → d_ptx ≤ tau + eps) ∧
+    (d_true > tau + 2 * eps → d_ptx > tau + eps) := by
+  unfold iabs at h_tol
+  constructor <;> intro h <;> split at h_tol <;> omega
+
+def gatedBarrier (d_ptx tau_shifted barrier : Int) : Int :=
+  if d_ptx > tau_shifted then 0 else barrier
+
+theorem causal_refusal_zero_leakage
+    (d_ptx tau_shifted barrier : Int) :
+    (d_ptx > tau_shifted → gatedBarrier d_ptx tau_shifted barrier = 0) ∧
+    (d_ptx ≤ tau_shifted → gatedBarrier d_ptx tau_shifted barrier = barrier) := by
+  unfold gatedBarrier
+  constructor <;> intro h
+  · simp [h]
+  · have hnot : ¬ (d_ptx > tau_shifted) := by omega
+    simp [hnot]
+
+theorem fp32_supercell_barrier_erasure_witness :
+    let e_min_uev : Int := -550000000000
+    let e_sad_uev : Int := -549999975000
+    let fp32_grid_uev : Int := -550000000000
+    let half_ulp_fp32_uev : Int := 31250
+    iabs (fp32_grid_uev - e_min_uev) ≤ half_ulp_fp32_uev ∧
+    iabs (fp32_grid_uev - e_sad_uev) ≤ half_ulp_fp32_uev ∧
+    e_sad_uev - e_min_uev = 25000 ∧
+    fp32_grid_uev - fp32_grid_uev = 0 := by
+  decide
+
 structure DomainLedger where
   totalCases : Nat
   abstainedCases : Nat
@@ -151,6 +183,9 @@ theorem validDecision_sound (L : DomainLedger) (h : L.validDecision = true) :
 #print axioms pooling_obstruction_with_ticks
 #print axioms vector_rms_pooling_obstruction
 #print axioms born_c11_projection_exact_saving
+#print axioms shifted_refusal_threshold_sound
+#print axioms causal_refusal_zero_leakage
+#print axioms fp32_supercell_barrier_erasure_witness
 #print axioms validDecision_sound
 
 end Lupine.AmbiguityReceipt
