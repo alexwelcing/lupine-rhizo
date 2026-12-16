@@ -7,7 +7,6 @@ import pytest
 from ase import Atoms
 from ase.build import bulk
 from ase.calculators.emt import EMT
-
 from lupine_distill_runtime.simulator_plugin import (
     SIMULATOR_COMPARISON_SCHEMA,
     PluginThresholds,
@@ -16,6 +15,7 @@ from lupine_distill_runtime.simulator_plugin import (
     compare_torchsim_side_by_side,
     fp32_round_scalar,
     load_orb_calculator,
+    push_simulator_comparison_to_cloudflare,
     resolve_problem_profile,
 )
 
@@ -177,3 +177,75 @@ def test_assert_no_raw_coordinates_rejects_coordinate_leakage() -> None:
 def test_load_orb_calculator_explains_closed_orb_v4_status() -> None:
     with pytest.raises(ValueError, match="Orb-v4 checkpoints are closed-weights behind CurieOS"):
         load_orb_calculator("orb-v4-large")
+
+
+@pytest.mark.unit
+def test_push_simulator_comparison_to_cloudflare_sets_user_agent_and_cuda_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import json
+    import urllib.request
+
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True)
+    bundle = compare_torchsim_side_by_side(
+        comparison_id="unit-cf-push-cuda-provenance",
+        problem_title="Cu CUDA Provenance Smoke Test",
+        initial_atoms=atoms,
+        passive_adapter=_make_noisy_tf32_like_adapter(can_upgrade=False),
+        active_adapter=_make_noisy_tf32_like_adapter(can_upgrade=True),
+        problem_profile="relaxation",
+        max_steps=4,
+        hardware_label="NVIDIA A100-SXM4-40GB (sm_80, CUDA 12.8)",
+    )
+
+    captured_requests: list[tuple[str, dict[str, str], dict[str, object]]] = []
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, object]) -> None:
+            self._buf = io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+        def read(self) -> bytes:
+            return self._buf.read()
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def _fake_urlopen(req: urllib.request.Request, timeout: int = 30) -> _FakeResp:
+        assert timeout == 30
+        headers = {k.lower(): v for k, v in req.header_items()}
+        body_dict = json.loads((req.data or b"{}").decode("utf-8"))
+        captured_requests.append((req.full_url, headers, body_dict))
+        if req.full_url.endswith("/grants"):
+            return _FakeResp({"session_token": "sess_test_123"})
+        if req.full_url.endswith("/parts/A/claim"):
+            return _FakeResp({"attempt": {"attempt_id": "att_test_1"}})
+        if req.full_url.endswith("/parts/A/submit"):
+            return _FakeResp({"receipt_id": "rcpt_test_1", "run_status": "completed"})
+        return _FakeResp({"ok": True})
+
+    monkeypatch.setattr(urllib.request, "urlopen", _fake_urlopen)
+
+    res = push_simulator_comparison_to_cloudflare(
+        bundle,
+        worker_url="https://durable-control.example.invalid",
+        tenant_token="tenant_placeholder_token",
+        run_id="sim-unit-test-run",
+    )
+
+    assert res["run_id"] == "sim-unit-test-run"
+    assert res["run_status"] == "completed"
+    assert len(captured_requests) == 4
+    for _, hdrs, _ in captured_requests:
+        assert hdrs.get("user-agent") == "lupine-simulator-plugin/0.4.0"
+
+    submit_dev = captured_requests[-1][2]["device"]
+    assert isinstance(submit_dev, dict)
+    assert submit_dev["cuda_used"] is True
+    assert submit_dev["compute_capability"] == "sm_80"
+    ptx_sha = submit_dev["ptx_sha256"]
+    assert isinstance(ptx_sha, str) and len(ptx_sha) == 64
+    assert all(ch in "0123456789abcdef" for ch in ptx_sha)
