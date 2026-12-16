@@ -4980,6 +4980,94 @@ export async function handleDurableSessionRoute(
   }
 
   try {
+    if (url.pathname === "/research/durable-runs" && method === "GET") {
+      const ownerId = resolveAuthenticatedOwnerId(auth);
+      if (!ownerId) {
+        throw new DurableControlError(
+          "Authenticated operator owner identity is required",
+          "missing_operator_owner",
+          403,
+        );
+      }
+      const rawLimit = Number(url.searchParams.get("limit") ?? "20");
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(Math.max(Math.trunc(rawLimit), 1), 50)
+        : 20;
+      const claimableOnly =
+        url.searchParams.get("claimable") === "1" ||
+        url.searchParams.get("claimable") === "true";
+
+      await ensureDurableSessionSchema(env);
+      const runsRes = await env.LEDGER.prepare(
+        `SELECT * FROM durable_experiment_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
+      )
+        .bind(ownerId, limit)
+        .all<DurableRunRecord>();
+      const runs = runsRes.results ?? [];
+
+      const items: Array<{
+        run_id: string;
+        task_id: string;
+        entrypoint: string;
+        category: string;
+        status: DurableRunStatus;
+        expected_runner_revision: string;
+        total_parts_count: number;
+        completed_parts_count: number;
+        claimable_part_ids: string[];
+        created_at: string;
+        updated_at: string;
+        finished_at: string | null;
+      }> = [];
+
+      for (const r of runs) {
+        const partsRes = await env.LEDGER.prepare(
+          `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
+        )
+          .bind(r.run_id)
+          .all<DurablePartRecord>();
+        const parts = partsRes.results ?? [];
+        const completedCount = parts.filter(
+          (p) => p.status === "completed" && Boolean(p.accepted_output_sha256),
+        ).length;
+        const runEligible =
+          r.rollback_active === 0 &&
+          (r.status === "pending" || r.status === "active" || r.status === "on_hold");
+        const claimablePartIds = runEligible
+          ? parts
+              .filter(
+                (p) =>
+                  p.status === "pending" ||
+                  (p.status === "on_hold" &&
+                    p.replacement_authorized_generation > p.attempt_count),
+              )
+              .map((p) => p.part_id)
+          : [];
+        if (claimableOnly && claimablePartIds.length === 0) {
+          continue;
+        }
+        items.push({
+          run_id: r.run_id,
+          task_id: r.task_id,
+          entrypoint: r.entrypoint,
+          category: r.category,
+          status: r.status,
+          expected_runner_revision: r.expected_runner_revision,
+          total_parts_count: r.total_parts_count,
+          completed_parts_count: completedCount,
+          claimable_part_ids: claimablePartIds,
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+          finished_at: r.finished_at,
+        });
+      }
+
+      return workflowJson({
+        owner_id: ownerId,
+        runs: items,
+      });
+    }
+
     if (url.pathname === "/research/durable-runs" && method === "POST") {
       const body = JSON.parse(bodyText || "{}") as {
         run_id: string;

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::Path,
 };
 
@@ -156,7 +156,9 @@ pub fn read(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Write next to the destination and only then rename. Occupied paths are
 /// rejected from the CLI. The native save dialog handles overwrite consent.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    use std::io::Write;
     let folder = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -173,6 +175,12 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     }
     .map_err(|err| format!("Cannot save the file: {}", err.error))?;
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    let _ = (path, bytes, replace);
+    Err("Direct local filesystem saves are unavailable in Cloudflare web mode.".into())
 }
 
 #[cfg(test)]

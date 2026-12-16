@@ -1,6 +1,7 @@
 //! Lupine's native desktop surface.
 
 pub mod cli;
+pub mod cloud;
 mod desk;
 pub mod durable;
 mod exact;
@@ -15,6 +16,19 @@ use nsh_core::{desktop::WindowAttributes, element::desktop, prelude::*};
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_native_registry() -> Registry {
+    let mut r = Registry::ui_set("lupine/native");
+    native(&mut r);
+    r
+}
+
+#[cfg(target_arch = "wasm32")]
+nsh_platform_web::rust_app!(
+    vec![nsh_base::registry(), wasm_native_registry()],
+    nsh_core::element::Root::of::<App>().app_id("dev.lupine.Lupine")
+);
 
 #[component]
 pub fn App() -> impl IntoElement {

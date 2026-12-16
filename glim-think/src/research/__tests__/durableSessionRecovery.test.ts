@@ -2219,5 +2219,25 @@ describe("durable experiment session control plane and interrupted-run recovery 
     const dlBuf = new Uint8Array(await dlRes!.arrayBuffer());
     expect(dlBuf.byteLength).toBe(totalLen);
     expect(await sha256HexBytes(dlBuf)).toBe(bigSha);
+
+    // Tenant-isolated run listing & claimable queue discovery for Cloud Desktop + Colab GPU daemon
+    const alphaList = await harness.callRoute(
+      "/research/durable-runs?limit=10",
+      "GET",
+      undefined,
+      { operatorId: "lab-alpha" },
+    );
+    expect(alphaList.status).toBe(200);
+    const alphaRuns = alphaList.json.runs as Array<Record<string, unknown>>;
+    expect(alphaRuns.some((r) => r.run_id === "traj-30mib-run-01")).toBe(true);
+
+    const betaList = await harness.callRoute(
+      "/research/durable-runs?limit=10",
+      "GET",
+      undefined,
+      { operatorId: "lab-beta" },
+    );
+    expect(betaList.status).toBe(200);
+    expect((betaList.json.runs as unknown[]).length).toBe(0);
   });
 });

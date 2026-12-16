@@ -5,9 +5,12 @@
 //! binary replay downloads without any network dependence.
 
 use super::*;
-use crate::durable::{
-    DurableAttemptEntry, DurableTaskKind, PartPayloadDetail, RefusedSubmission, VerifiedDurableRun,
-    VerifiedPartReplay,
+use crate::{
+    cloud::CloudGpuWorkload,
+    durable::{
+        DurableAttemptEntry, DurableTaskKind, PartPayloadDetail, RefusedSubmission,
+        VerifiedDurableRun, VerifiedPartReplay,
+    },
 };
 
 fn pill(label: String, good: bool) -> View {
@@ -460,6 +463,73 @@ fn refused_row(item: &RefusedSubmission) -> View {
 pub fn page(desk: Desk, narrow: bool) -> View {
     let run = desk.durable_run.get();
     let header_meta = &run.bundle.run;
+    let cloud_busy = desk.cloud_busy.get();
+    let cloud_status = desk.cloud_status.get();
+
+    let cloud_card = surface()
+        .p(px(21.0))
+        .gap(px(12.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(caption("CLOUD CONTROL PLANE & DATACENTER GPU DISPATCH", TEAL))
+                .child(
+                    strong(
+                        if cloud_busy { "SYNCING LIVE…" } else { "CLOUDFLARE + COLAB GPU" },
+                        12.0,
+                        TEAL,
+                    )
+                    .font_family("monospace"),
+                ),
+        )
+        .child(body(
+            "Dispatch real sharded GPU workloads directly to Cloudflare D1 + R2 for outbound-HTTPS Colab A100/H100/L4 CUDA PTX execution, and verify every returned <dddd shard bit-for-bit in IEEE-754 binary64 inside this client.",
+            14.5,
+            MUTED,
+        ))
+        .child(
+            view()
+                .bg(WASH)
+                .rounded(px(10.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .child(strong(cloud_status, 13.5, INK).font_family("monospace")),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(
+                    action(
+                        "Dispatch GPU MLIP refusal (36 supercells)",
+                        true,
+                        Some(Glyph::Play),
+                        move || desk.dispatch_cloud_gpu(CloudGpuWorkload::MlipRefusalAudit36),
+                    )
+                    .when(cloud_busy, |v| v.opacity(0.55)),
+                )
+                .child(
+                    action(
+                        "Dispatch GPU Velocity-Verlet (8 dimers)",
+                        false,
+                        Some(Glyph::Play),
+                        move || desk.dispatch_cloud_gpu(CloudGpuWorkload::VelocityVerletDimers8),
+                    )
+                    .when(cloud_busy, |v| v.opacity(0.55)),
+                )
+                .child(
+                    action(
+                        "Sync latest cloud run",
+                        false,
+                        Some(Glyph::Reset),
+                        move || desk.sync_latest_cloud_run(),
+                    )
+                    .when(cloud_busy, |v| v.opacity(0.55)),
+                ),
+        );
 
     let identity_card = surface()
         .p(px(21.0))
@@ -594,9 +664,10 @@ pub fn page(desk: Desk, narrow: bool) -> View {
     view()
         .gap(px(21.0))
         .child(title(
-            "Durable run recovery",
-            "Inspect an exported experiment offline: input identity, mid-flight interruption, refused late writers and verified binary replay.",
+            "Cloud GPU & durable run recovery",
+            "Dispatch sharded GPU experiments to Cloudflare + Colab accelerators and verify every binary replay bit-for-bit.",
         ))
+        .child(cloud_card)
         .child(summary_banner(&run, narrow))
         .child(identity_card)
         .child(parts_row)

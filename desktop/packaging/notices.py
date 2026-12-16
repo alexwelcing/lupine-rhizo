@@ -19,11 +19,21 @@ def sources(crate, directory, directories):
         return paths
     repo = crate.get("repository", "")
     if repo.endswith("/nsh"):
-        return [LICENSES / "nsh.txt"]
+        nsh_paths = [LICENSES / "nsh.txt"]
+        tp = directory / "third_party"
+        if tp.is_dir():
+            nsh_paths.extend(sorted(p for p in tp.rglob("*") if p.is_file() and
+                                    p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING",
+                                                               "COPYRIGHT", "UNLICENSE", "NOTICE"))))
+        return nsh_paths
     if repo.endswith("/objc2"):
         return [LICENSES / "objc2.txt", LICENSES / "mit.txt"]
     if repo.endswith("/rust-i18n"):
         return [directories["rust-i18n"] / "LICENSE"]
+    if repo.endswith("/hexf"):
+        return [LICENSES / "hexf.txt"]
+    if repo.endswith("/RaTeX"):
+        return [LICENSES / "ratex.txt"]
     if crate["name"] in {"taffy", "wuff"}:
         return [LICENSES / (crate["name"] + ".txt")]
     if crate["name"] in {"mac", "r-efi"} and "Apache-2.0" in crate["license"]:

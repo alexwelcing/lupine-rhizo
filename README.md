@@ -2,7 +2,7 @@
 
 **Can two different energies look identical and still pass your tolerance?** In the bundled lithium halide study, rounding two totals to 32 bits erases a 1.179750 meV gap. The error slips under the 1.5 meV limit. Open **Inspect 1 erased gap** and switch to **Subtract first** to see how the result changes.
 
-[Download 0.2.0 for Linux, Windows or experimental Mac](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.2.0) · [Interactive example (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-replay.html) · [Watch the walkthrough (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Try five example pairs](desktop/research/try.csv) · [Build and verify](desktop/README.md)
+[Download 0.3.0 for Linux, Windows, macOS Universal or Cloudflare WASM](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.0) · [Interactive example (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.0/Lupine-0.3.0-replay.html) · [Watch the walkthrough (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Try five example pairs](desktop/research/try.csv) · [Build and verify](desktop/README.md)
 
 [![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
 

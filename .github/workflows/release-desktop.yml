@@ -1,0 +1,254 @@
+name: Release Lupine Desktop & Durable Tools
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Optional release tag to create/upload (e.g. desktop-v0.3.0). Leave empty for dry-run build & verify only."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 (.tar.gz + .deb + musl tools + Cloudflare WASM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GTK4 & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            pkg-config \
+            desktop-file-utils \
+            dpkg-dev \
+            clang \
+            musl-tools \
+            zip
+
+      - name: Install Rust 1.98.1 toolchain & cross targets
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          targets: "x86_64-unknown-linux-musl,wasm32-unknown-unknown"
+
+      - name: Build and verify Linux Desktop packages
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          python3 desktop/packaging/build.py --preflight
+          python3 desktop/packaging/build.py --out dist/release
+          python3 desktop/packaging/verify.py dist/release/Lupine-*-linux-x86_64.sha256
+
+      - name: Generate replay HTML, reference study, and desktop source archive
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          mkdir -p /tmp/lupine-extract
+          tar -xzf "dist/release/Lupine-${VERSION}-linux-x86_64.tar.gz" -C /tmp/lupine-extract
+          BIN="/tmp/lupine-extract/Lupine/lupine"
+
+          "${BIN}" --save-study dist/release/reference.lupine.json
+          "${BIN}" --verify dist/release/reference.lupine.json
+          cp desktop/research/try.csv dist/release/try.csv
+          "${BIN}" --import-csv dist/release/try.csv dist/release/five.lupine.json
+          "${BIN}" --verify dist/release/five.lupine.json
+          "${BIN}" --save-durable-run dist/release/recovered-run.lupine.json
+          "${BIN}" --verify-durable-run dist/release/recovered-run.lupine.json
+
+          python3 desktop/verification/browser.py \
+            dist/release/reference.lupine.json \
+            dist/release/five.lupine.json \
+            "dist/release/Lupine-${VERSION}-replay.html"
+
+          git archive --format=zip --prefix="Lupine-${VERSION}/" \
+            -o "dist/release/Lupine-${VERSION}-desktop-source.zip" \
+            HEAD desktop distill/crates/lupine-lab
+
+      - name: Build static x86_64-unknown-linux-musl durable worker & operator tools
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CC_x86_64_unknown_linux_musl: clang
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          cargo build --release --locked \
+            --target x86_64-unknown-linux-musl \
+            --manifest-path distill/Cargo.toml \
+            --bin durable_session_worker \
+            --bin lupinectl \
+            --bin lupine-lab
+
+          STAGE="/tmp/musl-tools/Lupine-durable-tools"
+          mkdir -p "${STAGE}"
+          for bin in durable_session_worker lupinectl lupine-lab; do
+            cp "distill/target/x86_64-unknown-linux-musl/release/${bin}" "${STAGE}/${bin}"
+            chmod 0755 "${STAGE}/${bin}"
+            file "${STAGE}/${bin}" | grep -E "static-pie linked|statically linked"
+          done
+          "${STAGE}/durable_session_worker" probe --device cpu
+          "${STAGE}/lupinectl" --help >/dev/null
+          "${STAGE}/lupine-lab" --help >/dev/null
+          cp LICENSE "${STAGE}/LICENSE"
+          (cd "${STAGE}" && sha256sum durable_session_worker lupinectl lupine-lab LICENSE > SHA256SUMS)
+
+          ARCHIVE="Lupine-${VERSION}-durable-tools-linux-x86_64-musl.tar.gz"
+          tar -C /tmp/musl-tools -czf "dist/release/${ARCHIVE}" Lupine-durable-tools
+          (cd dist/release && sha256sum "${ARCHIVE}" > "Lupine-${VERSION}-durable-tools-linux-x86_64-musl.sha256")
+
+      - name: Build Cloudflare WebAssembly Desktop bundle
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          python3 desktop/cloudflare/build_web.py --out /tmp/cf-wasm/Lupine-cloudflare-wasm
+          cp desktop/cloudflare/wrangler.toml /tmp/cf-wasm/Lupine-cloudflare-wasm/wrangler.toml
+          mkdir -p /tmp/cf-wasm/Lupine-cloudflare-wasm/src
+          cp desktop/cloudflare/src/worker.mjs /tmp/cf-wasm/Lupine-cloudflare-wasm/src/worker.mjs
+          ARCHIVE="Lupine-${VERSION}-cloudflare-wasm.tar.gz"
+          tar -C /tmp/cf-wasm -czf "dist/release/${ARCHIVE}" Lupine-cloudflare-wasm
+          (cd dist/release && sha256sum "${ARCHIVE}" > "Lupine-${VERSION}-cloudflare-wasm.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/release/*
+          if-no-files-found: error
+
+  windows-x86_64:
+    name: Windows x64 (.zip + -setup.exe)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure MSVC x64 Developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ensure NSIS (makensis) is on PATH
+        shell: pwsh
+        run: |
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "$nsisDir\makensis.exe")) {
+              choco install nsis -y --no-progress
+            }
+            if (Test-Path "$nsisDir\makensis.exe") {
+              echo "$nsisDir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH = "$nsisDir;$env:PATH"
+            }
+          }
+          makensis /VERSION
+
+      - name: Install Rust 1.98.1 MSVC toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1-x86_64-pc-windows-msvc"
+
+      - name: Build and verify Windows Desktop packages
+        shell: pwsh
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          python desktop/packaging/build.py --preflight
+          python desktop/packaging/build.py --out dist/release
+          $sha = Get-ChildItem dist/release/Lupine-*-windows-x86_64.sha256 | Select-Object -First 1
+          python desktop/packaging/verify.py $sha.FullName
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/release/*
+          if-no-files-found: error
+
+  macos-universal:
+    name: macOS Universal (arm64 + x86_64 .dmg)
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust 1.98.1 with arm64 and x86_64 Darwin targets
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+
+      - name: Build and verify macOS Universal disk image
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          python3 desktop/packaging/build.py --target universal-apple-darwin --preflight
+          python3 desktop/packaging/build.py --target universal-apple-darwin --out dist/release
+          python3 desktop/packaging/verify.py dist/release/Lupine-*-macos-universal.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/release/*
+          if-no-files-found: error
+
+  assemble:
+    name: Assemble SHA256SUMS & Optional GitHub Release
+    needs: [linux-x86_64, windows-x86_64, macos-universal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download verified artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/collected
+          merge-multiple: true
+
+      - name: Generate and verify top-level SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist/collected
+          rm -f SHA256SUMS
+          sha256sum $(ls -1 | sort) > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lupine-desktop-release-bundle
+          path: dist/collected/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (when publish_tag is provided)
+        if: ${{ inputs.publish_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.publish_tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          NOTES="$(cat <<EOF
+          ## Lupine Desktop ${VERSION} · Cloud WebAssembly + Datacenter GPU & Durable Session Lab
+
+          - **Cloudflare WebAssembly Edition (\`Lupine-${VERSION}-cloudflare-wasm.tar.gz\`)**: Native Shell (\`nsh-platform-web\`) Rust-to-WebAssembly build running the full Lupine Desktop ${VERSION} application directly on Cloudflare Workers Static Assets with live Cloud GPU dispatch and streaming bit-for-bit IEEE-754 verification.
+          - **Certified Atomistic MLIP Audit & Multipart Trajectory Workloads**: Offline and live cloud replay verification for \`mlip-refusal-audit@v1\` (\`FP64\` supercell barrier readout + prewhitened Mahalanobis layerwise causal refusal with zero OOD barrier leakage), \`trajectory-archive-stage@v1\` (\`>8 MiB\` attempt-scoped R2 multipart streaming SHA-256), \`bounded-simulation-batch@v1\`, \`partner-summary-evaluation@v1\`, and \`halide-rounding-audit@v1\`.
+          - **Static \`x86_64-unknown-linux-musl\` Worker & Operator Tools (\`Lupine-${VERSION}-durable-tools-linux-x86_64-musl.tar.gz\`)**: Zero-Python, statically linked \`durable_session_worker\` (CPU + NVIDIA CUDA Driver API \`.rn.f64\` PTX single-part & outbound-HTTPS \`daemon\` modes for Colab A100/H100/L4 GPUs), \`lupinectl\`, and \`lupine-lab\`.
+          - **Native Cross-Platform Packages**: Verified Ubuntu/Debian \`.tar.gz\` + \`.deb\`, Windows x64 \`.zip\` + NSIS \`-setup.exe\`, and Xcode-signed macOS Universal (\`arm64\` + \`x86_64\`) \`.dmg\`.
+          EOF
+          )"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/collected/* --clobber
+          else
+            gh release create "${TAG}" dist/collected/* \
+              --target "${GITHUB_SHA}" \
+              --title "Lupine Desktop ${VERSION} · Cloud GPU & Durable Session Lab" \
+              --notes "${NOTES}" \
+              --prerelease
+          fi
