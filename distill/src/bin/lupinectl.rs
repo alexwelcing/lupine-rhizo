@@ -300,6 +300,15 @@ enum Commands {
         /// Optional output JSON file path.
         #[arg(long)]
         output: Option<PathBuf>,
+        /// Soft-halt `CALM` Mahalanobis extrapolation threshold `γ` for `pair_style grace/runtime` runs.
+        #[arg(long, default_value_t = lammps_plugin::DEFAULT_CALM_GAMMA_HALT_LIMIT)]
+        calm_gamma_limit: f64,
+        /// Enable Kokkos GPU flags (`-k on g 1 -sf kk -pk kokkos newton on neigh half`) for `grace/runtime/kk`.
+        #[arg(long, default_value_t = false)]
+        kokkos_cuda: bool,
+        /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
+        #[arg(long, allow_hyphen_values = true)]
+        lammps_args: Option<String>,
     },
     /// Execute a side-by-side `Passive` (unassisted) vs `Active` (With-Lupine) LAMMPS comparison (`dev.lupine.simulator-comparison/v1`).
     CompareLammps {
@@ -332,9 +341,15 @@ enum Commands {
         /// Optional pacing delay in milliseconds between live streamed checkpoints for interactive browser observation.
         #[arg(long, default_value_t = 0)]
         step_delay_ms: u64,
-        /// Soft-halt `CALM` Mahalanobis extrapolation threshold `γ` for native C++/Kokkos `pair_style grace` runs.
+        /// Soft-halt `CALM` Mahalanobis extrapolation threshold `γ` for native C++/Kokkos `pair_style grace/runtime` runs.
         #[arg(long, default_value_t = lammps_plugin::DEFAULT_CALM_GAMMA_HALT_LIMIT)]
         calm_gamma_limit: f64,
+        /// Enable Kokkos GPU flags (`-k on g 1 -sf kk -pk kokkos newton on neigh half`) for `grace/runtime/kk`.
+        #[arg(long, default_value_t = false)]
+        kokkos_cuda: bool,
+        /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
+        #[arg(long, allow_hyphen_values = true)]
+        lammps_args: Option<String>,
     },
 }
 
@@ -1330,13 +1345,22 @@ async fn run_async(cli: Cli) -> Result<()> {
             mode,
             profile,
             output,
+            calm_gamma_limit,
+            kokkos_cuda,
+            lammps_args,
         } => {
-            let receipt = lammps_plugin::run_lammps_single_attach(
+            let launch_cfg = lammps_plugin::LammpsLaunchConfig::from_env_and_cli(
+                kokkos_cuda,
+                lammps_args.as_deref(),
+                calm_gamma_limit,
+            );
+            let receipt = lammps_plugin::run_lammps_single_attach_with_config(
                 lammps_bin.as_deref(),
                 input.as_deref(),
                 preset,
                 mode,
                 profile,
+                &launch_cfg,
             )?;
             let pretty = serde_json::to_string_pretty(&receipt)?;
             if let Some(out_path) = output {
@@ -1362,7 +1386,14 @@ async fn run_async(cli: Cli) -> Result<()> {
             stream_every_steps,
             step_delay_ms,
             calm_gamma_limit,
+            kokkos_cuda,
+            lammps_args,
         } => {
+            let launch_cfg = lammps_plugin::LammpsLaunchConfig::from_env_and_cli(
+                kokkos_cuda,
+                lammps_args.as_deref(),
+                calm_gamma_limit,
+            );
             let push_one_bundle = |run_id: String, snap: Value, rev: &'static str| {
                 let client = client.clone();
                 let auth_ref = auth.clone();
@@ -1483,13 +1514,13 @@ async fn run_async(cli: Cli) -> Result<()> {
                     anyhow!("--push-run-id <BASE_ID> is required when --stream-live is set")
                 })?;
                 let mut staged_checkpoints: Vec<(usize, String, Value)> = Vec::new();
-                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison(
+                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_config(
                     lammps_bin.as_deref(),
                     input.as_deref(),
                     preset,
                     profile,
                     comparison_id.as_deref(),
-                    calm_gamma_limit,
+                    &launch_cfg,
                     stream_every_steps,
                     |step_no, suffix, snap| {
                         staged_checkpoints.push((step_no, suffix.to_string(), snap.clone()));
@@ -1530,12 +1561,15 @@ async fn run_async(cli: Cli) -> Result<()> {
                     }))?
                 );
             } else {
-                let comparison = lammps_plugin::run_lammps_side_by_side_comparison(
+                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_config(
                     lammps_bin.as_deref(),
                     input.as_deref(),
                     preset,
                     profile,
                     comparison_id.as_deref(),
+                    &launch_cfg,
+                    usize::MAX / 2,
+                    |_step_no, _suffix, _snap| Ok(()),
                 )?;
                 let pretty = serde_json::to_string_pretty(&comparison)?;
                 if let Some(out_path) = &output {
@@ -1749,5 +1783,37 @@ mod tests {
             (prof_nve, key_nve),
             ("md_nve", "abs_energy_drift_mev_per_atom")
         );
+    }
+
+    #[test]
+    fn compare_lammps_cli_accepts_hyphenated_lammps_args() {
+        let cli = Cli::try_parse_from([
+            "lupinectl",
+            "compare-lammps",
+            "--lammps-bin",
+            "/content/lammps-grace/bin/lmp",
+            "--kokkos-cuda",
+            "--lammps-args",
+            "-var model /root/.cache/grace/GRACE-2L-OMAT-medium-ft-E/kokkos.npz",
+            "--input",
+            "/content/in.cantor_grace_kokkos.lmp",
+            "--calm-gamma-limit",
+            "2.5",
+        ])
+        .expect("hyphenated --lammps-args must parse cleanly");
+        match cli.command {
+            Commands::CompareLammps {
+                kokkos_cuda,
+                lammps_args,
+                ..
+            } => {
+                assert!(kokkos_cuda);
+                assert_eq!(
+                    lammps_args.as_deref(),
+                    Some("-var model /root/.cache/grace/GRACE-2L-OMAT-medium-ft-E/kokkos.npz")
+                );
+            }
+            other => panic!("unexpected command variant: {other:?}"),
+        }
     }
 }

@@ -219,24 +219,135 @@ pub fn discover_lammps_binary(explicit: Option<&Path>) -> Result<PathBuf> {
     bail!("could not locate a local LAMMPS executable (lmp / lmp_serial)")
 }
 
-fn run_lammps_command(lmp: &Path, workdir: &Path, script_name: &str) -> Result<(String, f64)> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct LammpsLaunchConfig {
+    pub kokkos_cuda: bool,
+    pub extra_args: Vec<String>,
+    pub calm_halt_limit: f64,
+}
+
+impl Default for LammpsLaunchConfig {
+    fn default() -> Self {
+        Self::from_env_and_cli(false, None, DEFAULT_CALM_GAMMA_HALT_LIMIT)
+    }
+}
+
+impl LammpsLaunchConfig {
+    pub fn from_env_and_cli(
+        cli_kokkos_cuda: bool,
+        cli_lammps_args: Option<&str>,
+        calm_halt_limit: f64,
+    ) -> Self {
+        let env_kokkos = env::var("LUPINE_KOKKOS_CUDA").ok().is_some_and(|v| {
+            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+        });
+        let mut extra_args = Vec::new();
+        if let Ok(raw) = env::var("LUPINE_LAMMPS_ARGS") {
+            extra_args.extend(raw.split_whitespace().map(str::to_string));
+        }
+        if let Some(raw) = cli_lammps_args {
+            extra_args.extend(raw.split_whitespace().map(str::to_string));
+        }
+        let has_kk_flag = extra_args.windows(2).any(|w| w[0] == "-k" && w[1] == "on");
+        Self {
+            kokkos_cuda: cli_kokkos_cuda || env_kokkos || has_kk_flag,
+            extra_args,
+            calm_halt_limit,
+        }
+    }
+
+    pub fn build_cli_args(&self, script_name: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        let already_has_k = self
+            .extra_args
+            .windows(2)
+            .any(|w| w[0] == "-k" && w[1] == "on");
+        if self.kokkos_cuda && !already_has_k {
+            args.extend(
+                [
+                    "-k", "on", "g", "1", "-sf", "kk", "-pk", "kokkos", "newton", "on", "neigh",
+                    "half",
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+        }
+        args.extend(self.extra_args.iter().cloned());
+        args.extend(
+            ["-log", "none", "-echo", "none", "-in", script_name]
+                .into_iter()
+                .map(str::to_string),
+        );
+        args
+    }
+}
+
+pub fn detect_lammps_hardware_label(kokkos_cuda: bool) -> String {
+    if kokkos_cuda {
+        if let Ok(out) = Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,compute_cap",
+                "--format=csv,noheader,nounits",
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(first_line) = text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                    let parts: Vec<&str> = first_line.split(',').map(str::trim).collect();
+                    if parts.len() >= 2 {
+                        let sm = parts[1].replace('.', "");
+                        return format!(
+                            "{} (sm_{sm}, Kokkos CUDA grace/runtime/kk, zero-Python Rust sidecar)",
+                            parts[0]
+                        );
+                    }
+                    return format!(
+                        "{first_line} (Kokkos CUDA grace/runtime/kk, zero-Python Rust sidecar)"
+                    );
+                }
+            }
+        }
+        return format!(
+            "Kokkos CUDA GPU ({}, zero-Python Rust sidecar)",
+            env::consts::ARCH
+        );
+    }
+    format!(
+        "Native C++ LAMMPS ({}, zero-Python Rust sidecar)",
+        env::consts::ARCH
+    )
+}
+
+fn run_lammps_command(
+    lmp: &Path,
+    workdir: &Path,
+    script_name: &str,
+    launch_cfg: &LammpsLaunchConfig,
+) -> Result<(String, f64)> {
     let t0 = Instant::now();
+    let omp_threads = env::var("LUPINE_OMP_NUM_THREADS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "1".to_string());
     let mut cmd = Command::new(lmp);
     cmd.current_dir(workdir)
-        .args(["-log", "none", "-echo", "none", "-in", script_name])
+        .args(launch_cfg.build_cli_args(script_name))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("OMP_NUM_THREADS", "1")
+        .env("OMP_NUM_THREADS", &omp_threads)
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("MKL_NUM_THREADS", "1")
         .env("LC_ALL", "C")
-        .env("HWLOC_COMPONENTS", "-gl,-cuda,-nvml,-opencl")
         .env("UCX_VFS_ENABLE", "n")
         .env("OMPI_MCA_mtl", "^ofi")
         .env("OMPI_MCA_pml", "ob1")
         .env("OMPI_MCA_btl", "self,vader")
         .env_remove("LAMMPS_PLUGIN_PATH");
+    if !launch_cfg.kokkos_cuda {
+        cmd.env("HWLOC_COMPONENTS", "-gl,-cuda,-nvml,-opencl");
+    }
 
     let output = cmd
         .output()
@@ -249,7 +360,13 @@ fn run_lammps_command(lmp: &Path, workdir: &Path, script_name: &str) -> Result<(
             .lines()
             .chain(stderr.lines())
             .find(|l| l.contains("ERROR"))
-            .unwrap_or_else(|| stdout.lines().last().unwrap_or(""));
+            .unwrap_or_else(|| {
+                stderr
+                    .lines()
+                    .rfind(|l| !l.trim().is_empty())
+                    .or_else(|| stdout.lines().rfind(|l| !l.trim().is_empty()))
+                    .unwrap_or("")
+            });
         bail!("LAMMPS exited with {}: {}", output.status, err_line.trim());
     }
     Ok((stdout, wall_ms))
@@ -694,7 +811,16 @@ pub fn detect_grace_calm_source(base_script: &str) -> GraceCalmDetection {
             explicit_compute = true;
         } else if toks.first() == Some(&"pair_style") {
             for &tok in &toks[1..] {
-                if tok == "grace/fs" || tok == "grace" || tok == "pace/extrapolation" {
+                if matches!(
+                    tok,
+                    "grace"
+                        | "grace/fs"
+                        | "grace/runtime"
+                        | "grace/runtime/kk"
+                        | "pace/extrapolation"
+                        | "pace/runtime"
+                        | "pace/runtime/kk"
+                ) {
                     detected_pair = Some(tok.to_string());
                     break;
                 }
@@ -958,7 +1084,7 @@ fn execute_lammps_arm(
         mode,
         resolved_profile,
         target_threshold,
-        DEFAULT_CALM_GAMMA_HALT_LIMIT,
+        &LammpsLaunchConfig::default(),
     )
 }
 
@@ -968,8 +1094,9 @@ fn execute_lammps_arm_with_options(
     mode: LammpsPluginMode,
     resolved_profile: &str,
     target_threshold: f64,
-    calm_halt_limit: f64,
+    launch_cfg: &LammpsLaunchConfig,
 ) -> Result<(SimArmReport, usize, String)> {
+    let calm_halt_limit = launch_cfg.calm_halt_limit;
     let scratch = PrivateScratchDir::create("lupine-lmp")?;
     if base_script.contains("sic_devanathan1998.tersoff.zbl") {
         fs::write(
@@ -989,7 +1116,7 @@ fn execute_lammps_arm_with_options(
     let script_path = scratch.path.join("run.in");
     fs::write(&script_path, instrumented)?;
 
-    let (stdout, wall_ms) = run_lammps_command(lmp, &scratch.path, "run.in")?;
+    let (stdout, wall_ms) = run_lammps_command(lmp, &scratch.path, "run.in", launch_cfg)?;
     let lmp_version = detect_lammps_version(&stdout);
     let thermo_rows = parse_lammps_thermo_rows(&stdout)?;
     let (atom_count, dump_commits) =
@@ -1284,12 +1411,31 @@ fn execute_lammps_arm_with_options(
     Ok((report, atom_count, lmp_version))
 }
 
+#[allow(dead_code)]
 pub fn run_lammps_single_attach(
     lmp_binary: Option<&Path>,
     input_script: Option<&Path>,
     preset: LammpsBenchmarkPreset,
     mode: LammpsPluginMode,
     profile: LammpsProblemProfile,
+) -> Result<Value> {
+    run_lammps_single_attach_with_config(
+        lmp_binary,
+        input_script,
+        preset,
+        mode,
+        profile,
+        &LammpsLaunchConfig::default(),
+    )
+}
+
+pub fn run_lammps_single_attach_with_config(
+    lmp_binary: Option<&Path>,
+    input_script: Option<&Path>,
+    preset: LammpsBenchmarkPreset,
+    mode: LammpsPluginMode,
+    profile: LammpsProblemProfile,
+    launch_cfg: &LammpsLaunchConfig,
 ) -> Result<Value> {
     let lmp = discover_lammps_binary(lmp_binary)?;
     let (id, title, formula, script_text) = if let Some(p) = input_script {
@@ -1301,21 +1447,19 @@ pub fn run_lammps_single_attach(
             .unwrap_or("lammps-attach")
             .to_string();
         (
-            Box::leak(stem.clone().into_boxed_str()) as &str,
-            Box::leak(
-                format!(
-                    "LAMMPS Attach: {}",
-                    p.file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("in.lammps")
-                )
-                .into_boxed_str(),
-            ) as &str,
-            "CustomSystem",
+            stem,
+            format!(
+                "LAMMPS Attach: {}",
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("in.lammps")
+            ),
+            "CustomSystem".to_string(),
             txt,
         )
     } else {
-        preset_base_script(preset)
+        let (i, t, f, s) = preset_base_script(preset);
+        (i.to_string(), t.to_string(), f.to_string(), s)
     };
 
     let opt_meta = input_script.is_none().then(|| preset_metadata(preset));
@@ -1334,13 +1478,20 @@ pub fn run_lammps_single_attach(
         |m| m.target_threshold,
     );
 
-    let (arm, atom_count, lmp_ver) =
-        execute_lammps_arm(&lmp, &script_text, mode, resolved_prof, target)?;
+    let (arm, atom_count, lmp_ver) = execute_lammps_arm_with_options(
+        &lmp,
+        &script_text,
+        mode,
+        resolved_prof,
+        target,
+        launch_cfg,
+    )?;
     Ok(json!({
         "schema": "dev.lupine.simulator-attach-receipt/v1",
         "session_id": id,
         "simulator": "lammps",
         "simulator_version": lmp_ver,
+        "hardware_label": detect_lammps_hardware_label(launch_cfg.kokkos_cuda),
         "problem_profile": resolved_prof,
         "problem_title": title,
         "system_formula": formula,
@@ -1355,6 +1506,7 @@ pub fn run_lammps_single_attach(
     }))
 }
 
+#[allow(dead_code)]
 pub fn run_lammps_side_by_side_comparison(
     lmp_binary: Option<&Path>,
     input_script: Option<&Path>,
@@ -1588,7 +1740,7 @@ fn slice_arm_prefix(full: &SimArmReport, max_frame_idx: usize, is_final: bool) -
 /// Execute Passive and Active LAMMPS arms concurrently on two pure-Rust OS threads
 /// and emit lockstep incremental `dev.lupine.simulator-comparison/v1` live checkpoints
 /// (`step >= 1`, `>=2` frames per arm, `0` raw coordinates) for real-time Cloudflare streaming.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn stream_lammps_side_by_side_comparison<F>(
     lmp_binary: Option<&Path>,
     input_script: Option<&Path>,
@@ -1596,6 +1748,33 @@ pub fn stream_lammps_side_by_side_comparison<F>(
     profile: LammpsProblemProfile,
     comparison_id_override: Option<&str>,
     calm_halt_limit: f64,
+    stream_every_steps: usize,
+    on_checkpoint: F,
+) -> Result<Value>
+where
+    F: FnMut(usize, &str, &Value) -> Result<()>,
+{
+    let cfg = LammpsLaunchConfig::from_env_and_cli(false, None, calm_halt_limit);
+    stream_lammps_side_by_side_comparison_with_config(
+        lmp_binary,
+        input_script,
+        preset,
+        profile,
+        comparison_id_override,
+        &cfg,
+        stream_every_steps,
+        on_checkpoint,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn stream_lammps_side_by_side_comparison_with_config<F>(
+    lmp_binary: Option<&Path>,
+    input_script: Option<&Path>,
+    preset: LammpsBenchmarkPreset,
+    profile: LammpsProblemProfile,
+    comparison_id_override: Option<&str>,
+    launch_cfg: &LammpsLaunchConfig,
     stream_every_steps: usize,
     mut on_checkpoint: F,
 ) -> Result<Value>
@@ -1643,39 +1822,60 @@ where
         |m| m.target_threshold,
     );
 
-    // Run Passive and Active native C++ LAMMPS processes concurrently on two OS threads
+    // On single-GPU Kokkos CUDA, run sequentially so VRAM and GPU wall_ms are uncontended;
+    // on CPU, run Passive and Active concurrently on two OS threads.
     let ((passive_full, atom_count_p, lmp_ver), (active_full, atom_count_a, _)) =
-        std::thread::scope(|s| -> Result<_> {
-            let lmp_ref = &lmp;
-            let script_ref = &script_text;
-            let h_p = s.spawn(move || {
-                execute_lammps_arm_with_options(
-                    lmp_ref,
-                    script_ref,
-                    LammpsPluginMode::Passive,
-                    resolved_prof,
-                    target,
-                    calm_halt_limit,
-                )
-            });
-            let h_a = s.spawn(move || {
-                execute_lammps_arm_with_options(
-                    lmp_ref,
-                    script_ref,
-                    LammpsPluginMode::Active,
-                    resolved_prof,
-                    target,
-                    calm_halt_limit,
-                )
-            });
-            let rp = h_p
-                .join()
-                .map_err(|_| anyhow!("Passive LAMMPS worker thread panicked"))??;
-            let ra = h_a
-                .join()
-                .map_err(|_| anyhow!("Active LAMMPS worker thread panicked"))??;
-            Ok((rp, ra))
-        })?;
+        if launch_cfg.kokkos_cuda {
+            let rp = execute_lammps_arm_with_options(
+                &lmp,
+                &script_text,
+                LammpsPluginMode::Passive,
+                resolved_prof,
+                target,
+                launch_cfg,
+            )?;
+            let ra = execute_lammps_arm_with_options(
+                &lmp,
+                &script_text,
+                LammpsPluginMode::Active,
+                resolved_prof,
+                target,
+                launch_cfg,
+            )?;
+            (rp, ra)
+        } else {
+            std::thread::scope(|s| -> Result<_> {
+                let lmp_ref = &lmp;
+                let script_ref = &script_text;
+                let h_p = s.spawn(move || {
+                    execute_lammps_arm_with_options(
+                        lmp_ref,
+                        script_ref,
+                        LammpsPluginMode::Passive,
+                        resolved_prof,
+                        target,
+                        launch_cfg,
+                    )
+                });
+                let h_a = s.spawn(move || {
+                    execute_lammps_arm_with_options(
+                        lmp_ref,
+                        script_ref,
+                        LammpsPluginMode::Active,
+                        resolved_prof,
+                        target,
+                        launch_cfg,
+                    )
+                });
+                let rp = h_p
+                    .join()
+                    .map_err(|_| anyhow!("Passive LAMMPS worker thread panicked"))??;
+                let ra = h_a
+                    .join()
+                    .map_err(|_| anyhow!("Active LAMMPS worker thread panicked"))??;
+                Ok((rp, ra))
+            })?
+        };
 
     if atom_count_p != atom_count_a {
         bail!("Passive ({atom_count_p}) and Active ({atom_count_a}) atom counts diverged");
@@ -1776,7 +1976,7 @@ where
             "atom_count": atom_count_p,
             "model_label": model_label,
             "second_opinion_label": second_opinion_lbl,
-            "hardware_label": format!("Native C++ LAMMPS ({}, zero-Python Rust sidecar)", env::consts::ARCH),
+            "hardware_label": detect_lammps_hardware_label(launch_cfg.kokkos_cuda),
             "raw_coordinates_retained_on_site": true,
             "initial_structure_commitment_sha256": init_sha_p,
             "primary_metric_key": metric_key,
@@ -1953,5 +2153,57 @@ run 24
         let ood_end = frames.last().unwrap()["ood_score"].as_f64().unwrap();
         assert!((ood0 - 0.42).abs() < 1e-4);
         assert!(ood_end >= 1.0);
+    }
+
+    #[test]
+    fn grace_runtime_kokkos_pair_styles_and_cli_args_wire_cleanly() {
+        let script = r#"units metal
+atom_style atomic
+pair_style grace/runtime chunksize 20000
+pair_coeff * * ${model} W Mo
+fix 1 all nve
+run 10
+"#;
+        let det = detect_grace_calm_source(script);
+        assert_eq!(det.pair_token.as_deref(), Some("grace/runtime"));
+        assert_eq!(det.thermo_expr.as_deref(), Some("v_lupine_calm_max"));
+        assert!(det.inject_pair_fix);
+
+        let inst =
+            instrument_lammps_script_with_options(script, LammpsPluginMode::Active, "md_nve", 2.25);
+        assert!(inst.contains("fix lupine_pair_gamma all pair 1 grace/runtime gamma 1"));
+        assert!(inst.contains(
+            "fix lupine_calm_guard all halt 1 v_lupine_calm_max > 2.2500 error soft message yes"
+        ));
+
+        let det_kk = detect_grace_calm_source("pair_style grace/runtime/kk\nrun 5\n");
+        assert_eq!(det_kk.pair_token.as_deref(), Some("grace/runtime/kk"));
+        let det_pace = detect_grace_calm_source("pair_style pace/runtime/kk\nrun 5\n");
+        assert_eq!(det_pace.pair_token.as_deref(), Some("pace/runtime/kk"));
+
+        let cfg = LammpsLaunchConfig::from_env_and_cli(
+            true,
+            Some("-var model /opt/grace/kokkos.npz"),
+            2.25,
+        );
+        let args = cfg.build_cli_args("run.in");
+        assert!(args.starts_with(&[
+            "-k".to_string(),
+            "on".to_string(),
+            "g".to_string(),
+            "1".to_string(),
+            "-sf".to_string(),
+            "kk".to_string(),
+            "-pk".to_string(),
+            "kokkos".to_string(),
+            "newton".to_string(),
+            "on".to_string(),
+            "neigh".to_string(),
+            "half".to_string(),
+            "-var".to_string(),
+            "model".to_string(),
+            "/opt/grace/kokkos.npz".to_string(),
+        ]));
+        assert!(args.ends_with(&["-in".to_string(), "run.in".to_string()]));
     }
 }

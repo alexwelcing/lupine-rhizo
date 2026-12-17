@@ -1,0 +1,566 @@
+{
+  "classical_baseline": {
+    "author_year_short_labels": 233,
+    "born_stable_model_element_tensors": 559,
+    "cij_components_per_tensor": {
+      "C11": 559,
+      "C12": 559,
+      "C44": 559
+    },
+    "distinct_kim_model_ids": 423,
+    "distinct_model_ids_with_ge3_elements": 18,
+    "elements": 15,
+    "geometry_groups_committed": 42,
+    "kim_model_objects_queried": 965,
+    "scalar_cij_values": 1677,
+    "short_labels_with_ge3_elements": 42,
+    "tensors_by_crystal": {
+      "bcc": 203,
+      "fcc": 356
+    },
+    "tensors_by_element": {
+      "Ag": 26,
+      "Al": 90,
+      "Au": 27,
+      "Cr": 21,
+      "Cu": 72,
+      "Fe": 69,
+      "Mo": 26,
+      "Nb": 13,
+      "Ni": 83,
+      "Pb": 13,
+      "Pd": 24,
+      "Pt": 21,
+      "Ta": 22,
+      "V": 17,
+      "W": 35
+    }
+  },
+  "four_arch_factorial": {
+    "architecture_families_count": 4,
+    "cantor_hea_forces": {
+      "atom_count": 143,
+      "calm_gamma_native": {
+        "grace_pbe_oam": 0.56202
+      },
+      "mean_t1_pbe_to_r2scan_cosine": 0.947983,
+      "mean_t1_pbe_to_r2scan_rms_mev_per_a": 545.1863,
+      "mean_t2_within_functional_cosine": 0.918936,
+      "mean_t2_within_functional_rms_mev_per_a": 532.991,
+      "pairwise_fp64_force_cosine": {
+        "grace_pbe_oam__vs__chgnet_pbe_oam": 0.960251,
+        "grace_pbe_oam__vs__grace_r2scan": 0.957924,
+        "grace_pbe_oam__vs__mace_pbe_oam": 0.983855,
+        "grace_pbe_oam__vs__mace_r2scan": 0.950403,
+        "grace_pbe_oam__vs__pet_r2scan": 0.921359,
+        "grace_r2scan__vs__chgnet_pbe_oam": 0.901747,
+        "grace_r2scan__vs__mace_pbe_oam": 0.942273,
+        "grace_r2scan__vs__mace_r2scan": 0.986718,
+        "grace_r2scan__vs__pet_r2scan": 0.817998,
+        "mace_pbe_oam__vs__chgnet_pbe_oam": 0.961823,
+        "mace_pbe_oam__vs__mace_r2scan": 0.938042,
+        "mace_pbe_oam__vs__pet_r2scan": 0.910094,
+        "mace_r2scan__vs__chgnet_pbe_oam": 0.883847,
+        "mace_r2scan__vs__pet_r2scan": 0.802973,
+        "pet_r2scan__vs__chgnet_pbe_oam": 0.911376
+      },
+      "pairwise_fp64_force_rms_mev_per_a": {
+        "grace_pbe_oam__vs__chgnet_pbe_oam": 388.9415,
+        "grace_pbe_oam__vs__grace_r2scan": 455.9198,
+        "grace_pbe_oam__vs__mace_pbe_oam": 232.2976,
+        "grace_pbe_oam__vs__mace_r2scan": 599.084,
+        "grace_pbe_oam__vs__pet_r2scan": 499.1715,
+        "grace_r2scan__vs__chgnet_pbe_oam": 702.0279,
+        "grace_r2scan__vs__mace_pbe_oam": 513.654,
+        "grace_r2scan__vs__mace_r2scan": 307.3782,
+        "grace_r2scan__vs__pet_r2scan": 864.5376,
+        "mace_pbe_oam__vs__chgnet_pbe_oam": 394.211,
+        "mace_pbe_oam__vs__mace_r2scan": 634.4528,
+        "mace_pbe_oam__vs__pet_r2scan": 538.964,
+        "mace_r2scan__vs__chgnet_pbe_oam": 872.9579,
+        "mace_r2scan__vs__pet_r2scan": 1010.58,
+        "pet_r2scan__vs__chgnet_pbe_oam": 472.6393
+      },
+      "structure_commitment_sha256": "10e054f19a025e70cc3a7169163044131f318018162294b1e07b84c8a84a37ae",
+      "t1_shift_by_paired_architecture": {
+        "grace": {
+          "cosine": 0.957924,
+          "rms_mev_per_a": 455.9198
+        },
+        "mace": {
+          "cosine": 0.938042,
+          "rms_mev_per_a": 634.4528
+        }
+      },
+      "t1_to_t2_force_dominance_ratio": 1.023,
+      "t4_single_step_force_rms_mev_per_a": {
+        "chgnet_pbe_oam": 0.0015,
+        "grace_pbe_oam": 0.0029,
+        "grace_r2scan": 0.0032,
+        "mace_pbe_oam": 0.0115,
+        "mace_r2scan": 0.0094,
+        "pet_r2scan": 0.0032
+      }
+    },
+    "hardware_label": "NVIDIA L4 (sm_89, CUDA 13.0)",
+    "li6ps5cl_barrier": {
+      "arrhenius_300k_t4_rate_distortion_factor": {
+        "chgnet_pbe_oam": 1.0,
+        "grace_pbe_oam": 1.0017,
+        "grace_r2scan": 1.0014,
+        "mace_pbe_oam": 1.029,
+        "mace_r2scan": 1.0694,
+        "pet_r2scan": 1.1166
+      },
+      "atom_count": 623,
+      "barrier_fp32_round_first_mev": {
+        "chgnet_pbe_oam": -4.6387,
+        "grace_pbe_oam": 63.7207,
+        "grace_r2scan": 101.5625,
+        "mace_pbe_oam": 77.8809,
+        "mace_r2scan": 61.5234,
+        "pet_r2scan": 55.6641
+      },
+      "barrier_fp64_subtract_first_mev": {
+        "chgnet_pbe_oam": -4.6387,
+        "grace_pbe_oam": 63.7654,
+        "grace_r2scan": 101.5991,
+        "mace_pbe_oam": 77.1422,
+        "mace_r2scan": 59.7894,
+        "pet_r2scan": 58.5159
+      },
+      "basin_min_commitment_sha256": "77217d26b341d29bc3e0f9d025210940fbc33e0e274f2b6a8e1ed984907c1723",
+      "max_t4_barrier_error_mev": 2.8518,
+      "r2scan_fp32_gap_inflation_factor": 4.6,
+      "r2scan_pet_mace_fp32_gap_mev": 5.8593,
+      "r2scan_pet_mace_fp64_gap_mev": 1.2735,
+      "saddle_commitment_sha256": "3b405adac3f17f7ad4da82027090a9acabf418a3480ff6a71f6a782f70e8b66c",
+      "single_fp32_ulp_at_623_atoms_mev": {
+        "chgnet_pbe_oam": 0.2441,
+        "grace_pbe_oam": 0.2441,
+        "grace_r2scan": 0.2441,
+        "mace_pbe_oam": 0.2441,
+        "mace_r2scan": 0.4883,
+        "pet_r2scan": 0.2441
+      },
+      "t1_signed_shift_pbe_to_r2scan_mev": {
+        "grace": 37.8337,
+        "mace": -17.3528
+      },
+      "t2_architecture_range_pbe_mev": 81.7809,
+      "t2_architecture_range_r2scan_mev": 43.0832,
+      "t4_extensive_readout_error_mev": {
+        "chgnet_pbe_oam": 0.0,
+        "grace_pbe_oam": 0.0447,
+        "grace_r2scan": 0.0366,
+        "mace_pbe_oam": 0.7387,
+        "mace_r2scan": 1.734,
+        "pet_r2scan": 2.8518
+      }
+    },
+    "models_evaluated_count": 6,
+    "v250_shear_ladder": {
+      "atom_count": 250,
+      "delta_4e4_summary": {
+        "mean_t1_functional_shift_pbe_to_r2scan_gpa": 35.3055,
+        "mean_t2_cross_architecture_spread_gpa": 30.5776,
+        "mean_t4_numerical_error_gpa": 31.7366,
+        "t4_to_t1_distortion_ratio": 0.9,
+        "t4_to_t2_distortion_ratio": 1.04
+      },
+      "equilibrium_total_energy_ev": {
+        "chgnet_pbe_oam": -2268.819824,
+        "grace_pbe_oam": -2277.239672,
+        "grace_r2scan": -1178.369205,
+        "mace_pbe_oam": -2277.187076,
+        "mace_r2scan": -3532.976574,
+        "pet_r2scan": -2252.613467
+      },
+      "strains": {
+        "0.0002": {
+          "abs_t4_error_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 15.4647,
+            "grace_r2scan": 40.6382,
+            "mace_pbe_oam": 83.2719,
+            "mace_r2scan": 20.0934,
+            "pet_r2scan": 28.5547
+          },
+          "cprime_fp32_round_first_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 0.0,
+            "grace_r2scan": 107.5752,
+            "mace_pbe_oam": 143.4336,
+            "mace_r2scan": 143.4336,
+            "pet_r2scan": 71.7168
+          },
+          "cprime_fp64_subtract_first_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 15.4647,
+            "grace_r2scan": 66.937,
+            "mace_pbe_oam": 60.1617,
+            "mace_r2scan": 123.3402,
+            "pet_r2scan": 43.1621
+          },
+          "false_born_instability_count_fp32": 2,
+          "false_born_instability_count_fp64": 1,
+          "mean_t4_error_gpa": 31.3371,
+          "strain_delta": 0.0002
+        },
+        "0.0004": {
+          "abs_t4_error_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 5.2864,
+            "grace_r2scan": 3.7546,
+            "mace_pbe_oam": 83.2721,
+            "mace_r2scan": 87.4813,
+            "pet_r2scan": 10.6254
+          },
+          "cprime_fp32_round_first_gpa": {
+            "chgnet_pbe_oam": 71.7168,
+            "grace_pbe_oam": 71.7168,
+            "grace_r2scan": 62.7522,
+            "mace_pbe_oam": 143.4336,
+            "mace_r2scan": 35.8584,
+            "pet_r2scan": 53.7876
+          },
+          "cprime_fp64_subtract_first_gpa": {
+            "chgnet_pbe_oam": 71.7168,
+            "grace_pbe_oam": 66.4304,
+            "grace_r2scan": 58.9976,
+            "mace_pbe_oam": 60.1615,
+            "mace_r2scan": 123.3397,
+            "pet_r2scan": 43.1622
+          },
+          "false_born_instability_count_fp32": 0,
+          "false_born_instability_count_fp64": 0,
+          "mean_t4_error_gpa": 31.7366,
+          "strain_delta": 0.0004
+        },
+        "0.0010": {
+          "abs_t4_error_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 1.0546,
+            "grace_r2scan": 3.5255,
+            "mace_pbe_oam": 31.4739,
+            "mace_r2scan": 48.7508,
+            "pet_r2scan": 5.8705
+          },
+          "cprime_fp32_round_first_gpa": {
+            "chgnet_pbe_oam": 57.3734,
+            "grace_pbe_oam": 51.6361,
+            "grace_r2scan": 71.7168,
+            "mace_pbe_oam": 28.6867,
+            "mace_r2scan": 74.5855,
+            "pet_r2scan": 37.2927
+          },
+          "cprime_fp64_subtract_first_gpa": {
+            "chgnet_pbe_oam": 57.3734,
+            "grace_pbe_oam": 52.6907,
+            "grace_r2scan": 75.2423,
+            "mace_pbe_oam": 60.1606,
+            "mace_r2scan": 123.3363,
+            "pet_r2scan": 43.1632
+          },
+          "false_born_instability_count_fp32": 0,
+          "false_born_instability_count_fp64": 0,
+          "mean_t4_error_gpa": 15.1125,
+          "strain_delta": 0.001
+        },
+        "0.0030": {
+          "abs_t4_error_gpa": {
+            "chgnet_pbe_oam": 0.0,
+            "grace_pbe_oam": 0.1904,
+            "grace_r2scan": 0.1792,
+            "mace_pbe_oam": 5.0092,
+            "mace_r2scan": 7.2822,
+            "pet_r2scan": 0.4617
+          },
+          "cprime_fp32_round_first_gpa": {
+            "chgnet_pbe_oam": 58.0109,
+            "grace_pbe_oam": 49.7237,
+            "grace_r2scan": 72.0356,
+            "mace_pbe_oam": 55.1423,
+            "mace_r2scan": 116.0219,
+            "pet_r2scan": 42.7113
+          },
+          "cprime_fp64_subtract_first_gpa": {
+            "chgnet_pbe_oam": 58.0109,
+            "grace_pbe_oam": 49.9141,
+            "grace_r2scan": 72.2148,
+            "mace_pbe_oam": 60.1515,
+            "mace_r2scan": 123.3041,
+            "pet_r2scan": 43.173
+          },
+          "false_born_instability_count_fp32": 0,
+          "false_born_instability_count_fp64": 0,
+          "mean_t4_error_gpa": 2.1871,
+          "strain_delta": 0.003
+        }
+      },
+      "structure_commitment_sha256": "249db53c56a9bf1085d1774e9ff3e82ca3c8a75bbfe75cd7735ca79ddbde5278",
+      "volume_a3": 3408.8626
+    }
+  },
+  "lean_formal_inventory": {
+    "core_declarations_count": 927,
+    "core_modules_count": 112,
+    "counted_at": "2026-11-12",
+    "evidence_corpus_modules_count": 157,
+    "zero_sorry": true
+  },
+  "runtime_qualification_presets": [
+    {
+      "active_final": 0.00049349,
+      "atom_count": 143,
+      "comparison_id": "torchsim-cantor-hea-relax",
+      "hardware_label": "Tesla T4 (sm_75, CUDA 13.2)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 28.1122,
+      "initial_sha256_prefix": "10e054f19a025e70",
+      "key": "torchsim_cantor",
+      "model_label": "grace-2l-oam-l (LicenseRef-ASL)",
+      "passive_final": 0.01387308,
+      "peak_calm_or_ood": 1.0082,
+      "primary_metric_unit": "eV/A",
+      "problem_profile": "relaxation",
+      "simulator": "torchsim",
+      "steps_active": 99,
+      "steps_passive": 135,
+      "steps_saved": 36,
+      "system_formula": "Co29Cr29Fe29Mn28Ni28",
+      "t4_erasures_prevented": 91
+    },
+    {
+      "active_final": 0.0404209,
+      "atom_count": 623,
+      "comparison_id": "torchsim-argyrodite-neb-barrier",
+      "hardware_label": "Tesla T4 (sm_75, CUDA 13.2)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 2.4818,
+      "initial_sha256_prefix": "480dfc6cca300e4e",
+      "key": "torchsim_argyrodite",
+      "model_label": "grace-2l-r2scan-l (LicenseRef-ASL)",
+      "passive_final": 0.1003154,
+      "peak_calm_or_ood": 4.2679,
+      "primary_metric_unit": "eV/A",
+      "problem_profile": "neb_barrier",
+      "simulator": "torchsim",
+      "steps_active": 65,
+      "steps_passive": 95,
+      "steps_saved": 30,
+      "system_formula": "Cl48Li287P48S240",
+      "t4_erasures_prevented": 56
+    },
+    {
+      "active_final": 1.8244,
+      "atom_count": 250,
+      "comparison_id": "torchsim-bcc-v-born-elastic",
+      "hardware_label": "Tesla T4 (sm_75, CUDA 13.2)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 394.6329,
+      "initial_sha256_prefix": "249db53c56a9bf10",
+      "key": "torchsim_vanadium",
+      "model_label": "mace-matpes-r2scan-0 (LicenseRef-ASL)",
+      "passive_final": -718.1438,
+      "peak_calm_or_ood": 0.0,
+      "primary_metric_unit": "GPa",
+      "problem_profile": "elastic_strain",
+      "simulator": "torchsim",
+      "steps_active": 20,
+      "steps_passive": 20,
+      "steps_saved": 0,
+      "system_formula": "V250",
+      "t4_erasures_prevented": 17
+    },
+    {
+      "active_final": 0.07287206,
+      "atom_count": 96,
+      "comparison_id": "torchsim-water-symplectic-nve",
+      "hardware_label": "Tesla T4 (sm_75, CUDA 13.2)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 5.1188,
+      "initial_sha256_prefix": "be7045e5de552027",
+      "key": "torchsim_water",
+      "model_label": "mace-off23-m (MIT)",
+      "passive_final": 0.37301879,
+      "peak_calm_or_ood": 2.2794,
+      "primary_metric_unit": "meV/atom",
+      "problem_profile": "md_nve",
+      "simulator": "torchsim",
+      "steps_active": 45,
+      "steps_passive": 45,
+      "steps_saved": 0,
+      "system_formula": "H64O32",
+      "t4_erasures_prevented": 0
+    },
+    {
+      "active_final": 0.001238,
+      "atom_count": 256,
+      "comparison_id": "lammps-cu-pka-cascade-nve",
+      "hardware_label": "Local CPU (x86_64, 1 MPI rank)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 1593.643,
+      "initial_sha256_prefix": "3bcbbf43ad8ab12d",
+      "key": "lammps_cu_cascade",
+      "model_label": "Girifalco-Weizer Morse Cu (Phys. Rev. 114, 687, 6.5 A cutoff)",
+      "passive_final": 1.97293,
+      "peak_calm_or_ood": 2.7695,
+      "primary_metric_unit": "meV/atom",
+      "problem_profile": "md_nve",
+      "simulator": "lammps",
+      "steps_active": 40,
+      "steps_passive": 40,
+      "steps_saved": 0,
+      "system_formula": "Cu256",
+      "t4_erasures_prevented": 11
+    },
+    {
+      "active_final": 0.024251,
+      "atom_count": 216,
+      "comparison_id": "lammps-sic-tersoff-zbl-cascade",
+      "hardware_label": "Local CPU (x86_64, 1 MPI rank)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 1293.8909,
+      "initial_sha256_prefix": "bb7525767e1609be",
+      "key": "lammps_sic_zbl",
+      "model_label": "Devanathan-Weber Tersoff/ZBL 3C-SiC (J. Nucl. Mater. 253, 47)",
+      "passive_final": 31.378148,
+      "peak_calm_or_ood": 4.5,
+      "primary_metric_unit": "meV/atom",
+      "problem_profile": "md_nve",
+      "simulator": "lammps",
+      "steps_active": 40,
+      "steps_passive": 40,
+      "steps_saved": 0,
+      "system_formula": "Si108C108",
+      "t4_erasures_prevented": 26
+    },
+    {
+      "active_final": 4.09e-05,
+      "atom_count": 214,
+      "comparison_id": "lammps-si-sw-divacancy-relax",
+      "hardware_label": "Local CPU (x86_64, 1 MPI rank)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 1012.7924,
+      "initial_sha256_prefix": "c242ee7666efb6c0",
+      "key": "lammps_si_sw",
+      "model_label": "Stillinger-Weber 3-Body Covalent Si (Phys. Rev. B 31, 5262)",
+      "passive_final": 0.04142321,
+      "peak_calm_or_ood": 0.0996,
+      "primary_metric_unit": "eV/A",
+      "problem_profile": "relaxation",
+      "simulator": "lammps",
+      "steps_active": 37,
+      "steps_passive": 7,
+      "steps_saved": 0,
+      "system_formula": "Si214",
+      "t4_erasures_prevented": 2
+    },
+    {
+      "active_final": 9.238e-05,
+      "atom_count": 251,
+      "comparison_id": "lammps-fe-dumbbell-zbl-relax",
+      "hardware_label": "Local CPU (x86_64, 1 MPI rank)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 7122.4204,
+      "initial_sha256_prefix": "37eb06600421384d",
+      "key": "lammps_fe_dumbbell",
+      "model_label": "Girifalco-Weizer Morse + Screened ZBL Nuclear Core Fe (Z=26)",
+      "passive_final": 0.6579692,
+      "peak_calm_or_ood": 4.5,
+      "primary_metric_unit": "eV/A",
+      "problem_profile": "relaxation",
+      "simulator": "lammps",
+      "steps_active": 138,
+      "steps_passive": 11,
+      "steps_saved": 0,
+      "system_formula": "Fe251",
+      "t4_erasures_prevented": 6
+    },
+    {
+      "active_final": 0.001117,
+      "atom_count": 108,
+      "comparison_id": "lammps-grace-kokkos-cantor-recoil",
+      "hardware_label": "Tesla T4 (sm_75, Kokkos CUDA grace/runtime/kk, zero-Python Rust sidecar)",
+      "harmful_interventions": 0,
+      "improvement_ratio": 611.5094,
+      "initial_sha256_prefix": "cd38c041b98a2824",
+      "key": "lammps_grace_kokkos_cantor",
+      "model_label": "Native C++/Kokkos pair_style grace/runtime (CALM \u03b3 enabled)",
+      "passive_final": 0.683056,
+      "peak_calm_or_ood": 0.6653,
+      "primary_metric_unit": "meV/atom",
+      "problem_profile": "md_nve",
+      "simulator": "lammps",
+      "steps_active": 24,
+      "steps_passive": 24,
+      "steps_saved": 0,
+      "system_formula": "CoCrFeMnNi",
+      "t4_erasures_prevented": 12
+    }
+  ],
+  "schema": "dev.lupine.tms2027-epistemic-qualification-ledger/v1",
+  "sources": {
+    "lammps_cu_cascade": {
+      "path": "desktop/research/lammps_cascade_comparison.lupine.json",
+      "sha256": "cd0d9b096c23a5ee3a358bc5f6744ce831cf4258f2a999b32a7b9abde89c74e8"
+    },
+    "lammps_fe_dumbbell": {
+      "path": "desktop/research/lammps_fe_dumbbell_zbl.lupine.json",
+      "sha256": "631b73a2fc76872953d0594b174032e108e8835f5c4572074be31406f3357691"
+    },
+    "lammps_grace_kokkos_cantor": {
+      "path": "desktop/research/lammps_grace_kokkos_cantor_comparison.lupine.json",
+      "sha256": "108e3864adc420fa68a5236c190c61e40fb71163fbbe3a040b233105a6896945"
+    },
+    "lammps_si_sw": {
+      "path": "desktop/research/lammps_si_sw_divacancy.lupine.json",
+      "sha256": "5aba106d7633f20a456438064e48cbb34289637bcf42756ed7799a3d2526c76f"
+    },
+    "lammps_sic_zbl": {
+      "path": "desktop/research/lammps_sic_zbl_cascade.lupine.json",
+      "sha256": "24c68822b5657c82fc9f74d5eacedd67d381644412c17c5a38a452a349d5224d"
+    },
+    "lean_certs_4arch": {
+      "path": "lean-spec/LupineEvidence/Discovery/Certificates_OpenWeights_4Arch.lean",
+      "sha256": "c2a5ff4428a273bec663417cd7e6affbc74fcd86306f55a234cacfe894576085"
+    },
+    "lean_shapes_epistemic": {
+      "path": "lean-spec/LupineEvidence/Shapes/OpenWeightsEpistemic.lean",
+      "sha256": "36471cf79c02c43653f9d0aea8324955e9da1d74dbe3c0e926ad066642bd0f63"
+    },
+    "lean_theorem_inventory": {
+      "path": "lean-spec/theorem-count.json",
+      "sha256": "a69014e51971aa3c5ce3afc574721e32f0fe50d7844890dd8e73a52915d5a044"
+    },
+    "lupine_evidence_manifest": {
+      "path": "lean-spec/LupineEvidence.lean",
+      "sha256": "8669d157f39a2dd5dae9812103cd20d0dab439ed856322442fc4a558b2731b72"
+    },
+    "open_weights_4arch": {
+      "path": "desktop/research/open_weights_4arch_factorial_t4_t2_t1.json",
+      "sha256": "55c2fc25103c3f0407d7abadbc092f2683e55f8ef44333e01ccbec96bbe707c8"
+    },
+    "tms2027_sep2026_baseline": {
+      "path": "paper/tms2027-proceedings/results.json",
+      "sha256": "f7888fb21dbec125a91778240bf1e9b93e9393fe35b446a5a67ef893b64c430c"
+    },
+    "torchsim_argyrodite": {
+      "path": "desktop/research/torchsim_argyrodite_a100_neb.lupine.json",
+      "sha256": "ed5d5d1247b26e13ebd2b6e8fbde8487c01ab96e7d556e4333ec6dc4266295e6"
+    },
+    "torchsim_cantor": {
+      "path": "desktop/research/torchsim_cantor_a100_comparison.lupine.json",
+      "sha256": "dacc656a210f7cdda9753dd225979aeabf585c9634589702bf4f7125e9a238ed"
+    },
+    "torchsim_vanadium": {
+      "path": "desktop/research/torchsim_vanadium_a100_born.lupine.json",
+      "sha256": "2f08e6ab20b814334ffdf29c18dc5cf8854a02838a4462fc0f972a3d1f1e6a33"
+    },
+    "torchsim_water": {
+      "path": "desktop/research/torchsim_water_a100_nve.lupine.json",
+      "sha256": "b4f758c7f534b7380ab8935ff8a9664eb160c3ef0ebc10aa88c1d3efc59b9162"
+    }
+  }
+}
