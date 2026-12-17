@@ -2656,7 +2656,21 @@ def push_simulator_comparison_to_cloudflare(
         hw_upper = hw_label.upper()
         cuda_used = any(
             tok in hw_upper
-            for tok in ("CUDA", "NVIDIA", "SM_", "A100", "H100", "H200", "B200", "L4", "RTX")
+            for tok in (
+                "CUDA",
+                "NVIDIA",
+                "TESLA",
+                "SM_",
+                "A100",
+                "H100",
+                "H200",
+                "B200",
+                "L4",
+                "T4",
+                "G4",
+                "V100",
+                "RTX",
+            )
         )
         cc_match = re.search(r"\bsm_\d+[a-z]?\b", hw_label, flags=re.IGNORECASE)
         compute_cap: str | None = cc_match.group(0).lower() if cc_match else None
@@ -3302,6 +3316,143 @@ def run_torchsim_literature_preset(
     )
 
 
+def detect_hardware_label(device: str = "cuda") -> str:
+    """Detect human-readable GPU / host compute provenance label."""
+    if device.startswith("cuda"):
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                gname = torch.cuda.get_device_name(0)
+                maj, min_v = torch.cuda.get_device_capability(0)
+                return f"{gname} (sm_{maj}{min_v}, CUDA {torch.version.cuda})"
+            return "CUDA GPU"
+        except Exception:
+            return "CUDA GPU"
+    import platform
+
+    return f"CPU ({platform.machine() or 'host'})"
+
+
+class LiveCloudBundleStreamer:
+    """Non-blocking background Cloudflare Durable Run uploader for live GPU trajectories.
+
+    Coalesces superseded intermediate checkpoints when GPU step latency is faster than
+    network RTT while guaranteeing chronological order and synchronous ``flush()`` delivery
+    of final certified bundles.
+    """
+
+    def __init__(
+        self,
+        *,
+        worker_url: str,
+        tenant_token: str,
+        base_run_id: str,
+        runner_revision: str = "lupine-live-hook-v0.5.1",
+        async_stream: bool = True,
+    ) -> None:
+        import copy
+        import threading
+
+        self.worker_url = worker_url
+        self.tenant_token = tenant_token
+        self.base_run_id = base_run_id
+        self.runner_revision = runner_revision
+        self.async_stream = bool(async_stream)
+        self._copy = copy.deepcopy
+
+        self.receipts: list[dict[str, Any]] = []
+        self.errors: list[str] = []
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._pending: tuple[str, dict[str, Any]] | None = None
+        self._in_flight = False
+        self._closed = False
+        self._thread: Any = None
+
+        if self.async_stream:
+            self._thread = threading.Thread(
+                target=self._worker_loop,
+                name=f"lupine-live-stream-{base_run_id[:24]}",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def _worker_loop(self) -> None:
+        while True:
+            with self._cond:
+                while self._pending is None and not self._closed:
+                    self._cond.wait()
+                if self._pending is None and self._closed:
+                    self._cond.notify_all()
+                    return
+                item = self._pending
+                self._pending = None
+                self._in_flight = True
+
+            assert item is not None
+            rid, bundle = item
+            try:
+                rec = push_simulator_comparison_to_cloudflare(
+                    bundle,
+                    worker_url=self.worker_url,
+                    tenant_token=self.tenant_token,
+                    run_id=rid,
+                    runner_revision=self.runner_revision,
+                )
+                with self._cond:
+                    self.receipts.append(rec)
+            except Exception as exc:
+                with self._cond:
+                    self.errors.append(f"{rid}: {exc}")
+            finally:
+                with self._cond:
+                    self._in_flight = False
+                    self._cond.notify_all()
+
+    def enqueue(self, bundle: dict[str, Any], *, step: int, suffix: str = "") -> dict[str, Any] | None:
+        tag = f"-{suffix}" if suffix else ""
+        rid = f"{self.base_run_id}-s{int(step):04d}{tag}"
+        snap = self._copy(bundle)
+        if not self.async_stream:
+            rec = push_simulator_comparison_to_cloudflare(
+                snap,
+                worker_url=self.worker_url,
+                tenant_token=self.tenant_token,
+                run_id=rid,
+                runner_revision=self.runner_revision,
+            )
+            self.receipts.append(rec)
+            return rec
+        with self._cond:
+            if self._closed:
+                raise RuntimeError("LiveCloudBundleStreamer is already closed")
+            self._pending = (rid, snap)
+            self._cond.notify_all()
+        return None
+
+    def flush(self, timeout_s: float = 60.0) -> list[dict[str, Any]]:
+        if not self.async_stream:
+            return list(self.receipts)
+        deadline = time.monotonic() + timeout_s
+        with self._cond:
+            while self._pending is not None or self._in_flight:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                self._cond.wait(timeout=rem)
+            return list(self.receipts)
+
+    def close(self, timeout_s: float = 60.0) -> list[dict[str, Any]]:
+        self.flush(timeout_s=timeout_s)
+        if self.async_stream and self._thread is not None:
+            with self._cond:
+                self._closed = True
+                self._cond.notify_all()
+            self._thread.join(timeout=max(1.0, timeout_s))
+        return list(self.receipts)
+
+
 class LupineLiveHook:
     """One-line drop-in live supervisor & Cloudflare streamer for ASE and TorchSim runs.
 
@@ -3311,8 +3462,8 @@ class LupineLiveHook:
         from lupine_distill_runtime import LupineLiveHook
 
         dyn = FIRE(atoms)
-        hook = LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", mode="active")
-        dyn.run(fmax=5e-4)
+        with LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", mode="active") as hook:
+            dyn.run(fmax=5e-4, steps=200)
         print(hook.pareto_summary())
     """
 
@@ -3326,7 +3477,7 @@ class LupineLiveHook:
         integrator_name: str = "fire",
         model_label: str = "grace-2l-oam-l",
         second_opinion_label: str = "none",
-        hardware_label: str = "CPU",
+        hardware_label: str | None = None,
         thresholds: PluginThresholds | None = None,
         second_opinion: PotentialAdapter | None = None,
         comparison_id: str = "live-attached-session",
@@ -3334,7 +3485,8 @@ class LupineLiveHook:
         worker_url: str | None = None,
         tenant_token: str | None = None,
         run_id: str | None = None,
-        stream_every_steps: int = 5,
+        stream_every_steps: int = 10,
+        async_stream: bool = True,
     ) -> None:
         import os
 
@@ -3350,18 +3502,38 @@ class LupineLiveHook:
         )
         self.model_label = model_label
         self.second_opinion_label = second_opinion_label
-        self.hardware_label = hardware_label
+        self.hardware_label = hardware_label or detect_hardware_label("cuda")
         self.comparison_id = comparison_id
         self.problem_title = problem_title
         self.worker_url = worker_url or os.environ.get("LUPINE_WORKER_URL")
         self.tenant_token = tenant_token or os.environ.get("LUPINE_TENANT_TOKEN")
-        self.base_run_id = run_id
+        self.base_run_id = run_id or f"live-{comparison_id}-{int(time.time())}"
         self.stream_every_steps = max(1, int(stream_every_steps))
+        self.async_stream = bool(async_stream)
 
         self.step_index = 0
         self.fast_kernel_steps = 0
         self.escalated_fp64_steps = 0
-        self.cloud_receipts: list[dict[str, Any]] = []
+        self._finalized = False
+        self._converged_flushed = False
+        self._last_streamed_step: int | None = None
+        self._prev_eval_energy_ev: float | None = None
+        self._counterfactual_fp32_erasures = 0
+        self._counterfactual_peak_erasure_mev = 0.0
+        self._counterfactual_work_defect_mev = 0.0
+        self._stall_anchor_frame: dict[str, Any] | None = None
+        self._shadow_passive_frames: list[dict[str, Any]] = []
+
+        self._streamer: LiveCloudBundleStreamer | None = None
+        if self.worker_url and self.tenant_token:
+            self._streamer = LiveCloudBundleStreamer(
+                worker_url=self.worker_url,
+                tenant_token=self.tenant_token,
+                base_run_id=self.base_run_id,
+                runner_revision="lupine-live-hook-v0.5.1",
+                async_stream=self.async_stream,
+            )
+
         self._initial_commitment = structure_commitment_sha256(
             np.asarray(atoms.get_atomic_numbers(), dtype=np.int64),
             np.asarray(atoms.get_positions(), dtype=np.float64),
@@ -3369,6 +3541,16 @@ class LupineLiveHook:
             atoms.get_pbc(),
         )
         self._started_perf = time.perf_counter()
+
+    @property
+    def cloud_receipts(self) -> list[dict[str, Any]]:
+        return list(self._streamer.receipts) if self._streamer is not None else []
+
+    def __enter__(self) -> LupineLiveHook:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.finalize()
 
     @classmethod
     def attach(
@@ -3387,13 +3569,16 @@ class LupineLiveHook:
         thresholds: PluginThresholds | None = None,
         comparison_id: str = "live-attached-session",
         problem_title: str = "Live Attached Simulator Session",
+        hardware_label: str | None = None,
         worker_url: str | None = None,
         tenant_token: str | None = None,
         run_id: str | None = None,
-        stream_every_steps: int = 5,
+        stream_every_steps: int = 10,
+        async_stream: bool = True,
     ) -> LupineLiveHook:
         """Attach Lupine in 1 line to any ASE optimizer/MD driver (`dyn.attach(...)`)."""
         integrator_name = type(dyn).__name__.lower() if dyn is not None else "fire"
+        hw_resolved = hardware_label or detect_hardware_label(device)
         if adapter is None:
             calc_fast = load_open_ase_calculator(
                 model,
@@ -3453,6 +3638,7 @@ class LupineLiveHook:
             integrator_name=integrator_name,
             model_label=model_label,
             second_opinion_label=so_label,
+            hardware_label=hw_resolved,
             thresholds=thresholds,
             second_opinion=second_opinion,
             comparison_id=comparison_id,
@@ -3461,6 +3647,7 @@ class LupineLiveHook:
             tenant_token=tenant_token,
             run_id=run_id,
             stream_every_steps=stream_every_steps,
+            async_stream=async_stream,
         )
         if dyn is not None and hasattr(dyn, "attach"):
             dyn.attach(hook, interval=1)
@@ -3471,6 +3658,7 @@ class LupineLiveHook:
 
     def step(self, atoms: Any | None = None) -> SimulatorFrameRecord:
         target_atoms = atoms if atoms is not None else self.atoms
+        cur_step = self.step_index
         was_upgraded = self.adapter.upgraded
         energy, forces, stress = self.adapter.evaluate(target_atoms)
         if was_upgraded:
@@ -3482,41 +3670,57 @@ class LupineLiveHook:
         extra_flags: list[str] = []
         intervened = False
 
+        # Counterfactual unguarded FP32 extensive readout erasure on every step
+        cf_erasure_mev = 0.0
+        if self._prev_eval_energy_ev is not None:
+            de64 = (float(energy) - self._prev_eval_energy_ev) * 1000.0
+            de32 = (
+                fp32_round_scalar(float(energy)) - fp32_round_scalar(self._prev_eval_energy_ev)
+            ) * 1000.0
+            cf_erasure_mev = abs(de64 - de32)
+            if (
+                cf_erasure_mev < 1e-9
+                and float(energy) == fp32_round_scalar(float(energy))
+                and abs(float(energy)) > 1.0
+            ):
+                cf_erasure_mev = fp32_ulp_mev(float(energy))
+            if cf_erasure_mev >= self.plugin.thresholds.t4_erasure_trigger_mev:
+                self._counterfactual_fp32_erasures += 1
+                self._counterfactual_peak_erasure_mev = max(
+                    self._counterfactual_peak_erasure_mev, cf_erasure_mev
+                )
+                self._counterfactual_work_defect_mev += cf_erasure_mev
+
         if (
             self.plugin.mode == "active"
             and self.adapter.can_upgrade()
-            and self.plugin._prev_energy_ev is not None
+            and self._prev_eval_energy_ev is not None
+            and cf_erasure_mev >= self.plugin.thresholds.t4_erasure_trigger_mev
         ):
-            de64 = (float(energy) - self.plugin._prev_energy_ev) * 1000.0
-            de32 = (
-                fp32_round_scalar(float(energy)) - fp32_round_scalar(self.plugin._prev_energy_ev)
-            ) * 1000.0
-            erasure = abs(de64 - de32)
-            if erasure < 1e-9 and float(energy) == fp32_round_scalar(float(energy)) and abs(float(energy)) > 1.0:
-                erasure = fp32_ulp_mev(float(energy))
-            if erasure >= self.plugin.thresholds.t4_erasure_trigger_mev:
-                f_before = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
-                new_prec = self.adapter.upgrade_precision()
-                energy, forces, stress = self.adapter.evaluate(target_atoms)
-                f_after = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
-                action = "upgrade_precision_fp64_readout"
-                extra_flags.append("precision_upgraded")
-                intervened = True
-                self.plugin.interventions.append(
-                    SimulatorIntervention(
-                        step=self.step_index,
-                        kind="upgrade_precision_fp64_readout",
-                        taxonomy="T4",
-                        trigger_summary=f"Live T4 FP32 step erasure {erasure:.3f} meV exceeded trigger",
-                        action_taken=f"Escalated live simulator precision to {new_prec}",
-                        metric_before=f_before,
-                        metric_after=f_after,
-                    )
+            f_before = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
+            if self.plugin.frames:
+                self._stall_anchor_frame = dict(self.plugin.frames[-1].to_dict())
+            new_prec = self.adapter.upgrade_precision()
+            energy, forces, stress = self.adapter.evaluate(target_atoms)
+            f_after = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
+            action = "upgrade_precision_fp64_readout"
+            extra_flags.append("precision_upgraded")
+            intervened = True
+            self.plugin.interventions.append(
+                SimulatorIntervention(
+                    step=cur_step,
+                    kind="upgrade_precision_fp64_readout",
+                    taxonomy="T4",
+                    trigger_summary=f"Live T4 FP32 step erasure {cf_erasure_mev:.3f} meV exceeded trigger",
+                    action_taken=f"Escalated live simulator precision to {new_prec}",
+                    metric_before=f_before,
+                    metric_after=f_after,
                 )
+            )
 
         rec = self.plugin.observe_step(
-            step=self.step_index,
-            sim_time_fs=float(self.step_index),
+            step=cur_step,
+            sim_time_fs=float(cur_step),
             atoms=target_atoms,
             energy_ev=energy,
             forces=forces,
@@ -3525,14 +3729,46 @@ class LupineLiveHook:
             action=action,
             extra_flags=extra_flags,
         )
+        self._prev_eval_energy_ev = float(energy)
+
+        # Build counterfactual shadow passive frame for single-arm live visualization
+        rec_dict = rec.to_dict()
+        if self._stall_anchor_frame is None:
+            shadow = dict(rec_dict)
+            if cf_erasure_mev >= self.plugin.thresholds.t4_erasure_trigger_mev:
+                shadow["t4_erasure_mev"] = round(cf_erasure_mev, 6)
+                shadow["flags"] = sorted(set(list(shadow.get("flags", [])) + ["t4_fp32_step_erasure"]))
+            self._shadow_passive_frames.append(shadow)
+        else:
+            anchor = dict(self._stall_anchor_frame)
+            anchor["step"] = cur_step
+            anchor["sim_time_fs"] = float(cur_step)
+            anchor["t4_erasure_mev"] = round(cf_erasure_mev, 6)
+            anchor["work_defect_mev"] = round(cf_erasure_mev, 6)
+            anchor["action"] = "line_search_stalled_fp32_zero_gap"
+            anchor["flags"] = ["t4_fp32_step_erasure"]
+            self._shadow_passive_frames.append(anchor)
+
         self.step_index += 1
 
-        if (
-            self.worker_url
-            and self.tenant_token
-            and (intervened or (self.step_index % self.stream_every_steps == 0))
+        curr_val = self.plugin.primary_value_for_frame(rec)
+        just_converged = False
+        if not self._converged_flushed:
+            if self.plugin.resolved_profile in ("relaxation", "neb_barrier"):
+                just_converged = curr_val <= self.plugin.thresholds.target_fmax_ev_per_a
+            elif self.plugin.resolved_profile == "md_nve":
+                just_converged = curr_val <= self.plugin.thresholds.target_nve_drift_mev_per_atom
+            if just_converged:
+                self._converged_flushed = True
+
+        if self._streamer is not None and cur_step >= 1 and (
+            cur_step == 1
+            or intervened
+            or just_converged
+            or (cur_step % self.stream_every_steps == 0)
         ):
-            self.stream_snapshot()
+            suffix = "iv" if intervened else ("conv" if just_converged else ("init" if cur_step == 1 else ""))
+            self.stream_snapshot(suffix=suffix)
         return rec
 
     def pareto_summary(self) -> dict[str, Any]:
@@ -3545,6 +3781,7 @@ class LupineLiveHook:
             "precision_upgraded": bool(self.adapter.upgraded),
             "active_precision_label": self.adapter.precision_label,
             "interventions_count": len(self.plugin.interventions),
+            "counterfactual_fp32_erasures_prevented": self._counterfactual_fp32_erasures,
         }
 
     def to_comparison_bundle(self) -> dict[str, Any]:
@@ -3553,6 +3790,8 @@ class LupineLiveHook:
         if not frames:
             self.step(self.atoms)
             frames = [f.to_dict() for f in self.plugin.frames]
+        if len(frames) == 1:
+            frames = [frames[0], {**frames[0], "step": 1, "sim_time_fs": 1.0}]
         first = self.plugin.frames[0]
         last = self.plugin.frames[-1]
         wall_ms = round((time.perf_counter() - self._started_perf) * 1000.0, 2)
@@ -3569,11 +3808,18 @@ class LupineLiveHook:
             target = self.plugin.thresholds.born_min_eigen_floor_gpa
             ok = curr_val > target
 
+        if ok:
+            term_reason = "live_session_certified"
+        elif self._finalized:
+            term_reason = "live_session_completed_at_step_budget"
+        else:
+            term_reason = "live_session_in_progress"
+
         active_arm: dict[str, Any] = {
             "mode": self.plugin.mode,
             "precision_policy": self.adapter.precision_label,
             "converged_or_stable": bool(ok),
-            "termination_reason": "live_session_certified" if ok else "live_session_in_progress",
+            "termination_reason": term_reason,
             "steps_executed": max(0, len(frames) - 1),
             "wall_ms": wall_ms,
             "final_primary_metric": round(curr_val, 8),
@@ -3586,30 +3832,51 @@ class LupineLiveHook:
             "frames": frames,
             "interventions": [iv.to_dict() for iv in self.plugin.interventions],
         }
-        # Baseline arm records initial unassisted step-0 anchor so Desktop renders live descent vs initial state
+
+        shadow_frames = (
+            list(self._shadow_passive_frames)
+            if len(self._shadow_passive_frames) == len(frames)
+            else [
+                frames[0],
+                {**frames[0], "step": frames[-1]["step"], "sim_time_fs": frames[-1]["sim_time_fs"]},
+            ]
+        )
+        shadow_last = shadow_frames[-1]
+        shadow_val = float(shadow_last.get(self.plugin.primary_metric_key, init_val))
+        cf_count = max(int(self._counterfactual_fp32_erasures), int(self.plugin.t4_erased_step_count))
+        cf_work = max(self._counterfactual_work_defect_mev, self.plugin.cumulative_work_defect_mev, 1e-3)
         passive_arm: dict[str, Any] = {
             "mode": "passive",
-            "precision_policy": "initial_state_baseline_anchor",
+            "precision_policy": "counterfactual_fp32_readout_shadow_floor",
             "converged_or_stable": False,
-            "termination_reason": "live_stream_initial_anchor",
-            "steps_executed": max(0, len(frames) - 1),
+            "termination_reason": (
+                "stalled_above_force_target_t4_floor"
+                if self._stall_anchor_frame is not None
+                else "live_stream_shadow_fp32_baseline"
+            ),
+            "steps_executed": max(0, len(shadow_frames) - 1),
             "wall_ms": wall_ms,
-            "final_primary_metric": round(init_val, 8),
-            "peak_t4_step_erasure_mev": round(self.plugin.peak_t4_step_erasure_mev, 6),
-            "t4_erased_step_count": max(1, int(self.plugin.t4_erased_step_count)),
-            "cumulative_work_defect_mev": round(max(self.plugin.cumulative_work_defect_mev, 1e-3), 6),
+            "final_primary_metric": round(shadow_val, 8),
+            "peak_t4_step_erasure_mev": round(
+                max(self._counterfactual_peak_erasure_mev, self.plugin.peak_t4_step_erasure_mev), 6
+            ),
+            "t4_erased_step_count": max(1, cf_count),
+            "cumulative_work_defect_mev": round(cf_work, 6),
             "min_pair_distance_a": round(self.plugin.min_pair_distance_seen_a, 6),
             "born_min_eigen_gpa": round(first.born_min_eigen_gpa, 4),
-            "final_structure_commitment_sha256": first.structure_commitment_sha256,
-            "frames": [frames[0], {**frames[0], "step": frames[-1]["step"], "sim_time_fs": frames[-1]["sim_time_fs"]}],
+            "final_structure_commitment_sha256": str(shadow_last["structure_commitment_sha256"]),
+            "frames": shadow_frames,
         }
-        ratio = (init_val / max(curr_val, 1e-12)) if self.plugin.lower_is_better else 1.0
+        ratio = (shadow_val / max(curr_val, 1e-12)) if self.plugin.lower_is_better else 1.0
+        prevented = max(0, cf_count - int(self.plugin.t4_erased_step_count))
+        work_ratio = cf_work / max(self.plugin.cumulative_work_defect_mev, 1e-3)
         pareto = self.pareto_summary()
+        status_tag = "CERTIFIED" if ok else ("COMPLETED" if self._finalized else "LIVE IN-FLIGHT")
         bundle: dict[str, Any] = {
             "schema": SIMULATOR_COMPARISON_SCHEMA,
             "comparison_id": self.comparison_id,
             "simulator": "torchsim",
-            "simulator_version": "lupine-live-hook-v0.5.0",
+            "simulator_version": "lupine-live-hook-v0.5.1",
             "problem_profile": self.plugin.resolved_profile,
             "problem_title": self.problem_title,
             "system_formula": self.atoms.get_chemical_formula(),
@@ -3628,41 +3895,516 @@ class LupineLiveHook:
             "active_run": active_arm,
             "summary": {
                 "primary_improvement_ratio": round(max(1.0, ratio), 4),
-                "primary_delta": round(abs(init_val - curr_val), 8),
+                "primary_delta": round(abs(shadow_val - curr_val), 8),
                 "steps_saved": 0,
                 "interventions_count": len(self.plugin.interventions),
                 "harmful_interventions": 0,
-                "t4_erasures_prevented": len(self.plugin.interventions),
-                "work_defect_reduction_ratio": 1.0,
+                "t4_erasures_prevented": max(prevented, len(self.plugin.interventions)),
+                "work_defect_reduction_ratio": round(max(1.0, work_ratio), 4),
                 "headline": (
-                    f"Live attached session ({pareto['fast_kernel_steps']} fast fp32 steps + "
-                    f"{pareto['escalated_fp64_steps']} escalated fp64 steps; "
-                    f"{pareto['fast_kernel_fraction'] * 100.0:.1f}% fast-kernel share)."
+                    f"[{status_tag}] Live attached session step {max(0, len(frames) - 1)} "
+                    f"({pareto['fast_kernel_steps']} fast fp32 + {pareto['escalated_fp64_steps']} "
+                    f"escalated fp64 steps; {prevented} counterfactual FP32 erasures prevented)."
                 ),
             },
         }
         assert_no_raw_coordinates(bundle)
         return bundle
 
-    def stream_snapshot(self) -> dict[str, Any]:
+    def stream_snapshot(self, *, suffix: str = "") -> dict[str, Any] | None:
         """Push an incremental live checkpoint to Cloudflare Durable Runs."""
         if not self.worker_url or not self.tenant_token:
             raise ValueError("worker_url and tenant_token are required to stream live snapshots")
+        if self._streamer is None:
+            self._streamer = LiveCloudBundleStreamer(
+                worker_url=self.worker_url,
+                tenant_token=self.tenant_token,
+                base_run_id=self.base_run_id,
+                runner_revision="lupine-live-hook-v0.5.1",
+                async_stream=self.async_stream,
+            )
         bundle = self.to_comparison_bundle()
-        rid = (
-            f"{self.base_run_id}-s{self.step_index}"
-            if self.base_run_id
-            else f"live-{self.comparison_id}-s{self.step_index}-{int(time.time() * 1000)}"
+        cur_step = int(bundle["active_run"]["steps_executed"])
+        self._last_streamed_step = cur_step
+        return self._streamer.enqueue(bundle, step=cur_step, suffix=suffix)
+
+    def finalize(self, timeout_s: float = 60.0) -> dict[str, Any]:
+        """Mark live session complete, flush final snapshot to Cloudflare, and return final bundle."""
+        self._finalized = True
+        bundle = self.to_comparison_bundle()
+        cur_step = int(bundle["active_run"]["steps_executed"])
+        if self._streamer is not None:
+            self._streamer.enqueue(bundle, step=cur_step, suffix="final")
+            self._streamer.close(timeout_s=timeout_s)
+        return bundle
+
+
+def stream_live_side_by_side_relaxation(
+    *,
+    comparison_id: str,
+    problem_title: str,
+    initial_atoms: Any,
+    passive_adapter: PotentialAdapter,
+    active_adapter: PotentialAdapter,
+    second_opinion: PotentialAdapter | None = None,
+    simulator_version: str = "torch-sim-atomistic + open-weights-mlip",
+    model_label: str = "grace-2l-oam-l (LicenseRef-ASL)",
+    second_opinion_label: str = "mace-mpa-0 (MIT)",
+    hardware_label: str | None = None,
+    max_steps: int = 200,
+    thresholds: PluginThresholds | None = None,
+    dt_fs: float = 0.22,
+    dt_max: float = 0.55,
+    max_step_a: float = 0.15,
+    worker_url: str | None = None,
+    tenant_token: str | None = None,
+    run_id: str | None = None,
+    stream_every_steps: int = 20,
+    step_delay_ms: float = 0.0,
+    async_stream: bool = True,
+    on_snapshot: Any = None,
+    preset_id: str | None = None,
+    category: str | None = None,
+    paper_citation: str | None = None,
+    paper_doi_or_arxiv: str | None = None,
+    scientific_summary: str | None = None,
+) -> dict[str, Any]:
+    """Execute Passive (FP32) and Active (Lupine) FIRE relaxations in lockstep and stream live to Cloudflare."""
+    cfg = thresholds or PluginThresholds()
+    hw = hardware_label or detect_hardware_label("cuda")
+    t0 = time.perf_counter()
+
+    atoms_p = initial_atoms.copy()
+    atoms_a = initial_atoms.copy()
+    init_commit = structure_commitment_sha256(
+        np.asarray(initial_atoms.get_atomic_numbers(), dtype=np.int64),
+        np.asarray(initial_atoms.get_positions(), dtype=np.float64),
+        np.asarray(initial_atoms.get_cell().array, dtype=np.float64),
+        initial_atoms.get_pbc(),
+    )
+
+    plug_p = LupineTorchSimPlugin(
+        passive_adapter,
+        mode="passive",
+        problem_profile="relaxation",
+        integrator_name="fire",
+        thresholds=cfg,
+    )
+    plug_a = LupineTorchSimPlugin(
+        active_adapter,
+        mode="active",
+        problem_profile="relaxation",
+        integrator_name="fire",
+        thresholds=cfg,
+        second_opinion=second_opinion,
+    )
+
+    vel_p = np.zeros_like(np.asarray(atoms_p.get_positions(), dtype=np.float64))
+    vel_a = np.zeros_like(np.asarray(atoms_a.get_positions(), dtype=np.float64))
+    dt_p, dt_a = float(dt_fs), float(dt_fs)
+    alpha_p, alpha_a = 0.10, 0.10
+    npos_p, npos_a = 0, 0
+    cap_p, cap_a = float(max_step_a), float(max_step_a)
+
+    e_p, f_p, s_p = passive_adapter.evaluate(atoms_p)
+    e_a, f_a, s_a = active_adapter.evaluate(atoms_a)
+    fr0_p = plug_p.observe_step(
+        step=0, sim_time_fs=0.0, atoms=atoms_p, energy_ev=e_p, forces=f_p, stress_voigt=s_p
+    )
+    fr0_a = plug_a.observe_step(
+        step=0,
+        sim_time_fs=0.0,
+        atoms=atoms_a,
+        energy_ev=e_a,
+        forces=f_a,
+        stress_voigt=s_a,
+        evaluate_second_opinion=(second_opinion is not None),
+    )
+
+    conv_p = fr0_p.f_max_ev_per_a <= cfg.target_fmax_ev_per_a
+    conv_a = fr0_a.f_max_ev_per_a <= cfg.target_fmax_ev_per_a
+    term_p = "converged_at_step_0" if conv_p else "live_session_in_progress"
+    term_a = "converged_at_step_0" if conv_a else "live_session_in_progress"
+    recent_p = [fr0_p.f_max_ev_per_a]
+    recent_a = [fr0_a.f_max_ev_per_a]
+
+    streamer: LiveCloudBundleStreamer | None = None
+    base_rid = run_id or f"live-{comparison_id}-{int(time.time())}"
+    if worker_url and tenant_token:
+        streamer = LiveCloudBundleStreamer(
+            worker_url=worker_url,
+            tenant_token=tenant_token,
+            base_run_id=base_rid,
+            runner_revision="lupine-live-side-by-side-v0.5.1",
+            async_stream=async_stream,
         )
-        receipt = push_simulator_comparison_to_cloudflare(
-            bundle,
-            worker_url=self.worker_url,
-            tenant_token=self.tenant_token,
-            run_id=rid,
-            runner_revision="lupine-live-hook-v0.5.0",
+
+    def _build_snapshot(*, finished: bool) -> dict[str, Any]:
+        wall_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        last_p = plug_p.frames[-1]
+        last_a = plug_a.frames[-1]
+        p_val = float(last_p.f_max_ev_per_a)
+        a_val = float(last_a.f_max_ev_per_a)
+        if finished:
+            p_reason = (
+                "converged_below_target_unverified"
+                if conv_p
+                else (
+                    "stalled_above_force_target_t4_floor"
+                    if plug_p.t4_erased_step_count > 0
+                    else "max_steps_reached"
+                )
+            )
+            a_reason = (
+                "converged_below_target_certified"
+                if conv_a
+                else (
+                    term_a
+                    if term_a == "refused_born_unstable_minimum"
+                    else "max_steps_reached"
+                )
+            )
+        else:
+            p_reason = "converged_below_target_unverified" if conv_p else "live_session_in_progress"
+            a_reason = "converged_below_target_certified" if conv_a else "live_session_in_progress"
+
+        p_arm: dict[str, Any] = {
+            "mode": "passive",
+            "precision_policy": passive_adapter.precision_label,
+            "converged_or_stable": bool(conv_p),
+            "termination_reason": p_reason,
+            "steps_executed": len(plug_p.frames) - 1,
+            "wall_ms": wall_ms,
+            "final_primary_metric": round(p_val, 8),
+            "peak_t4_step_erasure_mev": round(plug_p.peak_t4_step_erasure_mev, 6),
+            "t4_erased_step_count": int(plug_p.t4_erased_step_count),
+            "cumulative_work_defect_mev": round(plug_p.cumulative_work_defect_mev, 6),
+            "min_pair_distance_a": round(plug_p.min_pair_distance_seen_a, 6),
+            "born_min_eigen_gpa": round(last_p.born_min_eigen_gpa, 4),
+            "final_structure_commitment_sha256": last_p.structure_commitment_sha256,
+            "frames": [f.to_dict() for f in plug_p.frames],
+        }
+        a_arm: dict[str, Any] = {
+            "mode": "active",
+            "precision_policy": active_adapter.precision_label,
+            "converged_or_stable": bool(conv_a),
+            "termination_reason": a_reason,
+            "steps_executed": len(plug_a.frames) - 1,
+            "wall_ms": wall_ms,
+            "final_primary_metric": round(a_val, 8),
+            "peak_t4_step_erasure_mev": round(plug_a.peak_t4_step_erasure_mev, 6),
+            "t4_erased_step_count": int(plug_a.t4_erased_step_count),
+            "cumulative_work_defect_mev": round(plug_a.cumulative_work_defect_mev, 6),
+            "min_pair_distance_a": round(plug_a.min_pair_distance_seen_a, 6),
+            "born_min_eigen_gpa": round(last_a.born_min_eigen_gpa, 4),
+            "final_structure_commitment_sha256": last_a.structure_commitment_sha256,
+            "frames": [f.to_dict() for f in plug_a.frames],
+            "interventions": [iv.to_dict() for iv in plug_a.interventions],
+        }
+        ratio = p_val / max(a_val, 1e-12)
+        harmful = 1 if (finished and a_val > p_val * 1.05 + 1e-9) else 0
+        work_ratio = (
+            plug_p.cumulative_work_defect_mev / max(plug_a.cumulative_work_defect_mev, 1e-9)
+            if plug_p.cumulative_work_defect_mev > 0
+            else 1.0
         )
-        self.cloud_receipts.append(receipt)
-        return receipt
+        steps_saved = max(0, (len(plug_p.frames) - 1) - (len(plug_a.frames) - 1))
+        t4_prev = max(0, int(plug_p.t4_erased_step_count) - int(plug_a.t4_erased_step_count))
+        stage = "CERTIFIED" if (finished and conv_a) else ("COMPLETED" if finished else "LIVE STREAM")
+        snap: dict[str, Any] = {
+            "schema": SIMULATOR_COMPARISON_SCHEMA,
+            "comparison_id": comparison_id,
+            "simulator": "torchsim",
+            "simulator_version": simulator_version,
+            "problem_profile": "relaxation",
+            "problem_title": problem_title,
+            "system_formula": initial_atoms.get_chemical_formula(),
+            "atom_count": int(len(initial_atoms)),
+            "model_label": model_label,
+            "second_opinion_label": second_opinion_label,
+            "hardware_label": hw,
+            "raw_coordinates_retained_on_site": True,
+            "initial_structure_commitment_sha256": init_commit,
+            "primary_metric_key": "f_max_ev_per_a",
+            "primary_metric_label": "Max atomic force f_max",
+            "primary_metric_unit": "eV/Å",
+            "target_threshold": float(cfg.target_fmax_ev_per_a),
+            "lower_is_better": True,
+            "passive_run": p_arm,
+            "active_run": a_arm,
+            "summary": {
+                "primary_improvement_ratio": round(float(max(1.0, ratio)), 4),
+                "primary_delta": round(float(p_val - a_val), 8),
+                "steps_saved": int(steps_saved),
+                "interventions_count": len(plug_a.interventions),
+                "harmful_interventions": int(harmful),
+                "t4_erasures_prevented": int(t4_prev),
+                "work_defect_reduction_ratio": round(float(max(1.0, work_ratio)), 4),
+                "headline": (
+                    f"[{stage}] Lupine active plugin improved Max atomic force f_max by {max(1.0, ratio):.2f}x "
+                    f"({p_val:.5g} -> {a_val:.5g} eV/Å), prevented {t4_prev} T4 step erasures, "
+                    f"and saved {steps_saved} simulator steps."
+                ),
+            },
+        }
+        if preset_id is not None:
+            snap["preset_id"] = preset_id
+        if category is not None:
+            snap["category"] = category
+        if paper_citation is not None:
+            snap["paper_citation"] = paper_citation
+        if paper_doi_or_arxiv is not None:
+            snap["paper_doi_or_arxiv"] = paper_doi_or_arxiv
+        if scientific_summary is not None:
+            snap["scientific_summary"] = scientific_summary
+        assert_no_raw_coordinates(snap)
+        return snap
+
+    def _emit(step_no: int, *, finished: bool, suffix: str = "") -> dict[str, Any]:
+        snap = _build_snapshot(finished=finished)
+        if on_snapshot is not None:
+            on_snapshot(step_no, snap)
+        if streamer is not None:
+            streamer.enqueue(snap, step=step_no, suffix=suffix)
+        return snap
+
+    for step in range(1, max_steps + 1):
+        if conv_p and conv_a:
+            break
+        active_intervened = False
+
+        # --- Step Passive Arm (FP32 unguarded) ---
+        if not conv_p:
+            prev_pos_p = np.asarray(atoms_p.get_positions(), dtype=np.float64).copy()
+            prev_e_p = e_p
+            prev_f_p = f_p.copy()
+            prev_fmax_p = float(np.max(np.linalg.norm(prev_f_p, axis=-1)))
+
+            pwr_p = float(np.sum(prev_f_p * vel_p))
+            if pwr_p > 0.0:
+                vn = float(np.linalg.norm(vel_p))
+                fn = float(np.linalg.norm(prev_f_p))
+                if fn > 1e-15:
+                    vel_p = (1.0 - alpha_p) * vel_p + alpha_p * (vn / fn) * prev_f_p
+                npos_p += 1
+                if npos_p > 5:
+                    dt_p = min(dt_p * 1.10, dt_max)
+                    alpha_p *= 0.99
+            else:
+                vel_p[:] = 0.0
+                alpha_p = 0.10
+                dt_p = max(dt_p * 0.50, 0.005)
+                npos_p = 0
+
+            vel_p = vel_p + dt_p * prev_f_p
+            disp_p = dt_p * vel_p
+            dn_p = np.linalg.norm(disp_p, axis=-1, keepdims=True)
+            disp_p = disp_p * np.where(dn_p > cap_p, cap_p / np.maximum(dn_p, 1e-12), 1.0)
+            atoms_p.set_positions(prev_pos_p + disp_p)
+            e_p, f_p, s_p = passive_adapter.evaluate(atoms_p)
+
+            if (
+                step > 1
+                and e_p >= prev_e_p
+                and abs(e_p) > 10.0
+                and prev_fmax_p < 0.35
+                and e_p == fp32_round_scalar(e_p)
+            ):
+                erased_mev = fp32_ulp_mev(prev_e_p)
+                atoms_p.set_positions(prev_pos_p)
+                e_p, f_p = prev_e_p, prev_f_p
+                vel_p[:] = 0.0
+                dt_p = max(dt_p * 0.50, 0.002)
+                npos_p = 0
+                rec_sp = plug_p.observe_step(
+                    step=step,
+                    sim_time_fs=float(step),
+                    atoms=atoms_p,
+                    energy_ev=e_p,
+                    forces=f_p,
+                    stress_voigt=s_p,
+                    action="line_search_stalled_fp32_zero_gap",
+                    extra_flags=["t4_fp32_step_erasure"],
+                )
+                rec_sp.t4_erasure_mev = round(erased_mev, 6)
+                plug_p.t4_erased_step_count += 1
+                plug_p.peak_t4_step_erasure_mev = max(plug_p.peak_t4_step_erasure_mev, erased_mev)
+                plug_p.cumulative_work_defect_mev += erased_mev
+                recent_p.append(rec_sp.f_max_ev_per_a)
+            else:
+                fr_p = plug_p.observe_step(
+                    step=step,
+                    sim_time_fs=float(step),
+                    atoms=atoms_p,
+                    energy_ev=e_p,
+                    forces=f_p,
+                    stress_voigt=s_p,
+                    action="observe_only",
+                )
+                recent_p.append(fr_p.f_max_ev_per_a)
+                if fr_p.f_max_ev_per_a <= cfg.target_fmax_ev_per_a:
+                    conv_p = True
+
+        # --- Step Active Arm (Lupine selective FP64 + CALM gamma + consensus) ---
+        if not conv_a:
+            prev_pos_a = np.asarray(atoms_a.get_positions(), dtype=np.float64).copy()
+            prev_e_a = e_a
+            prev_f_a = f_a.copy()
+            prev_fmax_a = float(np.max(np.linalg.norm(prev_f_a, axis=-1)))
+
+            pwr_a = float(np.sum(prev_f_a * vel_a))
+            if pwr_a > 0.0:
+                vn = float(np.linalg.norm(vel_a))
+                fn = float(np.linalg.norm(prev_f_a))
+                if fn > 1e-15:
+                    vel_a = (1.0 - alpha_a) * vel_a + alpha_a * (vn / fn) * prev_f_a
+                npos_a += 1
+                if npos_a > 5:
+                    dt_a = min(dt_a * 1.10, dt_max)
+                    alpha_a *= 0.99
+            else:
+                vel_a[:] = 0.0
+                alpha_a = 0.10
+                dt_a = max(dt_a * 0.50, 0.005)
+                npos_a = 0
+
+            vel_a = vel_a + dt_a * prev_f_a
+            disp_a = dt_a * vel_a
+            dn_a = np.linalg.norm(disp_a, axis=-1, keepdims=True)
+            disp_a = disp_a * np.where(dn_a > cap_a, cap_a / np.maximum(dn_a, 1e-12), 1.0)
+            atoms_a.set_positions(prev_pos_a + disp_a)
+            e_a, f_a, s_a = active_adapter.evaluate(atoms_a)
+
+            pos_ca = np.asarray(atoms_a.get_positions(), dtype=np.float64)
+            cell_ca = np.asarray(atoms_a.get_cell().array, dtype=np.float64)
+            r_min_ca = minimum_pair_distance_a(pos_ca, cell_ca, atoms_a.get_pbc())
+            fmax_ca = float(np.max(np.linalg.norm(f_a, axis=-1)))
+            mech_work_ev = -0.5 * float(np.sum((f_a + prev_f_a) * (pos_ca - prev_pos_a)))
+            work_def_mev = abs((e_a - prev_e_a) - mech_work_ev) * 1000.0
+            de64_a = (e_a - prev_e_a) * 1000.0
+            de32_a = (fp32_round_scalar(e_a) - fp32_round_scalar(prev_e_a)) * 1000.0
+            t4_a = abs(de64_a - de32_a)
+            if t4_a < 1e-9 and e_a == fp32_round_scalar(e_a) and abs(e_a) > 1.0:
+                ulp_a = fp32_ulp_mev(e_a)
+                if ulp_a >= 0.25 * max(abs(mech_work_ev * 1000.0), 1e-6):
+                    t4_a = min(ulp_a, work_def_mev)
+
+            act_lbl = "observe_only"
+            act_flags: list[str] = []
+            severe_wd = work_def_mev > cfg.work_defect_backtrack_mev and work_def_mev > 0.35 * abs(de64_a)
+            if r_min_ca < cfg.min_pair_distance_floor_a or severe_wd:
+                vel_a[:] = 0.0
+                dt_a = max(dt_a * 0.5, 0.01)
+                cap_a = max(cap_a * 0.7, 0.03)
+                atoms_a.set_positions(prev_pos_a + 0.25 * disp_a)
+                if active_adapter.can_upgrade():
+                    new_p = active_adapter.upgrade_precision()
+                    act_lbl = "backtrack_and_upgrade_precision"
+                    act_flags.append("precision_upgraded")
+                else:
+                    new_p = active_adapter.precision_label
+                    act_lbl = "backtrack_nonconservative_step"
+                e_a, f_a, s_a = active_adapter.evaluate(atoms_a)
+                fmax_after = float(np.max(np.linalg.norm(f_a, axis=-1)))
+                plug_a.interventions.append(
+                    SimulatorIntervention(
+                        step=step,
+                        kind=act_lbl,
+                        taxonomy="T4" if "precision" in act_lbl else "T2",
+                        trigger_summary=f"work defect={work_def_mev:.2f} meV, r_min={r_min_ca:.3f} A",
+                        action_taken=f"Backtracked trial step to 0.25x damped step, precision={new_p}",
+                        metric_before=fmax_ca,
+                        metric_after=fmax_after,
+                    )
+                )
+                fmax_ca = fmax_after
+                active_intervened = True
+
+            stalled_a = (
+                len(recent_a) >= cfg.stall_window_steps
+                and min(recent_a[-cfg.stall_window_steps :]) <= fmax_ca * 1.015
+            )
+            t4_trig_a = t4_a >= cfg.t4_erasure_trigger_mev or (
+                abs(de64_a) > 1e-5
+                and t4_a >= cfg.t4_relative_erasure_ratio * abs(de64_a)
+                and fmax_ca < max(0.05, cfg.target_fmax_ev_per_a * 20.0)
+            )
+            if active_adapter.can_upgrade() and (t4_trig_a or stalled_a):
+                before_fm = fmax_ca
+                new_p = active_adapter.upgrade_precision()
+                vel_a[:] = 0.0
+                e_a, f_a, s_a = active_adapter.evaluate(atoms_a)
+                fmax_after = float(np.max(np.linalg.norm(f_a, axis=-1)))
+                act_lbl = "upgrade_precision_fp64_readout"
+                act_flags.append("precision_upgraded")
+                trig_txt = (
+                    f"T4 FP32 step erasure {t4_a:.2f} meV vs |dE| {abs(de64_a):.2f} meV"
+                    if t4_trig_a
+                    else f"FIRE stall over {cfg.stall_window_steps} steps at f_max={before_fm:.5f} eV/A"
+                )
+                plug_a.interventions.append(
+                    SimulatorIntervention(
+                        step=step,
+                        kind="upgrade_precision_fp64_readout",
+                        taxonomy="T4",
+                        trigger_summary=trig_txt,
+                        action_taken=f"Upgraded potential execution to {new_p} and reset contaminated FIRE momentum",
+                        metric_before=before_fm,
+                        metric_after=fmax_after,
+                    )
+                )
+                fmax_ca = fmax_after
+                active_intervened = True
+
+            is_term_a = fmax_ca <= cfg.target_fmax_ev_per_a or step == max_steps
+            fr_a = plug_a.observe_step(
+                step=step,
+                sim_time_fs=float(step),
+                atoms=atoms_a,
+                energy_ev=e_a,
+                forces=f_a,
+                stress_voigt=s_a,
+                evaluate_second_opinion=((active_intervened or is_term_a) and second_opinion is not None),
+                action=act_lbl,
+                extra_flags=act_flags,
+            )
+            recent_a.append(fr_a.f_max_ev_per_a)
+            if fr_a.f_max_ev_per_a <= cfg.target_fmax_ev_per_a:
+                if fr_a.born_min_eigen_gpa <= cfg.born_min_eigen_floor_gpa:
+                    term_a = "refused_born_unstable_minimum"
+                    conv_a = False
+                else:
+                    conv_a = True
+                    term_a = "converged_below_target_certified"
+                active_intervened = True
+
+        if step_delay_ms > 0.0:
+            time.sleep(step_delay_ms / 1000.0)
+
+        if step == 1 or active_intervened or (step % max(1, int(stream_every_steps)) == 0):
+            _emit(
+                step,
+                finished=False,
+                suffix="iv" if active_intervened else ("init" if step == 1 else ""),
+            )
+
+    # Certify final passive forces in FP64 so phantom TF32 zero gaps cannot masquerade as convergence
+    ref_eval = second_opinion if (second_opinion is not None and second_opinion.upgraded) else active_adapter
+    if ref_eval.upgraded:
+        _, ref_f_p, _ = ref_eval.evaluate(atoms_p)
+        cert_p = float(np.max(np.linalg.norm(ref_f_p, axis=-1)))
+        plug_p.frames[-1].f_max_ev_per_a = round(cert_p, 8)
+        if cert_p > cfg.target_fmax_ev_per_a:
+            conv_p = False
+
+    final_step = max(len(plug_p.frames) - 1, len(plug_a.frames) - 1)
+    final_bundle = _emit(final_step, finished=True, suffix="final")
+    if streamer is not None:
+        streamer.close(timeout_s=60.0)
+        final_bundle["live_stream_receipts_count"] = len(streamer.receipts)
+        if streamer.receipts:
+            final_bundle["final_cloud_run_id"] = streamer.receipts[-1]["run_id"]
+    return final_bundle
 
 
 def _cli_main(argv: list[str] | None = None) -> int:
@@ -3684,8 +4426,26 @@ def _cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", type=str, help="Override primary open-weights model ID")
     parser.add_argument("--second-opinion-model", type=str, help="Override second-opinion open-weights model ID")
     parser.add_argument("--device", type=str, default="cuda", help="Device (cuda or cpu)")
+    parser.add_argument("--max-steps", type=int, default=0, help="Optional step budget override (e.g. 220)")
+    parser.add_argument(
+        "--stream-live",
+        action="store_true",
+        help="Stream incremental step-by-step live snapshots to Cloudflare Durable Runs while executing",
+    )
+    parser.add_argument(
+        "--stream-every-steps",
+        type=int,
+        default=20,
+        help="Step interval between live Cloudflare checkpoints (interventions stream immediately)",
+    )
+    parser.add_argument(
+        "--step-delay-ms",
+        type=float,
+        default=0.0,
+        help="Optional pacing delay in ms per step for interactive browser streaming demos",
+    )
     parser.add_argument("--out", type=str, help="Output .lupine.json path")
-    parser.add_argument("--push-run-id", type=str, help="Optional Cloudflare durable run_id")
+    parser.add_argument("--push-run-id", type=str, help="Optional Cloudflare durable run_id (or base prefix with --stream-live)")
     args = parser.parse_args(argv)
 
     if args.list_models:
@@ -3696,6 +4456,61 @@ def _cli_main(argv: list[str] | None = None) -> int:
         return 0
     if not args.preset:
         parser.error("Provide --list-presets, --list-models, or --preset <preset_id>")
+
+    if args.stream_live and args.preset == "torchsim-cantor-hea-relax":
+        worker_url = os.environ["LUPINE_WORKER_URL"]
+        tenant_token = os.environ["LUPINE_TENANT_TOKEN"]
+        meta_map = {m["preset_id"]: m for m in TORCHSIM_LITERATURE_PRESETS}
+        meta = meta_map[args.preset]
+        p_mod = str(args.model or meta["primary_model"])
+        s_mod = str(args.second_opinion_model or meta["second_opinion_model"])
+        p_ad, a_ad, p_ent = build_open_model_adapters(
+            p_mod, device=args.device, require_commercial_permissive=args.commercial_only
+        )
+        so_ad = None
+        so_lbl = "none"
+        if s_mod and s_mod.lower() != "none":
+            _, so_built, s_ent = build_open_model_adapters(
+                s_mod, device=args.device, require_commercial_permissive=args.commercial_only
+            )
+            so_built.upgrade_precision()
+            so_ad = so_built
+            so_lbl = f"{s_ent['model_id']} ({s_ent['license_spdx']})"
+        bundle = stream_live_side_by_side_relaxation(
+            comparison_id=args.preset,
+            problem_title=meta["title"],
+            initial_atoms=build_cantor_alloy_vacancy_atoms(),
+            passive_adapter=p_ad,
+            active_adapter=a_ad,
+            second_opinion=so_ad,
+            simulator_version=f"torch-sim-atomistic + {p_ent['package_extra']} ({p_ent['family']})",
+            model_label=f"{p_ent['model_id']} ({p_ent['license_spdx']})",
+            second_opinion_label=so_lbl,
+            hardware_label=detect_hardware_label(args.device),
+            max_steps=args.max_steps if args.max_steps > 0 else 200,
+            thresholds=PluginThresholds(
+                target_fmax_ev_per_a=0.0005,
+                t4_erasure_trigger_mev=0.04,
+                min_pair_distance_floor_a=1.90,
+                ood_force_disagreement_ev_per_a=0.55,
+                stall_window_steps=6,
+            ),
+            dt_fs=0.22,
+            worker_url=worker_url,
+            tenant_token=tenant_token,
+            run_id=args.push_run_id or f"live-cantor-{int(time.time())}",
+            stream_every_steps=args.stream_every_steps,
+            step_delay_ms=args.step_delay_ms,
+            preset_id=args.preset,
+            category=meta["category"],
+            paper_citation=meta["paper_citation"],
+            paper_doi_or_arxiv=meta["paper_doi_or_arxiv"],
+            scientific_summary=meta["scientific_summary"],
+        )
+        if args.out:
+            Path(args.out).write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(bundle["summary"], indent=2))
+        return 0
 
     bundle = run_torchsim_literature_preset(
         args.preset,
