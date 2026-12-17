@@ -1,0 +1,314 @@
+{
+  "schema": "dev.lupine.open-weights-4arch-epistemic-factorial/v1",
+  "hardware_label": "NVIDIA L4 (sm_89, CUDA 13.0)",
+  "architecture_families_count": 4,
+  "architecture_families": [
+    "CHGNet (Spin/Charge Crystal GNN)",
+    "GRACE-2L (Polynomial ACE)",
+    "MACE (Equivariant MPNN)",
+    "PET-MAD (Point-Edge Transformer)"
+  ],
+  "models_evaluated_count": 6,
+  "models": {
+    "grace_pbe_oam": {
+      "model_id": "grace-2l-oam-l",
+      "architecture_family": "GRACE-2L (Polynomial ACE)",
+      "functional": "pbe_oam",
+      "license_spdx": "LicenseRef-ASL",
+      "commercial_permissive": false
+    },
+    "grace_r2scan": {
+      "model_id": "grace-2l-r2scan-l",
+      "architecture_family": "GRACE-2L (Polynomial ACE)",
+      "functional": "r2scan",
+      "license_spdx": "LicenseRef-ASL",
+      "commercial_permissive": false
+    },
+    "mace_pbe_oam": {
+      "model_id": "mace-mpa-0",
+      "architecture_family": "MACE (Equivariant MPNN)",
+      "functional": "pbe_oam",
+      "license_spdx": "MIT",
+      "commercial_permissive": true
+    },
+    "mace_r2scan": {
+      "model_id": "mace-matpes-r2scan-0",
+      "architecture_family": "MACE (Equivariant MPNN)",
+      "functional": "r2scan",
+      "license_spdx": "LicenseRef-ASL",
+      "commercial_permissive": false
+    },
+    "pet_r2scan": {
+      "model_id": "pet-mad-s-1.6.0",
+      "architecture_family": "PET-MAD (Point-Edge Transformer)",
+      "functional": "r2scan",
+      "license_spdx": "BSD-3-Clause",
+      "commercial_permissive": true
+    },
+    "chgnet_pbe_oam": {
+      "model_id": "chgnet-0.3.0",
+      "architecture_family": "CHGNet (Spin/Charge Crystal GNN)",
+      "functional": "pbe_oam",
+      "license_spdx": "BSD-3-Clause",
+      "commercial_permissive": true
+    }
+  },
+  "bcc_vanadium_shear_cprime_ladder": {
+    "atom_count": 250,
+    "structure_commitment_sha256": "249db53c56a9bf1085d1774e9ff3e82ca3c8a75bbfe75cd7735ca79ddbde5278",
+    "volume_a3": 3408.8626,
+    "equilibrium_total_energy_ev": {
+      "grace_pbe_oam": -2277.239672,
+      "grace_r2scan": -1178.369205,
+      "mace_pbe_oam": -2277.187076,
+      "mace_r2scan": -3532.976574,
+      "pet_r2scan": -2252.613467,
+      "chgnet_pbe_oam": -2268.819824
+    },
+    "strains": {
+      "0.0002": {
+        "strain_delta": 0.0002,
+        "cprime_fp32_round_first_gpa": {
+          "grace_pbe_oam": 0.0,
+          "grace_r2scan": 107.5752,
+          "mace_pbe_oam": 143.4336,
+          "mace_r2scan": 143.4336,
+          "pet_r2scan": 71.7168,
+          "chgnet_pbe_oam": 0.0
+        },
+        "cprime_fp64_subtract_first_gpa": {
+          "grace_pbe_oam": 15.4647,
+          "grace_r2scan": 66.937,
+          "mace_pbe_oam": 60.1617,
+          "mace_r2scan": 123.3402,
+          "pet_r2scan": 43.1621,
+          "chgnet_pbe_oam": 0.0
+        },
+        "abs_t4_error_gpa": {
+          "grace_pbe_oam": 15.4647,
+          "grace_r2scan": 40.6382,
+          "mace_pbe_oam": 83.2719,
+          "mace_r2scan": 20.0934,
+          "pet_r2scan": 28.5547,
+          "chgnet_pbe_oam": 0.0
+        },
+        "mean_t4_error_gpa": 31.3371,
+        "false_born_instability_count_fp32": 2,
+        "false_born_instability_count_fp64": 1
+      },
+      "0.0004": {
+        "strain_delta": 0.0004,
+        "cprime_fp32_round_first_gpa": {
+          "grace_pbe_oam": 71.7168,
+          "grace_r2scan": 62.7522,
+          "mace_pbe_oam": 143.4336,
+          "mace_r2scan": 35.8584,
+          "pet_r2scan": 53.7876,
+          "chgnet_pbe_oam": 71.7168
+        },
+        "cprime_fp64_subtract_first_gpa": {
+          "grace_pbe_oam": 66.4304,
+          "grace_r2scan": 58.9976,
+          "mace_pbe_oam": 60.1615,
+          "mace_r2scan": 123.3397,
+          "pet_r2scan": 43.1622,
+          "chgnet_pbe_oam": 71.7168
+        },
+        "abs_t4_error_gpa": {
+          "grace_pbe_oam": 5.2864,
+          "grace_r2scan": 3.7546,
+          "mace_pbe_oam": 83.2721,
+          "mace_r2scan": 87.4813,
+          "pet_r2scan": 10.6254,
+          "chgnet_pbe_oam": 0.0
+        },
+        "mean_t4_error_gpa": 31.7366,
+        "false_born_instability_count_fp32": 0,
+        "false_born_instability_count_fp64": 0
+      },
+      "0.0010": {
+        "strain_delta": 0.001,
+        "cprime_fp32_round_first_gpa": {
+          "grace_pbe_oam": 51.6361,
+          "grace_r2scan": 71.7168,
+          "mace_pbe_oam": 28.6867,
+          "mace_r2scan": 74.5855,
+          "pet_r2scan": 37.2927,
+          "chgnet_pbe_oam": 57.3734
+        },
+        "cprime_fp64_subtract_first_gpa": {
+          "grace_pbe_oam": 52.6907,
+          "grace_r2scan": 75.2423,
+          "mace_pbe_oam": 60.1606,
+          "mace_r2scan": 123.3363,
+          "pet_r2scan": 43.1632,
+          "chgnet_pbe_oam": 57.3734
+        },
+        "abs_t4_error_gpa": {
+          "grace_pbe_oam": 1.0546,
+          "grace_r2scan": 3.5255,
+          "mace_pbe_oam": 31.4739,
+          "mace_r2scan": 48.7508,
+          "pet_r2scan": 5.8705,
+          "chgnet_pbe_oam": 0.0
+        },
+        "mean_t4_error_gpa": 15.1125,
+        "false_born_instability_count_fp32": 0,
+        "false_born_instability_count_fp64": 0
+      },
+      "0.0030": {
+        "strain_delta": 0.003,
+        "cprime_fp32_round_first_gpa": {
+          "grace_pbe_oam": 49.7237,
+          "grace_r2scan": 72.0356,
+          "mace_pbe_oam": 55.1423,
+          "mace_r2scan": 116.0219,
+          "pet_r2scan": 42.7113,
+          "chgnet_pbe_oam": 58.0109
+        },
+        "cprime_fp64_subtract_first_gpa": {
+          "grace_pbe_oam": 49.9141,
+          "grace_r2scan": 72.2148,
+          "mace_pbe_oam": 60.1515,
+          "mace_r2scan": 123.3041,
+          "pet_r2scan": 43.173,
+          "chgnet_pbe_oam": 58.0109
+        },
+        "abs_t4_error_gpa": {
+          "grace_pbe_oam": 0.1904,
+          "grace_r2scan": 0.1792,
+          "mace_pbe_oam": 5.0092,
+          "mace_r2scan": 7.2822,
+          "pet_r2scan": 0.4617,
+          "chgnet_pbe_oam": 0.0
+        },
+        "mean_t4_error_gpa": 2.1871,
+        "false_born_instability_count_fp32": 0,
+        "false_born_instability_count_fp64": 0
+      }
+    },
+    "delta_4e4_summary": {
+      "mean_t4_numerical_error_gpa": 31.7366,
+      "mean_t2_cross_architecture_spread_gpa": 30.5776,
+      "mean_t1_functional_shift_pbe_to_r2scan_gpa": 35.3055,
+      "t4_to_t1_distortion_ratio": 0.9,
+      "t4_to_t2_distortion_ratio": 1.04
+    }
+  },
+  "cantor_hea_monovacancy_force_geometry": {
+    "atom_count": 143,
+    "structure_commitment_sha256": "10e054f19a025e70cc3a7169163044131f318018162294b1e07b84c8a84a37ae",
+    "calm_gamma_native": {
+      "grace_pbe_oam": 0.56202
+    },
+    "t4_single_step_force_rms_mev_per_a": {
+      "grace_pbe_oam": 0.0029,
+      "grace_r2scan": 0.0032,
+      "mace_pbe_oam": 0.0115,
+      "mace_r2scan": 0.0094,
+      "pet_r2scan": 0.0032,
+      "chgnet_pbe_oam": 0.0015
+    },
+    "mean_t2_within_functional_rms_mev_per_a": 532.991,
+    "mean_t2_within_functional_cosine": 0.918936,
+    "mean_t1_pbe_to_r2scan_rms_mev_per_a": 545.1863,
+    "mean_t1_pbe_to_r2scan_cosine": 0.947983,
+    "t1_to_t2_force_dominance_ratio": 1.023,
+    "t1_shift_by_paired_architecture": {
+      "grace": {
+        "rms_mev_per_a": 455.9198,
+        "cosine": 0.957924
+      },
+      "mace": {
+        "rms_mev_per_a": 634.4528,
+        "cosine": 0.938042
+      }
+    },
+    "pairwise_fp64_force_cosine": {
+      "grace_pbe_oam__vs__grace_r2scan": 0.957924,
+      "grace_pbe_oam__vs__mace_pbe_oam": 0.983855,
+      "grace_pbe_oam__vs__mace_r2scan": 0.950403,
+      "grace_pbe_oam__vs__pet_r2scan": 0.921359,
+      "grace_pbe_oam__vs__chgnet_pbe_oam": 0.960251,
+      "grace_r2scan__vs__mace_pbe_oam": 0.942273,
+      "grace_r2scan__vs__mace_r2scan": 0.986718,
+      "grace_r2scan__vs__pet_r2scan": 0.817998,
+      "grace_r2scan__vs__chgnet_pbe_oam": 0.901747,
+      "mace_pbe_oam__vs__mace_r2scan": 0.938042,
+      "mace_pbe_oam__vs__pet_r2scan": 0.910094,
+      "mace_pbe_oam__vs__chgnet_pbe_oam": 0.961823,
+      "mace_r2scan__vs__pet_r2scan": 0.802973,
+      "mace_r2scan__vs__chgnet_pbe_oam": 0.883847,
+      "pet_r2scan__vs__chgnet_pbe_oam": 0.911376
+    },
+    "pairwise_fp64_force_rms_mev_per_a": {
+      "grace_pbe_oam__vs__grace_r2scan": 455.9198,
+      "grace_pbe_oam__vs__mace_pbe_oam": 232.2976,
+      "grace_pbe_oam__vs__mace_r2scan": 599.084,
+      "grace_pbe_oam__vs__pet_r2scan": 499.1715,
+      "grace_pbe_oam__vs__chgnet_pbe_oam": 388.9415,
+      "grace_r2scan__vs__mace_pbe_oam": 513.654,
+      "grace_r2scan__vs__mace_r2scan": 307.3782,
+      "grace_r2scan__vs__pet_r2scan": 864.5376,
+      "grace_r2scan__vs__chgnet_pbe_oam": 702.0279,
+      "mace_pbe_oam__vs__mace_r2scan": 634.4528,
+      "mace_pbe_oam__vs__pet_r2scan": 538.964,
+      "mace_pbe_oam__vs__chgnet_pbe_oam": 394.211,
+      "mace_r2scan__vs__pet_r2scan": 1010.58,
+      "mace_r2scan__vs__chgnet_pbe_oam": 872.9579,
+      "pet_r2scan__vs__chgnet_pbe_oam": 472.6393
+    }
+  },
+  "argyrodite_li6ps5cl_migration_barrier": {
+    "atom_count": 623,
+    "basin_min_commitment_sha256": "77217d26b341d29bc3e0f9d025210940fbc33e0e274f2b6a8e1ed984907c1723",
+    "saddle_commitment_sha256": "3b405adac3f17f7ad4da82027090a9acabf418a3480ff6a71f6a782f70e8b66c",
+    "barrier_fp64_subtract_first_mev": {
+      "grace_pbe_oam": 63.7654,
+      "grace_r2scan": 101.5991,
+      "mace_pbe_oam": 77.1422,
+      "mace_r2scan": 59.7894,
+      "pet_r2scan": 58.5159,
+      "chgnet_pbe_oam": -4.6387
+    },
+    "barrier_fp32_round_first_mev": {
+      "grace_pbe_oam": 63.7207,
+      "grace_r2scan": 101.5625,
+      "mace_pbe_oam": 77.8809,
+      "mace_r2scan": 61.5234,
+      "pet_r2scan": 55.6641,
+      "chgnet_pbe_oam": -4.6387
+    },
+    "t4_extensive_readout_error_mev": {
+      "grace_pbe_oam": 0.0447,
+      "grace_r2scan": 0.0366,
+      "mace_pbe_oam": 0.7387,
+      "mace_r2scan": 1.734,
+      "pet_r2scan": 2.8518,
+      "chgnet_pbe_oam": 0.0
+    },
+    "single_fp32_ulp_at_623_atoms_mev": {
+      "grace_pbe_oam": 0.2441,
+      "grace_r2scan": 0.2441,
+      "mace_pbe_oam": 0.2441,
+      "mace_r2scan": 0.4883,
+      "pet_r2scan": 0.2441,
+      "chgnet_pbe_oam": 0.2441
+    },
+    "arrhenius_300k_t4_rate_distortion_factor": {
+      "grace_pbe_oam": 1.0017,
+      "grace_r2scan": 1.0014,
+      "mace_pbe_oam": 1.029,
+      "mace_r2scan": 1.0694,
+      "pet_r2scan": 1.1166,
+      "chgnet_pbe_oam": 1.0
+    },
+    "max_t4_barrier_error_mev": 2.8518,
+    "t2_architecture_range_pbe_mev": 81.7809,
+    "t2_architecture_range_r2scan_mev": 43.0832,
+    "t1_signed_shift_pbe_to_r2scan_mev": {
+      "grace": 37.8337,
+      "mace": -17.3528
+    }
+  }
+}
