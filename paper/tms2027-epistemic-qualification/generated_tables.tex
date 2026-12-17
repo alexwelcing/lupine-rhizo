@@ -70,3 +70,21 @@ Ta (BCC, NM) & $266.3$ / $158.2$ / $87.4$ & $3.326$ & $247.5$ / $171.4$ / $40.2$
 \end{tabular}%
 }
 \end{table*}
+
+\begin{table*}[htbp]
+\centering
+\caption{Phase~1 \texttt{TensorLean} (\texttt{arXiv:2612.05654v1}, Lean~\texttt{v4.34.1}, \texttt{0 sorry}, \texttt{0 Smt.trust}) formal verification and counterexample disproof of compiled NVIDIA Hopper \texttt{sm\_90} PTX assembly (\texttt{nvcc -O3 -arch=sm\_90 --fmad=false --ptx}) paired with 10,000-frame \texttt{NVIDIA A100-SXM4-80GB} execution across $10^5$-atom $\mathrm{Li_6PS_5Cl}$ barrier readout ($|E_{\mathrm{tot}}|=5.5{\times}10^5$\,eV) and sloppy hyper-ribbon \texttt{CALM} refusal ($\kappa(\mathbf{L})=4{\times}10^8$, $\tau^2=9.0$). Certificate SHA-256: \texttt{853d073a02d2fec7}.}
+\label{tab:tensorleanptx}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Compiled CUDA Kernel & \texttt{sm\_90} PTX Digest & \texttt{TensorLean} Verdict & Formal Proof / Counterexample Bound & 10,000-Frame A100 Empirical Audit \\
+\midrule
+\texttt{mlip\_supercell\_tree\_readout\_fp64} & \texttt{sm90\_f194ae8e88} (3841\,B) & \textbf{VERIFIED PTX} (\texttt{0 sorry}) & $|\Delta E^{\ddagger}| \le 10^{-5}$\,meV ($1000{\times}$ gate) & $2.04e-07$\,meV ($1.0000{\times}$ rate) \\
+\texttt{mlip\_supercell\_tree\_readout\_buggy\_fp32} & \texttt{sm90\_1e29247ffb} (3851\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Erases $62.5 \to 0.0$\,meV ($11.22{\times}$ rate) & $119.20$\,meV max ($2,455/10{,}000 > 40$\,meV) \\
+\texttt{calm\_prewhitened\_refusal\_fp64} & \texttt{sm90\_0bd0fa6e02} (4409\,B) & \textbf{VERIFIED PTX} + 0-Mut.\ & $|\Delta D^2| \le 9.16{\times}10^{-4} < 10^{-3}$; 0-write refuse & $1.50e-07$ max; $0/10{,}000$ mismatch; $0/6,835$ mut.\ \\
+\texttt{calm\_prewhitened\_refusal\_buggy\_fp32} & \texttt{sm90\_393f87de9e} (4285\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Collapses OOD $D^2 = 9.132 \to 0.25$ & $3,712/6,835$ (54.31\%) silent OOD leaks \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}

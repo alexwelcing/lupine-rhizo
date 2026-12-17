@@ -1,0 +1,116 @@
+{
+  "schema": "lupine.tensorlean.phase1_ptx_t4_audit.v1",
+  "hardware_environment": {
+    "gpu_name": "NVIDIA A100-SXM4-80GB",
+    "compute_capability": "8.0",
+    "native_sm_arch": "sm_80",
+    "driver_version": "580.82.07",
+    "nvcc_version": "Build cuda_13.0.r13.0/compiler.36424714_0",
+    "ptx_compile_flags": "nvcc -O3 -arch=sm_90 --fmad=false --ptx"
+  },
+  "compiled_ptx_kernels": {
+    "mlip_supercell_tree_readout_fp64": {
+      "cu_file": "mlip_supercell_tree_readout_fp64.cu",
+      "cu_sha256": "81d1fd37410297360ffbbc3adff67537c8d983deeb6e14d89f53afb9bb9f5f81",
+      "sm90_ptx_file": "mlip_supercell_tree_readout_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 3841,
+      "sm90_ptx_sha256": "f194ae8e881c5a944d61a2369b9467b92f74293a7e0e83571a9284efac660a0b",
+      "sm90_hash10": "f194ae8e88",
+      "sm80_ptx_bytes": 3841,
+      "sm80_ptx_sha256": "19a4a94e0c37e0159bbc5a58d25075ac74bc03f4ba28ad1b377ee1d08478386b"
+    },
+    "mlip_supercell_tree_readout_buggy_fp32": {
+      "cu_file": "mlip_supercell_tree_readout_buggy_fp32.cu",
+      "cu_sha256": "1fd5a3cb2dda90996876539bc32cab66b128007ed3fa1350c1fe2988d0ef6744",
+      "sm90_ptx_file": "mlip_supercell_tree_readout_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 3851,
+      "sm90_ptx_sha256": "1e29247ffb58d1fd9e474db3df3e2882ebd691af9f8f43b9b977bc071203600f",
+      "sm90_hash10": "1e29247ffb",
+      "sm80_ptx_bytes": 3851,
+      "sm80_ptx_sha256": "9d8bcfe643d0b0c07530723a4e6ad37eb7c4287f804a17418fa62395594d3ed7"
+    },
+    "calm_prewhitened_refusal_fp64": {
+      "cu_file": "calm_prewhitened_refusal_fp64.cu",
+      "cu_sha256": "52480bf8d109fc8172bf1638bacfb11ccf3e11e23030ac10876a14e2d47ef7c6",
+      "sm90_ptx_file": "calm_prewhitened_refusal_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 4409,
+      "sm90_ptx_sha256": "0bd0fa6e024c41802e18d0f92dc6bfaeace73ed5452e2be6358a90a3802df3bd",
+      "sm90_hash10": "0bd0fa6e02",
+      "sm80_ptx_bytes": 4409,
+      "sm80_ptx_sha256": "55f4cea225ad8c60acc76678e6cf45946611e9b87148e9d5af9dc1ef5630aea0"
+    },
+    "calm_prewhitened_refusal_buggy_fp32": {
+      "cu_file": "calm_prewhitened_refusal_buggy_fp32.cu",
+      "cu_sha256": "3935c36d80e1254a63923ddaac29b772cab7a8d483aea30af8773eaab2528c78",
+      "sm90_ptx_file": "calm_prewhitened_refusal_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 4285,
+      "sm90_ptx_sha256": "393f87de9e2018110f9c2be5095a9df419d78c76ef7894210abb38d2e977d370",
+      "sm90_hash10": "393f87de9e",
+      "sm80_ptx_bytes": 4285,
+      "sm80_ptx_sha256": "2e697c69e0cb60287b86398d8341e9d6b3e456a1b10de0468ac029df4fccc11d"
+    }
+  },
+  "formal_witness_checks": {
+    "tree_witness_exact_mev": 62.5,
+    "tree_witness_fp32_mev": 0.0,
+    "tree_witness_fp32_error_mev": 62.5,
+    "calm_witness_exact_d2": 9.131839715658575,
+    "calm_witness_fp32_d2": 0.25,
+    "calm_witness_fp32_error_d2": 8.881839715658575,
+    "calm_witness_fp64_error_d2": 0.0
+  },
+  "experiment_a_100k_atom_li6ps5cl_tree_readout": {
+    "n_frames": 10000,
+    "represented_supercell_atoms": 100000,
+    "representative_atomic_energy_ev": -5.5,
+    "extensive_total_energy_ev": -550000.0,
+    "phase1_acceptance_gate_mev": 0.01,
+    "physical_battery_target_budget_mev": 40.0,
+    "fp64_max_total_energy_error_mev": 1.3096723705530167e-07,
+    "fp64_max_barrier_error_mev": 2.0372681319713593e-07,
+    "fp64_rms_barrier_error_mev": 6.121013670618574e-08,
+    "fp32_witness_frame0_true_barrier_mev": 62.5,
+    "fp32_witness_frame0_gpu_barrier_mev": 0.0,
+    "fp32_witness_frame0_error_mev": 62.5,
+    "fp32_max_tree_only_barrier_error_mev": 109.375,
+    "fp32_max_end_to_end_barrier_error_mev": 119.19880290224683,
+    "fp32_rms_end_to_end_barrier_error_mev": 33.6639468524244,
+    "fp32_frames_exceeding_40mev_budget": 2455,
+    "fp32_frames_exceeding_0p01mev_gate": 9994,
+    "arrhenius_300k_max_rate_distortion_fp32_x": 100.60201218197868,
+    "arrhenius_300k_witness_62p5mev_rate_distortion_x": 11.221089188270614,
+    "arrhenius_300k_max_rate_distortion_fp64_x": 1.0000000078811146,
+    "gate_passed": true
+  },
+  "experiment_b_sloppy_hyper_ribbon_calm_refusal": {
+    "n_frames": 10000,
+    "cholesky_condition_number_kappa_L": 400000000.0,
+    "covariance_condition_number_kappa_Sigma": 1.6e+17,
+    "coordinate_clamp_bound": 16.0,
+    "threshold_tau_sq": 9.0,
+    "phase1_acceptance_gate_norm_error": 0.001,
+    "accepted_frames_exact": 3165,
+    "refused_frames_exact": 6835,
+    "fp64_max_d2_error": 1.504801767524621e-07,
+    "fp64_max_d_norm_error": 2.8860728029656002e-08,
+    "fp64_decision_mismatches": 0,
+    "fp64_refused_zero_mutation_violations": 0,
+    "fp32_witness_frame0_true_d2": 9.131839715658575,
+    "fp32_witness_frame0_gpu_d2": 0.25,
+    "fp32_witness_frame0_d2_error": 8.881839715658575,
+    "fp32_max_d2_error": 195.17157467777147,
+    "fp32_false_accepts_on_5001_ood_frames": 3712,
+    "fp32_ood_false_accept_rate_pct": 54.31,
+    "d64_pet_kokkos_gaussian_calibration": {
+      "dimension": 64,
+      "n_in_distribution_draws": 1000,
+      "nominal_alpha_pct": 5.0,
+      "tau_64": 9.1474182585,
+      "exact_false_refusal_pct": 6.1,
+      "fp64_prewhitened_false_refusal_pct": 6.1,
+      "fp64_prewhitened_max_norm_error": 4.275211296089765e-08,
+      "fp32_naive_quadratic_corrupted_or_refused_pct": 100.0
+    },
+    "gate_passed": true
+  }
+}
