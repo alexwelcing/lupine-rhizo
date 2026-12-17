@@ -320,9 +320,21 @@ enum Commands {
         /// Optional output path for `dev.lupine.simulator-comparison/v1` JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Optional durable Cloudflare `run_id` to register, claim, and commit (`simulator-comparison-audit@v1`).
+        /// Optional durable Cloudflare `run_id` (or prefix with `--stream-live`) to register, claim, and commit (`simulator-comparison-audit@v1`).
         #[arg(long)]
         push_run_id: Option<String>,
+        /// Stream incremental step-by-step live checkpoints (`-s0001-init`, `-sXXXX`, `-final`) to Cloudflare Durable Runs.
+        #[arg(long, default_value_t = false)]
+        stream_live: bool,
+        /// Step interval between live Cloudflare checkpoints when `--stream-live` is active.
+        #[arg(long, default_value_t = 10)]
+        stream_every_steps: usize,
+        /// Optional pacing delay in milliseconds between live streamed checkpoints for interactive browser observation.
+        #[arg(long, default_value_t = 0)]
+        step_delay_ms: u64,
+        /// Soft-halt `CALM` Mahalanobis extrapolation threshold `γ` for native C++/Kokkos `pair_style grace` runs.
+        #[arg(long, default_value_t = lammps_plugin::DEFAULT_CALM_GAMMA_HALT_LIMIT)]
+        calm_gamma_limit: f64,
     },
 }
 
@@ -1346,140 +1358,214 @@ async fn run_async(cli: Cli) -> Result<()> {
             comparison_id,
             output,
             push_run_id,
+            stream_live,
+            stream_every_steps,
+            step_delay_ms,
+            calm_gamma_limit,
         } => {
-            let comparison = lammps_plugin::run_lammps_side_by_side_comparison(
-                lammps_bin.as_deref(),
-                input.as_deref(),
-                preset,
-                profile,
-                comparison_id.as_deref(),
-            )?;
-            let pretty = serde_json::to_string_pretty(&comparison)?;
-            if let Some(out_path) = &output {
-                if let Some(parent) = out_path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent)?;
+            let push_one_bundle = |run_id: String, snap: Value, rev: &'static str| {
+                let client = client.clone();
+                let auth_ref = auth.clone();
+                async move {
+                    let base = resolve_worker_url(&auth_ref)?;
+                    let manifest_bytes = lammps_plugin::build_simulator_comparison_manifest(&snap)?;
+                    let input_sha = sha256_hex(&manifest_bytes);
+                    let parts = parse_part_definitions("1", 1)?;
+                    let fixture_id = snap
+                        .get("comparison_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("lammps-side-by-side");
+                    let spec = build_task_spec_json(
+                        "simulator-comparison-audit@v1",
+                        fixture_id,
+                        "0000000000000000000000000000000000000000",
+                        &input_sha,
+                        rev,
+                        &input_sha,
+                        0,
+                        &parts,
+                    )?;
+                    let _ = send_operator_json(
+                        &client,
+                        Method::POST,
+                        &format!("{base}/research/durable-runs"),
+                        &auth_ref,
+                        Some(&json!({
+                            "run_id": run_id,
+                            "max_concurrent_claims": 1,
+                            "input_base64": BASE64.encode(&manifest_bytes),
+                            "spec": spec,
+                        })),
+                    )
+                    .await?;
+                    let dev_json = json!({
+                        "runtime": "lammps-rust-plugin",
+                        "device_kind": "cpu",
+                        "cuda_used": false,
+                        "gpu_name": snap.get("hardware_label").and_then(Value::as_str).unwrap_or("CPU"),
+                        "compute_capability": null,
+                        "cuda_driver_version": null,
+                        "vram_mib": null,
+                        "ptx_sha256": null,
+                        "kernel_elapsed_us": null,
+                        "dtype_assertions": ["lammps_fp64_thermo_17g", "fix_dt_reset_xmax_0.015A", "grace_calm_soft_halt"],
+                    });
+                    let grant = send_operator_json(
+                        &client,
+                        Method::POST,
+                        &format!("{base}/research/durable-runs/{run_id}/grants"),
+                        &auth_ref,
+                        Some(&json!({
+                            "session_id": "lammps-rust-plugin-session",
+                            "runner_revision": rev,
+                            "environment_digest": format!("sha256:{input_sha}"),
+                            "ttl_seconds": 900,
+                            "device": dev_json,
+                        })),
+                    )
+                    .await?;
+                    let session_tok = grant
+                        .get("session_token")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| anyhow!("missing session_token from grant"))?;
+                    let claim_res = client
+                        .post(format!(
+                            "{base}/research/durable-runs/{run_id}/parts/A/claim"
+                        ))
+                        .bearer_auth(session_tok)
+                        .json(&json!({
+                            "lease_seconds": 300,
+                            "runner_revision": rev,
+                            "device": dev_json,
+                        }))
+                        .send()
+                        .await?;
+                    if !claim_res.status().is_success() {
+                        bail!("claim failed: {}", claim_res.text().await?);
                     }
-                }
-                fs::write(out_path, &pretty)?;
-            }
-            if let Some(run_id) = push_run_id {
-                let base = resolve_worker_url(&auth)?;
-                let manifest_bytes =
-                    lammps_plugin::build_simulator_comparison_manifest(&comparison)?;
-                let input_sha = sha256_hex(&manifest_bytes);
-                let runner_rev = "lupine-rust-lammps-plugin-v0.4.0";
-                let parts = parse_part_definitions("1", 1)?;
-                let fixture_id = comparison
-                    .get("comparison_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("lammps-side-by-side");
-                let spec = build_task_spec_json(
-                    "simulator-comparison-audit@v1",
-                    fixture_id,
-                    "0000000000000000000000000000000000000000",
-                    &input_sha,
-                    runner_rev,
-                    &input_sha,
-                    0,
-                    &parts,
-                )?;
-                let _ = send_operator_json(
-                    &client,
-                    Method::POST,
-                    &format!("{base}/research/durable-runs"),
-                    &auth,
-                    Some(&json!({
-                        "run_id": run_id,
-                        "max_concurrent_claims": 1,
-                        "input_base64": BASE64.encode(&manifest_bytes),
-                        "spec": spec,
-                    })),
-                )
-                .await?;
-                let dev_json = json!({
-                    "runtime": "lammps-rust-plugin",
-                    "device_kind": "cpu",
-                    "cuda_used": false,
-                    "gpu_name": comparison.get("hardware_label").and_then(Value::as_str).unwrap_or("CPU"),
-                    "compute_capability": null,
-                    "cuda_driver_version": null,
-                    "vram_mib": null,
-                    "ptx_sha256": null,
-                    "kernel_elapsed_us": null,
-                    "dtype_assertions": ["lammps_fp64_thermo_17g", "fix_dt_reset_xmax_0.015A"],
-                });
-                let grant = send_operator_json(
-                    &client,
-                    Method::POST,
-                    &format!("{base}/research/durable-runs/{run_id}/grants"),
-                    &auth,
-                    Some(&json!({
-                        "session_id": "lammps-rust-plugin-session",
-                        "runner_revision": runner_rev,
-                        "environment_digest": format!("sha256:{input_sha}"),
-                        "ttl_seconds": 900,
-                        "device": dev_json,
-                    })),
-                )
-                .await?;
-                let session_tok = grant
-                    .get("session_token")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("missing session_token from grant"))?;
-                let claim_res = client
-                    .post(format!(
-                        "{base}/research/durable-runs/{run_id}/parts/A/claim"
-                    ))
-                    .bearer_auth(session_tok)
-                    .json(&json!({
-                        "lease_seconds": 300,
-                        "runner_revision": runner_rev,
-                        "device": dev_json,
-                    }))
-                    .send()
-                    .await?;
-                if !claim_res.status().is_success() {
-                    bail!("claim failed: {}", claim_res.text().await?);
-                }
-                let claim_val: Value = claim_res.json().await?;
-                let attempt_id = claim_val
-                    .get("attempt")
-                    .and_then(|a| a.get("attempt_id"))
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| anyhow!("missing attempt_id from claim"))?;
-                let payload_bytes = serde_json::to_vec(&comparison)?;
-                let out_sha = sha256_hex(&payload_bytes);
-                let sub_res = client
-                    .post(format!(
-                        "{base}/research/durable-runs/{run_id}/parts/A/submit"
-                    ))
-                    .bearer_auth(session_tok)
-                    .json(&json!({
-                        "attempt_id": attempt_id,
-                        "output_sha256": out_sha,
-                        "bytes_base64": BASE64.encode(&payload_bytes),
-                        "runner_revision": runner_rev,
-                        "device": dev_json,
-                    }))
-                    .send()
-                    .await?;
-                if !sub_res.status().is_success() {
-                    bail!("submit failed: {}", sub_res.text().await?);
-                }
-                let sub_val: Value = sub_res.json().await?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
+                    let claim_val: Value = claim_res.json().await?;
+                    let attempt_id = claim_val
+                        .get("attempt")
+                        .and_then(|a| a.get("attempt_id"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| anyhow!("missing attempt_id from claim"))?;
+                    let payload_bytes = serde_json::to_vec(&snap)?;
+                    let out_sha = sha256_hex(&payload_bytes);
+                    let sub_res = client
+                        .post(format!(
+                            "{base}/research/durable-runs/{run_id}/parts/A/submit"
+                        ))
+                        .bearer_auth(session_tok)
+                        .json(&json!({
+                            "attempt_id": attempt_id,
+                            "output_sha256": out_sha,
+                            "bytes_base64": BASE64.encode(&payload_bytes),
+                            "runner_revision": rev,
+                            "device": dev_json,
+                        }))
+                        .send()
+                        .await?;
+                    if !sub_res.status().is_success() {
+                        bail!("submit failed: {}", sub_res.text().await?);
+                    }
+                    let sub_val: Value = sub_res.json().await?;
+                    Ok::<Value, anyhow::Error>(json!({
                         "pushed_run_id": run_id,
                         "task_id": "simulator-comparison-audit@v1",
                         "output_sha256": out_sha,
                         "run_status": sub_val.get("run_status"),
+                    }))
+                }
+            };
+
+            if stream_live {
+                let base_rid = push_run_id.ok_or_else(|| {
+                    anyhow!("--push-run-id <BASE_ID> is required when --stream-live is set")
+                })?;
+                let mut staged_checkpoints: Vec<(usize, String, Value)> = Vec::new();
+                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison(
+                    lammps_bin.as_deref(),
+                    input.as_deref(),
+                    preset,
+                    profile,
+                    comparison_id.as_deref(),
+                    calm_gamma_limit,
+                    stream_every_steps,
+                    |step_no, suffix, snap| {
+                        staged_checkpoints.push((step_no, suffix.to_string(), snap.clone()));
+                        Ok(())
+                    },
+                )?;
+                let pretty = serde_json::to_string_pretty(&comparison)?;
+                if let Some(out_path) = &output {
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            fs::create_dir_all(parent)?;
+                        }
+                    }
+                    fs::write(out_path, &pretty)?;
+                }
+                let mut receipts = Vec::with_capacity(staged_checkpoints.len());
+                for (idx, (step_no, suffix, snap)) in staged_checkpoints.into_iter().enumerate() {
+                    let tag = if suffix.is_empty() {
+                        String::new()
+                    } else {
+                        format!("-{suffix}")
+                    };
+                    let rid = format!("{base_rid}-s{step_no:04}{tag}");
+                    let rcpt =
+                        push_one_bundle(rid, snap, "lupine-rust-lammps-live-stream-v0.6.0").await?;
+                    receipts.push(rcpt);
+                    if step_delay_ms > 0 && suffix != "final" && idx < 32 {
+                        tokio::time::sleep(std::time::Duration::from_millis(step_delay_ms)).await;
+                    }
+                }
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "stream_base_run_id": base_rid,
+                        "checkpoints_pushed": receipts.len(),
+                        "final_receipt": receipts.last(),
                         "summary": comparison.get("summary"),
                     }))?
                 );
             } else {
-                println!("{pretty}");
+                let comparison = lammps_plugin::run_lammps_side_by_side_comparison(
+                    lammps_bin.as_deref(),
+                    input.as_deref(),
+                    preset,
+                    profile,
+                    comparison_id.as_deref(),
+                )?;
+                let pretty = serde_json::to_string_pretty(&comparison)?;
+                if let Some(out_path) = &output {
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            fs::create_dir_all(parent)?;
+                        }
+                    }
+                    fs::write(out_path, &pretty)?;
+                }
+                if let Some(run_id) = push_run_id {
+                    let rcpt = push_one_bundle(
+                        run_id,
+                        comparison.clone(),
+                        "lupine-rust-lammps-plugin-v0.6.0",
+                    )
+                    .await?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "pushed_run_id": rcpt.get("pushed_run_id"),
+                            "task_id": rcpt.get("task_id"),
+                            "output_sha256": rcpt.get("output_sha256"),
+                            "run_status": rcpt.get("run_status"),
+                            "summary": comparison.get("summary"),
+                        }))?
+                    );
+                } else {
+                    println!("{pretty}");
+                }
             }
         }
     }

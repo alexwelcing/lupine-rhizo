@@ -664,14 +664,81 @@ minimize 1.0e-4 1.0e-3 60 400
     (meta.preset_id, meta.title, meta.system_formula, script)
 }
 
+pub const DEFAULT_CALM_GAMMA_HALT_LIMIT: f64 = 2.50;
+pub const DEFAULT_CALM_GAMMA_CAUTION_LIMIT: f64 = 1.00;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraceCalmDetection {
+    pub pair_token: Option<String>,
+    pub thermo_expr: Option<String>,
+    pub inject_pair_fix: bool,
+}
+
+/// Detect native C++/Kokkos `pair_style grace` / `grace/fs` / `pace/extrapolation`
+/// or explicit `lupine_calm_max` variables/computes in a LAMMPS input script so
+/// per-step `CALM` Mahalanobis extrapolation grade `γ` streams automatically.
+pub fn detect_grace_calm_source(base_script: &str) -> GraceCalmDetection {
+    let mut explicit_var = false;
+    let mut explicit_compute = false;
+    let mut detected_pair: Option<String> = None;
+
+    for line in base_script.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let toks: Vec<&str> = trimmed.split_whitespace().collect();
+        if toks.len() >= 2 && toks[0] == "variable" && toks[1] == "lupine_calm_max" {
+            explicit_var = true;
+        } else if toks.len() >= 2 && toks[0] == "compute" && toks[1] == "lupine_calm_max" {
+            explicit_compute = true;
+        } else if toks.first() == Some(&"pair_style") {
+            for &tok in &toks[1..] {
+                if tok == "grace/fs" || tok == "grace" || tok == "pace/extrapolation" {
+                    detected_pair = Some(tok.to_string());
+                    break;
+                }
+            }
+        }
+    }
+
+    if explicit_var {
+        GraceCalmDetection {
+            pair_token: detected_pair,
+            thermo_expr: Some("v_lupine_calm_max".to_string()),
+            inject_pair_fix: false,
+        }
+    } else if explicit_compute {
+        GraceCalmDetection {
+            pair_token: detected_pair,
+            thermo_expr: Some("c_lupine_calm_max".to_string()),
+            inject_pair_fix: false,
+        }
+    } else if let Some(pair_tok) = detected_pair {
+        GraceCalmDetection {
+            pair_token: Some(pair_tok),
+            thermo_expr: Some("v_lupine_calm_max".to_string()),
+            inject_pair_fix: true,
+        }
+    } else {
+        GraceCalmDetection {
+            pair_token: None,
+            thermo_expr: None,
+            inject_pair_fix: false,
+        }
+    }
+}
+
 /// Instrument a LAMMPS script in Passive (non-perturbing tap) or Active (Lupine runtime guards) mode.
-fn instrument_lammps_script(
+pub fn instrument_lammps_script_with_options(
     base_script: &str,
     mode: LammpsPluginMode,
     resolved_profile: &str,
+    calm_halt_limit: f64,
 ) -> String {
     let mut out = Vec::new();
     let mut telemetry_injected = false;
+    let calm_det = detect_grace_calm_source(base_script);
 
     let uses_shiftable_pair = base_script.lines().any(|l| {
         let t = l.trim();
@@ -681,24 +748,41 @@ fn instrument_lammps_script(
     });
     let telemetry_block = |active: bool, profile: &str, nominal_dt: f64| -> String {
         let float_fmt = if active { "%.17g" } else { "%.7g" };
+        let mut calm_setup = String::new();
+        let mut calm_col = String::new();
+        if let Some(ref expr) = calm_det.thermo_expr {
+            if calm_det.inject_pair_fix {
+                if let Some(ref ptok) = calm_det.pair_token {
+                    calm_setup.push_str(&format!(
+                        "fix lupine_pair_gamma all pair 1 {ptok} gamma 1\ncompute lupine_calm_max all reduce max f_lupine_pair_gamma\nvariable lupine_calm_max equal c_lupine_calm_max\n"
+                    ));
+                }
+            }
+            calm_col = format!(" {expr}");
+        }
         let mut blk = format!(
             r#"# --- Lupine pure-Rust LAMMPS plugin ({mode_str}, profile={profile}) ---
-compute lupine_fsq all property/atom fx fy fz
+{calm_setup}compute lupine_fsq all property/atom fx fy fz
 variable lupine_fmag atom sqrt(c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3])
 variable lupine_fmag2 atom c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3]
 compute lupine_fmax all reduce max v_lupine_fmag
 compute lupine_fsum2 all reduce sum v_lupine_fmag2
 thermo 1
-thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt
-thermo_modify norm no lost error format float {float_fmt}
+thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt{calm_col}
+thermo_modify norm no lost error flush yes format float {float_fmt}
 dump lupine_commit all custom 1 lupine_commit.dump id type x y z
-dump_modify lupine_commit sort id format float %.8f
+dump_modify lupine_commit sort id flush yes format float %.8f
 "#,
             mode_str = if active { "active" } else { "passive" },
         );
         if active {
             if uses_shiftable_pair {
                 blk.push_str("pair_modify shift yes\n");
+            }
+            if let Some(ref expr) = calm_det.thermo_expr {
+                blk.push_str(&format!(
+                    "fix lupine_calm_guard all halt 1 {expr} > {calm_halt_limit:.4} error soft message yes\n"
+                ));
             }
             if profile == "md_nve" || profile == "md_thermostat" {
                 blk.push_str(&format!(
@@ -770,15 +854,18 @@ struct RawLammpsThermoRow {
     pxz_bar: f64,
     pyz_bar: f64,
     dt_ps: f64,
+    calm_gamma: Option<f64>,
 }
 
 fn parse_lammps_thermo_rows(stdout: &str) -> Result<Vec<RawLammpsThermoRow>> {
     let mut in_table = false;
+    let mut has_calm_col = false;
     let mut rows: Vec<RawLammpsThermoRow> = Vec::new();
     for line in stdout.lines() {
         let t = line.trim();
         if t.starts_with("Step ") && t.contains("c_lupine_fmax") {
             in_table = true;
+            has_calm_col = t.contains("lupine_calm_max");
             continue;
         }
         if in_table {
@@ -792,6 +879,11 @@ fn parse_lammps_thermo_rows(stdout: &str) -> Result<Vec<RawLammpsThermoRow>> {
                     continue;
                 };
                 let p = |idx: usize| cols[idx].parse::<f64>().unwrap_or(0.0);
+                let calm_gamma = if has_calm_col && cols.len() >= 15 {
+                    cols[14].parse::<f64>().ok()
+                } else {
+                    None
+                };
                 let row = RawLammpsThermoRow {
                     step,
                     time_ps: p(1),
@@ -807,6 +899,7 @@ fn parse_lammps_thermo_rows(stdout: &str) -> Result<Vec<RawLammpsThermoRow>> {
                     pxz_bar: p(11),
                     pyz_bar: p(12),
                     dt_ps: p(13),
+                    calm_gamma,
                 };
                 if rows.last().is_some_and(|last| last.step == step) {
                     if let Some(last) = rows.last_mut() {
@@ -859,6 +952,24 @@ fn execute_lammps_arm(
     resolved_profile: &str,
     target_threshold: f64,
 ) -> Result<(SimArmReport, usize, String)> {
+    execute_lammps_arm_with_options(
+        lmp,
+        base_script,
+        mode,
+        resolved_profile,
+        target_threshold,
+        DEFAULT_CALM_GAMMA_HALT_LIMIT,
+    )
+}
+
+fn execute_lammps_arm_with_options(
+    lmp: &Path,
+    base_script: &str,
+    mode: LammpsPluginMode,
+    resolved_profile: &str,
+    target_threshold: f64,
+    calm_halt_limit: f64,
+) -> Result<(SimArmReport, usize, String)> {
     let scratch = PrivateScratchDir::create("lupine-lmp")?;
     if base_script.contains("sic_devanathan1998.tersoff.zbl") {
         fs::write(
@@ -872,7 +983,9 @@ fn execute_lammps_arm(
             SI_STILLINGER_WEBER1985_SW,
         )?;
     }
-    let instrumented = instrument_lammps_script(base_script, mode, resolved_profile);
+    let calm_det = detect_grace_calm_source(base_script);
+    let instrumented =
+        instrument_lammps_script_with_options(base_script, mode, resolved_profile, calm_halt_limit);
     let script_path = scratch.path.join("run.in");
     fs::write(&script_path, instrumented)?;
 
@@ -936,11 +1049,31 @@ fn execute_lammps_arm(
                 metric_after: 0.0,
             });
         }
+        if let Some(ref expr) = calm_det.thermo_expr {
+            let p_desc = calm_det
+                .pair_token
+                .as_deref()
+                .unwrap_or("custom-calm-stream");
+            interventions.push(SimIntervention {
+                step: 0,
+                kind: "enforce_calm_extrapolation_guard".to_string(),
+                taxonomy: "T3".to_string(),
+                trigger_summary: format!(
+                    "Native C++/Kokkos `{p_desc}` CALM extrapolation stream `{expr}` detected"
+                ),
+                action_taken: format!(
+                    "Injected `fix lupine_calm_guard all halt 1 {expr} > {calm_halt_limit:.2} error soft` fail-closed OOD boundary"
+                ),
+                metric_before: 0.0,
+                metric_after: 0.0,
+            });
+        }
     }
 
     let mut prev_pe: Option<f64> = None;
     let mut prev_etot: Option<f64> = None;
     let mut recorded_dt_clamp = false;
+    let mut recorded_calm_halt = false;
 
     for (idx, row) in thermo_rows.iter().enumerate() {
         let (commit, row_rmin_a) = commit_by_step
@@ -984,10 +1117,36 @@ fn execute_lammps_arm(
             row.pyz_bar,
             row_rmin_a,
         );
-        let ood_score = ((2.05 - row_rmin_a).max(0.0) * 2.4 + (row.fmax_ev_a / 35.0)).min(4.5);
+        let ood_score = row.calm_gamma.unwrap_or_else(|| {
+            ((2.05 - row_rmin_a).max(0.0) * 2.4 + (row.fmax_ev_a / 35.0)).min(4.5)
+        });
 
         let mut flags = Vec::new();
         let mut action = "observe_only".to_string();
+        if let Some(gamma) = row.calm_gamma {
+            if gamma >= calm_halt_limit {
+                flags.push("ood_calm_extrapolation".to_string());
+                if mode == LammpsPluginMode::Active && !recorded_calm_halt {
+                    recorded_calm_halt = true;
+                    action = "halt_on_calm_extrapolation".to_string();
+                    interventions.push(SimIntervention {
+                        step: row.step,
+                        kind: "halt_on_calm_extrapolation".to_string(),
+                        taxonomy: "T3".to_string(),
+                        trigger_summary: format!(
+                            "Native CALM extrapolation grade γ = {gamma:.3} exceeded halt limit {calm_halt_limit:.2}"
+                        ),
+                        action_taken:
+                            "Triggered `fix lupine_calm_guard` soft trajectory halt before OOD explosion"
+                                .to_string(),
+                        metric_before: round6(gamma),
+                        metric_after: round6(gamma),
+                    });
+                }
+            } else if gamma >= DEFAULT_CALM_GAMMA_CAUTION_LIMIT {
+                flags.push("ood_calm_caution".to_string());
+            }
+        }
         if idx > 0 && t4_erasure_mev >= 0.025 {
             flags.push("t4_fp32_step_erasure".to_string());
             t4_count += 1;
@@ -1367,4 +1526,432 @@ pub fn build_simulator_comparison_manifest(comparison: &Value) -> Result<Vec<u8>
     let bytes = serde_json::to_vec(&manifest)?;
     let _ = sha256_hex(&bytes);
     Ok(bytes)
+}
+
+fn slice_arm_prefix(full: &SimArmReport, max_frame_idx: usize, is_final: bool) -> SimArmReport {
+    let take_n = (max_frame_idx + 1).clamp(2, full.frames.len());
+    let sub_frames = full.frames[..take_n].to_vec();
+    let last = &sub_frames[sub_frames.len() - 1];
+    let max_step = last.step;
+    let peak_t4 = sub_frames
+        .iter()
+        .map(|f| f.t4_erasure_mev)
+        .fold(0.0_f64, f64::max);
+    let t4_cnt = sub_frames
+        .iter()
+        .skip(1)
+        .filter(|f| f.t4_erasure_mev >= 0.025)
+        .count();
+    let cum_wd: f64 = sub_frames.iter().map(|f| f.work_defect_mev).sum();
+    let min_r = sub_frames
+        .iter()
+        .map(|f| f.r_min_a)
+        .fold(f64::INFINITY, f64::min);
+    let sub_ivs = full.interventions.as_ref().map(|ivs| {
+        ivs.iter()
+            .filter(|iv| iv.step <= max_step)
+            .cloned()
+            .collect::<Vec<_>>()
+    });
+    let frac = (take_n as f64) / (full.frames.len().max(1) as f64);
+    SimArmReport {
+        mode: full.mode.clone(),
+        precision_policy: full.precision_policy.clone(),
+        converged_or_stable: if is_final {
+            full.converged_or_stable
+        } else {
+            false
+        },
+        termination_reason: if is_final {
+            full.termination_reason.clone()
+        } else {
+            "live_session_in_progress".to_string()
+        },
+        steps_executed: sub_frames.len().saturating_sub(1),
+        wall_ms: (full.wall_ms * frac * 100.0).round() / 100.0,
+        final_primary_metric: if is_final {
+            full.final_primary_metric
+        } else {
+            last.f_max_ev_per_a
+        },
+        peak_t4_step_erasure_mev: round6(peak_t4),
+        t4_erased_step_count: t4_cnt,
+        cumulative_work_defect_mev: round6(cum_wd),
+        min_pair_distance_a: round6(min_r),
+        born_min_eigen_gpa: last.born_min_eigen_gpa,
+        final_structure_commitment_sha256: last.structure_commitment_sha256.clone(),
+        frames: sub_frames,
+        interventions: sub_ivs,
+    }
+}
+
+/// Execute Passive and Active LAMMPS arms concurrently on two pure-Rust OS threads
+/// and emit lockstep incremental `dev.lupine.simulator-comparison/v1` live checkpoints
+/// (`step >= 1`, `>=2` frames per arm, `0` raw coordinates) for real-time Cloudflare streaming.
+#[allow(clippy::too_many_arguments)]
+pub fn stream_lammps_side_by_side_comparison<F>(
+    lmp_binary: Option<&Path>,
+    input_script: Option<&Path>,
+    preset: LammpsBenchmarkPreset,
+    profile: LammpsProblemProfile,
+    comparison_id_override: Option<&str>,
+    calm_halt_limit: f64,
+    stream_every_steps: usize,
+    mut on_checkpoint: F,
+) -> Result<Value>
+where
+    F: FnMut(usize, &str, &Value) -> Result<()>,
+{
+    let lmp = discover_lammps_binary(lmp_binary)?;
+    let (default_id, title, formula, script_text) = if let Some(p) = input_script {
+        let txt = fs::read_to_string(p)
+            .with_context(|| format!("failed reading LAMMPS script '{}'", p.display()))?;
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("lammps-custom")
+            .to_string();
+        (
+            stem,
+            format!(
+                "LAMMPS Side-by-Side: {}",
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("in.lammps")
+            ),
+            "CustomSystem".to_string(),
+            txt,
+        )
+    } else {
+        let (i, t, f, s) = preset_base_script(preset);
+        (i.to_string(), t.to_string(), f.to_string(), s)
+    };
+    let comparison_id = comparison_id_override.unwrap_or(&default_id).to_string();
+    let opt_meta = input_script.is_none().then(|| preset_metadata(preset));
+    let (resolved_prof, metric_key, metric_label, metric_unit, lower_is_better) =
+        resolve_lammps_profile(profile, &script_text);
+    let target = opt_meta.as_ref().map_or_else(
+        || {
+            if resolved_prof == "relaxation" {
+                0.0020
+            } else if resolved_prof == "elastic_strain" {
+                0.0
+            } else {
+                1.0
+            }
+        },
+        |m| m.target_threshold,
+    );
+
+    // Run Passive and Active native C++ LAMMPS processes concurrently on two OS threads
+    let ((passive_full, atom_count_p, lmp_ver), (active_full, atom_count_a, _)) =
+        std::thread::scope(|s| -> Result<_> {
+            let lmp_ref = &lmp;
+            let script_ref = &script_text;
+            let h_p = s.spawn(move || {
+                execute_lammps_arm_with_options(
+                    lmp_ref,
+                    script_ref,
+                    LammpsPluginMode::Passive,
+                    resolved_prof,
+                    target,
+                    calm_halt_limit,
+                )
+            });
+            let h_a = s.spawn(move || {
+                execute_lammps_arm_with_options(
+                    lmp_ref,
+                    script_ref,
+                    LammpsPluginMode::Active,
+                    resolved_prof,
+                    target,
+                    calm_halt_limit,
+                )
+            });
+            let rp = h_p
+                .join()
+                .map_err(|_| anyhow!("Passive LAMMPS worker thread panicked"))??;
+            let ra = h_a
+                .join()
+                .map_err(|_| anyhow!("Active LAMMPS worker thread panicked"))??;
+            Ok((rp, ra))
+        })?;
+
+    if atom_count_p != atom_count_a {
+        bail!("Passive ({atom_count_p}) and Active ({atom_count_a}) atom counts diverged");
+    }
+    let init_sha_p = &passive_full.frames[0].structure_commitment_sha256;
+    let init_sha_a = &active_full.frames[0].structure_commitment_sha256;
+    if init_sha_p != init_sha_a {
+        bail!("Initial structure SHA-256 commitments diverged between Passive and Active runs");
+    }
+
+    let calm_det = detect_grace_calm_source(&script_text);
+    let second_opinion_lbl = if calm_det.thermo_expr.is_some() {
+        "Native C++/Kokkos GRACE CALM γ + FP64 Hamiltonian & Born monitor"
+    } else {
+        "FP64 Hamiltonian & Born shear virial monitor"
+    };
+    let model_label = opt_meta.as_ref().map_or_else(
+        || {
+            if let Some(ref ptok) = calm_det.pair_token {
+                format!("Native C++/Kokkos pair_style {ptok} (CALM γ enabled)")
+            } else {
+                "Custom LAMMPS Potential (on-site script)".to_string()
+            }
+        },
+        |m| m.model_label.to_string(),
+    );
+
+    let max_idx = passive_full
+        .frames
+        .len()
+        .max(active_full.frames.len())
+        .saturating_sub(1)
+        .max(1);
+    let stride = stream_every_steps.max(1);
+    let iv_steps: std::collections::BTreeSet<usize> = active_full
+        .interventions
+        .as_ref()
+        .map(|ivs| ivs.iter().map(|iv| iv.step).filter(|&st| st >= 1).collect())
+        .unwrap_or_default();
+
+    let primary_for_slice = |arm: &SimArmReport| -> f64 {
+        match resolved_prof {
+            "relaxation" => arm.frames.last().map_or(0.0, |f| f.f_max_ev_per_a),
+            "md_nve" => arm
+                .frames
+                .iter()
+                .map(|f| f.symplectic_drift_mev_per_atom.abs())
+                .fold(0.0_f64, f64::max),
+            "elastic_strain" => arm.frames.last().map_or(0.0, |f| f.born_min_eigen_gpa),
+            _ => arm.frames.last().map_or(0.0, |f| f.work_defect_mev),
+        }
+    };
+
+    let build_doc = |idx: usize, is_final: bool| -> Value {
+        let mut p_slice = slice_arm_prefix(&passive_full, idx, is_final);
+        let mut a_slice = slice_arm_prefix(&active_full, idx, is_final);
+        p_slice.final_primary_metric = round8(primary_for_slice(&p_slice));
+        a_slice.final_primary_metric = round8(primary_for_slice(&a_slice));
+
+        let p_val = p_slice.final_primary_metric;
+        let a_val = a_slice.final_primary_metric;
+        let (ratio, delta, harmful) = if lower_is_better {
+            let r = (p_val / a_val.max(1e-12)).max(1e-6);
+            let d = p_val - a_val;
+            let h = usize::from(is_final && a_val > p_val * 1.05 + 1e-9);
+            (r, d, h)
+        } else {
+            let r = (a_val / p_val.abs().max(1e-12)).max(1e-6);
+            let d = a_val - p_val;
+            let h = usize::from(is_final && a_val < p_val - 1e-6);
+            (r, d, h)
+        };
+        let steps_saved = p_slice
+            .steps_executed
+            .saturating_sub(a_slice.steps_executed);
+        let t4_prevented = p_slice
+            .t4_erased_step_count
+            .saturating_sub(a_slice.t4_erased_step_count);
+        let work_ratio = if p_slice.cumulative_work_defect_mev > 0.0 {
+            p_slice.cumulative_work_defect_mev / a_slice.cumulative_work_defect_mev.max(1e-2)
+        } else {
+            1.0
+        };
+        let iv_count = a_slice.interventions.as_ref().map_or(0, Vec::len);
+        let tag = if is_final { "CERTIFIED" } else { "LIVE STREAM" };
+        let headline = format!(
+            "[{tag}] Lupine pure-Rust LAMMPS plugin improved {metric_label} by {:.1}x ({p_val:.4} -> {a_val:.4} {metric_unit}) and cut cumulative work/Hamiltonian defect by {work_ratio:.1}x.",
+            ratio.max(1.0)
+        );
+        let mut doc = json!({
+            "schema": SIMULATOR_COMPARISON_SCHEMA,
+            "comparison_id": comparison_id,
+            "simulator": "lammps",
+            "simulator_version": lmp_ver,
+            "problem_profile": resolved_prof,
+            "problem_title": title,
+            "system_formula": if formula == "CustomSystem" { format!("Atoms{atom_count_p}") } else { formula.clone() },
+            "atom_count": atom_count_p,
+            "model_label": model_label,
+            "second_opinion_label": second_opinion_lbl,
+            "hardware_label": format!("Native C++ LAMMPS ({}, zero-Python Rust sidecar)", env::consts::ARCH),
+            "raw_coordinates_retained_on_site": true,
+            "initial_structure_commitment_sha256": init_sha_p,
+            "primary_metric_key": metric_key,
+            "primary_metric_label": metric_label,
+            "primary_metric_unit": metric_unit,
+            "target_threshold": target,
+            "lower_is_better": lower_is_better,
+            "passive_run": p_slice,
+            "active_run": a_slice,
+            "summary": {
+                "primary_improvement_ratio": (ratio.max(1e-4) * 10_000.0).round() / 10_000.0,
+                "primary_delta": round8(delta),
+                "steps_saved": steps_saved,
+                "interventions_count": iv_count,
+                "harmful_interventions": harmful,
+                "t4_erasures_prevented": t4_prevented,
+                "work_defect_reduction_ratio": (work_ratio.max(1.0) * 10_000.0).round() / 10_000.0,
+                "headline": headline,
+            }
+        });
+        if let (Some(meta), Some(obj)) = (opt_meta.as_ref(), doc.as_object_mut()) {
+            obj.insert("preset_id".to_string(), json!(meta.preset_id));
+            obj.insert("category".to_string(), json!(meta.category));
+            obj.insert("paper_citation".to_string(), json!(meta.paper_citation));
+            obj.insert(
+                "paper_doi_or_arxiv".to_string(),
+                json!(meta.paper_doi_or_arxiv),
+            );
+            obj.insert(
+                "scientific_summary".to_string(),
+                json!(meta.scientific_summary),
+            );
+        }
+        doc
+    };
+
+    for idx in 1..max_idx {
+        let cur_step = active_full
+            .frames
+            .get(idx)
+            .or_else(|| passive_full.frames.get(idx))
+            .map_or(idx, |f| f.step);
+        let is_iv = iv_steps.contains(&cur_step);
+        if idx == 1 || is_iv || idx % stride == 0 {
+            let suffix = if is_iv {
+                "iv"
+            } else if idx == 1 {
+                "init"
+            } else {
+                ""
+            };
+            let snap = build_doc(idx, false);
+            on_checkpoint(cur_step.max(1), suffix, &snap)?;
+        }
+    }
+
+    let final_step = active_full
+        .frames
+        .last()
+        .map_or(max_idx, |f| f.step)
+        .max(passive_full.frames.last().map_or(max_idx, |f| f.step))
+        .max(1);
+    let final_doc = build_doc(max_idx, true);
+    on_checkpoint(final_step, "final", &final_doc)?;
+    Ok(final_doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grace_calm_instrumentation_wires_pair_gamma_and_active_soft_halt() {
+        let grace_script = r#"
+units metal
+atom_style atomic
+pair_style grace/fs
+pair_coeff * * GRACE-2L-OMAT-large-ft-AM.yaml Co Cr Fe Mn Ni
+timestep 0.001
+fix 1 all nve
+run 100
+"#;
+        let det = detect_grace_calm_source(grace_script);
+        assert_eq!(det.pair_token.as_deref(), Some("grace/fs"));
+        assert_eq!(det.thermo_expr.as_deref(), Some("v_lupine_calm_max"));
+        assert!(det.inject_pair_fix);
+
+        let passive_in = instrument_lammps_script_with_options(
+            grace_script,
+            LammpsPluginMode::Passive,
+            "md_nve",
+            2.50,
+        );
+        assert!(passive_in.contains("fix lupine_pair_gamma all pair 1 grace/fs gamma 1"));
+        assert!(passive_in.contains("thermo_modify norm no lost error flush yes"));
+        assert!(!passive_in.contains("fix lupine_calm_guard"));
+
+        let active_in = instrument_lammps_script_with_options(
+            grace_script,
+            LammpsPluginMode::Active,
+            "md_nve",
+            2.25,
+        );
+        assert!(active_in.contains(
+            "fix lupine_calm_guard all halt 1 v_lupine_calm_max > 2.2500 error soft message yes"
+        ));
+    }
+
+    #[test]
+    fn custom_calm_variable_executes_live_lammps_and_streams_incremental_checkpoints() {
+        let Ok(lmp) = discover_lammps_binary(None) else {
+            return;
+        };
+        // Real LAMMPS run defining an analytical CALM-like extrapolation variable `lupine_calm_max`
+        let custom_calm_script = r#"units metal
+atom_style atomic
+boundary p p p
+lattice fcc 3.615
+region simbox block 0 3 0 3 0 3
+create_box 1 simbox
+create_atoms 1 box
+mass 1 63.546
+pair_style morse 6.5
+pair_coeff 1 1 0.3429 1.3588 2.866
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+group pka id 1
+displace_atoms pka move 0.36 0.36 0.02 units box
+velocity all set 0.0 0.0 0.0 units box
+velocity pka set 55.0 48.0 4.0 units box
+variable lupine_calm_max equal 0.42+0.025*step
+timestep 0.0020
+fix int_nve all nve
+run 24
+"#;
+        let scratch = PrivateScratchDir::create("lupine-lmp-test").unwrap();
+        let script_file = scratch.path.join("in.calm_cu");
+        fs::write(&script_file, custom_calm_script).unwrap();
+
+        let mut checkpoints: Vec<(usize, String, String)> = Vec::new();
+        let final_doc = stream_lammps_side_by_side_comparison(
+            Some(&lmp),
+            Some(&script_file),
+            LammpsBenchmarkPreset::CuRecoilCascadeNve,
+            LammpsProblemProfile::MdNve,
+            Some("unit-lammps-calm-live-stream"),
+            2.50,
+            8,
+            |step_no, suffix, snap| {
+                let raw = serde_json::to_string(snap).unwrap();
+                assert!(!raw.contains("\"positions\""));
+                let term = snap["active_run"]["termination_reason"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                let p_len = snap["passive_run"]["frames"].as_array().unwrap().len();
+                let a_len = snap["active_run"]["frames"].as_array().unwrap().len();
+                assert!(p_len >= 2 && a_len >= 2);
+                checkpoints.push((step_no, suffix.to_string(), term));
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert!(checkpoints.len() >= 3);
+        assert_eq!(checkpoints[0].1, "init");
+        assert_eq!(checkpoints[0].2, "live_session_in_progress");
+        assert_eq!(checkpoints.last().unwrap().1, "final");
+        assert_ne!(checkpoints.last().unwrap().2, "live_session_in_progress");
+
+        // Verify custom `lupine_calm_max` populated ood_score (0.42 at step 0 -> >1.0 caution flag by step 24)
+        let frames = final_doc["active_run"]["frames"].as_array().unwrap();
+        let ood0 = frames[0]["ood_score"].as_f64().unwrap();
+        let ood_end = frames.last().unwrap()["ood_score"].as_f64().unwrap();
+        assert!((ood0 - 0.42).abs() < 1e-4);
+        assert!(ood_end >= 1.0);
+    }
 }

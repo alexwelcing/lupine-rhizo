@@ -2,7 +2,7 @@
 
 **Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens directly on 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
 
-**[Download 0.5.1](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.5.1)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.5.1/Lupine-0.5.1-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
+**[Download 0.6.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.6.0)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.6.0/Lupine-0.6.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
 
 ## Find the gap the tolerance missed
 
@@ -46,14 +46,14 @@ The [independent replay](verification/README.md) generates a Lean check of both 
 
 ## Install
 
-Download the [0.5.1 preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.5.1) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.5.1/SHA256SUMS). Studies saved in 0.1.x, 0.2.x and 0.3.x remain readable.
+Download the [0.6.0 preview](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.6.0) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.6.0/SHA256SUMS). Studies saved in 0.1.x, 0.2.x and 0.3.x remain readable.
 
 | Platform | Local & cloud packages and requirements |
 | --- | --- |
 | Cloudflare WebAssembly | Build with `python3 cloudflare/build_web.py` and deploy via `wrangler deploy` in `desktop/cloudflare` (`nsh-platform-web` Rust-to-WASM with live Cloud GPU dispatch and streaming IEEE-754 replay). |
-| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-0.5.1-durable-tools-linux-x86_64-musl.tar.gz`. |
+| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-0.6.0-durable-tools-linux-x86_64-musl.tar.gz`. |
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
-| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-0.5.1-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
+| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-0.6.0-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
 
 The [published packages and both live CPU engines](verification/README.md#platform-status-for-020) passed on Ubuntu x64, Windows Server x64, Apple silicon and Intel Mac. Windows is unsigned. The experimental universal Mac ZIP is ad hoc signed and lacks notarization. Keep system protections enabled. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
 

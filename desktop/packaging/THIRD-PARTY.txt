@@ -1,5 +1,5 @@
 Lupine dependency notices
-Cargo.lock SHA-256 1218826bdaacbd7adf73b045bf226328144a8dbc90aea09b6c9afb14b46728a6
+Cargo.lock SHA-256 bea806e7d79ea29e94f6e0145e9acf762d0e2aaf02a719dbe25794f47db78446
 
 This inventory includes build tools and dependencies for other targets.
 Numbers in brackets identify the license texts and notices below.

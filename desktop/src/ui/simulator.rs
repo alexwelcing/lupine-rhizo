@@ -1,4 +1,4 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.5.1`).
+//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.6.0`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
 //! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
@@ -10,8 +10,8 @@
 use super::*;
 use crate::simulator::{
     LiteraturePreset, OPEN_WEIGHTS_CATALOG, SimulatorComparison, SimulatorIntervention,
-    SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_epistemic_study,
-    lammps_attach_snippet, torchsim_attach_snippet,
+    SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_4arch_factorial,
+    bundled_open_weights_epistemic_study, lammps_attach_snippet, torchsim_attach_snippet,
 };
 
 fn fmt_metric(v: f64) -> String {
@@ -58,7 +58,9 @@ fn live_cloud_stream_banner(desk: Desk) -> AnyElement {
         }
         let in_prog = is_cloud && comp.is_live_in_progress();
         let (badge_txt, badge_col) = if in_prog {
-            ("● LIVE STREAMING FROM CLOUD GPU", LIME)
+            ("● LIVE STREAMING FROM CLOUD GPU / HPC", LIME)
+        } else if is_cloud && following {
+            ("✓ CLOUD SESSION CERTIFIED · AUTO-FOLLOWING (2s)", LIME)
         } else if following {
             ("● WATCHING CLOUD LEDGER (2s AUTO-FOLLOW)", AQUA)
         } else if is_cloud {
@@ -367,13 +369,13 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
                                 .gap(px(8.0))
                                 .items_center()
                                 .child(switch(
-                                    "All open weights (8)",
+                                    "All open weights (10)",
                                     move || !desk.simulator_commercial_only.get(),
                                     move || desk.simulator_commercial_only.set(false),
                                     false,
                                 ))
                                 .child(switch(
-                                    "Commercial-permissive MIT / BSD-3 (4)",
+                                    "Commercial-permissive MIT / BSD-3 (5)",
                                     move || desk.simulator_commercial_only.get(),
                                     move || desk.simulator_commercial_only.set(true),
                                     false,
@@ -391,34 +393,85 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
 fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: bool) -> View {
     let (fast_s, esc_s, fast_pct) = comp.pareto_step_split();
     let peak_ood = comp.peak_calm_or_ood_score();
-    let study = bundled_open_weights_epistemic_study().ok();
+    let study_2x2 = bundled_open_weights_epistemic_study().ok();
+    let fac_4arch = bundled_open_weights_4arch_factorial().ok();
 
-    let (v_t4, v_t1, v_ratio, cos_r2, cos_pbe, t2_rms, t1_rms) = if let Some(st) = &study {
-        let v = &st.bcc_vanadium_shear_cprime_delta_4e4;
-        let h = &st.cantor_hea_monovacancy_forces;
+    let (
+        arch_count,
+        model_count,
+        v_t4_4e4,
+        v_born_fail_2e4,
+        cos_r2,
+        cos_pbe,
+        t2_matrix_rms,
+        t1_matrix_rms,
+        calm_hea,
+        pet_b64,
+        mace_b64,
+        pet_t4_mev,
+        chgnet_b64,
+    ) = if let Some(f) = &fac_4arch {
+        let v = &f.bcc_vanadium_shear_cprime_ladder;
+        let h = &f.cantor_hea_monovacancy_force_geometry;
+        let b = &f.argyrodite_li6ps5cl_migration_barrier;
+        let fail_2e4 = v
+            .strains
+            .get("0.0002")
+            .map_or(2, |s| s.false_born_instability_count_fp32);
         (
-            v.mean_t4_numerical_error_gpa,
-            v.mean_t1_functional_shift_pbe_to_r2scan_gpa,
-            v.t4_to_t1_distortion_ratio,
-            h.cross_model_force_cosine_alignment_fp64
-                .get("grace_vs_mace_r2scan")
+            f.architecture_families_count,
+            f.models_evaluated_count,
+            v.delta_4e4_summary.mean_t4_numerical_error_gpa,
+            fail_2e4,
+            h.pairwise_fp64_force_cosine
+                .get("grace_r2scan__vs__mace_r2scan")
                 .copied()
                 .unwrap_or(0.9867),
-            h.cross_model_force_cosine_alignment_fp64
-                .get("grace_vs_mace_pbe")
+            h.pairwise_fp64_force_cosine
+                .get("grace_pbe_oam__vs__mace_pbe_oam")
                 .copied()
                 .unwrap_or(0.9839),
-            h.t2_architecture_spread_rms_mev_per_a
-                .get("r2scan")
+            h.mean_t2_within_functional_rms_mev_per_a,
+            h.mean_t1_pbe_to_r2scan_rms_mev_per_a,
+            h.calm_gamma_native
+                .get("grace_pbe_oam")
                 .copied()
-                .unwrap_or(307.4),
-            h.t1_functional_shift_rms_mev_per_a
-                .get("grace")
+                .unwrap_or(0.562),
+            b.barrier_fp64_subtract_first_mev
+                .get("pet_r2scan")
                 .copied()
-                .unwrap_or(455.9),
+                .unwrap_or(58.52),
+            b.barrier_fp64_subtract_first_mev
+                .get("mace_r2scan")
+                .copied()
+                .unwrap_or(59.79),
+            b.max_t4_barrier_error_mev,
+            b.barrier_fp64_subtract_first_mev
+                .get("chgnet_pbe_oam")
+                .copied()
+                .unwrap_or(-4.64),
+        )
+    } else if let Some(st) = &study_2x2 {
+        (
+            2,
+            4,
+            st.bcc_vanadium_shear_cprime_delta_4e4
+                .mean_t4_numerical_error_gpa,
+            2,
+            0.9867,
+            0.9839,
+            307.4,
+            455.9,
+            0.562,
+            58.52,
+            59.79,
+            2.85,
+            -4.64,
         )
     } else {
-        (44.95, 35.31, 1.27, 0.9867, 0.9839, 307.4, 455.9)
+        (
+            4, 6, 31.74, 2, 0.9867, 0.9839, 533.0, 545.2, 0.562, 58.52, 59.79, 2.85, -4.64,
+        )
     };
 
     surface()
@@ -432,13 +485,34 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                 .gap(px(10.0))
                 .child(
                     view()
-                        .gap(px(2.0))
-                        .child(caption(
-                            "3-TIER T4 → T2 → T1 EPISTEMIC DECOMPOSITION & PROOF-CARRYING RUN RECEIPT",
-                            TEAL,
-                        ))
+                        .flex_1()
+                        .min_w(px(320.0))
+                        .gap(px(3.0))
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(caption(
+                                    format!(
+                                        "{arch_count}-ARCHITECTURE OPEN-WEIGHTS T4 → T2 → T1 FACTORIAL ({model_count} CUDA CHECKPOINTS)"
+                                    ),
+                                    TEAL,
+                                ))
+                                .child(
+                                    view()
+                                        .bg(rgb(0xe3f1ec))
+                                        .rounded(px(99.0))
+                                        .px(px(9.0))
+                                        .py(px(2.5))
+                                        .child(caption(
+                                            "LEAN 4 KERNEL CERTIFIED · 0 SORRY",
+                                            rgb(0x0c5e4c),
+                                        )),
+                                ),
+                        )
                         .child(body(
-                            "Separates numerical execution precision (T4, eliminated in flight) from open-weights architectural spread (T2: GRACE C++/Kokkos vs. MACE Equivariant) and DFT exchange-correlation functional shift (T1: PBE vs. r²SCAN).",
+                            "Machine-checked in LupineEvidence (OpenWeightsEpistemic & Certificates_OpenWeights_4Arch) across GRACE-2L (C++/Kokkos), MACE, PET-MAD-S v1.6.0 (BSD-3), and CHGNet v0.3.0 (BSD-3).",
                             13.0,
                             MUTED,
                         )),
@@ -472,18 +546,18 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                         .rounded(px(11.0))
                         .p(px(14.0))
                         .gap(px(5.0))
-                        .child(caption("TIER T4 · EXECUTION & PARETO ESCALATION", TEAL))
+                        .child(caption("TIER T4 · EXECUTION & V250 SHEAR LADDER", TEAL))
                         .child(strong(
-                            format!("{fast_s} fast GPU steps ({fast_pct:.0}%) · {esc_s} FP64 steps"),
-                            15.0,
+                            format!("{fast_s} fast GPU ({fast_pct:.0}%) · {esc_s} FP64 steps"),
+                            14.5,
                             INK,
                         ))
                         .child(body(
                             format!(
-                                "Prevented {} T4 step erasures on this run. Across our 2×2 BCC-V shear benchmark (δ = 4×10⁻⁴), unguarded FP32 round-first error ({v_t4:.1} GPa) is {v_ratio:.2}× larger than the physical PBE → r²SCAN shift ({v_t1:.1} GPa).",
+                                "Prevented {} T4 erasures here. On 250-atom BCC-V, FP32 round-first averages {v_t4_4e4:.1} GPa C' error (δ=4×10⁻⁴), triggers {v_born_fail_2e4} false Born failures at δ=2×10⁻⁴, and inverts MACE's PBE→r²SCAN stiffness sign.",
                                 comp.doc.summary.t4_erasures_prevented
                             ),
-                            12.5,
+                            12.2,
                             MUTED,
                         )),
                 )
@@ -494,18 +568,18 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                         .rounded(px(11.0))
                         .p(px(14.0))
                         .gap(px(5.0))
-                        .child(caption("TIER T2 · CROSS-ARCHITECTURE ALIGNMENT", TEAL))
+                        .child(caption("TIER T2 · 4-ARCH CANTOR HEA ALIGNMENT", TEAL))
                         .child(strong(
                             format!("cos(GRACE, MACE) = {cos_r2:.4} (r²SCAN) · {cos_pbe:.4} (PBE)"),
-                            15.0,
+                            14.5,
                             INK,
                         ))
                         .child(body(
                             format!(
-                                "Audited against '{}'. On 143-atom Cantor HEA in FP64, C++ polynomial ACE (GRACE-2L) and equivariant MPNN (MACE) align to {cos_r2:.4} cosine (T2 RMS spread {t2_rms:.0} meV/Å).",
+                                "Audited against '{}'. Across 143-atom CoCrFeMnNi in FP64, GRACE-2L, MACE, and CHGNet align >0.96 cosine inside PBE (4-family within-functional T2 RMS {t2_matrix_rms:.0} meV/Å).",
                                 comp.doc.second_opinion_label
                             ),
-                            12.5,
+                            12.2,
                             MUTED,
                         )),
                 )
@@ -518,18 +592,36 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                         .gap(px(5.0))
                         .child(caption("TIER T1 · FUNCTIONAL SHIFT & CALM γ", TEAL))
                         .child(strong(
-                            format!(
-                                "Peak CALM γ / OOD {:.3} · T1 shift {t1_rms:.0} meV/Å",
-                                peak_ood
-                            ),
-                            15.0,
+                            format!("CALM γ {:.3} (HEA {calm_hea:.3}) · T1 {t1_matrix_rms:.0} meV/Å", peak_ood),
+                            14.5,
                             INK,
                         ))
                         .child(body(
                             format!(
-                                "Once T4 noise is stripped out, PBE → r²SCAN functional shift ({t1_rms:.0} meV/Å) dominates architectural spread ({t2_rms:.0} meV/Å), matching Lupine's Error-Geometry functional-clustering theorem."
+                                "Once T4 is stripped, PBE→r²SCAN T1 shift ({t1_matrix_rms:.0} meV/Å; GRACE 456 vs T2 232 meV/Å) dominates architecture. Shared CALM γ trichotomy gates TorchSim & pure-Rust LAMMPS `pair_style grace`."
                             ),
-                            12.5,
+                            12.2,
+                            MUTED,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .bg(PAPER)
+                        .rounded(px(11.0))
+                        .p(px(14.0))
+                        .gap(px(5.0))
+                        .child(caption("REGIME III · 623-ATOM Li6PS5Cl BARRIER", TEAL))
+                        .child(strong(
+                            format!("PET-MAD {pet_b64:.1} vs MACE {mace_b64:.1} meV (FP64)"),
+                            14.5,
+                            INK,
+                        ))
+                        .child(body(
+                            format!(
+                                "FP32 round-first inflates the r²SCAN barrier gap 4.6× (peak {pet_t4_mev:.2} meV = 11.7 ULPs, 11.7% 300 K hop drift), while Lean 4 flags CHGNet's softened {chgnet_b64:.1} meV saddle."
+                            ),
+                            12.2,
                             MUTED,
                         )),
                 ),

@@ -1,8 +1,9 @@
 //! Verified side-by-side Simulator Plugin models, coordinate-privacy checks,
 //! Cloudflare durable extraction, published-literature preset catalog, and live
 //! local LAMMPS side-by-side execution, Open-Weights Model & License Switchboard,
-//! 1-line live `LupineLiveHook` streaming, and 3-tier `T4 -> T2 -> T1` epistemic
-//! decomposition (`Lupine Desktop 0.5.1`, `dev.lupine.simulator-comparison/v1`).
+//! 1-line live `LupineLiveHook` streaming, pure-Rust LAMMPS `pair_style grace`
+//! `CALM γ` live streaming, and Lean-4-certified 4-architecture `T4 -> T2 -> T1`
+//! epistemic factorial (`Lupine Desktop 0.6.0`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -38,6 +39,8 @@ pub const BUNDLED_LAMMPS_FE_DUMBBELL_JSON: &[u8] =
     include_bytes!("../research/lammps_fe_dumbbell_zbl.lupine.json");
 pub const BUNDLED_OPEN_WEIGHTS_2X2_JSON: &[u8] =
     include_bytes!("../research/open_weights_2x2_t4_t2_t1.json");
+pub const BUNDLED_OPEN_WEIGHTS_4ARCH_JSON: &[u8] =
+    include_bytes!("../research/open_weights_4arch_factorial_t4_t2_t1.json");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenWeightsModelSpec {
@@ -50,7 +53,7 @@ pub struct OpenWeightsModelSpec {
     pub native_uq: &'static str,
 }
 
-pub const OPEN_WEIGHTS_CATALOG: [OpenWeightsModelSpec; 8] = [
+pub const OPEN_WEIGHTS_CATALOG: [OpenWeightsModelSpec; 10] = [
     OpenWeightsModelSpec {
         model_id: "grace-2l-oam-l",
         display_name: "GRACE-2L-OAM-L",
@@ -104,6 +107,24 @@ pub const OPEN_WEIGHTS_CATALOG: [OpenWeightsModelSpec; 8] = [
         license_spdx: "LicenseRef-ASL",
         commercial_permissive: false,
         native_uq: "Cross-family 2nd opinion",
+    },
+    OpenWeightsModelSpec {
+        model_id: "chgnet-0.3.0",
+        display_name: "CHGNet v0.3.0",
+        family: "CHGNet Crystal GNN",
+        functional: "PBE/GGA+U + Magmom",
+        license_spdx: "BSD-3-Clause",
+        commercial_permissive: true,
+        native_uq: "Magnetic moment UQ",
+    },
+    OpenWeightsModelSpec {
+        model_id: "7net-omni",
+        display_name: "SevenNet-Omni",
+        family: "SevenNet Multi-Fidelity",
+        functional: "PBE+U + r²SCAN + ωB97M",
+        license_spdx: "GPL-3.0-or-later",
+        commercial_permissive: false,
+        native_uq: "Shared-weight modal T1",
     },
     OpenWeightsModelSpec {
         model_id: "mace-off23-m",
@@ -166,6 +187,110 @@ pub fn bundled_open_weights_epistemic_study() -> Result<OpenWeightsEpistemicStud
         return Err(format!(
             "Unexpected epistemic study schema '{}'",
             study.schema
+        ));
+    }
+    Ok(study)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FactorialModelMeta {
+    pub model_id: String,
+    pub architecture_family: String,
+    pub functional: String,
+    pub license_spdx: String,
+    pub commercial_permissive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VanadiumStrainPoint {
+    pub strain_delta: f64,
+    pub cprime_fp32_round_first_gpa: std::collections::BTreeMap<String, f64>,
+    pub cprime_fp64_subtract_first_gpa: std::collections::BTreeMap<String, f64>,
+    pub abs_t4_error_gpa: std::collections::BTreeMap<String, f64>,
+    pub mean_t4_error_gpa: f64,
+    pub false_born_instability_count_fp32: usize,
+    pub false_born_instability_count_fp64: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VanadiumDelta4e4Summary {
+    pub mean_t4_numerical_error_gpa: f64,
+    pub mean_t2_cross_architecture_spread_gpa: f64,
+    pub mean_t1_functional_shift_pbe_to_r2scan_gpa: f64,
+    pub t4_to_t1_distortion_ratio: f64,
+    pub t4_to_t2_distortion_ratio: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VanadiumShearLadderStudy {
+    pub atom_count: usize,
+    pub structure_commitment_sha256: String,
+    pub volume_a3: f64,
+    pub equilibrium_total_energy_ev: std::collections::BTreeMap<String, f64>,
+    pub strains: std::collections::BTreeMap<String, VanadiumStrainPoint>,
+    pub delta_4e4_summary: VanadiumDelta4e4Summary,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CantorForceGeometryStudy {
+    pub atom_count: usize,
+    pub structure_commitment_sha256: String,
+    pub calm_gamma_native: std::collections::BTreeMap<String, f64>,
+    pub t4_single_step_force_rms_mev_per_a: std::collections::BTreeMap<String, f64>,
+    pub mean_t2_within_functional_rms_mev_per_a: f64,
+    pub mean_t2_within_functional_cosine: f64,
+    pub mean_t1_pbe_to_r2scan_rms_mev_per_a: f64,
+    pub mean_t1_pbe_to_r2scan_cosine: f64,
+    pub t1_to_t2_force_dominance_ratio: f64,
+    pub pairwise_fp64_force_cosine: std::collections::BTreeMap<String, f64>,
+    pub pairwise_fp64_force_rms_mev_per_a: std::collections::BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArgyroditeBarrierStudy {
+    pub atom_count: usize,
+    pub basin_min_commitment_sha256: String,
+    pub saddle_commitment_sha256: String,
+    pub barrier_fp64_subtract_first_mev: std::collections::BTreeMap<String, f64>,
+    pub barrier_fp32_round_first_mev: std::collections::BTreeMap<String, f64>,
+    pub t4_extensive_readout_error_mev: std::collections::BTreeMap<String, f64>,
+    pub single_fp32_ulp_at_623_atoms_mev: std::collections::BTreeMap<String, f64>,
+    pub arrhenius_300k_t4_rate_distortion_factor: std::collections::BTreeMap<String, f64>,
+    pub max_t4_barrier_error_mev: f64,
+    pub t2_architecture_range_pbe_mev: f64,
+    pub t2_architecture_range_r2scan_mev: f64,
+    pub t1_signed_shift_pbe_to_r2scan_mev: std::collections::BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenWeights4ArchFactorial {
+    pub schema: String,
+    pub hardware_label: String,
+    pub architecture_families_count: usize,
+    pub architecture_families: Vec<String>,
+    pub models_evaluated_count: usize,
+    pub models: std::collections::BTreeMap<String, FactorialModelMeta>,
+    pub bcc_vanadium_shear_cprime_ladder: VanadiumShearLadderStudy,
+    pub cantor_hea_monovacancy_force_geometry: CantorForceGeometryStudy,
+    pub argyrodite_li6ps5cl_migration_barrier: ArgyroditeBarrierStudy,
+}
+
+pub fn bundled_open_weights_4arch_factorial() -> Result<OpenWeights4ArchFactorial, String> {
+    let raw: Value = serde_json::from_slice(BUNDLED_OPEN_WEIGHTS_4ARCH_JSON)
+        .map_err(|e| format!("Invalid bundled 4-arch epistemic factorial JSON: {e}"))?;
+    assert_no_raw_coordinates(&raw, "$")?;
+    let study: OpenWeights4ArchFactorial = serde_json::from_value(raw)
+        .map_err(|e| format!("Malformed 4-arch epistemic factorial schema: {e}"))?;
+    if study.schema != "dev.lupine.open-weights-4arch-epistemic-factorial/v1" {
+        return Err(format!(
+            "Unexpected 4-arch epistemic factorial schema '{}'",
+            study.schema
+        ));
+    }
+    if study.architecture_families_count < 4 {
+        return Err(format!(
+            "Expected >= 4 open-weights architecture families, got {}",
+            study.architecture_families_count
         ));
     }
     Ok(study)
@@ -865,7 +990,9 @@ impl SimulatorComparison {
                - With Lupine (`{}`): `{:.6} {}` ({} steps, {} T4 step erasures, **{:.2}x** primary lift, {} harmful interventions)\n\
                - Selective-Precision Split: `{}` fast GPU steps ({:.1}%) + `{}` escalated IEEE-754 FP64 subtract-first steps\n\
              - **Tier T2 / T1 (Epistemic & Mechanical Audit):**\n\
-               - Peak CALM γ / Cross-Architecture Score: `{:.4}` · Final Born Shear Margin: `{:.2} GPa`\n",
+               - Peak CALM γ / Cross-Architecture Score: `{:.4}` · Final Born Shear Margin: `{:.2} GPa`\n\
+             - **Lean 4 Kernel Proof Certificates (`0 sorry`):**\n\
+               - `LupineEvidence.Shapes.OpenWeightsEpistemic` & `LupineEvidence.Discovery.Certificates_OpenWeights_4Arch` (4-family open-weights CUDA factorial: `GRACE-2L`, `MACE`, `PET-MAD-S v1.6.0`, `CHGNet v0.3.0`)\n",
             d.schema,
             d.problem_title,
             d.system_formula,
@@ -915,13 +1042,14 @@ passive, active, _ = build_open_model_adapters("grace-2l-oam-l", device="cuda")
 }
 
 pub fn lammps_attach_snippet() -> &'static str {
-    r#"# Zero-Python pure-Rust LAMMPS sidecar: passive tap, active guard, or side-by-side comparison
-lupinectl attach-lammps --input in.lammps --mode passive --profile auto
-lupinectl attach-lammps --input in.lammps --mode active  --profile auto
+    r#"# Zero-Python pure-Rust LAMMPS sidecar (supports `pair_style grace/fs` CALM gamma + classical/ZBL decks)
+lupinectl attach-lammps --input in.grace_lammps --mode passive --profile auto
+lupinectl attach-lammps --input in.grace_lammps --mode active  --calm-gamma-limit 2.5
 
-# Side-by-side comparison + live stream to Lupine Desktop (raw coordinates stay on site)
+# Lockstep side-by-side comparison + real-time live cloud streaming (raw coordinates stay on site)
 LUPINE_WORKER_URL="$LUPINE_URL" LUPINE_TENANT_TOKEN="$LUPINE_TOKEN" \
-  lupinectl compare-lammps --input in.lammps --output comparison.lupine.json --push-run-id sim-lammps-01
+  lupinectl compare-lammps --input in.grace_lammps --stream-live --calm-gamma-limit 2.5 \
+  --output comparison.lupine.json --push-run-id sim-lammps-01
 "#
 }
 
@@ -1540,7 +1668,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_2x2_epistemic_study_parses_and_contains_no_coordinates() {
+    fn bundled_2x2_and_4arch_epistemic_studies_parse_without_coordinates() {
         let study = bundled_open_weights_epistemic_study().expect("valid 2x2 epistemic study");
         assert_eq!(study.factorial_models.len(), 4);
         assert!(
@@ -1549,9 +1677,24 @@ mod tests {
                 .mean_t4_numerical_error_gpa
                 > 0.0
         );
+
+        let fac = bundled_open_weights_4arch_factorial().expect("valid 4-arch factorial study");
+        assert!(fac.architecture_families_count >= 4);
+        assert_eq!(fac.models_evaluated_count, 6);
+        assert!(
+            fac.argyrodite_li6ps5cl_migration_barrier
+                .max_t4_barrier_error_mev
+                > 2.0
+        );
+
         let comp = SimulatorComparison::bundled_torchsim_a100().expect("bundled cantor");
         let receipt = comp.format_citable_methods_receipt();
         assert!(receipt.contains("Lupine Proof-Carrying Simulation Receipt"));
         assert!(receipt.contains("0 raw coordinates exported"));
+        assert!(receipt.contains("Certificates_OpenWeights_4Arch"));
+
+        let lmp = lammps_attach_snippet();
+        assert!(lmp.contains("--stream-live"));
+        assert!(lmp.contains("--calm-gamma-limit"));
     }
 }
