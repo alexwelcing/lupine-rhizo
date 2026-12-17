@@ -173,7 +173,11 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
         let mut grid = row().flex_wrap().gap(px(11.0));
         for spec in models {
             let mid = spec.model_id;
-            let lic_color = if spec.commercial_permissive { TEAL } else { RUST };
+            let lic_color = if spec.commercial_permissive {
+                TEAL
+            } else {
+                RUST
+            };
             let lic_tag = if spec.commercial_permissive {
                 format!("{} · COMMERCIAL-SAFE", spec.license_spdx)
             } else {
@@ -202,19 +206,20 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
                         12.5,
                         INK,
                     ))
-                    .child(body(format!("Epistemic UQ: {}", spec.native_uq), 12.0, MUTED))
+                    .child(body(
+                        format!("Epistemic UQ: {}", spec.native_uq),
+                        12.0,
+                        MUTED,
+                    ))
                     .child(
                         row()
                             .justify_between()
                             .items_center()
                             .gap(px(8.0))
                             .child(caption(mid, MUTED))
-                            .child(action(
-                                "Copy CLI",
-                                false,
-                                Some(Glyph::Save),
-                                move || desk.copy_switchboard_model_cli(mid, comm_only),
-                            )),
+                            .child(action("Copy CLI", false, Some(Glyph::Save), move || {
+                                desk.copy_switchboard_model_cli(mid, comm_only)
+                            })),
                     ),
             );
         }

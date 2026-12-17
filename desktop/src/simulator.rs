@@ -163,7 +163,10 @@ pub fn bundled_open_weights_epistemic_study() -> Result<OpenWeightsEpistemicStud
     let study: OpenWeightsEpistemicStudy = serde_json::from_value(raw)
         .map_err(|e| format!("Malformed 2x2 epistemic study schema: {e}"))?;
     if study.schema != "dev.lupine.open-weights-epistemic-decomposition/v1" {
-        return Err(format!("Unexpected epistemic study schema '{}'", study.schema));
+        return Err(format!(
+            "Unexpected epistemic study schema '{}'",
+            study.schema
+        ));
     }
     Ok(study)
 }
@@ -834,7 +837,9 @@ impl SimulatorComparison {
         let (fast_s, esc_s, fast_pct) = self.pareto_step_split();
         let peak_ood = self.peak_calm_or_ood_score();
         let ref_line = match (&d.paper_citation, &d.paper_doi_or_arxiv) {
-            (Some(cit), Some(doi)) if !doi.is_empty() => format!("- **Reference Scenario:** {cit} ({doi})\n"),
+            (Some(cit), Some(doi)) if !doi.is_empty() => {
+                format!("- **Reference Scenario:** {cit} ({doi})\n")
+            }
             (Some(cit), _) => format!("- **Reference Scenario:** {cit}\n"),
             _ => String::new(),
         };
@@ -1531,7 +1536,12 @@ mod tests {
     fn bundled_2x2_epistemic_study_parses_and_contains_no_coordinates() {
         let study = bundled_open_weights_epistemic_study().expect("valid 2x2 epistemic study");
         assert_eq!(study.factorial_models.len(), 4);
-        assert!(study.bcc_vanadium_shear_cprime_delta_4e4.mean_t4_numerical_error_gpa > 0.0);
+        assert!(
+            study
+                .bcc_vanadium_shear_cprime_delta_4e4
+                .mean_t4_numerical_error_gpa
+                > 0.0
+        );
         let comp = SimulatorComparison::bundled_torchsim_a100().expect("bundled cantor");
         let receipt = comp.format_citable_methods_receipt();
         assert!(receipt.contains("Lupine Proof-Carrying Simulation Receipt"));
