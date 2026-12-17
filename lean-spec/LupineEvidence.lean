@@ -26,6 +26,7 @@ import LupineEvidence.Shapes.OpenWeightsEpistemic
 import LupineEvidence.Discovery.Certificates_LiS_Demo
 import LupineEvidence.Discovery.Certificates_LiS_V2
 import LupineEvidence.Discovery.Certificates_OpenWeights_4Arch
+import LupineEvidence.Discovery.Certificates_PairedDftElasticAnchor
 import LupineEvidence.YMatrix.Ag_chgnet
 import LupineEvidence.YMatrix.Ag_fcc_chgnet
 import LupineEvidence.YMatrix.Ag_fcc_mace_mp_medium
