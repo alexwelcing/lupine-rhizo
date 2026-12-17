@@ -1,4 +1,4 @@
-//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.5.0.
+//! Live Cloud Durable Control Plane & Datacenter GPU dispatch client for Lupine Desktop 0.5.1.
 //!
 //! Uses Native Shell's cross-platform `fetch` (`nsh_core::prelude::fetch`) so the
 //! exact same Rust verification & dispatch flow runs in Cloudflare WebAssembly
@@ -43,13 +43,27 @@ impl CloudGpuWorkload {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CloudRunListItem {
     pub run_id: String,
     pub task_id: String,
     pub status: String,
     pub completed_parts_count: usize,
     pub total_parts_count: usize,
+    #[serde(default)]
+    pub expected_runner_revision: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+pub fn filter_recent_simulator_runs(runs: &[CloudRunListItem]) -> Vec<CloudRunListItem> {
+    runs.iter()
+        .filter(|r| {
+            r.task_id == crate::durable::SIMULATOR_COMPARISON_TASK_ID && r.status == "completed"
+        })
+        .take(6)
+        .cloned()
+        .collect()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -72,7 +86,7 @@ fn normalize_base(base: &str) -> String {
 
 pub async fn list_recent_runs(api_base: &str) -> Result<Vec<CloudRunListItem>, String> {
     let base = normalize_base(api_base);
-    let url = format!("{base}?limit=10");
+    let url = format!("{base}?limit=25");
     let resp = fetch(HttpRequest::get(url).cache(HttpCache::NoCache)).await?;
     if !resp.ok() {
         return Err(format!(
@@ -147,12 +161,12 @@ async fn submit_csv_durable_batch(
             "entrypoint": entrypoint,
             "category": SCIENTIFIC_BATCH_CATEGORY,
             "fixture_id": fixture_id,
-            "source_commit": "desktop-v0.5.0",
+            "source_commit": "desktop-v0.5.1",
             "input_sha256": input_sha,
             "transformation": transformation,
             "packing": packing,
             "units": units,
-            "code_version": "lupine-v0.5.0-musl-cuda",
+            "code_version": "lupine-v0.5.1-musl-cuda",
             "dependency_lock_sha256": "0000000000000000000000000000000000000000000000000000000000000301",
             "precision": precision,
             "split": format!("{num_parts}-parts"),
@@ -191,9 +205,9 @@ pub async fn submit_active_geometry_gpu_workload(
         total_rows.max(1)
     };
     let fixture_id = if study.is_bundled_165() {
-        "cloud-desktop-v0.5.0-error-geometry-165-cells"
+        "cloud-desktop-v0.5.1-error-geometry-165-cells"
     } else {
-        "cloud-desktop-v0.5.0-partner-lab-error-geometry"
+        "cloud-desktop-v0.5.1-partner-lab-error-geometry"
     };
     submit_csv_durable_batch(
         api_base,
@@ -235,7 +249,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-errgeom",
             ERROR_GEOMETRY_TASK_ID,
             ERROR_GEOMETRY_ENTRYPOINT,
-            "cloud-desktop-v0.5.0-error-geometry-165-cells",
+            "cloud-desktop-v0.5.1-error-geometry-165-cells",
             ERROR_GEOMETRY_165_CSV,
             165_usize,
             3_usize,
@@ -248,7 +262,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-mlip",
             MLIP_REFUSAL_TASK_ID,
             MLIP_REFUSAL_ENTRYPOINT,
-            "cloud-desktop-v0.5.0-heldout-36-supercells",
+            "cloud-desktop-v0.5.1-heldout-36-supercells",
             MLIP_REFUSAL_36_CSV,
             36_usize,
             2_usize,
@@ -261,7 +275,7 @@ pub async fn submit_cloud_gpu_workload(
             "cloud-desktop-verlet",
             SIM_BATCH_TASK_ID,
             SIM_BATCH_ENTRYPOINT,
-            "cloud-desktop-v0.5.0-verlet-8-dimers",
+            "cloud-desktop-v0.5.1-verlet-8-dimers",
             RADIAL_DIMERS_8_CSV,
             8_usize,
             2_usize,

@@ -1,8 +1,9 @@
 /**
- * Cloudflare Worker hosting Lupine Desktop 0.5.0 (Rust -> WebAssembly via nsh-platform-web)
+ * Cloudflare Worker hosting Lupine Desktop 0.5.1 (Rust -> WebAssembly via nsh-platform-web)
  * and brokering least-privilege durable run inspection & GPU run submission to the
  * Lupine Durable Session Control Plane (`UPSTREAM_CONTROL_URL`) using server-held
- * tenant credentials (`DURABLE_TENANT_BEARER_TOKEN`).
+ * tenant credentials (`DURABLE_TENANT_BEARER_TOKEN`), plus caller-authenticated
+ * `/research/durable-runs*` pass-through so remote GPU simulators need only one URL.
  */
 
 const ALLOWED_SUBPATHS = [
@@ -30,13 +31,85 @@ export default {
       return jsonResponse({
         ok: true,
         service: "lupine-desktop",
-        version: "0.5.0",
+        version: "0.5.1",
         runtime: "nsh-platform-web-wasm32",
         cloud_bridge_configured: Boolean(
           (env.CONTROL_PLANE || env.UPSTREAM_CONTROL_URL) &&
             env.DURABLE_TENANT_BEARER_TOKEN,
         ),
         transport: env.CONTROL_PLANE ? "service-binding" : "https-upstream",
+      });
+    }
+
+    if (
+      url.pathname === "/research/durable-runs" ||
+      url.pathname.startsWith("/research/durable-runs/")
+    ) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Cache-Control": "no-store",
+          },
+        });
+      }
+      const callerAuth = String(request.headers.get("Authorization") ?? "").trim();
+      if (!callerAuth.startsWith("Bearer ") || callerAuth.length < 24) {
+        return jsonResponse(
+          {
+            error: "Explicit caller Bearer token is required on /research/durable-runs.",
+            reason_code: "missing_bearer_token",
+          },
+          401,
+        );
+      }
+      const hasServiceBinding = Boolean(
+        env.CONTROL_PLANE && typeof env.CONTROL_PLANE.fetch === "function",
+      );
+      const upstreamBase = hasServiceBinding
+        ? "https://durable-control.internal"
+        : String(env.UPSTREAM_CONTROL_URL ?? "")
+            .trim()
+            .replace(/\/+$/, "");
+      if (!upstreamBase) {
+        return jsonResponse(
+          {
+            error: "Upstream durable control plane is not configured.",
+            reason_code: "bridge_unconfigured",
+          },
+          503,
+        );
+      }
+      const targetUrl = `${upstreamBase}${url.pathname}${url.search}`;
+      const bodyBytes =
+        request.method === "GET" || request.method === "HEAD"
+          ? undefined
+          : await request.arrayBuffer();
+      const upstreamInit = {
+        method: request.method,
+        headers: {
+          Authorization: callerAuth,
+          "Content-Type":
+            request.headers.get("Content-Type") || "application/json; charset=utf-8",
+          Accept: "application/json",
+        },
+        body: bodyBytes,
+      };
+      const upstreamResp = hasServiceBinding
+        ? await env.CONTROL_PLANE.fetch(new Request(targetUrl, upstreamInit))
+        : await fetch(targetUrl, upstreamInit);
+      const respHeaders = new Headers();
+      respHeaders.set(
+        "Content-Type",
+        upstreamResp.headers.get("Content-Type") || "application/json; charset=utf-8",
+      );
+      respHeaders.set("Cache-Control", "no-store");
+      respHeaders.set("X-Content-Type-Options", "nosniff");
+      return new Response(upstreamResp.body, {
+        status: upstreamResp.status,
+        headers: respHeaders,
       });
     }
 

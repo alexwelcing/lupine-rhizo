@@ -28,6 +28,7 @@ torchsim = [
     "torch-sim-atomistic>=0.7.0; python_version >= '3.12'",
     "torch-sim-atomistic>=0.2.0; python_version < '3.12'",
     "grace-runtime>=0.1.4",
+    "grace-runtime-cuda12[cublas]>=0.1.4; sys_platform == 'linux'",
     "mace-torch>=0.3.16",
 ]
 

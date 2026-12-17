@@ -1,4 +1,4 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.5.0`).
+//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.5.1`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
 //! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
@@ -44,6 +44,120 @@ fn legend_dot(color: Rgba, diamond: bool) -> CanvasView {
         }
     })
     .size(px(12.0))
+}
+
+fn live_cloud_stream_banner(desk: Desk) -> AnyElement {
+    dynamic(move || {
+        let following = desk.simulator_live_follow.get();
+        let polls = desk.simulator_live_polls.get();
+        let recent = desk.cloud_sim_runs.get();
+        let comp = desk.simulator_comparison.get();
+        let is_cloud = comp.source_kind == SimulatorSourceKind::CloudSyncedSession;
+        if !following && !is_cloud && recent.is_empty() {
+            return None;
+        }
+        let in_prog = is_cloud && comp.is_live_in_progress();
+        let (badge_txt, badge_col) = if in_prog {
+            ("● LIVE STREAMING FROM CLOUD GPU", LIME)
+        } else if following {
+            ("● WATCHING CLOUD LEDGER (2s AUTO-FOLLOW)", AQUA)
+        } else if is_cloud {
+            ("✓ CLOUD GPU SESSION CERTIFIED", LIME)
+        } else {
+            ("CLOUDFLARE D1 + R2 ATTACHED SESSIONS", AQUA)
+        };
+        let active_rid = comp.cloud_run_id.clone().unwrap_or_default();
+        let frontier_step = comp.doc.active_run.steps_executed;
+        let iv_count = comp.doc.active_run.interventions.len();
+        let detail_txt = if is_cloud {
+            format!(
+                "Run {} · {} · frontier step {} · {} interventions · poll #{} · 0 raw coordinates",
+                active_rid, comp.doc.hardware_label, frontier_step, iv_count, polls
+            )
+        } else if following {
+            format!(
+                "Auto-following incoming Colab / HPC simulator checkpoints every 2.0s (poll #{} · {} recorded sessions on tenant).",
+                polls,
+                recent.len()
+            )
+        } else {
+            format!(
+                "{} attached simulator checkpoints available on Cloudflare D1 + R2 — toggle 'Live follow cloud (2s)' or select a session below.",
+                recent.len()
+            )
+        };
+
+        let mut chips_row = row().flex_wrap().items_center().gap(px(7.0));
+        if !recent.is_empty() {
+            chips_row = chips_row.child(caption("RECENT CLOUD CHECKPOINTS:", FAINT));
+            for item in recent {
+                let rid = item.run_id.clone();
+                let rid_click = rid.clone();
+                let is_active = is_cloud && active_rid == rid;
+                let short_lbl = if rid.len() > 34 {
+                    format!("…{}", &rid[rid.len() - 31..])
+                } else {
+                    rid.clone()
+                };
+                chips_row = chips_row.child(
+                    press(format!("Inspect cloud checkpoint {rid}"), move || {
+                        desk.select_cloud_simulator_run(rid_click.clone())
+                    })
+                    .bg(if is_active { LIME } else { rgb(0x1c4548) })
+                    .hover(|s| {
+                        s.bg(if is_active {
+                            rgb(0xebffc8)
+                        } else {
+                            rgb(0x26585b)
+                        })
+                    })
+                    .min_h(px(32.0))
+                    .px(px(11.0))
+                    .py(px(5.0))
+                    .rounded(px(7.0))
+                    .child(strong(
+                        short_lbl,
+                        12.5,
+                        if is_active { INK } else { ON_NIGHT },
+                    )),
+                );
+            }
+        }
+
+        Some(
+            view()
+                .bg(NIGHT)
+                .rounded(px(14.0))
+                .px(px(16.0))
+                .py(px(13.0))
+                .gap(px(9.0))
+                .selectable(true)
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            view()
+                                .gap(px(2.0))
+                                .child(caption(badge_txt, badge_col))
+                                .child(body(detail_txt, 12.5, ON_NIGHT)),
+                        )
+                        .child(switch(
+                            if following {
+                                "Pause live follow"
+                            } else {
+                                "Follow live stream (2s)"
+                            },
+                            move || desk.simulator_live_follow.get(),
+                            move || desk.toggle_live_follow_cloud(),
+                            true,
+                        )),
+                )
+                .child(chips_row),
+        )
+    })
 }
 
 fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
@@ -801,6 +915,12 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     row()
                         .flex_wrap()
                         .gap(px(8.0))
+                        .child(switch(
+                            "Live follow cloud (2s)",
+                            move || desk.simulator_live_follow.get(),
+                            move || desk.toggle_live_follow_cloud(),
+                            false,
+                        ))
                         .child(
                             action(
                                 "Sync attached cloud session",
@@ -897,6 +1017,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
             "Attach Lupine in passive (observe-only) or active (in-flight precision, work-energy & collision guard) mode to TorchSim and LAMMPS.",
         ))
         .child(selector_bar)
+        .child(live_cloud_stream_banner(desk))
         .child(open_weights_switchboard_drawer(desk))
         .child(attach_drawer(desk, narrow))
         .child(dynamic(move || {

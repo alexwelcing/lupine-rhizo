@@ -2,7 +2,7 @@
 //! Cloudflare durable extraction, published-literature preset catalog, and live
 //! local LAMMPS side-by-side execution, Open-Weights Model & License Switchboard,
 //! 1-line live `LupineLiveHook` streaming, and 3-tier `T4 -> T2 -> T1` epistemic
-//! decomposition (`Lupine Desktop 0.5.0`, `dev.lupine.simulator-comparison/v1`).
+//! decomposition (`Lupine Desktop 0.5.1`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -829,6 +829,13 @@ impl SimulatorComparison {
             .fold(0.0_f64, f64::max)
     }
 
+    pub fn is_live_in_progress(&self) -> bool {
+        self.doc
+            .active_run
+            .termination_reason
+            .contains("in_progress")
+    }
+
     pub fn format_citable_methods_receipt(&self) -> String {
         let d = &self.doc;
         let p = &d.passive_run;
@@ -899,8 +906,8 @@ from lupine_distill_runtime import LupineLiveHook, build_open_model_adapters
 
 # 1-Line live attach (lid-closed cloud streaming; raw coordinates never leave host):
 dyn = FIRE(atoms)
-hook = LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", second_opinion_model="mace-mpa-0", mode="active")
-dyn.run(fmax=5e-4)  # streams live T4 + CALM gamma checkpoints when LUPINE_WORKER_URL is set
+with LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", second_opinion_model="mace-mpa-0", mode="active") as hook:
+    dyn.run(fmax=5e-4, steps=200)  # streams live T4 + CALM gamma checkpoints when LUPINE_WORKER_URL is set
 
 # Or run a full Passive-vs-Active open-weights benchmark (pass require_commercial_permissive=True for MIT/BSD-3 only):
 passive, active, _ = build_open_model_adapters("grace-2l-oam-l", device="cuda")

@@ -389,3 +389,126 @@ def test_neb_barrier_saddle_hyperplane_and_literature_preset_registry() -> None:
     assert bundle["problem_profile"] == "neb_barrier"
     assert bundle["active_run"]["final_primary_metric"] < bundle["passive_run"]["final_primary_metric"]
     assert bundle["summary"]["harmful_interventions"] == 0
+
+
+@pytest.mark.unit
+def test_live_hook_async_background_streaming_and_counterfactual_shadow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ase.optimize import FIRE
+    import lupine_distill_runtime.simulator_plugin as sp
+
+    pushed: list[tuple[str, dict[str, object]]] = []
+
+    def _fake_push(
+        comparison: dict[str, object],
+        *,
+        worker_url: str,
+        tenant_token: str,
+        run_id: str | None = None,
+        runner_revision: str = "",
+        source_commit: str = "",
+        device_provenance: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        assert_no_raw_coordinates(comparison)
+        rid = str(run_id or "auto")
+        pushed.append((rid, comparison))
+        return {"run_id": rid, "run_status": "completed", "receipt_id": f"rcpt-{len(pushed)}"}
+
+    monkeypatch.setattr(sp, "push_simulator_comparison_to_cloudflare", _fake_push)
+
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    del atoms[0]
+    rng = np.random.default_rng(19)
+    atoms.positions += rng.normal(0.0, 0.04, size=atoms.positions.shape)
+    atoms.calc = EMT()
+
+    adapter = _make_noisy_tf32_like_adapter(can_upgrade=True)
+    dyn = FIRE(atoms, logfile=None)
+    with LupineLiveHook.attach(
+        dyn,
+        atoms,
+        model="grace-2l-oam-l",
+        mode="active",
+        adapter=adapter,
+        hardware_label="Tesla T4 (sm_75, CUDA 12.8)",
+        worker_url="https://durable-control.example.invalid",
+        tenant_token="tenant_placeholder_token",
+        run_id="live-unit-hook",
+        stream_every_steps=4,
+        async_stream=True,
+        thresholds=PluginThresholds(target_fmax_ev_per_a=0.002, t4_erasure_trigger_mev=0.10),
+    ) as hook:
+        dyn.run(fmax=0.015, steps=14)
+
+    assert len(hook.cloud_receipts) >= 2
+    assert pushed[-1][0].endswith("-final")
+    final_bundle = hook.to_comparison_bundle()
+    assert_no_raw_coordinates(final_bundle)
+    assert final_bundle["hardware_label"] == "Tesla T4 (sm_75, CUDA 12.8)"
+    assert final_bundle["passive_run"]["precision_policy"] == "counterfactual_fp32_readout_shadow_floor"
+    assert len(final_bundle["passive_run"]["frames"]) == len(final_bundle["active_run"]["frames"])
+
+
+@pytest.mark.unit
+def test_stream_live_side_by_side_relaxation_emits_incremental_checkpoints(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lupine_distill_runtime.simulator_plugin as sp
+
+    snapshots: list[tuple[int, str]] = []
+    cloud_pushes: list[str] = []
+
+    def _fake_push(
+        comparison: dict[str, object],
+        *,
+        worker_url: str,
+        tenant_token: str,
+        run_id: str | None = None,
+        runner_revision: str = "",
+        source_commit: str = "",
+        device_provenance: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        assert_no_raw_coordinates(comparison)
+        rid = str(run_id or "auto")
+        cloud_pushes.append(rid)
+        return {"run_id": rid, "run_status": "completed"}
+
+    monkeypatch.setattr(sp, "push_simulator_comparison_to_cloudflare", _fake_push)
+
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    del atoms[0]
+    atoms.positions[0] += np.array([0.14, -0.09, 0.05])
+
+    def _on_snap(step_no: int, snap: dict[str, object]) -> None:
+        assert_no_raw_coordinates(snap)
+        active = snap["active_run"]
+        assert isinstance(active, dict)
+        snapshots.append((step_no, str(active["termination_reason"])))
+
+    bundle = sp.stream_live_side_by_side_relaxation(
+        comparison_id="unit-live-side-by-side",
+        problem_title="Live Side-by-Side Cu Defect Stream",
+        initial_atoms=atoms,
+        passive_adapter=_make_noisy_tf32_like_adapter(can_upgrade=False),
+        active_adapter=_make_noisy_tf32_like_adapter(can_upgrade=True),
+        hardware_label="NVIDIA A100-SXM4-40GB (sm_80, CUDA 12.8)",
+        max_steps=36,
+        thresholds=PluginThresholds(target_fmax_ev_per_a=0.002, stall_window_steps=5),
+        worker_url="https://durable-control.example.invalid",
+        tenant_token="tenant_placeholder_token",
+        run_id="live-sbs-unit",
+        stream_every_steps=8,
+        async_stream=False,
+        on_snapshot=_on_snap,
+    )
+
+    assert len(snapshots) >= 3
+    assert snapshots[0][0] == 1
+    assert snapshots[0][1] == "live_session_in_progress"
+    assert snapshots[-1][1] != "live_session_in_progress"
+    assert len(cloud_pushes) == len(snapshots)
+    assert "-s0001-" in cloud_pushes[0]
+    assert cloud_pushes[-1].endswith("-final")
+    assert bundle["active_run"]["final_primary_metric"] < bundle["passive_run"]["final_primary_metric"]
+    assert bundle["summary"]["harmful_interventions"] == 0

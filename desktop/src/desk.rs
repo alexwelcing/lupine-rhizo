@@ -214,6 +214,10 @@ pub struct Desk {
     pub simulator_switchboard_open: Signal<bool>,
     pub simulator_commercial_only: Signal<bool>,
     pub simulator_lammps_busy: Signal<bool>,
+    pub simulator_live_follow: Signal<bool>,
+    pub simulator_live_polling: Signal<bool>,
+    pub simulator_live_polls: Signal<u64>,
+    pub cloud_sim_runs: Signal<Vec<cloud::CloudRunListItem>>,
     pub analysis: Signal<Arc<Analysis>>,
     pub geometry_study: Signal<Arc<GeometryStudy>>,
     pub selected_element: Signal<usize>,
@@ -267,6 +271,10 @@ impl Desk {
             simulator_switchboard_open: signal(false),
             simulator_commercial_only: signal(false),
             simulator_lammps_busy: signal(false),
+            simulator_live_follow: signal(false),
+            simulator_live_polling: signal(false),
+            simulator_live_polls: signal(0),
+            cloud_sim_runs: signal(Vec::new()),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
             selected_element: signal(selected_element),
@@ -298,6 +306,13 @@ impl Desk {
         effect(move || {
             if desk.playing.get() {
                 set_interval(Duration::from_millis(80), move || desk.advance(1));
+            }
+        });
+        effect(move || {
+            if desk.simulator_live_follow.get() {
+                set_interval(Duration::from_millis(2000), move || {
+                    desk.poll_live_cloud_simulator_stream(true);
+                });
             }
         });
         #[cfg(target_arch = "wasm32")]
@@ -497,13 +512,14 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.5.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.5.1 release).",
                 );
             });
         });
     }
 
     pub fn load_literature_preset(self, preset: simulator::LiteraturePreset) {
+        self.simulator_live_follow.set(false);
         match SimulatorComparison::bundled_preset(preset) {
             Ok(comp) => {
                 let end_step = comp.doc.active_run.steps_executed;
@@ -720,6 +736,157 @@ impl Desk {
         });
     }
 
+    pub fn toggle_live_follow_cloud(self) {
+        let next = !self.simulator_live_follow.get_untracked();
+        self.simulator_live_follow.set(next);
+        if next {
+            self.info(
+                "Live follow active (2s poll) · watching Cloudflare D1 + R2 for incoming Colab / HPC simulator checkpoints…",
+            );
+            self.poll_live_cloud_simulator_stream(false);
+        } else {
+            self.info("Paused live cloud simulator auto-follow.");
+        }
+    }
+
+    pub fn poll_live_cloud_simulator_stream(self, silent: bool) {
+        if self.simulator_live_polling.get_untracked() || self.cloud_busy.get_untracked() {
+            return;
+        }
+        let api_base = self.cloud_api_base();
+        let active_cloud_id = self
+            .simulator_comparison
+            .with_untracked(|c| c.cloud_run_id.clone());
+        self.simulator_live_polling.set(true);
+        self.owner.run(|| {
+            spawn(async move {
+                let outcome: Result<
+                    (
+                        Vec<cloud::CloudRunListItem>,
+                        Option<(VerifiedDurableRun, SimulatorComparison)>,
+                    ),
+                    String,
+                > = async {
+                    let runs = cloud::list_recent_runs(&api_base).await?;
+                    let recent_sims = cloud::filter_recent_simulator_runs(&runs);
+                    let Some(latest_sim) = recent_sims.first() else {
+                        return Ok((recent_sims, None));
+                    };
+                    if active_cloud_id.as_deref() == Some(latest_sim.run_id.as_str()) {
+                        return Ok((recent_sims, None));
+                    }
+                    let verified =
+                        cloud::fetch_and_verify_run(&api_base, &latest_sim.run_id).await?;
+                    let comp = SimulatorComparison::from_verified_durable_run(&verified)?;
+                    Ok((recent_sims, Some((verified, comp))))
+                }
+                .await;
+                self.simulator_live_polling.set(false);
+                self.simulator_live_polls
+                    .update(|n| *n = n.saturating_add(1));
+                match outcome {
+                    Ok((recent_sims, maybe_new)) => {
+                        if self.cloud_sim_runs.with_untracked(|cur| *cur != recent_sims) {
+                            self.cloud_sim_runs.set(recent_sims);
+                        }
+                        if let Some((verified, comp)) = maybe_new {
+                            let run_id = verified.bundle.run.run_id.clone();
+                            let new_end = comp.doc.active_run.steps_executed;
+                            let hw = comp.doc.hardware_label.clone();
+                            let in_prog = comp.is_live_in_progress();
+                            let (prev_was_cloud, prev_max) = self
+                                .simulator_comparison
+                                .with_untracked(|c| {
+                                    (
+                                        c.source_kind == SimulatorSourceKind::CloudSyncedSession,
+                                        c.max_steps(),
+                                    )
+                                });
+                            let cur_sel = self.selected_sim_step.get_untracked();
+                            let follow_frontier = !prev_was_cloud || cur_sel >= prev_max;
+                            self.cloud_status.set(format!(
+                                "{} · {run_id} · step {new_end} · {hw}",
+                                if in_prog {
+                                    "LIVE GPU STREAM"
+                                } else {
+                                    "Cloud GPU certified"
+                                }
+                            ));
+                            self.durable_run.set(Arc::new(verified));
+                            self.simulator_comparison.set(Arc::new(comp));
+                            if follow_frontier {
+                                self.selected_sim_step.set(new_end);
+                            }
+                            if !silent {
+                                self.go(Page::Simulator);
+                            }
+                        } else if !silent && active_cloud_id.is_none() {
+                            self.info(
+                                "Watching Cloudflare ledger · no attached simulator checkpoint recorded yet.",
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        self.cloud_status
+                            .set(format!("Live cloud stream poll error ({e})"));
+                        if !silent {
+                            self.error(e);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn select_cloud_simulator_run(self, run_id: String) {
+        if self.cloud_busy.get_untracked() {
+            return;
+        }
+        let is_newest = self
+            .cloud_sim_runs
+            .with_untracked(|v| v.first().map(|r| r.run_id.as_str()) == Some(run_id.as_str()));
+        if !is_newest {
+            self.simulator_live_follow.set(false);
+        }
+        let api_base = self.cloud_api_base();
+        self.cloud_busy.set(true);
+        self.cloud_status
+            .set(format!("Loading & verifying cloud simulator run {run_id}…"));
+        self.owner.run(|| {
+            spawn(async move {
+                let outcome: Result<(VerifiedDurableRun, SimulatorComparison), String> = async {
+                    let verified = cloud::fetch_and_verify_run(&api_base, &run_id).await?;
+                    let comp = SimulatorComparison::from_verified_durable_run(&verified)?;
+                    Ok((verified, comp))
+                }
+                .await;
+                self.cloud_busy.set(false);
+                match outcome {
+                    Ok((verified, comp)) => {
+                        let end_step = comp.doc.active_run.steps_executed;
+                        let hw = comp.doc.hardware_label.clone();
+                        let headline = comp.doc.summary.headline.clone();
+                        self.cloud_status
+                            .set(format!("Attached simulator synced · {run_id} · {hw}"));
+                        self.durable_run.set(Arc::new(verified));
+                        self.simulator_comparison.set(Arc::new(comp));
+                        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                        self.selected_sim_step.set(end_step);
+                        self.go(Page::Simulator);
+                        self.info(format!(
+                            "Verified cloud simulator checkpoint {run_id} ({hw}). {headline}"
+                        ));
+                    }
+                    Err(e) => {
+                        self.cloud_status
+                            .set(format!("Cloud simulator sync error ({e})"));
+                        self.error(e);
+                    }
+                }
+            });
+        });
+    }
+
     pub fn sync_latest_cloud_simulator_session(self) {
         if self.cloud_busy.get_untracked() {
             return;
@@ -731,23 +898,30 @@ impl Desk {
         );
         self.owner.run(|| {
             spawn(async move {
-                let outcome: Result<Option<(VerifiedDurableRun, SimulatorComparison)>, String> = async {
+                let outcome: Result<
+                    (
+                        Vec<cloud::CloudRunListItem>,
+                        Option<(VerifiedDurableRun, SimulatorComparison)>,
+                    ),
+                    String,
+                > = async {
                     let runs = cloud::list_recent_runs(&api_base).await?;
-                    let Some(sim_item) = runs
-                        .iter()
-                        .find(|r| r.task_id == SIMULATOR_DURABLE_TASK_ID && r.status == "completed")
+                    let recent_sims = cloud::filter_recent_simulator_runs(&runs);
+                    let Some(sim_item) = recent_sims
+                        .first()
                         .or_else(|| runs.iter().find(|r| r.task_id == SIMULATOR_DURABLE_TASK_ID))
                     else {
-                        return Ok(None);
+                        return Ok((recent_sims, None));
                     };
                     let verified = cloud::fetch_and_verify_run(&api_base, &sim_item.run_id).await?;
                     let comp = SimulatorComparison::from_verified_durable_run(&verified)?;
-                    Ok(Some((verified, comp)))
+                    Ok((recent_sims, Some((verified, comp))))
                 }
                 .await;
                 self.cloud_busy.set(false);
                 match outcome {
-                    Ok(Some((verified, comp))) => {
+                    Ok((recent_sims, Some((verified, comp)))) => {
+                        self.cloud_sim_runs.set(recent_sims);
                         let run_id = verified.bundle.run.run_id.clone();
                         let end_step = comp.doc.active_run.steps_executed;
                         let headline = comp.doc.summary.headline.clone();
@@ -762,7 +936,8 @@ impl Desk {
                         self.go(Page::Simulator);
                         self.info(format!("Synced live attached simulator session {run_id} ({hw}). {headline}"));
                     }
-                    Ok(None) => {
+                    Ok((recent_sims, None)) => {
+                        self.cloud_sim_runs.set(recent_sims);
                         self.info(
                             "No attached simulator session recorded on this tenant yet. Stream a TorchSim or LAMMPS run using the Attach commands below.",
                         );
@@ -930,18 +1105,23 @@ impl Desk {
             .set("Syncing latest durable run from Cloudflare D1 & R2…".into());
         self.owner.run(|| {
             spawn(async move {
-                let outcome: Result<Option<VerifiedDurableRun>, String> = async {
+                let outcome: Result<
+                    (Vec<cloud::CloudRunListItem>, Option<VerifiedDurableRun>),
+                    String,
+                > = async {
                     let runs = cloud::list_recent_runs(&api_base).await?;
+                    let recent_sims = cloud::filter_recent_simulator_runs(&runs);
                     let Some(latest) = runs.first() else {
-                        return Ok(None);
+                        return Ok((recent_sims, None));
                     };
                     let verified = cloud::fetch_and_verify_run(&api_base, &latest.run_id).await?;
-                    Ok(Some(verified))
+                    Ok((recent_sims, Some(verified)))
                 }
                 .await;
                 self.cloud_busy.set(false);
                 match outcome {
-                    Ok(Some(verified)) => {
+                    Ok((recent_sims, Some(verified))) => {
+                        self.cloud_sim_runs.set(recent_sims);
                         let run_id = verified.bundle.run.run_id.clone();
                         let gpu_summary = verified
                             .parts
@@ -967,23 +1147,22 @@ impl Desk {
                         let maybe_sim =
                             SimulatorComparison::from_verified_durable_run(&verified).ok();
                         self.durable_run.set(Arc::new(verified));
-                        if let Some(comp) = maybe_sim {
-                            let end_step = comp.doc.active_run.steps_executed;
-                            self.simulator_comparison.set(Arc::new(comp));
-                            self.selected_sim_step.set(end_step);
-                            if !silent_on_offline {
-                                self.go(Page::Simulator);
-                            }
-                        } else if !silent_on_offline {
-                            self.go(Page::Recovery);
-                        }
                         if !silent_on_offline {
+                            if let Some(comp) = maybe_sim {
+                                let end_step = comp.doc.active_run.steps_executed;
+                                self.simulator_comparison.set(Arc::new(comp));
+                                self.selected_sim_step.set(end_step);
+                                self.go(Page::Simulator);
+                            } else {
+                                self.go(Page::Recovery);
+                            }
                             self.info(format!(
                                 "Synced & verified cloud run {run_id} ({gpu_summary}, {parts_msg})."
                             ));
                         }
                     }
-                    Ok(None) => {
+                    Ok((recent_sims, None)) => {
+                        self.cloud_sim_runs.set(recent_sims);
                         self.cloud_status.set(
                             "Connected to Cloudflare ledger · 0 runs recorded for this tenant yet."
                                 .into(),
