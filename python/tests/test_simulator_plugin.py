@@ -12,8 +12,10 @@ from lupine_distill_runtime.simulator_plugin import (
     PluginThresholds,
     PotentialAdapter,
     assert_no_raw_coordinates,
+    build_argyrodite_saddle_atoms,
     compare_torchsim_side_by_side,
     fp32_round_scalar,
+    list_torchsim_literature_presets,
     load_orb_calculator,
     push_simulator_comparison_to_cloudflare,
     resolve_problem_profile,
@@ -249,3 +251,58 @@ def test_push_simulator_comparison_to_cloudflare_sets_user_agent_and_cuda_proven
     ptx_sha = submit_dev["ptx_sha256"]
     assert isinstance(ptx_sha, str) and len(ptx_sha) == 64
     assert all(ch in "0123456789abcdef" for ch in ptx_sha)
+
+
+@pytest.mark.unit
+def test_elastic_strain_born_audit_rescues_false_t4_born_instability() -> None:
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    bundle = compare_torchsim_side_by_side(
+        comparison_id="unit-cu-elastic-born",
+        problem_title="Cu Finite-Strain Born-Cone Precision Audit",
+        initial_atoms=atoms,
+        passive_adapter=_make_noisy_tf32_like_adapter(extensive_offset_ev=-2048.0, can_upgrade=False),
+        active_adapter=_make_noisy_tf32_like_adapter(extensive_offset_ev=-2048.0, can_upgrade=True),
+        problem_profile="elastic_strain",
+        max_steps=14,
+        thresholds=PluginThresholds(born_min_eigen_floor_gpa=0.0),
+        preset_id="torchsim-bcc-v-born-elastic",
+        category="Refractory BCC Elasticity",
+        paper_citation="Born (1940); Fu et al. (2025)",
+    )
+    assert_no_raw_coordinates(bundle)
+    assert bundle["problem_profile"] == "elastic_strain"
+    assert bundle["preset_id"] == "torchsim-bcc-v-born-elastic"
+    assert bundle["passive_run"]["converged_or_stable"] is False
+    assert bundle["active_run"]["converged_or_stable"] is True
+    assert bundle["active_run"]["final_primary_metric"] > 0.0
+    assert bundle["summary"]["harmful_interventions"] == 0
+
+
+@pytest.mark.unit
+def test_neb_barrier_saddle_hyperplane_and_literature_preset_registry() -> None:
+    presets = list_torchsim_literature_presets()
+    assert len(presets) == 4
+    argy, hop_idx, tangent = build_argyrodite_saddle_atoms(supercell_reps=(1, 1, 1))
+    assert len(argy) == 51
+    assert 0 <= hop_idx < len(argy)
+    assert abs(float(np.linalg.norm(tangent)) - 1.0) < 1e-6
+
+    cu_atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    del cu_atoms[0]
+    cu_atoms.positions[0] += np.array([0.35, 0.25, 0.10])
+    bundle = compare_torchsim_side_by_side(
+        comparison_id="unit-cu-saddle-hyperplane",
+        problem_title="Cu Saddle Hyperplane Optimization",
+        initial_atoms=cu_atoms,
+        passive_adapter=_make_noisy_tf32_like_adapter(can_upgrade=False),
+        active_adapter=_make_noisy_tf32_like_adapter(can_upgrade=True),
+        problem_profile="neb_barrier",
+        max_steps=50,
+        thresholds=PluginThresholds(target_fmax_ev_per_a=0.0015, stall_window_steps=5),
+        hopping_atom_index=0,
+        reaction_tangent=np.array([1.0, 0.0, 0.0]),
+    )
+    assert_no_raw_coordinates(bundle)
+    assert bundle["problem_profile"] == "neb_barrier"
+    assert bundle["active_run"]["final_primary_metric"] < bundle["passive_run"]["final_primary_metric"]
+    assert bundle["summary"]["harmful_interventions"] == 0

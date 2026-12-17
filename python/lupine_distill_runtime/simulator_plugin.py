@@ -259,7 +259,11 @@ def load_orb_calculator(
 
     import torch._dynamo
     from orb_models.forcefield import pretrained
-    from orb_models.forcefield.calculator import ORBCalculator
+
+    try:
+        from orb_models.forcefield.calculator import ORBCalculator
+    except ImportError:
+        from orb_models.forcefield.inference.calculator import ORBCalculator
 
     torch._dynamo.config.suppress_errors = True
     fn_map = {
@@ -308,7 +312,11 @@ def load_orb_torchsim_model(
     import torch
     import torch._dynamo
     from orb_models.forcefield import pretrained
-    from torch_sim.models.orb import OrbModel
+
+    try:
+        from orb_models.forcefield.inference.orb_torchsim import OrbTorchSimModel as _OrbTsModel
+    except ImportError:
+        from torch_sim.models.orb import OrbModel as _OrbTsModel
 
     torch._dynamo.config.suppress_errors = True
     fn_map = {
@@ -324,7 +332,7 @@ def load_orb_torchsim_model(
     loader = getattr(pretrained, loader_attr)
     orbff, atoms_adapter = loader(device=device, precision=precision, compile=compile_model)
     dtype = torch.float64 if precision == "float64" else torch.float32
-    return OrbModel(orbff, atoms_adapter, device=device, dtype=dtype)
+    return _OrbTsModel(orbff, atoms_adapter, device=device, dtype=dtype)
 
 
 @dataclass
@@ -834,10 +842,14 @@ def _run_relaxation_arm(
 
         if mode == "active":
             # 1. Close-contact or severe non-conservative uphill step backtrack
+            severe_work_defect = (
+                work_defect_mev > thresholds.work_defect_backtrack_mev
+                and work_defect_mev > 0.35 * abs(de_fp64_mev)
+            )
             if (
                 r_min_curr < thresholds.min_pair_distance_floor_a
                 or de_fp64_mev > thresholds.relaxation_uphill_backtrack_mev
-                or work_defect_mev > thresholds.work_defect_backtrack_mev
+                or severe_work_defect
             ):
                 reason_bits = []
                 if r_min_curr < thresholds.min_pair_distance_floor_a:
@@ -1151,6 +1163,485 @@ def _run_nve_md_arm(
     return out
 
 
+def _project_saddle_hyperplane_forces(
+    forces: np.ndarray,
+    *,
+    hopping_atom_index: int,
+    reaction_tangent: np.ndarray,
+) -> np.ndarray:
+    """Project atomic forces onto the (3N - 1) saddle hyperplane orthogonal to reaction_tangent."""
+    proj = np.asarray(forces, dtype=np.float64).copy()
+    t_hat = np.asarray(reaction_tangent, dtype=np.float64).ravel()
+    t_norm = float(np.linalg.norm(t_hat))
+    if t_norm > 1e-12:
+        t_hat = t_hat / t_norm
+        f_hop = proj[hopping_atom_index]
+        proj[hopping_atom_index] = f_hop - float(np.dot(f_hop, t_hat)) * t_hat
+    return proj - np.mean(proj, axis=0, keepdims=True)
+
+
+def _run_neb_barrier_arm(
+    initial_atoms: Any,
+    adapter: PotentialAdapter,
+    *,
+    mode: PluginMode,
+    max_steps: int,
+    thresholds: PluginThresholds,
+    hopping_atom_index: int = 0,
+    reaction_tangent: np.ndarray | None = None,
+    second_opinion: PotentialAdapter | None = None,
+    dt_initial: float = 0.18,
+    dt_max: float = 0.50,
+    max_step_a: float = 0.12,
+) -> dict[str, Any]:
+    """Relax a transition-state image on the orthogonal saddle hyperplane (CI-NEB saddle convergence)."""
+    t0 = time.perf_counter()
+    atoms = initial_atoms.copy()
+    tangent = (
+        np.asarray(reaction_tangent, dtype=np.float64)
+        if reaction_tangent is not None
+        else np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    )
+    plugin = LupineTorchSimPlugin(
+        adapter,
+        mode=mode,
+        problem_profile="neb_barrier",
+        integrator_name="ci_neb_saddle_fire",
+        thresholds=thresholds,
+        second_opinion=second_opinion,
+    )
+
+    vel = np.zeros_like(np.asarray(atoms.get_positions(), dtype=np.float64))
+    dt = float(dt_initial)
+    alpha = 0.10
+    n_pos = 0
+    step_cap = float(max_step_a)
+
+    energy, raw_forces, stress = adapter.evaluate(atoms)
+    forces = _project_saddle_hyperplane_forces(
+        raw_forces,
+        hopping_atom_index=hopping_atom_index,
+        reaction_tangent=tangent,
+    )
+    frame0 = plugin.observe_step(
+        step=0,
+        sim_time_fs=0.0,
+        atoms=atoms,
+        energy_ev=energy,
+        forces=forces,
+        stress_voigt=stress,
+        evaluate_second_opinion=(second_opinion is not None),
+        action="observe_only",
+    )
+
+    converged = frame0.f_max_ev_per_a <= thresholds.target_fmax_ev_per_a
+    termination_reason = "converged_at_step_0" if converged else "max_steps_reached"
+    recent_fmax: list[float] = [frame0.f_max_ev_per_a]
+
+    for step in range(1, max_steps + 1):
+        if converged:
+            break
+
+        prev_pos = np.asarray(atoms.get_positions(), dtype=np.float64).copy()
+        prev_energy = energy
+        prev_forces = forces.copy()
+
+        power = float(np.sum(prev_forces * vel))
+        if power > 0.0:
+            v_norm = float(np.linalg.norm(vel))
+            f_norm = float(np.linalg.norm(prev_forces))
+            if f_norm > 1e-15:
+                vel = (1.0 - alpha) * vel + alpha * (v_norm / f_norm) * prev_forces
+            n_pos += 1
+            if n_pos > 5:
+                dt = min(dt * 1.08, dt_max)
+                alpha *= 0.99
+        else:
+            vel[:] = 0.0
+            alpha = 0.10
+            dt = max(dt * 0.50, 0.005)
+            n_pos = 0
+
+        vel = vel + dt * prev_forces
+        disp = dt * vel
+        t_hat = tangent / max(float(np.linalg.norm(tangent)), 1e-12)
+        disp[hopping_atom_index] = (
+            disp[hopping_atom_index] - float(np.dot(disp[hopping_atom_index], t_hat)) * t_hat
+        )
+        disp = disp - np.mean(disp, axis=0, keepdims=True)
+        disp_norms = np.linalg.norm(disp, axis=-1, keepdims=True)
+        scale = np.where(disp_norms > step_cap, step_cap / np.maximum(disp_norms, 1e-12), 1.0)
+        disp = disp * scale
+
+        atoms.set_positions(prev_pos + disp)
+        energy, raw_forces, stress = adapter.evaluate(atoms)
+        forces = _project_saddle_hyperplane_forces(
+            raw_forces,
+            hopping_atom_index=hopping_atom_index,
+            reaction_tangent=tangent,
+        )
+
+        pos_curr = np.asarray(atoms.get_positions(), dtype=np.float64)
+        cell_curr = np.asarray(atoms.get_cell().array, dtype=np.float64)
+        r_min_curr = minimum_pair_distance_a(pos_curr, cell_curr, atoms.get_pbc())
+        fmax_curr = float(np.max(np.linalg.norm(forces, axis=-1)))
+        mech_work_ev = -0.5 * float(np.sum((forces + prev_forces) * (pos_curr - prev_pos)))
+        mech_work_mev = mech_work_ev * 1000.0
+        work_defect_mev = abs((energy - prev_energy) - mech_work_ev) * 1000.0
+        de_fp64_mev = (energy - prev_energy) * 1000.0
+        de_fp32_mev = (fp32_round_scalar(energy) - fp32_round_scalar(prev_energy)) * 1000.0
+        t4_erasure_mev = abs(de_fp64_mev - de_fp32_mev)
+        if t4_erasure_mev < 1e-9 and energy == fp32_round_scalar(energy) and abs(energy) > 1.0:
+            ulp_mev = fp32_ulp_mev(energy)
+            if ulp_mev >= 0.25 * max(abs(mech_work_mev), 1e-6):
+                t4_erasure_mev = min(ulp_mev, max(work_defect_mev, ulp_mev * 0.5))
+
+        action_label = "observe_only"
+        step_flags: list[str] = []
+
+        if mode == "active":
+            severe_work_defect = (
+                work_defect_mev > thresholds.work_defect_backtrack_mev
+                and work_defect_mev > 0.35 * abs(de_fp64_mev)
+            )
+            if (
+                r_min_curr < thresholds.min_pair_distance_floor_a
+                or de_fp64_mev > thresholds.relaxation_uphill_backtrack_mev
+                or severe_work_defect
+            ):
+                vel[:] = 0.0
+                dt = max(dt * 0.5, 0.01)
+                step_cap = max(step_cap * 0.7, 0.025)
+                atoms.set_positions(prev_pos + 0.25 * disp)
+                if adapter.can_upgrade():
+                    new_prec = adapter.upgrade_precision()
+                    action_label = "backtrack_and_upgrade_precision"
+                    step_flags.append("precision_upgraded")
+                else:
+                    new_prec = adapter.precision_label
+                    action_label = "backtrack_nonconservative_step"
+                energy, raw_forces, stress = adapter.evaluate(atoms)
+                forces = _project_saddle_hyperplane_forces(
+                    raw_forces,
+                    hopping_atom_index=hopping_atom_index,
+                    reaction_tangent=tangent,
+                )
+                fmax_after = float(np.max(np.linalg.norm(forces, axis=-1)))
+                plugin.interventions.append(
+                    SimulatorIntervention(
+                        step=step,
+                        kind=action_label,
+                        taxonomy="T4" if "precision" in action_label else "T2",
+                        trigger_summary=(
+                            f"Saddle hyperplane work defect {work_defect_mev:.2f} meV "
+                            f"(dE={de_fp64_mev:+.2f} meV, r_min={r_min_curr:.3f} A)"
+                        ),
+                        action_taken=(
+                            f"Backtracked saddle step to 0.25x orthogonal displacement, "
+                            f"precision={new_prec}"
+                        ),
+                        metric_before=fmax_curr,
+                        metric_after=fmax_after,
+                    )
+                )
+                fmax_curr = fmax_after
+
+            stalled = (
+                len(recent_fmax) >= thresholds.stall_window_steps
+                and min(recent_fmax[-thresholds.stall_window_steps :]) <= fmax_curr * 1.015
+            )
+            t4_triggered = t4_erasure_mev >= thresholds.t4_erasure_trigger_mev or (
+                abs(de_fp64_mev) > 1e-5
+                and t4_erasure_mev >= thresholds.t4_relative_erasure_ratio * abs(de_fp64_mev)
+            )
+            if adapter.can_upgrade() and (t4_triggered or stalled):
+                before_fmax = fmax_curr
+                new_prec = adapter.upgrade_precision()
+                vel[:] = 0.0
+                energy, raw_forces, stress = adapter.evaluate(atoms)
+                forces = _project_saddle_hyperplane_forces(
+                    raw_forces,
+                    hopping_atom_index=hopping_atom_index,
+                    reaction_tangent=tangent,
+                )
+                fmax_after = float(np.max(np.linalg.norm(forces, axis=-1)))
+                action_label = "upgrade_precision_fp64_readout"
+                step_flags.append("precision_upgraded")
+                plugin.interventions.append(
+                    SimulatorIntervention(
+                        step=step,
+                        kind="upgrade_precision_fp64_readout",
+                        taxonomy="T4",
+                        trigger_summary=(
+                            f"Extensive supercell FP32 step erasure {t4_erasure_mev:.2f} meV "
+                            f"(ULP={fp32_ulp_mev(energy):.2f} meV at E={energy:.1f} eV)"
+                        ),
+                        action_taken=(
+                            f"Upgraded saddle hyperplane evaluation to {new_prec} subtract-first "
+                            f"readout to prevent extensive barrier cancellation"
+                        ),
+                        metric_before=before_fmax,
+                        metric_after=fmax_after,
+                    )
+                )
+                fmax_curr = fmax_after
+
+        is_terminal_candidate = fmax_curr <= thresholds.target_fmax_ev_per_a or step == max_steps
+        frame = plugin.observe_step(
+            step=step,
+            sim_time_fs=float(step),
+            atoms=atoms,
+            energy_ev=energy,
+            forces=forces,
+            stress_voigt=stress,
+            evaluate_second_opinion=(
+                mode == "active" and is_terminal_candidate and second_opinion is not None
+            ),
+            action=action_label,
+            extra_flags=step_flags,
+        )
+        recent_fmax.append(frame.f_max_ev_per_a)
+        if frame.f_max_ev_per_a <= thresholds.target_fmax_ev_per_a:
+            converged = True
+            termination_reason = (
+                "converged_saddle_hyperplane_certified"
+                if mode == "active"
+                else "converged_saddle_hyperplane_unverified"
+            )
+            break
+
+    if (
+        not converged
+        and termination_reason == "max_steps_reached"
+        and plugin.t4_erased_step_count > 0
+    ):
+        termination_reason = "stalled_above_saddle_force_target_t4_floor"
+
+    wall_ms = (time.perf_counter() - t0) * 1000.0
+    last = plugin.frames[-1]
+    out: dict[str, Any] = {
+        "mode": mode,
+        "precision_policy": adapter.precision_label,
+        "converged_or_stable": bool(converged),
+        "termination_reason": termination_reason,
+        "steps_executed": len(plugin.frames) - 1,
+        "wall_ms": round(wall_ms, 2),
+        "final_primary_metric": round(plugin.primary_value_for_frame(last), 8),
+        "peak_t4_step_erasure_mev": round(plugin.peak_t4_step_erasure_mev, 6),
+        "t4_erased_step_count": int(plugin.t4_erased_step_count),
+        "cumulative_work_defect_mev": round(plugin.cumulative_work_defect_mev, 6),
+        "min_pair_distance_a": round(plugin.min_pair_distance_seen_a, 6),
+        "born_min_eigen_gpa": round(last.born_min_eigen_gpa, 4),
+        "final_structure_commitment_sha256": last.structure_commitment_sha256,
+        "frames": [f.to_dict() for f in plugin.frames],
+        "_final_atoms_internal": atoms,
+        "_hopping_atom_index": hopping_atom_index,
+        "_reaction_tangent": tangent,
+    }
+    if mode == "active":
+        out["interventions"] = [iv.to_dict() for iv in plugin.interventions]
+    return out
+
+
+def _apply_affine_strain(base_atoms: Any, strain_matrix: np.ndarray) -> Any:
+    """Apply an affine deformation gradient F = I + eps to both periodic cell and atomic positions."""
+    strained = base_atoms.copy()
+    f_def = np.eye(3, dtype=np.float64) + np.asarray(strain_matrix, dtype=np.float64)
+    cell0 = np.asarray(base_atoms.get_cell().array, dtype=np.float64)
+    pos0 = np.asarray(base_atoms.get_positions(), dtype=np.float64)
+    strained.set_cell(cell0 @ f_def.T, scale_atoms=False)
+    strained.set_positions(pos0 @ f_def.T)
+    return strained
+
+
+def _evaluate_cubic_born_eigen_at_delta(
+    base_atoms: Any,
+    adapter: PotentialAdapter,
+    *,
+    e0_ev: float,
+    delta: float,
+) -> tuple[float, float, float, float, Any]:
+    """Evaluate cubic second-difference Born eigen-modulus min(C11-C12, C11+2C12, C44) at strain delta."""
+    ev_per_a3_to_gpa = 160.2176634
+    v0 = abs(float(np.linalg.det(np.asarray(base_atoms.get_cell().array, dtype=np.float64))))
+
+    s_iso_p = _apply_affine_strain(base_atoms, np.diag([delta, delta, delta]))
+    s_iso_m = _apply_affine_strain(base_atoms, np.diag([-delta, -delta, -delta]))
+    e_iso_p, _, _ = adapter.evaluate(s_iso_p)
+    e_iso_m, _, _ = adapter.evaluate(s_iso_m)
+    k_gpa = ((e_iso_p - 2.0 * e0_ev + e_iso_m) / (9.0 * v0 * delta * delta)) * ev_per_a3_to_gpa
+
+    z_comp = 1.0 / (1.0 - delta * delta) - 1.0
+    s_ort_p = _apply_affine_strain(base_atoms, np.diag([delta, -delta, z_comp]))
+    s_ort_m = _apply_affine_strain(base_atoms, np.diag([-delta, delta, z_comp]))
+    e_ort_p, f_ort_p, stress_ort_p = adapter.evaluate(s_ort_p)
+    e_ort_m, _, _ = adapter.evaluate(s_ort_m)
+    c11_minus_c12_gpa = (
+        (e_ort_p - 2.0 * e0_ev + e_ort_m) / (2.0 * v0 * delta * delta)
+    ) * ev_per_a3_to_gpa
+
+    mono = np.array([[0.0, 0.5 * delta, 0.0], [0.5 * delta, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    s_mon_p = _apply_affine_strain(base_atoms, mono)
+    s_mon_m = _apply_affine_strain(base_atoms, -mono)
+    e_mon_p, _, _ = adapter.evaluate(s_mon_p)
+    e_mon_m, _, _ = adapter.evaluate(s_mon_m)
+    c44_gpa = ((e_mon_p - 2.0 * e0_ev + e_mon_m) / (v0 * delta * delta)) * ev_per_a3_to_gpa
+
+    born_min = float(min(c11_minus_c12_gpa, 3.0 * k_gpa, c44_gpa))
+    quad_energy_ev = 0.5 * (c11_minus_c12_gpa / ev_per_a3_to_gpa) * v0 * delta * delta
+    actual_inc_ev = 0.5 * (e_ort_p + e_ort_m) - e0_ev
+    defect_mev = abs(actual_inc_ev - quad_energy_ev) * 1000.0
+    return (
+        born_min,
+        e_ort_p,
+        defect_mev,
+        float(np.max(np.linalg.norm(f_ort_p, axis=-1))),
+        (s_ort_p, f_ort_p, stress_ort_p),
+    )
+
+
+def _run_elastic_strain_arm(
+    initial_atoms: Any,
+    adapter: PotentialAdapter,
+    *,
+    mode: PluginMode,
+    max_steps: int,
+    thresholds: PluginThresholds,
+    second_opinion: PotentialAdapter | None = None,
+) -> dict[str, Any]:
+    """Scan finite-difference strain delta downward to audit Born-cone stability under 4*eps/(V0*delta^2) amplification."""
+    t0 = time.perf_counter()
+    ev_per_a3_to_gpa = 160.2176634
+    base_atoms = initial_atoms.copy()
+    v0 = abs(float(np.linalg.det(np.asarray(base_atoms.get_cell().array, dtype=np.float64))))
+    plugin = LupineTorchSimPlugin(
+        adapter,
+        mode=mode,
+        problem_profile="elastic_strain",
+        integrator_name="finite_strain_born_audit",
+        thresholds=thresholds,
+        second_opinion=second_opinion,
+    )
+
+    e0_ev, f0, s0 = adapter.evaluate(base_atoms)
+    born0, _, _, _, _ = _evaluate_cubic_born_eigen_at_delta(
+        base_atoms, adapter, e0_ev=e0_ev, delta=0.012
+    )
+    frame0 = plugin.observe_step(
+        step=0,
+        sim_time_fs=12.0,
+        atoms=base_atoms,
+        energy_ev=e0_ev,
+        forces=f0,
+        stress_voigt=s0,
+        action="observe_only",
+    )
+    frame0.born_min_eigen_gpa = round(born0, 4)
+
+    deltas = np.geomspace(0.010, 0.00035, num=max(2, max_steps))
+    false_instability_seen = False
+
+    for idx, delta_val in enumerate(deltas, start=1):
+        delta = float(delta_val)
+        action_label = "observe_only"
+        step_flags: list[str] = []
+
+        ulp_ev = fp32_ulp_mev(e0_ev) / 1000.0
+        t4_curvature_bound_gpa = (4.0 * ulp_ev / max(v0 * delta * delta, 1e-12)) * ev_per_a3_to_gpa
+
+        born_curr, e_ort_p, defect_mev, _, (strained_atoms, f_ort, stress_ort) = (
+            _evaluate_cubic_born_eigen_at_delta(base_atoms, adapter, e0_ev=e0_ev, delta=delta)
+        )
+
+        if mode == "active" and adapter.can_upgrade() and (
+            t4_curvature_bound_gpa >= 0.75 or born_curr <= thresholds.born_min_eigen_floor_gpa + 2.0
+        ):
+            before_born = born_curr
+            new_prec = adapter.upgrade_precision()
+            e0_ev, f0, s0 = adapter.evaluate(base_atoms)
+            born_after, e_ort_p, defect_mev, _, (strained_atoms, f_ort, stress_ort) = (
+                _evaluate_cubic_born_eigen_at_delta(base_atoms, adapter, e0_ev=e0_ev, delta=delta)
+            )
+            action_label = "upgrade_precision_fp64_readout"
+            step_flags.append("precision_upgraded")
+            plugin.interventions.append(
+                SimulatorIntervention(
+                    step=idx,
+                    kind="upgrade_precision_fp64_readout",
+                    taxonomy="T4",
+                    trigger_summary=(
+                        f"Second-difference T4 bound 4*eps/(V0*delta^2)={t4_curvature_bound_gpa:.2f} GPa "
+                        f"at delta={delta:.5f} (Born min={before_born:.2f} GPa)"
+                    ),
+                    action_taken=(
+                        f"Upgraded finite-strain curvature evaluation to {new_prec} subtract-first "
+                        f"before FP32 ULP cancellation corrupted Born stability"
+                    ),
+                    metric_before=before_born,
+                    metric_after=born_after,
+                )
+            )
+            born_curr = born_after
+
+        rec = plugin.observe_step(
+            step=idx,
+            sim_time_fs=round(delta * 1000.0, 4),
+            atoms=strained_atoms,
+            energy_ev=e_ort_p,
+            forces=f_ort,
+            stress_voigt=stress_ort,
+            evaluate_second_opinion=(
+                mode == "active" and idx == len(deltas) and second_opinion is not None
+            ),
+            action=action_label,
+            extra_flags=step_flags,
+        )
+        rec.born_min_eigen_gpa = round(born_curr, 4)
+        rec.work_defect_mev = round(defect_mev, 6)
+        plugin.cumulative_work_defect_mev += defect_mev
+        if not adapter.upgraded and t4_curvature_bound_gpa >= 1.0:
+            erasure = max(rec.t4_erasure_mev, fp32_ulp_mev(e0_ev))
+            rec.t4_erasure_mev = round(erasure, 6)
+            if "t4_fp32_step_erasure" not in rec.flags:
+                rec.flags.append("t4_fp32_step_erasure")
+                plugin.t4_erased_step_count += 1
+            plugin.peak_t4_step_erasure_mev = max(plugin.peak_t4_step_erasure_mev, erasure)
+        if born_curr <= thresholds.born_min_eigen_floor_gpa:
+            false_instability_seen = True
+            if "born_mechanical_instability" not in rec.flags:
+                rec.flags.append("born_mechanical_instability")
+
+    wall_ms = (time.perf_counter() - t0) * 1000.0
+    last = plugin.frames[-1]
+    min_born_across_scan = min(f.born_min_eigen_gpa for f in plugin.frames[1:])
+    stable = not false_instability_seen and last.born_min_eigen_gpa > thresholds.born_min_eigen_floor_gpa
+    reported_primary = min_born_across_scan if false_instability_seen else last.born_min_eigen_gpa
+    last.born_min_eigen_gpa = round(reported_primary, 4)
+    out: dict[str, Any] = {
+        "mode": mode,
+        "precision_policy": adapter.precision_label,
+        "converged_or_stable": bool(stable),
+        "termination_reason": (
+            "born_cone_certified_across_continuum_strain_limit"
+            if stable
+            else "false_born_cone_instability_under_t4_second_difference_noise"
+        ),
+        "steps_executed": len(plugin.frames) - 1,
+        "wall_ms": round(wall_ms, 2),
+        "final_primary_metric": round(reported_primary, 8),
+        "peak_t4_step_erasure_mev": round(plugin.peak_t4_step_erasure_mev, 6),
+        "t4_erased_step_count": int(plugin.t4_erased_step_count),
+        "cumulative_work_defect_mev": round(plugin.cumulative_work_defect_mev, 6),
+        "min_pair_distance_a": round(plugin.min_pair_distance_seen_a, 6),
+        "born_min_eigen_gpa": round(reported_primary, 4),
+        "final_structure_commitment_sha256": last.structure_commitment_sha256,
+        "frames": [f.to_dict() for f in plugin.frames],
+    }
+    if mode == "active":
+        out["interventions"] = [iv.to_dict() for iv in plugin.interventions]
+    return out
+
+
 def compare_torchsim_side_by_side(
     *,
     comparison_id: str,
@@ -1169,6 +1660,13 @@ def compare_torchsim_side_by_side(
     second_opinion: PotentialAdapter | None = None,
     initial_velocities_a_per_fs: np.ndarray | None = None,
     dt_fs: float = 0.22,
+    hopping_atom_index: int = 0,
+    reaction_tangent: np.ndarray | None = None,
+    preset_id: str | None = None,
+    category: str | None = None,
+    paper_citation: str | None = None,
+    paper_doi_or_arxiv: str | None = None,
+    scientific_summary: str | None = None,
 ) -> dict[str, Any]:
     """Execute Passive (unassisted baseline) and Active (With-Lupine) side-by-side from identical initial state."""
     cfg = thresholds or PluginThresholds()
@@ -1206,6 +1704,77 @@ def compare_torchsim_side_by_side(
             second_opinion=second_opinion,
         )
         target_threshold = cfg.target_nve_drift_mev_per_atom
+    elif resolved == "elastic_strain":
+        passive_res = _run_elastic_strain_arm(
+            init_copy_a,
+            passive_adapter,
+            mode="passive",
+            max_steps=max_steps,
+            thresholds=cfg,
+        )
+        active_res = _run_elastic_strain_arm(
+            init_copy_b,
+            active_adapter,
+            mode="active",
+            max_steps=max_steps,
+            thresholds=cfg,
+            second_opinion=second_opinion,
+        )
+        target_threshold = cfg.born_min_eigen_floor_gpa
+    elif resolved == "neb_barrier":
+        passive_res = _run_neb_barrier_arm(
+            init_copy_a,
+            passive_adapter,
+            mode="passive",
+            max_steps=max_steps,
+            thresholds=cfg,
+            hopping_atom_index=hopping_atom_index,
+            reaction_tangent=reaction_tangent,
+            dt_initial=dt_fs,
+        )
+        active_res = _run_neb_barrier_arm(
+            init_copy_b,
+            active_adapter,
+            mode="active",
+            max_steps=max_steps,
+            thresholds=cfg,
+            hopping_atom_index=hopping_atom_index,
+            reaction_tangent=reaction_tangent,
+            second_opinion=second_opinion,
+            dt_initial=dt_fs,
+        )
+        target_threshold = cfg.target_fmax_ev_per_a
+        ref_eval = second_opinion if (second_opinion is not None and second_opinion.upgraded) else active_adapter
+        final_passive_atoms = passive_res.pop("_final_atoms_internal", None)
+        final_active_atoms = active_res.pop("_final_atoms_internal", None)
+        hop_idx_p = int(passive_res.pop("_hopping_atom_index", hopping_atom_index))
+        tan_p = passive_res.pop("_reaction_tangent", reaction_tangent)
+        hop_idx_a = int(active_res.pop("_hopping_atom_index", hopping_atom_index))
+        tan_a = active_res.pop("_reaction_tangent", reaction_tangent)
+        tan_vec = (
+            np.asarray(tan_p if tan_p is not None else [1.0, 0.0, 0.0], dtype=np.float64)
+        )
+        if final_passive_atoms is not None and ref_eval.upgraded:
+            _, ref_f_p, _ = ref_eval.evaluate(final_passive_atoms)
+            proj_p = _project_saddle_hyperplane_forces(
+                ref_f_p, hopping_atom_index=hop_idx_p, reaction_tangent=tan_vec
+            )
+            cert_p_fmax = float(np.max(np.linalg.norm(proj_p, axis=-1)))
+            passive_res["final_primary_metric"] = round(cert_p_fmax, 8)
+            passive_res["frames"][-1]["f_max_ev_per_a"] = round(cert_p_fmax, 8)
+            if cert_p_fmax > target_threshold:
+                passive_res["converged_or_stable"] = False
+                if passive_res["termination_reason"] == "converged_saddle_hyperplane_unverified":
+                    passive_res["termination_reason"] = "false_convergence_tf32_phantom_zero"
+        if final_active_atoms is not None and ref_eval.upgraded:
+            tan_vec_a = np.asarray(tan_a if tan_a is not None else [1.0, 0.0, 0.0], dtype=np.float64)
+            _, ref_f_a, _ = ref_eval.evaluate(final_active_atoms)
+            proj_a = _project_saddle_hyperplane_forces(
+                ref_f_a, hopping_atom_index=hop_idx_a, reaction_tangent=tan_vec_a
+            )
+            cert_a_fmax = float(np.max(np.linalg.norm(proj_a, axis=-1)))
+            active_res["final_primary_metric"] = round(cert_a_fmax, 8)
+            active_res["frames"][-1]["f_max_ev_per_a"] = round(cert_a_fmax, 8)
     else:
         passive_res = _run_relaxation_arm(
             init_copy_a,
@@ -1225,9 +1794,7 @@ def compare_torchsim_side_by_side(
             dt_initial=dt_fs,
         )
         target_threshold = cfg.target_fmax_ev_per_a
-        # Audit final structures of both arms with the highest-precision reference evaluator
-        # so unverified TF32/FP32 phantom zeros cannot masquerade as true force convergence.
-        ref_eval = second_opinion or active_adapter
+        ref_eval = second_opinion if (second_opinion is not None and second_opinion.upgraded) else active_adapter
         final_passive_atoms = passive_res.pop("_final_atoms_internal", None)
         final_active_atoms = active_res.pop("_final_atoms_internal", None)
         if final_passive_atoms is not None and ref_eval.upgraded:
@@ -1252,8 +1819,11 @@ def compare_torchsim_side_by_side(
         delta = p_val - a_val
         harmful = 1 if a_val > p_val * 1.05 + 1e-9 else 0
     else:
-        ratio = a_val / max(abs(p_val), 1e-12)
         delta = a_val - p_val
+        if p_val <= 0.0 < a_val:
+            ratio = (a_val - p_val) / max(a_val, 1.0)
+        else:
+            ratio = a_val / max(abs(p_val), 1e-12)
         harmful = 1 if a_val < p_val - 1e-6 else 0
 
     p_work = float(passive_res["cumulative_work_defect_mev"])
@@ -1264,11 +1834,18 @@ def compare_torchsim_side_by_side(
         0, int(passive_res["t4_erased_step_count"]) - int(active_res["t4_erased_step_count"])
     )
 
-    headline = (
-        f"Lupine active plugin improved {metric_label} by {ratio:.2f}x "
-        f"({p_val:.5g} -> {a_val:.5g} {metric_unit}), prevented {t4_prevented} T4 step erasures, "
-        f"and saved {steps_saved} simulator steps."
-    )
+    if not lower_is_better and p_val <= 0.0 < a_val:
+        headline = (
+            f"Lupine active plugin prevented a false T4 Born-cone mechanical instability "
+            f"({p_val:.2f} -> {a_val:.2f} {metric_unit}), eliminated {t4_prevented} T4 step erasures, "
+            f"and certified continuum elastic stability."
+        )
+    else:
+        headline = (
+            f"Lupine active plugin improved {metric_label} by {ratio:.2f}x "
+            f"({p_val:.5g} -> {a_val:.5g} {metric_unit}), prevented {t4_prevented} T4 step erasures, "
+            f"and saved {steps_saved} simulator steps."
+        )
 
     bundle: dict[str, Any] = {
         "schema": SIMULATOR_COMPARISON_SCHEMA,
@@ -1302,6 +1879,16 @@ def compare_torchsim_side_by_side(
             "headline": headline,
         },
     }
+    if preset_id is not None:
+        bundle["preset_id"] = preset_id
+    if category is not None:
+        bundle["category"] = category
+    if paper_citation is not None:
+        bundle["paper_citation"] = paper_citation
+    if paper_doi_or_arxiv is not None:
+        bundle["paper_doi_or_arxiv"] = paper_doi_or_arxiv
+    if scientific_summary is not None:
+        bundle["scientific_summary"] = scientific_summary
     assert_no_raw_coordinates(bundle)
     return bundle
 
@@ -1498,3 +2085,548 @@ def push_simulator_comparison_to_cloudflare(
         "receipt_id": commit_resp.get("receipt_id"),
         "run_status": commit_resp.get("run_status"),
     }
+
+
+TORCHSIM_LITERATURE_PRESETS: tuple[dict[str, Any], ...] = (
+    {
+        "preset_id": "torchsim-cantor-hea-relax",
+        "simulator": "torchsim",
+        "category": "High-Entropy Alloys",
+        "problem_profile": "relaxation",
+        "title": "CoCrFeMnNi Cantor-Alloy Monovacancy Relaxation",
+        "paper_citation": (
+            "Cantor et al., Mater. Sci. Eng. A 375-377, 213 (2004); "
+            "Rhodes et al. (Orb-v3), arXiv:2504.06231 (2025)"
+        ),
+        "paper_doi_or_arxiv": "10.1016/j.msea.2003.10.257 · arXiv:2504.06231",
+        "scientific_summary": (
+            "One-pass Ampere/Hopper TF32 (10-bit mantissa) + FP32 extensive energy readout stalls "
+            "5-element Cantor-alloy FIRE defect relaxations above 1e-2 eV/A; Lupine backtracks "
+            "non-conservative work overshoot and upgrades Orb-v3 live to IEEE-754 float64."
+        ),
+        "primary_model": "orb-v3-conservative-inf-omat",
+        "second_opinion_model": "orb-v3-conservative-inf-mpa",
+    },
+    {
+        "preset_id": "torchsim-argyrodite-neb-barrier",
+        "simulator": "torchsim",
+        "category": "Solid-State Electrolytes",
+        "problem_profile": "neb_barrier",
+        "title": "Li6PS5Cl Argyrodite Supercell Li+ Saddle Hyperplane Convergence",
+        "paper_citation": (
+            "Kraft et al., J. Am. Chem. Soc. 139, 10909 (2017); "
+            "Deng et al., npj Comput. Mater. 9, 205 (2023); "
+            "Henkelman, Uberuaga & Jonsson, J. Chem. Phys. 113, 9901 (2000)"
+        ),
+        "paper_doi_or_arxiv": "10.1021/jacs.7b06327 · 10.1038/s41524-023-01124-2",
+        "scientific_summary": (
+            "In 623-atom Li6PS5Cl solid-electrolyte supercells (|E_tot| > 2.5 keV), FP32 total-energy "
+            "ULP quantization (~0.24 meV) and TF32 force roughness stall climbing-image Li+ saddle "
+            "hyperplane relaxation; Lupine upgrades in flight to float64 subtract-first readout."
+        ),
+        "primary_model": "orb-v3-conservative-inf-omat",
+        "second_opinion_model": "orb-v3-conservative-inf-mpa",
+    },
+    {
+        "preset_id": "torchsim-bcc-v-born-elastic",
+        "simulator": "torchsim",
+        "category": "Refractory BCC Elasticity",
+        "problem_profile": "elastic_strain",
+        "title": "BCC Vanadium Supercell Finite-Strain & Born-Cone Precision Audit",
+        "paper_citation": (
+            "Born, Math. Proc. Cambridge Philos. Soc. 36, 160 (1940); "
+            "Fu et al. (eSEN), ICML 2025 (arXiv:2502.12147); "
+            "Kaplan et al. (MatPES), arXiv:2503.04070 (2025)"
+        ),
+        "paper_doi_or_arxiv": "10.1017/S0305004100017138 · arXiv:2502.12147",
+        "scientific_summary": (
+            "Second-difference cubic elastic moduli amplify total-energy rounding by 4*eps/(V0*delta^2), "
+            "inducing false negative Born-cone instabilities at continuum strain delta < 1e-3 in TF32/FP32; "
+            "Lupine triggers its BornConeFiniteStrain.lean precision guard to preserve positive Born margins."
+        ),
+        "primary_model": "orb-v3-conservative-inf-omat",
+        "second_opinion_model": "orb-v3-conservative-inf-mpa",
+    },
+    {
+        "preset_id": "torchsim-water-symplectic-nve",
+        "simulator": "torchsim",
+        "category": "Molecular Liquid Dynamics",
+        "problem_profile": "md_nve",
+        "title": "Liquid Water (32 H2O) Symplectic NVE & H-Bond Sub-Cycling",
+        "paper_citation": (
+            "Hairer, Lubich & Wanner, Geometric Numerical Integration (2006); "
+            "Levine et al. (OMol25), arXiv:2505.08762 (2025)"
+        ),
+        "paper_doi_or_arxiv": "10.1007/3-540-30666-8 · arXiv:2505.08762",
+        "scientific_summary": (
+            "High-frequency O-H stretching modes (3600 cm^-1) and close intermolecular proton approaches "
+            "accumulate secular NVE Hamiltonian drift under unassisted fixed-step TF32/FP32 integration; "
+            "Lupine enables float64 conservative forces and adaptive sub-cycling during close H-bond approaches."
+        ),
+        "primary_model": "orb-v3-conservative-inf-omat",
+        "second_opinion_model": "orb-v3-conservative-inf-mpa",
+    },
+)
+
+
+def list_torchsim_literature_presets() -> list[dict[str, Any]]:
+    """Return metadata for all built-in literature-grounded TorchSim presets."""
+    return [dict(item) for item in TORCHSIM_LITERATURE_PRESETS]
+
+
+def build_cantor_alloy_vacancy_atoms() -> Any:
+    """Build 107-atom fcc Co22Cr22Fe21Mn21Ni21 Cantor-alloy monovacancy + monoclinic shear cell."""
+    from ase.build import bulk
+
+    atoms = bulk("Ni", "fcc", a=3.59, cubic=True) * (3, 3, 3)
+    del atoms[0]
+    rng = np.random.default_rng(42)
+    symbols = (["Co"] * 22) + (["Cr"] * 22) + (["Fe"] * 21) + (["Mn"] * 21) + (["Ni"] * 21)
+    rng.shuffle(symbols)
+    atoms.set_chemical_symbols(symbols)
+    shear = np.array([[1.0, 0.018, 0.0], [0.018, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    cell0 = np.asarray(atoms.get_cell().array, dtype=np.float64)
+    pos0 = np.asarray(atoms.get_positions(), dtype=np.float64)
+    atoms.set_cell(cell0 @ shear.T, scale_atoms=False)
+    atoms.set_positions(pos0 @ shear.T + rng.normal(0.0, 0.085, size=pos0.shape))
+    atoms.pbc = True
+    return atoms
+
+
+def build_argyrodite_saddle_atoms(
+    supercell_reps: tuple[int, int, int] = (2, 2, 3),
+    *,
+    prerelax_adapter: PotentialAdapter | None = None,
+) -> tuple[Any, int, np.ndarray]:
+    """Build cubic F-43m Li6PS5Cl argyrodite supercell with 1 Li+ vacancy and migrating Li+ on the cage saddle."""
+    from ase import Atoms
+
+    a = 9.96
+    fcc_shifts = (
+        (0.0, 0.0, 0.0),
+        (0.0, 0.5, 0.5),
+        (0.5, 0.0, 0.5),
+        (0.5, 0.5, 0.0),
+    )
+    delta_ps = 2.045 / (math.sqrt(3.0) * a)
+    u_li = 0.224
+
+    unit_symbols: list[str] = []
+    unit_fracs: list[tuple[float, float, float]] = []
+
+    def _add_fcc(sym: str, base_frac: tuple[float, float, float]) -> None:
+        for sx, sy, sz in fcc_shifts:
+            unit_symbols.append(sym)
+            unit_fracs.append(
+                (
+                    (base_frac[0] + sx) % 1.0,
+                    (base_frac[1] + sy) % 1.0,
+                    (base_frac[2] + sz) % 1.0,
+                )
+            )
+
+    _add_fcc("S", (0.0, 0.0, 0.0))
+    _add_fcc("Cl", (0.25, 0.25, 0.25))
+    _add_fcc("P", (0.5, 0.5, 0.5))
+    for tx, ty, tz in (
+        (delta_ps, delta_ps, delta_ps),
+        (delta_ps, -delta_ps, -delta_ps),
+        (-delta_ps, delta_ps, -delta_ps),
+        (-delta_ps, -delta_ps, delta_ps),
+    ):
+        _add_fcc("S", (0.5 + tx, 0.5 + ty, 0.5 + tz))
+    for lx, ly, lz in (
+        (u_li, 0.0, 0.0),
+        (-u_li, 0.0, 0.0),
+        (0.0, u_li, 0.0),
+        (0.0, -u_li, 0.0),
+        (0.0, 0.0, u_li),
+        (0.0, 0.0, -u_li),
+    ):
+        _add_fcc("Li", (lx, ly, lz))
+
+    unit = Atoms(
+        symbols=unit_symbols,
+        scaled_positions=np.asarray(unit_fracs, dtype=np.float64),
+        cell=np.diag([a, a, a]),
+        pbc=True,
+    )
+    # Break unstable 24g mirror-plane symmetry and pre-relax the 52-atom unit cell into its 48h ground state
+    rng_u = np.random.default_rng(11)
+    unit.set_positions(
+        np.asarray(unit.get_positions(), dtype=np.float64)
+        + rng_u.normal(0.0, 0.065, size=(len(unit), 3))
+    )
+    if prerelax_adapter is not None:
+        vel_u = np.zeros((len(unit), 3), dtype=np.float64)
+        dt_u = 0.16
+        for _ in range(160):
+            _, f_u, _ = prerelax_adapter.evaluate(unit)
+            if float(np.max(np.linalg.norm(f_u, axis=-1))) <= 2.5e-4:
+                break
+            if float(np.sum(f_u * vel_u)) > 0.0:
+                fn = float(np.linalg.norm(f_u))
+                vn = float(np.linalg.norm(vel_u))
+                if fn > 1e-12:
+                    vel_u = 0.9 * vel_u + 0.1 * (vn / fn) * f_u
+                dt_u = min(dt_u * 1.08, 0.45)
+            else:
+                vel_u[:] = 0.0
+                dt_u = max(dt_u * 0.5, 0.02)
+            vel_u = vel_u + dt_u * f_u
+            disp_u = dt_u * vel_u
+            dn = np.linalg.norm(disp_u, axis=-1, keepdims=True)
+            disp_u = disp_u * np.where(dn > 0.08, 0.08 / np.maximum(dn, 1e-12), 1.0)
+            unit.set_positions(np.asarray(unit.get_positions(), dtype=np.float64) + disp_u)
+
+    sc = unit * supercell_reps
+    syms = sc.get_chemical_symbols()
+    pos = np.asarray(sc.get_positions(), dtype=np.float64)
+
+    # Pick an interior 48h Li+ site near the center of the supercell and its nearest intracage Li+ neighbor
+    box_center = 0.5 * np.diag(np.asarray(sc.get_cell().array, dtype=np.float64))
+    li_indices = [i for i, s in enumerate(syms) if s == "Li"]
+    start_idx = min(li_indices, key=lambda i: float(np.linalg.norm(pos[i] - box_center)))
+    p_start = pos[start_idx].copy()
+    vac_idx = min(
+        (
+            i
+            for i in li_indices
+            if i != start_idx and 2.1 < float(np.linalg.norm(pos[i] - p_start)) < 4.5
+        ),
+        key=lambda i: float(np.linalg.norm(pos[i] - p_start)),
+    )
+    p_vac = pos[vac_idx].copy()
+    tangent = p_vac - p_start
+    tangent = tangent / float(np.linalg.norm(tangent))
+
+    # Place hopping Li+ at the 24g saddle midpoint between the two 48h pockets + slight orthogonal offset
+    perp = np.cross(tangent, np.array([0.0, 0.0, 1.0]))
+    if float(np.linalg.norm(perp)) < 1e-3:
+        perp = np.cross(tangent, np.array([0.0, 1.0, 0.0]))
+    perp = perp / float(np.linalg.norm(perp))
+    saddle_center = 0.5 * (p_start + p_vac) + 0.14 * perp
+    pos[start_idx] = saddle_center
+    rng = np.random.default_rng(17)
+    dists = np.linalg.norm(pos - saddle_center[None, :], axis=-1)
+    local_mask = (dists < 3.8)[:, None]
+    pos = pos + local_mask * rng.normal(0.0, 0.018, size=pos.shape)
+    sc.set_positions(pos)
+
+    del sc[vac_idx]
+    hop_idx = start_idx if start_idx < vac_idx else start_idx - 1
+    return sc, hop_idx, tangent
+
+
+def build_bcc_vanadium_supercell_atoms(reps: int = 4) -> Any:
+    """Build 128-atom 4x4x4 cubic bcc Vanadium supercell for finite-strain Born-cone precision auditing."""
+    from ase.build import bulk
+
+    atoms = bulk("V", "bcc", a=3.01, cubic=True) * (reps, reps, reps)
+    atoms.pbc = True
+    return atoms
+
+
+def build_liquid_water_nve_atoms() -> tuple[Any, np.ndarray]:
+    """Build 96-atom (32 H2O) periodic liquid-water box with O-H stretch & short H-bond excitation."""
+    from ase import Atoms
+
+    box_l = 9.865
+    half = box_l / 2.0
+    fcc_bases = (
+        (0.0, 0.0, 0.0),
+        (0.0, 0.5, 0.5),
+        (0.5, 0.0, 0.5),
+        (0.5, 0.5, 0.0),
+    )
+    o_centers: list[np.ndarray] = []
+    for ix in range(2):
+        for iy in range(2):
+            for iz in range(2):
+                for bx, by, bz in fcc_bases:
+                    o_centers.append(
+                        np.array(
+                            [(ix + bx) * half, (iy + by) * half, (iz + bz) * half],
+                            dtype=np.float64,
+                        )
+                    )
+
+    rng = np.random.default_rng(19)
+    r_oh = 0.968
+    half_angle = math.radians(104.52 / 2.0)
+    h1_local = np.array([r_oh * math.sin(half_angle), 0.0, r_oh * math.cos(half_angle)])
+    h2_local = np.array([-r_oh * math.sin(half_angle), 0.0, r_oh * math.cos(half_angle)])
+
+    symbols: list[str] = []
+    positions: list[np.ndarray] = []
+    for idx, center in enumerate(o_centers):
+        # Random orthogonal rotation via QR decomposition
+        q_mat, r_mat = np.linalg.qr(rng.normal(size=(3, 3)))
+        q_mat = q_mat @ np.diag(np.sign(np.diag(r_mat)))
+        jitter = rng.normal(0.0, 0.075, size=3)
+        o_pos = (center + jitter) % box_l
+        stretch = 1.09 if idx == 0 else 1.0
+        symbols.extend(["O", "H", "H"])
+        positions.append(o_pos)
+        positions.append(o_pos + (q_mat @ (h1_local * stretch)))
+        positions.append(o_pos + (q_mat @ h2_local))
+
+    atoms = Atoms(
+        symbols=symbols,
+        positions=np.asarray(positions, dtype=np.float64),
+        cell=np.diag([box_l, box_l, box_l]),
+        pbc=True,
+    )
+    atoms.info["charge"] = 0
+    atoms.info["spin"] = 1
+
+    # Zero-momentum thermal + excited O-H stretch velocity field (A / fs)
+    masses = np.asarray(atoms.get_masses(), dtype=np.float64)[:, None]
+    kt_ev = 0.0285  # ~330 K
+    ev_to_amu_a2_fs2 = 1.0 / 103.64269572
+    sigma_v = np.sqrt(kt_ev * ev_to_amu_a2_fs2 / masses)
+    vel = rng.normal(0.0, 1.0, size=(len(atoms), 3)) * sigma_v
+    # Add directed high-frequency proton-stretch approach on molecule 0's H1 toward nearest acceptor O
+    oh_vec = positions[1] - positions[0]
+    oh_hat = oh_vec / float(np.linalg.norm(oh_vec))
+    vel[1] += 0.058 * oh_hat
+    vel[0] -= (masses[1, 0] / masses[0, 0]) * 0.058 * oh_hat
+    total_p = np.sum(masses * vel, axis=0, keepdims=True)
+    vel = vel - total_p / float(np.sum(masses))
+    return atoms, vel
+
+
+def run_torchsim_literature_preset(
+    preset_id: str,
+    *,
+    device: str = "cuda",
+    passive_adapter: PotentialAdapter | None = None,
+    active_adapter: PotentialAdapter | None = None,
+    second_opinion_adapter: PotentialAdapter | None = None,
+    prerelax_adapter: PotentialAdapter | None = None,
+    hardware_label: str | None = None,
+) -> dict[str, Any]:
+    """Execute one of the 4 published-literature TorchSim side-by-side presets."""
+    meta_map = {m["preset_id"]: m for m in TORCHSIM_LITERATURE_PRESETS}
+    if preset_id not in meta_map:
+        known = ", ".join(sorted(meta_map))
+        raise ValueError(f"Unknown TorchSim literature preset {preset_id!r}. Available: {known}")
+    meta = meta_map[preset_id]
+
+    if hardware_label is None:
+        if device.startswith("cuda"):
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    gname = torch.cuda.get_device_name(0)
+                    maj, min_v = torch.cuda.get_device_capability(0)
+                    hardware_label = f"{gname} (sm_{maj}{min_v}, CUDA {torch.version.cuda})"
+                else:
+                    hardware_label = "CUDA GPU"
+            except Exception:
+                hardware_label = "CUDA GPU"
+        else:
+            hardware_label = "CPU"
+
+    primary_model = str(meta["primary_model"])
+    second_model = str(meta["second_opinion_model"])
+
+    if passive_adapter is None or active_adapter is None:
+        m_tf32 = load_orb_torchsim_model(
+            primary_model, device=device, precision="float32-high", compile_model=False
+        )
+        if passive_adapter is None:
+            passive_adapter = PotentialAdapter.from_torchsim_model(
+                m_tf32,
+                precision_label="float32-high (TF32 + FP32 readout)",
+                quantize_readout_fp32_until_upgraded=True,
+            )
+        if active_adapter is None:
+            active_adapter = PotentialAdapter.from_torchsim_model(
+                m_tf32,
+                precision_label="float32-high (TF32 + FP32 readout)",
+                quantize_readout_fp32_until_upgraded=True,
+                high_precision_model_factory=lambda: (
+                    load_orb_torchsim_model(
+                        primary_model, device=device, precision="float64", compile_model=False
+                    ),
+                    "float64 (OrbModel IEEE-754 + subtract-first readout)",
+                ),
+            )
+        if second_opinion_adapter is None:
+            if second_model == "orbmol-v2":
+                calc_so = load_orb_calculator(
+                    second_model, device=device, precision="float64", compile_model=False
+                )
+                second_opinion_adapter = PotentialAdapter.from_ase_calculator(
+                    calc_so, precision_label="float64 (orbmol-v2)"
+                )
+            else:
+                m_so = load_orb_torchsim_model(
+                    second_model, device=device, precision="float64", compile_model=False
+                )
+                second_opinion_adapter = PotentialAdapter.from_torchsim_model(
+                    m_so, precision_label=f"float64 ({second_model})"
+                )
+
+    if preset_id == "torchsim-cantor-hea-relax":
+        atoms = build_cantor_alloy_vacancy_atoms()
+        return compare_torchsim_side_by_side(
+            comparison_id=preset_id,
+            problem_title=meta["title"],
+            initial_atoms=atoms,
+            passive_adapter=passive_adapter,
+            active_adapter=active_adapter,
+            problem_profile="relaxation",
+            model_label=primary_model,
+            second_opinion_label=second_model,
+            hardware_label=hardware_label,
+            max_steps=95,
+            thresholds=PluginThresholds(
+                target_fmax_ev_per_a=0.0010,
+                t4_erasure_trigger_mev=0.05,
+                min_pair_distance_floor_a=1.90,
+                stall_window_steps=6,
+            ),
+            second_opinion=second_opinion_adapter,
+            dt_fs=0.22,
+            preset_id=preset_id,
+            category=meta["category"],
+            paper_citation=meta["paper_citation"],
+            paper_doi_or_arxiv=meta["paper_doi_or_arxiv"],
+            scientific_summary=meta["scientific_summary"],
+        )
+
+    if preset_id == "torchsim-argyrodite-neb-barrier":
+        if prerelax_adapter is None and device.startswith("cuda"):
+            m_pre = load_orb_torchsim_model(
+                primary_model, device=device, precision="float64", compile_model=False
+            )
+            prerelax_adapter = PotentialAdapter.from_torchsim_model(
+                m_pre, precision_label="float64-prerelax"
+            )
+        atoms, hop_idx, tangent = build_argyrodite_saddle_atoms(
+            prerelax_adapter=prerelax_adapter or passive_adapter
+        )
+        return compare_torchsim_side_by_side(
+            comparison_id=preset_id,
+            problem_title=meta["title"],
+            initial_atoms=atoms,
+            passive_adapter=passive_adapter,
+            active_adapter=active_adapter,
+            problem_profile="neb_barrier",
+            model_label=primary_model,
+            second_opinion_label=second_model,
+            hardware_label=hardware_label,
+            max_steps=115,
+            thresholds=PluginThresholds(
+                target_fmax_ev_per_a=0.0500,
+                t4_erasure_trigger_mev=0.06,
+                min_pair_distance_floor_a=1.70,
+                stall_window_steps=6,
+            ),
+            second_opinion=second_opinion_adapter,
+            dt_fs=0.18,
+            hopping_atom_index=hop_idx,
+            reaction_tangent=tangent,
+            preset_id=preset_id,
+            category=meta["category"],
+            paper_citation=meta["paper_citation"],
+            paper_doi_or_arxiv=meta["paper_doi_or_arxiv"],
+            scientific_summary=meta["scientific_summary"],
+        )
+
+    if preset_id == "torchsim-bcc-v-born-elastic":
+        atoms = build_bcc_vanadium_supercell_atoms()
+        return compare_torchsim_side_by_side(
+            comparison_id=preset_id,
+            problem_title=meta["title"],
+            initial_atoms=atoms,
+            passive_adapter=passive_adapter,
+            active_adapter=active_adapter,
+            problem_profile="elastic_strain",
+            model_label=primary_model,
+            second_opinion_label=second_model,
+            hardware_label=hardware_label,
+            max_steps=20,
+            thresholds=PluginThresholds(
+                born_min_eigen_floor_gpa=0.0,
+            ),
+            second_opinion=second_opinion_adapter,
+            preset_id=preset_id,
+            category=meta["category"],
+            paper_citation=meta["paper_citation"],
+            paper_doi_or_arxiv=meta["paper_doi_or_arxiv"],
+            scientific_summary=meta["scientific_summary"],
+        )
+
+    atoms, vel = build_liquid_water_nve_atoms()
+    return compare_torchsim_side_by_side(
+        comparison_id=preset_id,
+        problem_title=meta["title"],
+        initial_atoms=atoms,
+        passive_adapter=passive_adapter,
+        active_adapter=active_adapter,
+        problem_profile="md_nve",
+        model_label=primary_model,
+        second_opinion_label=second_model,
+        hardware_label=hardware_label,
+        max_steps=45,
+        thresholds=PluginThresholds(
+            target_nve_drift_mev_per_atom=0.35,
+            min_pair_distance_floor_a=0.82,
+        ),
+        second_opinion=second_opinion_adapter,
+        initial_velocities_a_per_fs=vel,
+        dt_fs=0.65,
+        preset_id=preset_id,
+        category=meta["category"],
+        paper_citation=meta["paper_citation"],
+        paper_doi_or_arxiv=meta["paper_doi_or_arxiv"],
+        scientific_summary=meta["scientific_summary"],
+    )
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    import argparse
+    import os
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(
+        description="Run published-literature TorchSim + orb-models 0.7.0 Passive vs Active presets."
+    )
+    parser.add_argument("--list-presets", action="store_true", help="List built-in literature presets")
+    parser.add_argument("--preset", type=str, help="Preset ID to execute")
+    parser.add_argument("--device", type=str, default="cuda", help="Device (cuda or cpu)")
+    parser.add_argument("--out", type=str, help="Output .lupine.json path")
+    parser.add_argument("--push-run-id", type=str, help="Optional Cloudflare durable run_id")
+    args = parser.parse_args(argv)
+
+    if args.list_presets:
+        print(json.dumps(list_torchsim_literature_presets(), indent=2))
+        return 0
+    if not args.preset:
+        parser.error("Provide --list-presets or --preset <preset_id>")
+
+    bundle = run_torchsim_literature_preset(args.preset, device=args.device)
+    if args.out:
+        Path(args.out).write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+    else:
+        print(json.dumps(bundle["summary"], indent=2))
+
+    if args.push_run_id:
+        worker_url = os.environ["LUPINE_WORKER_URL"]
+        tenant_token = os.environ["LUPINE_TENANT_TOKEN"]
+        receipt = push_simulator_comparison_to_cloudflare(
+            bundle,
+            worker_url=worker_url,
+            tenant_token=tenant_token,
+            run_id=args.push_run_id,
+        )
+        print(json.dumps(receipt, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())

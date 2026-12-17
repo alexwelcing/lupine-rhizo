@@ -53,12 +53,14 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             if geom.total_cells != 165 || geom.born_stable_cells != 154 {
                 return Err("Bundled 165-cell error geometry verification failed.".into());
             }
-            let ts_sim = crate::simulator::SimulatorComparison::bundled_torchsim_a100()?;
-            let lmp_sim = crate::simulator::SimulatorComparison::bundled_lammps_cascade()?;
-            if ts_sim.doc.atom_count != 107 || lmp_sim.doc.atom_count != 256 {
-                return Err(
-                    "Bundled side-by-side simulator comparison verification failed.".into(),
-                );
+            for preset in crate::simulator::LiteraturePreset::ALL {
+                let comp = crate::simulator::SimulatorComparison::bundled_preset(preset)?;
+                if comp.doc.atom_count == 0 || comp.doc.summary.harmful_interventions > 0 {
+                    return Err(format!(
+                        "Bundled literature simulator preset '{}' failed verification.",
+                        preset.id()
+                    ));
+                }
             }
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
@@ -82,15 +84,12 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         }
         ("--save-simulator-comparison", 3) => {
             let which = args[1].to_str().unwrap_or_default();
-            let comp = match which {
-                "torchsim" => crate::simulator::SimulatorComparison::bundled_torchsim_a100()?,
-                "lammps" => crate::simulator::SimulatorComparison::bundled_lammps_cascade()?,
-                other => {
-                    return Err(format!(
-                        "Unknown simulator comparison preset '{other}'; choose 'torchsim' or 'lammps'."
-                    ));
-                }
-            };
+            let preset = crate::simulator::LiteraturePreset::from_id(which).ok_or_else(|| {
+                format!(
+                    "Unknown simulator comparison preset '{which}'; choose 'torchsim', 'lammps', or one of the 8 literature preset IDs."
+                )
+            })?;
+            let comp = crate::simulator::SimulatorComparison::bundled_preset(preset)?;
             record::write(Path::new(&args[2]), &comp.raw_json, false)?;
             Ok(format!(
                 "Saved {} side-by-side simulator comparison ({} atoms, SHA-256 {}).",

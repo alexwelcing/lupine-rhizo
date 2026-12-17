@@ -47,7 +47,10 @@ dependencies = [
 mace = ["mace-torch==0.3.16"]
 chgnet = ["chgnet==0.4.2"]
 sevennet = ["sevenn==0.12.1"]
-orb = ["orb-models==0.5.5"]
+orb = [
+  "orb-models==0.7.0; python_version >= '3.12'",
+  "orb-models==0.5.5; python_version < '3.12'",
+]
 # matgl/dgl drive the M3GNet backend; dgl ships Linux-only CUDA wheels.
 matgl = ["matgl==2.0.6", "dgl==2.4.0", "torchdata==0.8.0"]
 uma = ["fairchem-core==2.14.0"]

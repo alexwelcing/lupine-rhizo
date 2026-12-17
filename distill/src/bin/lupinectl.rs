@@ -281,6 +281,8 @@ enum Commands {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// List built-in published-literature LAMMPS simulator benchmark presets.
+    ListLammpsPresets,
     /// Attach the pure-Rust Lupine simulator plugin to a LAMMPS input script in `passive` or `active` mode.
     AttachLammps {
         /// Optional path to `lmp` executable (discovers `lmp` on PATH by default).
@@ -1302,6 +1304,12 @@ async fn run_async(cli: Cli) -> Result<()> {
             )
             .await?;
             println!("{}", serde_json::to_string_pretty(&res)?);
+        }
+        Commands::ListLammpsPresets => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&lammps_plugin::list_lammps_literature_presets())?
+            );
         }
         Commands::AttachLammps {
             lammps_bin,

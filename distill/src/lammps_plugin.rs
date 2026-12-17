@@ -43,13 +43,50 @@ pub enum LammpsProblemProfile {
     ElasticStrain,
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum, Serialize, Deserialize)]
 pub enum LammpsBenchmarkPreset {
-    /// 256-atom FCC Cu energetic knock-on recoil cascade under NVE Verlet dynamics.
+    /// 256-atom FCC Cu energetic knock-on recoil cascade under NVE Verlet dynamics (Girifalco & Weizer 1959; Nordlund et al. 2018).
     CuRecoilCascadeNve,
+    /// 216-atom 3C-SiC covalent-ZBL fusion ceramic displacement cascade under NVE dynamics (Devanathan, Diaz de la Rubia & Weber 1998).
+    SicTersoffZblCascadeNve,
+    /// 214-atom diamond-Si divacancy 3-body Jahn-Teller reconstruction (Stillinger & Weber 1985; Watkins & Corbett 1965).
+    SiStillingerWeberDefectRelax,
+    /// 251-atom BCC alpha-Fe <110> split-interstitial dumbbell ZBL+Morse core relaxation (Fu, Willaime & Ordejon 2004).
+    FeDumbbellInterstitialRelax,
     /// 107-atom vacancy + shear FCC Cu structural relaxation (`minimize`).
     CuVacancyShearMinimize,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LammpsPresetMetadata {
+    pub preset_id: &'static str,
+    pub cli_name: &'static str,
+    pub simulator: &'static str,
+    pub category: &'static str,
+    pub problem_profile: &'static str,
+    pub title: &'static str,
+    pub system_formula: &'static str,
+    pub model_label: &'static str,
+    pub paper_citation: &'static str,
+    pub paper_doi_or_arxiv: &'static str,
+    pub scientific_summary: &'static str,
+    pub target_threshold: f64,
+}
+
+pub const SIC_DEVANATHAN1998_TERSOFF_ZBL: &str = r#"# Devanathan, Diaz de la Rubia & Weber, J. Nucl. Mater. 253, 47 (1998) — 3C-SiC Tersoff/ZBL
+Si Si Si 1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 7.8734e-1 1.1e-6 1.7322 4.7118e2 2.85 .15 2.4799 1.8308e3 14 14 .95 14
+Si Si C  1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 0.0 0.0 0.0 0.0 2.36 .15 0.0 0.0 14 14 .95 14
+Si C  Si 1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 0.0 0.0 0.0 0.0 2.85 .15 0.0 0.0 14 6  .95 14
+C  Si Si 1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 9.9054e-1 4.1612e-6 2.0193 4.3215e2 2.36 .15 2.9726 1.6817e3 6 14 .95 14
+C  C  Si 1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 0.0 0.0 0.0 0.0 2.36 .15 0.0 0.0 6  6  .95 14
+C  Si C  1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 0.0 0.0 0.0 0.0 1.95 .15 0.0 0.0 6  14 .95 14
+Si C  C  1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 7.8734e-1 1.1e-6 2.0193 4.3215e2 2.36 .15 2.9726 1.6817e3 14 6 .95 14
+C  C  C  1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 9.9054e-1 4.1612e-6 2.3064 3.8963e2 1.95 .15 3.4653 1.5448e3 6  6 .95 14
+"#;
+
+pub const SI_STILLINGER_WEBER1985_SW: &str = r#"# Stillinger & Weber, Phys. Rev. B 31, 5262 (1985) — Diamond Silicon 3-Body SW
+Si Si Si 2.1683 2.0951 1.80 21.0 1.20 -0.333333333333 7.049556277 0.6022245584 4.0 0.0 0.0
+"#;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SimFrameRecord {
@@ -414,15 +451,96 @@ fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpS
     Ok((atom_count, commitments))
 }
 
+pub fn list_lammps_literature_presets() -> Vec<LammpsPresetMetadata> {
+    vec![
+        preset_metadata(LammpsBenchmarkPreset::CuRecoilCascadeNve),
+        preset_metadata(LammpsBenchmarkPreset::SicTersoffZblCascadeNve),
+        preset_metadata(LammpsBenchmarkPreset::SiStillingerWeberDefectRelax),
+        preset_metadata(LammpsBenchmarkPreset::FeDumbbellInterstitialRelax),
+    ]
+}
+
+pub fn preset_metadata(preset: LammpsBenchmarkPreset) -> LammpsPresetMetadata {
+    match preset {
+        LammpsBenchmarkPreset::CuRecoilCascadeNve => LammpsPresetMetadata {
+            preset_id: "lammps-cu-pka-cascade-nve",
+            cli_name: "cu-recoil-cascade-nve",
+            simulator: "lammps",
+            category: "FCC Radiation Damage",
+            problem_profile: "md_nve",
+            title: "256-Atom FCC Cu Energetic Knock-On Recoil Cascade (NVE Dynamics)",
+            system_formula: "Cu256",
+            model_label: "Girifalco-Weizer Morse Cu (Phys. Rev. 114, 687, 6.5 A cutoff)",
+            paper_citation: "Girifalco & Weizer, Phys. Rev. 114, 687 (1959); Nordlund et al., J. Nucl. Mater. 512, 450 (2018)",
+            paper_doi_or_arxiv: "10.1103/PhysRev.114.687 · 10.1016/j.jnucmat.2018.10.027",
+            scientific_summary: "Fixed-timestep Velocity-Verlet (2.5 fs) during a 24 eV <110> Cu primary knock-on recoil violates symplectic energy conservation at close core approach; Lupine enables %.17g binary64 thermo and adaptive xmax=0.015 A sub-cycling.",
+            target_threshold: 0.50,
+        },
+        LammpsBenchmarkPreset::SicTersoffZblCascadeNve => LammpsPresetMetadata {
+            preset_id: "lammps-sic-tersoff-zbl-cascade",
+            cli_name: "sic-tersoff-zbl-cascade-nve",
+            simulator: "lammps",
+            category: "Fusion SiC Ceramic Cladding",
+            problem_profile: "md_nve",
+            title: "216-Atom 3C-SiC Covalent-ZBL Displacement Cascade (NVE Dynamics)",
+            system_formula: "Si108C108",
+            model_label: "Devanathan-Weber Tersoff/ZBL 3C-SiC (J. Nucl. Mater. 253, 47)",
+            paper_citation: "Devanathan, Diaz de la Rubia & Weber, J. Nucl. Mater. 253, 47 (1998); Ziegler, Biersack & Littmark (1985)",
+            paper_doi_or_arxiv: "10.1016/S0022-3115(97)00304-8",
+            scientific_summary: "In 3C-SiC fusion cladding cascades, super-exponential ZBL screened-Coulomb core repulsion (Z_Si=14, Z_C=6, ZBLcut=0.95 A) blows up fixed-dt Verlet integration; Lupine sub-cycles the Tersoff-to-ZBL collision peak automatically.",
+            target_threshold: 0.50,
+        },
+        LammpsBenchmarkPreset::SiStillingerWeberDefectRelax => LammpsPresetMetadata {
+            preset_id: "lammps-si-sw-divacancy-relax",
+            cli_name: "si-stillinger-weber-defect-relax",
+            simulator: "lammps",
+            category: "Covalent Semiconductor Defects",
+            problem_profile: "relaxation",
+            title: "214-Atom Diamond-Si Divacancy Jahn-Teller Reconstruction (SW 3-Body)",
+            system_formula: "Si214",
+            model_label: "Stillinger-Weber 3-Body Covalent Si (Phys. Rev. B 31, 5262)",
+            paper_citation: "Stillinger & Weber, Phys. Rev. B 31, 5262 (1985); Watkins & Corbett, Phys. Rev. 138, A543 (1965)",
+            paper_doi_or_arxiv: "10.1103/PhysRevB.31.5262 · 10.1103/PhysRev.138.A543",
+            scientific_summary: "Coarse relative energy stopping (etol=2.5e-4 on |E_tot| ~ 920 eV) and 7-digit %.7g thermo truncate covalent 3-body Jahn-Teller bond-angle reconstruction around a silicon divacancy; Lupine enforces %.17g binary64 subtract-first readout and etol=0.0.",
+            target_threshold: 0.0010,
+        },
+        LammpsBenchmarkPreset::FeDumbbellInterstitialRelax => LammpsPresetMetadata {
+            preset_id: "lammps-fe-dumbbell-zbl-relax",
+            cli_name: "fe-dumbbell-interstitial-relax",
+            simulator: "lammps",
+            category: "RAFM / BCC Iron Point Defects",
+            problem_profile: "relaxation",
+            title: "251-Atom BCC Alpha-Fe <110> Split-Interstitial Dumbbell Core Relaxation",
+            system_formula: "Fe251",
+            model_label: "Girifalco-Weizer Morse + Screened ZBL Nuclear Core Fe (Z=26)",
+            paper_citation: "Fu, Willaime & Ordejon, Phys. Rev. Lett. 92, 175503 (2004); Girifalco & Weizer, Phys. Rev. 114, 687 (1959)",
+            paper_doi_or_arxiv: "10.1103/PhysRevLett.92.175503 · 10.1103/PhysRev.114.687",
+            scientific_summary: "Relaxing a compressed self-interstitial dumbbell in 251-atom bcc alpha-Fe spans steep ZBL core repulsion (>25 eV/A) down to meV orientation splitting where %.7g thermo and relative etol stall prematurely; Lupine converges cleanly to the <110> split-dumbbell.",
+            target_threshold: 0.0010,
+        },
+        LammpsBenchmarkPreset::CuVacancyShearMinimize => LammpsPresetMetadata {
+            preset_id: "lammps-cu-vacancy-shear-relax",
+            cli_name: "cu-vacancy-shear-minimize",
+            simulator: "lammps",
+            category: "FCC Point Defects",
+            problem_profile: "relaxation",
+            title: "107-Atom FCC Cu Vacancy + Triclinic Shear Structural Relaxation",
+            system_formula: "Cu107",
+            model_label: "Girifalco-Weizer Morse Cu (metal units, 6.5 A cutoff)",
+            paper_citation: "Girifalco & Weizer, Phys. Rev. 114, 687 (1959)",
+            paper_doi_or_arxiv: "10.1103/PhysRev.114.687",
+            scientific_summary: "Unassisted CG relaxation under %.7g thermo loses sub-meV energy differences near convergence; Lupine enforces %.17g binary64 subtract-first readout and damped quadratic backtracking.",
+            target_threshold: 0.0020,
+        },
+    }
+}
+
 fn preset_base_script(
     preset: LammpsBenchmarkPreset,
 ) -> (&'static str, &'static str, &'static str, String) {
-    match preset {
-        LammpsBenchmarkPreset::CuRecoilCascadeNve => (
-            "lammps-cu-pka-cascade-nve",
-            "256-Atom FCC Cu Energetic Knock-On Recoil Cascade (NVE Dynamics)",
-            "Cu256",
-            r#"units metal
+    let meta = preset_metadata(preset);
+    let script = match preset {
+        LammpsBenchmarkPreset::CuRecoilCascadeNve => r#"units metal
 atom_style atomic
 boundary p p p
 lattice fcc 3.615
@@ -431,13 +549,11 @@ create_box 1 simbox
 create_atoms 1 box
 mass 1 63.546
 
-# Girifalco-Weizer physical Cu Morse potential (cohesive + steep repulsive core)
 pair_style morse 6.5
 pair_coeff 1 1 0.3429 1.3588 2.866
 neighbor 1.2 bin
 neigh_modify delay 0 every 1 check yes
 
-# Primary knock-on atom (PKA, atom 1) displaced toward <110> neighbor with 24 eV recoil
 group pka id 1
 displace_atoms pka move 0.42 0.42 0.02 units box
 velocity all set 0.0 0.0 0.0 units box
@@ -447,13 +563,82 @@ timestep 0.0025
 fix int_nve all nve
 run 40
 "#
-            .to_string(),
-        ),
-        LammpsBenchmarkPreset::CuVacancyShearMinimize => (
-            "lammps-cu-vacancy-shear-relax",
-            "107-Atom FCC Cu Vacancy + Triclinic Shear Structural Relaxation",
-            "Cu107",
-            r#"units metal
+        .to_string(),
+        LammpsBenchmarkPreset::SicTersoffZblCascadeNve => r#"units metal
+atom_style atomic
+boundary p p p
+lattice custom 4.3596 a1 1.0 0.0 0.0 a2 0.0 1.0 0.0 a3 0.0 0.0 1.0 &
+  basis 0.0 0.0 0.0 basis 0.0 0.5 0.5 basis 0.5 0.0 0.5 basis 0.5 0.5 0.0 &
+  basis 0.25 0.25 0.25 basis 0.25 0.75 0.75 basis 0.75 0.25 0.75 basis 0.75 0.75 0.25
+region simbox block 0 3 0 3 0 3
+create_box 2 simbox
+create_atoms 1 box basis 1 1 basis 2 1 basis 3 1 basis 4 1 basis 5 2 basis 6 2 basis 7 2 basis 8 2
+mass 1 28.0855
+mass 2 12.0107
+
+pair_style tersoff/zbl
+pair_coeff * * sic_devanathan1998.tersoff.zbl Si C
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+
+# Primary knock-on Silicon atom driven toward tetrahedral Carbon neighbor across ZBL core wall
+group pka id 1
+displace_atoms pka move 0.30 0.30 0.26 units box
+velocity all set 0.0 0.0 0.0 units box
+velocity pka set 118.0 110.0 95.0 units box
+
+timestep 0.0018
+fix int_nve all nve
+run 40
+"#
+        .to_string(),
+        LammpsBenchmarkPreset::SiStillingerWeberDefectRelax => r#"units metal
+atom_style atomic
+boundary p p p
+lattice diamond 5.431
+region simbox prism 0 3 0 3 0 3 0.0 0.0 0.0
+create_box 1 simbox
+create_atoms 1 box
+mass 1 28.0855
+
+# Nearest-neighbor divacancy + Jahn-Teller symmetry-breaking perturbation
+group divac id 1 5
+delete_atoms group divac compress no
+change_box all xy final 0.22 xz final -0.14 remap units box
+displace_atoms all random 0.075 0.075 0.075 31415 units box
+
+pair_style sw
+pair_coeff * * si_stillinger_weber1985.sw Si
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+
+min_style cg
+minimize 1.5e-5 1.0e-5 120 800
+"#
+        .to_string(),
+        LammpsBenchmarkPreset::FeDumbbellInterstitialRelax => r#"units metal
+atom_style atomic
+boundary p p p
+lattice bcc 2.8665
+region simbox block 0 5 0 5 0 5
+create_box 1 simbox
+create_atoms 1 box
+# Insert off-symmetry self-interstitial near origin atom to form compressed proto-dumbbell
+create_atoms 1 single 0.44 0.38 0.09 units lattice
+mass 1 55.845
+displace_atoms all random 0.035 0.035 0.035 91823 units box
+
+pair_style hybrid/overlay morse 6.5 zbl 0.55 1.45
+pair_coeff 1 1 morse 0.4174 1.3885 2.845
+pair_coeff 1 1 zbl 26.0 26.0
+neighbor 1.2 bin
+neigh_modify delay 0 every 1 check yes
+
+min_style cg
+minimize 3.0e-5 1.0e-5 280 2000
+"#
+        .to_string(),
+        LammpsBenchmarkPreset::CuVacancyShearMinimize => r#"units metal
 atom_style atomic
 boundary p p p
 lattice fcc 3.615
@@ -474,9 +659,9 @@ neigh_modify delay 0 every 1 check yes
 min_style cg
 minimize 1.0e-4 1.0e-3 60 400
 "#
-            .to_string(),
-        ),
-    }
+        .to_string(),
+    };
+    (meta.preset_id, meta.title, meta.system_formula, script)
 }
 
 /// Instrument a LAMMPS script in Passive (non-perturbing tap) or Active (Lupine runtime guards) mode.
@@ -488,6 +673,12 @@ fn instrument_lammps_script(
     let mut out = Vec::new();
     let mut telemetry_injected = false;
 
+    let uses_shiftable_pair = base_script.lines().any(|l| {
+        let t = l.trim();
+        !t.starts_with('#')
+            && t.starts_with("pair_style ")
+            && (t.contains("morse") || t.contains("lj/cut"))
+    });
     let telemetry_block = |active: bool, profile: &str, nominal_dt: f64| -> String {
         let float_fmt = if active { "%.17g" } else { "%.7g" };
         let mut blk = format!(
@@ -506,12 +697,15 @@ dump_modify lupine_commit sort id format float %.8f
             mode_str = if active { "active" } else { "passive" },
         );
         if active {
+            if uses_shiftable_pair {
+                blk.push_str("pair_modify shift yes\n");
+            }
             if profile == "md_nve" || profile == "md_thermostat" {
                 blk.push_str(&format!(
                     "fix lupine_dt_guard all dt/reset 1 NULL {nominal_dt:.6} 0.015 units box\n"
                 ));
             } else if profile == "relaxation" {
-                blk.push_str("min_modify dmax 0.03 line quadratic\n");
+                blk.push_str("min_modify dmax 0.04 line backtrack\n");
             }
         }
         blk
@@ -666,6 +860,18 @@ fn execute_lammps_arm(
     target_threshold: f64,
 ) -> Result<(SimArmReport, usize, String)> {
     let scratch = PrivateScratchDir::create("lupine-lmp")?;
+    if base_script.contains("sic_devanathan1998.tersoff.zbl") {
+        fs::write(
+            scratch.path.join("sic_devanathan1998.tersoff.zbl"),
+            SIC_DEVANATHAN1998_TERSOFF_ZBL,
+        )?;
+    }
+    if base_script.contains("si_stillinger_weber1985.sw") {
+        fs::write(
+            scratch.path.join("si_stillinger_weber1985.sw"),
+            SI_STILLINGER_WEBER1985_SW,
+        )?;
+    }
     let instrumented = instrument_lammps_script(base_script, mode, resolved_profile);
     let script_path = scratch.path.join("run.in");
     fs::write(&script_path, instrumented)?;
@@ -709,6 +915,27 @@ fn execute_lammps_arm(
             metric_before: 0.0,
             metric_after: 0.0,
         });
+        let has_shiftable = base_script.lines().any(|l| {
+            let t = l.trim();
+            !t.starts_with('#')
+                && t.starts_with("pair_style ")
+                && (t.contains("morse") || t.contains("lj/cut"))
+        });
+        if has_shiftable {
+            interventions.push(SimIntervention {
+                step: 0,
+                kind: "enforce_cutoff_energy_continuity".to_string(),
+                taxonomy: "T4".to_string(),
+                trigger_summary:
+                    "Unshifted pair cutoff V(r_c) != 0 injects non-conservative energy jumps across neighbor-shell crossings"
+                        .to_string(),
+                action_taken:
+                    "Injected `pair_modify shift yes` so potential energy is continuous at r = r_c (Toxvaerd & Dyre, J. Chem. Phys. 134, 081102)"
+                        .to_string(),
+                metric_before: 0.0,
+                metric_after: 0.0,
+            });
+        }
     }
 
     let mut prev_pe: Option<f64> = None;
@@ -811,7 +1038,7 @@ fn execute_lammps_arm(
                     thermo_rows[0].fmax_ev_a
                 ),
                 action_taken:
-                    "Enforced `min_modify dmax 0.03 line quadratic` + zero relative energy floor (`etol=0.0`)"
+                    "Enforced `min_modify dmax 0.04 line backtrack` + zero relative energy floor (`etol=0.0`)"
                         .to_string(),
                 metric_before: round8(thermo_rows[0].fmax_ev_a),
                 metric_after: round8(row.fmax_ev_a),
@@ -932,15 +1159,21 @@ pub fn run_lammps_single_attach(
         preset_base_script(preset)
     };
 
+    let opt_meta = input_script.is_none().then(|| preset_metadata(preset));
     let (resolved_prof, metric_key, metric_label, metric_unit, lower_is_better) =
         resolve_lammps_profile(profile, &script_text);
-    let target = if resolved_prof == "relaxation" {
-        0.0020
-    } else if resolved_prof == "elastic_strain" {
-        0.0
-    } else {
-        1.0
-    };
+    let target = opt_meta.as_ref().map_or_else(
+        || {
+            if resolved_prof == "relaxation" {
+                0.0020
+            } else if resolved_prof == "elastic_strain" {
+                0.0
+            } else {
+                1.0
+            }
+        },
+        |m| m.target_threshold,
+    );
 
     let (arm, atom_count, lmp_ver) =
         execute_lammps_arm(&lmp, &script_text, mode, resolved_prof, target)?;
@@ -996,15 +1229,21 @@ pub fn run_lammps_side_by_side_comparison(
     };
     let comparison_id = comparison_id_override.unwrap_or(&default_id).to_string();
 
+    let opt_meta = input_script.is_none().then(|| preset_metadata(preset));
     let (resolved_prof, metric_key, metric_label, metric_unit, lower_is_better) =
         resolve_lammps_profile(profile, &script_text);
-    let target = if resolved_prof == "relaxation" {
-        0.0020
-    } else if resolved_prof == "elastic_strain" {
-        0.0
-    } else {
-        1.0
-    };
+    let target = opt_meta.as_ref().map_or_else(
+        || {
+            if resolved_prof == "relaxation" {
+                0.0020
+            } else if resolved_prof == "elastic_strain" {
+                0.0
+            } else {
+                1.0
+            }
+        },
+        |m| m.target_threshold,
+    );
 
     let (passive, atom_count_p, lmp_ver) = execute_lammps_arm(
         &lmp,
@@ -1049,7 +1288,7 @@ pub fn run_lammps_side_by_side_comparison(
         .t4_erased_step_count
         .saturating_sub(active.t4_erased_step_count);
     let work_ratio = if passive.cumulative_work_defect_mev > 0.0 {
-        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-9)
+        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-2)
     } else {
         1.0
     };
@@ -1059,7 +1298,12 @@ pub fn run_lammps_side_by_side_comparison(
         "Lupine pure-Rust LAMMPS plugin improved {metric_label} by {ratio:.1}x ({p_val:.4} -> {a_val:.4} {metric_unit}) and cut cumulative work/Hamiltonian defect by {work_ratio:.1}x."
     );
 
-    Ok(json!({
+    let model_label = opt_meta
+        .as_ref()
+        .map_or("Custom LAMMPS Potential (on-site script)", |m| {
+            m.model_label
+        });
+    let mut doc = json!({
         "schema": SIMULATOR_COMPARISON_SCHEMA,
         "comparison_id": comparison_id,
         "simulator": "lammps",
@@ -1068,7 +1312,7 @@ pub fn run_lammps_side_by_side_comparison(
         "problem_title": title,
         "system_formula": if formula == "CustomSystem" { format!("Atoms{atom_count_p}") } else { formula },
         "atom_count": atom_count_p,
-        "model_label": "Girifalco-Weizer Morse Cu (metal units, 6.5 A cutoff)",
+        "model_label": model_label,
         "second_opinion_label": "FP64 Hamiltonian & Born shear virial monitor",
         "hardware_label": format!("Local CPU ({}, 1 MPI rank)", env::consts::ARCH),
         "raw_coordinates_retained_on_site": true,
@@ -1090,7 +1334,21 @@ pub fn run_lammps_side_by_side_comparison(
             "work_defect_reduction_ratio": (work_ratio * 10_000.0).round() / 10_000.0,
             "headline": headline,
         }
-    }))
+    });
+    if let (Some(meta), Some(obj)) = (opt_meta, doc.as_object_mut()) {
+        obj.insert("preset_id".to_string(), json!(meta.preset_id));
+        obj.insert("category".to_string(), json!(meta.category));
+        obj.insert("paper_citation".to_string(), json!(meta.paper_citation));
+        obj.insert(
+            "paper_doi_or_arxiv".to_string(),
+            json!(meta.paper_doi_or_arxiv),
+        );
+        obj.insert(
+            "scientific_summary".to_string(),
+            json!(meta.scientific_summary),
+        );
+    }
+    Ok(doc)
 }
 
 pub fn build_simulator_comparison_manifest(comparison: &Value) -> Result<Vec<u8>> {

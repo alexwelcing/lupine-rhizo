@@ -497,6 +497,29 @@ pub fn run_instrumented_lammps(
     let dir = scratch
         .tempdir()
         .map_err(|e| format!("Could not create a private LAMMPS work directory. {e}"))?;
+    if script_text.contains("sic_devanathan1998.tersoff.zbl") {
+        let sic_table = concat!(
+            "# Devanathan, Diaz de la Rubia & Weber, J. Nucl. Mater. 253, 47 (1998)\n",
+            "Si Si Si 1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 7.8734e-1 1.1e-6 1.7322 4.7118e2 2.85 .15 2.4799 1.8308e3 14 14 .95 14\n",
+            "Si Si C  1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 0.0 0.0 0.0 0.0 2.36 .15 0.0 0.0 14 14 .95 14\n",
+            "Si C  Si 1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 0.0 0.0 0.0 0.0 2.85 .15 0.0 0.0 14 6  .95 14\n",
+            "C  Si Si 1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 9.9054e-1 4.1612e-6 2.0193 4.3215e2 2.36 .15 2.9726 1.6817e3 6 14 .95 14\n",
+            "C  C  Si 1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 0.0 0.0 0.0 0.0 2.36 .15 0.0 0.0 6  6  .95 14\n",
+            "C  Si C  1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 0.0 0.0 0.0 0.0 1.95 .15 0.0 0.0 6  14 .95 14\n",
+            "Si C  C  1.0 1.0 0.0 1.0039e5 1.6217e1 -5.9825e-1 7.8734e-1 1.1e-6 2.0193 4.3215e2 2.36 .15 2.9726 1.6817e3 14 6 .95 14\n",
+            "C  C  C  1.0 1.0 0.0 1.9981e4 7.034e0  -3.3953e-1 9.9054e-1 4.1612e-6 2.3064 3.8963e2 1.95 .15 3.4653 1.5448e3 6  6 .95 14\n",
+        );
+        fs::write(dir.path().join("sic_devanathan1998.tersoff.zbl"), sic_table)
+            .map_err(|e| format!("Could not stage 3C-SiC Tersoff/ZBL table. {e}"))?;
+    }
+    if script_text.contains("si_stillinger_weber1985.sw") {
+        let sw_table = concat!(
+            "# Stillinger & Weber, Phys. Rev. B 31, 5262 (1985)\n",
+            "Si Si Si 2.1683 2.0951 1.80 21.0 1.20 -0.333333333333 7.049556277 0.6022245584 4.0 0.0 0.0\n",
+        );
+        fs::write(dir.path().join("si_stillinger_weber1985.sw"), sw_table)
+            .map_err(|e| format!("Could not stage Silicon Stillinger-Weber table. {e}"))?;
+    }
     fs::write(
         dir.path().join("plugin.in"),
         script_text.replace("\r\n", "\n"),

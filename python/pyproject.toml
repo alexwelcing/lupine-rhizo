@@ -25,7 +25,10 @@ test = ["pytest", "PyYAML>=6.0"]
 # lupine_distill/backends/torchsim.py. Installs the torch-sim-atomistic
 # distribution (import name torch_sim) plus the MACE foundation model stack.
 torchsim = [
-    "torch-sim-atomistic>=0.2.0",
+    "torch-sim-atomistic>=0.7.0; python_version >= '3.12'",
+    "torch-sim-atomistic>=0.2.0; python_version < '3.12'",
+    "orb-models>=0.7.0; python_version >= '3.12'",
+    "nvalchemi-toolkit-ops[torch]>=0.3.1; python_version >= '3.12'",
     "mace-torch>=0.3.16",
 ]
 
@@ -35,7 +38,11 @@ torchsim = [
 mace = ["mace-torch>=0.3.16"]
 chgnet = ["chgnet>=0.4.2"]
 sevennet = ["sevenn>=0.12.1"]
-orb = ["orb-models>=0.5.5"]
+orb = [
+    "orb-models>=0.7.0; python_version >= '3.12'",
+    "nvalchemi-toolkit-ops[torch]>=0.3.1; python_version >= '3.12'",
+    "orb-models>=0.5.5; python_version < '3.12'",
+]
 matgl = ["matgl>=2.0.6", "dgl>=2.4.0", "torchdata>=0.8.0"]
 # m3gnet is the historical backend id for the MatGL/DGL stack.
 m3gnet = ["matgl>=2.0.6", "dgl>=2.4.0", "torchdata>=0.8.0"]
