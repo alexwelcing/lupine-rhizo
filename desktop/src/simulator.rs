@@ -1,6 +1,8 @@
 //! Verified side-by-side Simulator Plugin models, coordinate-privacy checks,
 //! Cloudflare durable extraction, published-literature preset catalog, and live
-//! local LAMMPS side-by-side execution (`Lupine Desktop 0.4.1`, `dev.lupine.simulator-comparison/v1`).
+//! local LAMMPS side-by-side execution, Open-Weights Model & License Switchboard,
+//! 1-line live `LupineLiveHook` streaming, and 3-tier `T4 -> T2 -> T1` epistemic
+//! decomposition (`Lupine Desktop 0.5.0`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -34,6 +36,137 @@ pub const BUNDLED_LAMMPS_SI_SW_JSON: &[u8] =
     include_bytes!("../research/lammps_si_sw_divacancy.lupine.json");
 pub const BUNDLED_LAMMPS_FE_DUMBBELL_JSON: &[u8] =
     include_bytes!("../research/lammps_fe_dumbbell_zbl.lupine.json");
+pub const BUNDLED_OPEN_WEIGHTS_2X2_JSON: &[u8] =
+    include_bytes!("../research/open_weights_2x2_t4_t2_t1.json");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenWeightsModelSpec {
+    pub model_id: &'static str,
+    pub display_name: &'static str,
+    pub family: &'static str,
+    pub functional: &'static str,
+    pub license_spdx: &'static str,
+    pub commercial_permissive: bool,
+    pub native_uq: &'static str,
+}
+
+pub const OPEN_WEIGHTS_CATALOG: [OpenWeightsModelSpec; 8] = [
+    OpenWeightsModelSpec {
+        model_id: "grace-2l-oam-l",
+        display_name: "GRACE-2L-OAM-L",
+        family: "GRACE C++/Kokkos",
+        functional: "PBE+U (OAM)",
+        license_spdx: "LicenseRef-ASL",
+        commercial_permissive: false,
+        native_uq: "CALM γ + Mahalanobis σ",
+    },
+    OpenWeightsModelSpec {
+        model_id: "grace-2l-r2scan-l",
+        display_name: "GRACE-2L-r2SCAN-L",
+        family: "GRACE C++/Kokkos",
+        functional: "r²SCAN (MP-ALOE)",
+        license_spdx: "LicenseRef-ASL",
+        commercial_permissive: false,
+        native_uq: "Cross-family 2nd opinion",
+    },
+    OpenWeightsModelSpec {
+        model_id: "grace-3l-oam-l",
+        display_name: "GRACE-3L-OAM-L",
+        family: "GRACE 3-Layer Kokkos",
+        functional: "PBE+U (OAM)",
+        license_spdx: "LicenseRef-ASL",
+        commercial_permissive: false,
+        native_uq: "CALM γ + Mahalanobis σ",
+    },
+    OpenWeightsModelSpec {
+        model_id: "pet-mad-s-1.6.0",
+        display_name: "PET-MAD-S v1.6.0",
+        family: "UPET / Metatomic",
+        functional: "r²SCAN (102-el MAD)",
+        license_spdx: "BSD-3-Clause",
+        commercial_permissive: true,
+        native_uq: "LLPR / Ensemble UQ",
+    },
+    OpenWeightsModelSpec {
+        model_id: "mace-mpa-0",
+        display_name: "MACE-MPA-0 Medium",
+        family: "MACE Equivariant",
+        functional: "PBE+U (MPtrj+sAlex)",
+        license_spdx: "MIT",
+        commercial_permissive: true,
+        native_uq: "Cross-family 2nd opinion",
+    },
+    OpenWeightsModelSpec {
+        model_id: "mace-matpes-r2scan-0",
+        display_name: "MACE-MatPES-r2SCAN-0",
+        family: "MACE Equivariant",
+        functional: "r²SCAN (MatPES)",
+        license_spdx: "LicenseRef-ASL",
+        commercial_permissive: false,
+        native_uq: "Cross-family 2nd opinion",
+    },
+    OpenWeightsModelSpec {
+        model_id: "mace-off23-m",
+        display_name: "MACE-OFF23 Medium",
+        family: "MACE Organic/Water",
+        functional: "ωB97M-D3(BJ)",
+        license_spdx: "MIT",
+        commercial_permissive: true,
+        native_uq: "Cross-family 2nd opinion",
+    },
+    OpenWeightsModelSpec {
+        model_id: "nequix-mp-1-pft",
+        display_name: "Nequix-MP-1-PFT",
+        family: "Nequix + OpenEquiv",
+        functional: "PBE+U + MDR Phonon",
+        license_spdx: "MIT",
+        commercial_permissive: true,
+        native_uq: "Deterministic OEQ",
+    },
+];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VanadiumShearStudy {
+    pub atom_count: usize,
+    pub structure_commitment_sha256: String,
+    pub strain_delta: f64,
+    pub mean_t4_numerical_error_gpa: f64,
+    pub mean_t2_architecture_spread_gpa: f64,
+    pub mean_t1_functional_shift_pbe_to_r2scan_gpa: f64,
+    pub t4_to_t1_distortion_ratio: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CantorHeaForceStudy {
+    pub atom_count: usize,
+    pub structure_commitment_sha256: String,
+    pub calm_gamma_max: std::collections::BTreeMap<String, f64>,
+    pub t4_single_step_force_rms_mev_per_a: std::collections::BTreeMap<String, f64>,
+    pub t2_architecture_spread_rms_mev_per_a: std::collections::BTreeMap<String, f64>,
+    pub t1_functional_shift_rms_mev_per_a: std::collections::BTreeMap<String, f64>,
+    pub cross_model_force_cosine_alignment_fp64: std::collections::BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenWeightsEpistemicStudy {
+    pub schema: String,
+    pub hardware_label: String,
+    pub factorial_models: std::collections::BTreeMap<String, String>,
+    pub bcc_vanadium_shear_cprime_delta_4e4: VanadiumShearStudy,
+    pub cantor_hea_monovacancy_forces: CantorHeaForceStudy,
+}
+
+pub fn bundled_open_weights_epistemic_study() -> Result<OpenWeightsEpistemicStudy, String> {
+    let raw: Value = serde_json::from_slice(BUNDLED_OPEN_WEIGHTS_2X2_JSON)
+        .map_err(|e| format!("Invalid bundled 2x2 epistemic study JSON: {e}"))?;
+    assert_no_raw_coordinates(&raw, "$")?;
+    let study: OpenWeightsEpistemicStudy = serde_json::from_value(raw)
+        .map_err(|e| format!("Malformed 2x2 epistemic study schema: {e}"))?;
+    if study.schema != "dev.lupine.open-weights-epistemic-decomposition/v1" {
+        return Err(format!("Unexpected epistemic study schema '{}'", study.schema));
+    }
+    Ok(study)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiteraturePreset {
@@ -102,16 +235,16 @@ impl LiteraturePreset {
     pub fn badge(self) -> &'static str {
         match self {
             Self::TorchSimCantorHeaRelax => {
-                "COLAB A100 GPU PRESET · HIGH-ENTROPY ALLOYS (TORCHSIM + ORB 0.7.0)"
+                "CUDA GPU PRESET · HIGH-ENTROPY ALLOYS (TORCHSIM + GRACE-2L + CALM UQ)"
             }
             Self::TorchSimArgyroditeNeb => {
-                "COLAB A100 GPU PRESET · SOLID-STATE ELECTROLYTE SADDLE (TORCHSIM + ORB 0.7.0)"
+                "CUDA GPU PRESET · SOLID-STATE ELECTROLYTE SADDLE (TORCHSIM + GRACE-2L-R2SCAN)"
             }
             Self::TorchSimVanadiumBorn => {
-                "COLAB A100 GPU PRESET · FINITE-STRAIN BORN CONE (TORCHSIM + ORB 0.7.0)"
+                "CUDA GPU PRESET · FINITE-STRAIN BORN CONE (TORCHSIM + MACE-MATPES-R2SCAN)"
             }
             Self::TorchSimWaterNve => {
-                "COLAB A100 GPU PRESET · LIQUID WATER SYMPLECTIC NVE (TORCHSIM + ORB 0.7.0)"
+                "CUDA GPU PRESET · LIQUID WATER SYMPLECTIC NVE (TORCHSIM + MACE-OFF23 MIT)"
             }
             Self::LammpsCuCascade => "REAL LAMMPS PRESET · FCC RADIATION KNOCK-ON CASCADE (NVE)",
             Self::LammpsSicZblCascade => {
@@ -663,36 +796,109 @@ impl SimulatorComparison {
             "Simulator"
         }
     }
+
+    pub fn pareto_step_split(&self) -> (usize, usize, f64) {
+        let total = self.doc.active_run.steps_executed.max(1);
+        let upgrade_step = self
+            .doc
+            .active_run
+            .interventions
+            .iter()
+            .find(|iv| iv.kind.contains("precision"))
+            .map(|iv| iv.step);
+        match upgrade_step {
+            Some(st) => {
+                let fast = st.min(total);
+                let esc = total.saturating_sub(fast);
+                let pct = (fast as f64 / total as f64) * 100.0;
+                (fast, esc, pct)
+            }
+            None => (total, 0, 100.0),
+        }
+    }
+
+    pub fn peak_calm_or_ood_score(&self) -> f64 {
+        self.doc
+            .active_run
+            .frames
+            .iter()
+            .map(|f| f.ood_score)
+            .fold(0.0_f64, f64::max)
+    }
+
+    pub fn format_citable_methods_receipt(&self) -> String {
+        let d = &self.doc;
+        let p = &d.passive_run;
+        let a = &d.active_run;
+        let s = &d.summary;
+        let (fast_s, esc_s, fast_pct) = self.pareto_step_split();
+        let peak_ood = self.peak_calm_or_ood_score();
+        let ref_line = match (&d.paper_citation, &d.paper_doi_or_arxiv) {
+            (Some(cit), Some(doi)) if !doi.is_empty() => format!("- **Reference Scenario:** {cit} ({doi})\n"),
+            (Some(cit), _) => format!("- **Reference Scenario:** {cit}\n"),
+            _ => String::new(),
+        };
+        format!(
+            "### Lupine Proof-Carrying Simulation Receipt (`{}`)\n\
+             - **Scenario:** {} (`{}`, {} atoms, profile `{}`)\n\
+             {ref_line}\
+             - **Simulator & Open-Weights Model:** `{}` · Primary `{}` · Cross-Model Audit `{}`\n\
+             - **Hardware Provenance:** `{}`\n\
+             - **On-Site Coordinate Commitments (0 raw coordinates exported):**\n\
+               - Initial SHA-256: `{}`\n\
+               - Final Active SHA-256: `{}`\n\
+               - Bundle SHA-256: `{}`\n\
+             - **Tier T4 (Execution & Precision Guard):**\n\
+               - Baseline (`{}`): `{:.6} {}` ({} steps, {} T4 step erasures, {:.2} meV cumulative work defect)\n\
+               - With Lupine (`{}`): `{:.6} {}` ({} steps, {} T4 step erasures, **{:.2}x** primary lift, {} harmful interventions)\n\
+               - Selective-Precision Split: `{}` fast GPU steps ({:.1}%) + `{}` escalated IEEE-754 FP64 subtract-first steps\n\
+             - **Tier T2 / T1 (Epistemic & Mechanical Audit):**\n\
+               - Peak CALM γ / Cross-Architecture Score: `{:.4}` · Final Born Shear Margin: `{:.2} GPa`\n",
+            d.schema,
+            d.problem_title,
+            d.system_formula,
+            d.atom_count,
+            d.problem_profile,
+            d.simulator_version,
+            d.model_label,
+            d.second_opinion_label,
+            d.hardware_label,
+            d.initial_structure_commitment_sha256,
+            a.final_structure_commitment_sha256,
+            self.file_sha256,
+            p.precision_policy,
+            p.final_primary_metric,
+            d.primary_metric_unit,
+            p.steps_executed,
+            p.t4_erased_step_count,
+            p.cumulative_work_defect_mev,
+            a.precision_policy,
+            a.final_primary_metric,
+            d.primary_metric_unit,
+            a.steps_executed,
+            a.t4_erased_step_count,
+            s.primary_improvement_ratio,
+            s.harmful_interventions,
+            fast_s,
+            fast_pct,
+            esc_s,
+            peak_ood,
+            a.born_min_eigen_gpa,
+        )
+    }
 }
 
 pub fn torchsim_attach_snippet() -> &'static str {
-    r#"from lupine_distill_runtime import (
-    PotentialAdapter, compare_torchsim_side_by_side,
-    load_orb_torchsim_model, push_simulator_comparison_to_cloudflare,
-)
+    r#"from ase.optimize import FIRE
+from lupine_distill_runtime import LupineLiveHook, build_open_model_adapters
 
-# Attach Lupine to TorchSim + orb-models 0.7.0 (passive baseline vs active guard)
-passive = PotentialAdapter.from_torchsim_model(
-    load_orb_torchsim_model("orb-v3-conservative-inf-omat", device="cuda", precision="float32-high"),
-    quantize_readout_fp32_until_upgraded=True,
-)
-active = PotentialAdapter.from_torchsim_model(
-    load_orb_torchsim_model("orb-v3-conservative-inf-omat", device="cuda", precision="float32-high"),
-    high_precision_model_factory=lambda: (
-        load_orb_torchsim_model("orb-v3-conservative-inf-omat", device="cuda", precision="float32-highest"),
-        "float32-highest + fp64-subtract-first",
-    ),
-    quantize_readout_fp32_until_upgraded=True,
-)
-report = compare_torchsim_side_by_side(
-    comparison_id="my-alloy-relaxation",
-    problem_title="Alloy Defect Relaxation",
-    initial_atoms=atoms,
-    passive_adapter=passive,
-    active_adapter=active,
-    problem_profile="auto",
-)
-push_simulator_comparison_to_cloudflare(report, worker_url=LUPINE_URL, tenant_token=LUPINE_TOKEN)
+# 1-Line live attach (lid-closed cloud streaming; raw coordinates never leave host):
+dyn = FIRE(atoms)
+hook = LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", second_opinion_model="mace-mpa-0", mode="active")
+dyn.run(fmax=5e-4)  # streams live T4 + CALM gamma checkpoints when LUPINE_WORKER_URL is set
+
+# Or run a full Passive-vs-Active open-weights benchmark (pass require_commercial_permissive=True for MIT/BSD-3 only):
+passive, active, _ = build_open_model_adapters("grace-2l-oam-l", device="cuda")
 "#
 }
 
@@ -1285,4 +1491,50 @@ pub fn run_live_local_lammps_preset(
     }
     let bytes = record::serialize(&payload)?;
     SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_presets_pass_privacy_and_open_weights_policy() {
+        for preset in LiteraturePreset::ALL {
+            let comp = SimulatorComparison::bundled_preset(preset)
+                .unwrap_or_else(|e| panic!("preset {} failed: {e}", preset.id()));
+            assert_eq!(comp.doc.schema, SIMULATOR_COMPARISON_SCHEMA);
+            assert!(comp.doc.raw_coordinates_retained_on_site);
+            assert!(comp.doc.atom_count > 0);
+            assert_eq!(comp.doc.summary.harmful_interventions, 0);
+            assert!(comp.doc.active_run.converged_or_stable);
+            if !preset.is_lammps() {
+                assert!(
+                    !comp.doc.model_label.to_ascii_lowercase().contains("orb"),
+                    "TorchSim preset {} should use open-weights models rather than Orb, got {}",
+                    preset.id(),
+                    comp.doc.model_label
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn torchsim_snippet_uses_open_weights_adapters() {
+        let snippet = torchsim_attach_snippet();
+        assert!(snippet.contains("LupineLiveHook.attach"));
+        assert!(snippet.contains("build_open_model_adapters"));
+        assert!(snippet.contains("grace-2l-oam-l"));
+        assert!(!snippet.to_ascii_lowercase().contains("orb-v3"));
+    }
+
+    #[test]
+    fn bundled_2x2_epistemic_study_parses_and_contains_no_coordinates() {
+        let study = bundled_open_weights_epistemic_study().expect("valid 2x2 epistemic study");
+        assert_eq!(study.factorial_models.len(), 4);
+        assert!(study.bcc_vanadium_shear_cprime_delta_4e4.mean_t4_numerical_error_gpa > 0.0);
+        let comp = SimulatorComparison::bundled_torchsim_a100().expect("bundled cantor");
+        let receipt = comp.format_citable_methods_receipt();
+        assert!(receipt.contains("Lupine Proof-Carrying Simulation Receipt"));
+        assert!(receipt.contains("0 raw coordinates exported"));
+    }
 }

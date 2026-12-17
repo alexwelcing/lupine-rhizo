@@ -9,15 +9,19 @@ from ase.build import bulk
 from ase.calculators.emt import EMT
 from lupine_distill_runtime.simulator_plugin import (
     SIMULATOR_COMPARISON_SCHEMA,
+    LupineLiveHook,
+    LupineTorchSimPlugin,
     PluginThresholds,
     PotentialAdapter,
     assert_no_raw_coordinates,
     build_argyrodite_saddle_atoms,
     compare_torchsim_side_by_side,
     fp32_round_scalar,
+    list_open_weights_models,
     list_torchsim_literature_presets,
     load_orb_calculator,
     push_simulator_comparison_to_cloudflare,
+    resolve_open_weights_model,
     resolve_problem_profile,
 )
 
@@ -182,6 +186,81 @@ def test_load_orb_calculator_explains_closed_orb_v4_status() -> None:
 
 
 @pytest.mark.unit
+def test_open_weights_model_catalog_enforces_openness_and_license_policy() -> None:
+    all_open = list_open_weights_models(commercial_only=False)
+    commercial_open = list_open_weights_models(commercial_only=True)
+    assert len(all_open) >= 10
+    assert all(m["weights_ungated"] is True for m in all_open)
+    ids_all = {m["model_id"] for m in all_open}
+    assert {"grace-2l-oam-l", "grace-3l-oam-l", "grace-2l-r2scan-l", "pet-mad-s-1.6.0", "mace-mpa-0", "mace-matpes-r2scan-0", "mace-off23-m"} <= ids_all
+
+    ids_comm = {m["model_id"] for m in commercial_open}
+    assert {"pet-mad-s-1.6.0", "pet-spice-s-0.2.0", "mace-mpa-0", "mace-off23-m", "nequix-mp-1-pft"} <= ids_comm
+    assert "grace-2l-oam-l" not in ids_comm
+    assert "mace-matpes-r2scan-0" not in ids_comm
+
+    with pytest.raises(ValueError, match="closed-weights behind proprietary CurieOS"):
+        resolve_open_weights_model("orb-v4-r2scan")
+
+    with pytest.raises(ValueError, match="academic non-commercial"):
+        resolve_open_weights_model("grace-2l-oam-l", require_commercial_permissive=True)
+
+    resolved_pet = resolve_open_weights_model("pet-mad-s", require_commercial_permissive=True)
+    assert resolved_pet["model_id"] == "pet-mad-s-1.6.0"
+    assert resolved_pet["license_spdx"] == "BSD-3-Clause"
+
+
+@pytest.mark.unit
+def test_native_calm_gamma_propagates_to_ood_score() -> None:
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True)
+    adapter = PotentialAdapter.from_ase_calculator(EMT(), precision_label="fp32-kokkos")
+    adapter.last_native_uq_gamma = 1.42
+    plugin = LupineTorchSimPlugin(adapter, mode="passive", problem_profile="relaxation")
+    energy, forces, stress = adapter.evaluate(atoms)
+    rec = plugin.observe_step(
+        step=1,
+        sim_time_fs=0.2,
+        atoms=atoms,
+        energy_ev=energy,
+        forces=forces,
+        stress_voigt=stress,
+    )
+    assert abs(rec.ood_score - 1.42) < 1e-6
+    assert "ood_disagreement" in rec.flags
+
+
+@pytest.mark.unit
+def test_one_line_lupine_live_hook_attaches_to_ase_fire_and_tracks_pareto_steps() -> None:
+    from ase.optimize import FIRE
+
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    del atoms[0]
+    rng = np.random.default_rng(13)
+    atoms.positions += rng.normal(0.0, 0.04, size=atoms.positions.shape)
+    atoms.calc = EMT()
+
+    adapter = _make_noisy_tf32_like_adapter(can_upgrade=True)
+    dyn = FIRE(atoms, logfile=None)
+    hook = LupineLiveHook.attach(
+        dyn,
+        atoms,
+        model="grace-2l-oam-l",
+        mode="active",
+        adapter=adapter,
+        thresholds=PluginThresholds(target_fmax_ev_per_a=0.002, t4_erasure_trigger_mev=0.10),
+    )
+    dyn.run(fmax=0.02, steps=12)
+
+    pareto = hook.pareto_summary()
+    assert pareto["total_steps"] >= 2
+    assert pareto["precision_upgraded"] is True
+    assert pareto["fast_kernel_steps"] >= 1
+    bundle = hook.to_comparison_bundle()
+    assert bundle["schema"] == SIMULATOR_COMPARISON_SCHEMA
+    assert_no_raw_coordinates(bundle)
+
+
+@pytest.mark.unit
 def test_push_simulator_comparison_to_cloudflare_sets_user_agent_and_cuda_provenance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -242,7 +321,7 @@ def test_push_simulator_comparison_to_cloudflare_sets_user_agent_and_cuda_proven
     assert res["run_status"] == "completed"
     assert len(captured_requests) == 4
     for _, hdrs, _ in captured_requests:
-        assert hdrs.get("user-agent") == "lupine-simulator-plugin/0.4.0"
+        assert hdrs.get("user-agent") == "lupine-simulator-plugin/0.4.2"
 
     submit_dev = captured_requests[-1][2]["device"]
     assert isinstance(submit_dev, dict)
@@ -282,6 +361,10 @@ def test_elastic_strain_born_audit_rescues_false_t4_born_instability() -> None:
 def test_neb_barrier_saddle_hyperplane_and_literature_preset_registry() -> None:
     presets = list_torchsim_literature_presets()
     assert len(presets) == 4
+    for p in presets:
+        assert not str(p["primary_model"]).startswith("orb")
+        assert not str(p["second_opinion_model"]).startswith("orb")
+        assert p["primary_model"] != p["second_opinion_model"]
     argy, hop_idx, tangent = build_argyrodite_saddle_atoms(supercell_reps=(1, 1, 1))
     assert len(argy) == 51
     assert 0 <= hop_idx < len(argy)

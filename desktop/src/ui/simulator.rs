@@ -1,16 +1,17 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.4.1`).
+//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.5.0`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
-//! `TorchSim` (GPU MLIPs: `orb-models 0.7.0`, `MACE`) and `LAMMPS` (`lmp`)
+//! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
 //! simulations in `passive` (zero-perturbation audit tap) and `active`
 //! (problem-adaptive T4 precision upgrade, mechanical-work backtrack,
 //! cutoff energy continuity, close-contact sub-cycling, Born stability gate,
-//! and selective second-opinion) modes across 8 published-literature presets.
+//! and cross-architecture second-opinion) modes across 8 published-literature presets.
 
 use super::*;
 use crate::simulator::{
-    LiteraturePreset, SimulatorComparison, SimulatorIntervention, SimulatorSourceKind,
-    SimulatorTraceMetric, lammps_attach_snippet, torchsim_attach_snippet,
+    LiteraturePreset, OPEN_WEIGHTS_CATALOG, SimulatorComparison, SimulatorIntervention,
+    SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_epistemic_study,
+    lammps_attach_snippet, torchsim_attach_snippet,
 };
 
 fn fmt_metric(v: f64) -> String {
@@ -95,7 +96,7 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .flex_wrap()
                                         .gap(px(8.0))
                                         .child(strong(
-                                            "1. TorchSim + orb-models 0.7.0 / MACE (GPU)",
+                                            "1. 1-Line Live Hook: TorchSim / ASE + GRACE / MACE / UPET",
                                             14.0,
                                             INK,
                                         ))
@@ -155,6 +156,265 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                 ),
         )
     })
+}
+
+fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
+    dynamic(move || {
+        if !desk.simulator_switchboard_open.get() {
+            return None;
+        }
+        let comm_only = desk.simulator_commercial_only.get();
+        let models: Vec<_> = OPEN_WEIGHTS_CATALOG
+            .iter()
+            .copied()
+            .filter(|m| !comm_only || m.commercial_permissive)
+            .collect();
+
+        let mut grid = row().flex_wrap().gap(px(11.0));
+        for spec in models {
+            let mid = spec.model_id;
+            let lic_color = if spec.commercial_permissive { TEAL } else { RUST };
+            let lic_tag = if spec.commercial_permissive {
+                format!("{} · COMMERCIAL-SAFE", spec.license_spdx)
+            } else {
+                format!("{} · ACADEMIC NON-COMMERCIAL", spec.license_spdx)
+            };
+            grid = grid.child(
+                view()
+                    .min_w(px(250.0))
+                    .flex_1()
+                    .bg(PAPER)
+                    .rounded(px(11.0))
+                    .border_1()
+                    .border_color(LINE)
+                    .p(px(13.0))
+                    .gap(px(6.0))
+                    .child(
+                        row()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .child(strong(spec.display_name, 13.5, INK))
+                            .child(caption(lic_tag, lic_color)),
+                    )
+                    .child(body(
+                        format!("{} · {}", spec.family, spec.functional),
+                        12.5,
+                        INK,
+                    ))
+                    .child(body(format!("Epistemic UQ: {}", spec.native_uq), 12.0, MUTED))
+                    .child(
+                        row()
+                            .justify_between()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(caption(mid, MUTED))
+                            .child(action(
+                                "Copy CLI",
+                                false,
+                                Some(Glyph::Save),
+                                move || desk.copy_switchboard_model_cli(mid, comm_only),
+                            )),
+                    ),
+            );
+        }
+
+        Some(
+            surface()
+                .p(px(18.0))
+                .gap(px(13.0))
+                .border_color(BORDER)
+                .selectable(true)
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(10.0))
+                        .child(
+                            view()
+                                .gap(px(3.0))
+                                .child(caption(
+                                    "OPEN-WEIGHTS FOUNDATION MODEL & LICENSE SWITCHBOARD   ·   ZERO CLOSED WAITLISTS",
+                                    TEAL,
+                                ))
+                                .child(body(
+                                    "Every model below ships ungated public weights. Filter to MIT / BSD-3-Clause models for commercial partner deployments, or include Academic Software Licence (ASL) checkpoints for academic r²SCAN & C++/Kokkos benchmarks.",
+                                    13.0,
+                                    MUTED,
+                                )),
+                        )
+                        .child(
+                            row()
+                                .gap(px(8.0))
+                                .items_center()
+                                .child(switch(
+                                    "All open weights (8)",
+                                    move || !desk.simulator_commercial_only.get(),
+                                    move || desk.simulator_commercial_only.set(false),
+                                    false,
+                                ))
+                                .child(switch(
+                                    "Commercial-permissive MIT / BSD-3 (4)",
+                                    move || desk.simulator_commercial_only.get(),
+                                    move || desk.simulator_commercial_only.set(true),
+                                    false,
+                                ))
+                                .child(symbol("Close switchboard", Glyph::Close, move || {
+                                    desk.simulator_switchboard_open.set(false)
+                                })),
+                        ),
+                )
+                .child(grid),
+        )
+    })
+}
+
+fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: bool) -> View {
+    let (fast_s, esc_s, fast_pct) = comp.pareto_step_split();
+    let peak_ood = comp.peak_calm_or_ood_score();
+    let study = bundled_open_weights_epistemic_study().ok();
+
+    let (v_t4, v_t1, v_ratio, cos_r2, cos_pbe, t2_rms, t1_rms) = if let Some(st) = &study {
+        let v = &st.bcc_vanadium_shear_cprime_delta_4e4;
+        let h = &st.cantor_hea_monovacancy_forces;
+        (
+            v.mean_t4_numerical_error_gpa,
+            v.mean_t1_functional_shift_pbe_to_r2scan_gpa,
+            v.t4_to_t1_distortion_ratio,
+            h.cross_model_force_cosine_alignment_fp64
+                .get("grace_vs_mace_r2scan")
+                .copied()
+                .unwrap_or(0.9867),
+            h.cross_model_force_cosine_alignment_fp64
+                .get("grace_vs_mace_pbe")
+                .copied()
+                .unwrap_or(0.9839),
+            h.t2_architecture_spread_rms_mev_per_a
+                .get("r2scan")
+                .copied()
+                .unwrap_or(307.4),
+            h.t1_functional_shift_rms_mev_per_a
+                .get("grace")
+                .copied()
+                .unwrap_or(455.9),
+        )
+    } else {
+        (44.95, 35.31, 1.27, 0.9867, 0.9839, 307.4, 455.9)
+    };
+
+    surface()
+        .p(px(18.0))
+        .gap(px(14.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(
+                    view()
+                        .gap(px(2.0))
+                        .child(caption(
+                            "3-TIER T4 → T2 → T1 EPISTEMIC DECOMPOSITION & PROOF-CARRYING RUN RECEIPT",
+                            TEAL,
+                        ))
+                        .child(body(
+                            "Separates numerical execution precision (T4, eliminated in flight) from open-weights architectural spread (T2: GRACE C++/Kokkos vs. MACE Equivariant) and DFT exchange-correlation functional shift (T1: PBE vs. r²SCAN).",
+                            13.0,
+                            MUTED,
+                        )),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(action(
+                            "Copy citable receipt (MD)",
+                            true,
+                            Some(Glyph::Save),
+                            move || desk.copy_citable_run_receipt(),
+                        ))
+                        .child(action(
+                            "Inspect in Error Geometry →",
+                            false,
+                            Some(Glyph::UpRight),
+                            move || desk.open_simulator_in_error_geometry(),
+                        )),
+                ),
+        )
+        .child(
+            view()
+                .gap(px(12.0))
+                .when(!narrow, |v| v.flex_row().items_stretch())
+                .child(
+                    view()
+                        .flex_1()
+                        .bg(PAPER)
+                        .rounded(px(11.0))
+                        .p(px(14.0))
+                        .gap(px(5.0))
+                        .child(caption("TIER T4 · EXECUTION & PARETO ESCALATION", TEAL))
+                        .child(strong(
+                            format!("{fast_s} fast GPU steps ({fast_pct:.0}%) · {esc_s} FP64 steps"),
+                            15.0,
+                            INK,
+                        ))
+                        .child(body(
+                            format!(
+                                "Prevented {} T4 step erasures on this run. Across our 2×2 BCC-V shear benchmark (δ = 4×10⁻⁴), unguarded FP32 round-first error ({v_t4:.1} GPa) is {v_ratio:.2}× larger than the physical PBE → r²SCAN shift ({v_t1:.1} GPa).",
+                                comp.doc.summary.t4_erasures_prevented
+                            ),
+                            12.5,
+                            MUTED,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .bg(PAPER)
+                        .rounded(px(11.0))
+                        .p(px(14.0))
+                        .gap(px(5.0))
+                        .child(caption("TIER T2 · CROSS-ARCHITECTURE ALIGNMENT", TEAL))
+                        .child(strong(
+                            format!("cos(GRACE, MACE) = {cos_r2:.4} (r²SCAN) · {cos_pbe:.4} (PBE)"),
+                            15.0,
+                            INK,
+                        ))
+                        .child(body(
+                            format!(
+                                "Audited against '{}'. On 143-atom Cantor HEA in FP64, C++ polynomial ACE (GRACE-2L) and equivariant MPNN (MACE) align to {cos_r2:.4} cosine (T2 RMS spread {t2_rms:.0} meV/Å).",
+                                comp.doc.second_opinion_label
+                            ),
+                            12.5,
+                            MUTED,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .bg(PAPER)
+                        .rounded(px(11.0))
+                        .p(px(14.0))
+                        .gap(px(5.0))
+                        .child(caption("TIER T1 · FUNCTIONAL SHIFT & CALM γ", TEAL))
+                        .child(strong(
+                            format!(
+                                "Peak CALM γ / OOD {:.3} · T1 shift {t1_rms:.0} meV/Å",
+                                peak_ood
+                            ),
+                            15.0,
+                            INK,
+                        ))
+                        .child(body(
+                            format!(
+                                "Once T4 noise is stripped out, PBE → r²SCAN functional shift ({t1_rms:.0} meV/Å) dominates architectural spread ({t2_rms:.0} meV/Å), matching Lupine's Error-Geometry functional-clustering theorem."
+                            ),
+                            12.5,
+                            MUTED,
+                        )),
+                ),
+        )
 }
 
 fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
@@ -527,7 +787,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             TEAL,
                         ))
                         .child(body(
-                            "Select a peer-reviewed materials simulation scenario across TorchSim + orb-models 0.7.0 (NVIDIA A100 GPU) or pure-Rust LAMMPS, or sync your own attached simulator.",
+                            "Select a peer-reviewed materials simulation scenario across TorchSim + Open-Weights MLIPs (GRACE C++/Kokkos & MACE) or pure-Rust LAMMPS, or sync your own attached simulator.",
                             13.0,
                             MUTED,
                         )),
@@ -554,6 +814,15 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             )
                             .disabled(move || desk.simulator_lammps_busy.get())
                         }))
+                        .child(action(
+                            "Open-weights models",
+                            false,
+                            Some(Glyph::Down),
+                            move || {
+                                desk.simulator_switchboard_open
+                                    .set(!desk.simulator_switchboard_open.get_untracked())
+                            },
+                        ))
                         .child(action(
                             "Copy preset CLI",
                             false,
@@ -582,7 +851,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(caption("TORCHSIM + ORB 0.7.0 (A100):", TEAL))
+                .child(caption("TORCHSIM + OPEN-WEIGHTS (GRACE / MACE):", TEAL))
                 .children(LiteraturePreset::TORCHSIM.map(|preset| {
                     switch(
                         preset.chip_label(),
@@ -623,6 +892,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
             "Attach Lupine in passive (observe-only) or active (in-flight precision, work-energy & collision guard) mode to TorchSim and LAMMPS.",
         ))
         .child(selector_bar)
+        .child(open_weights_switchboard_drawer(desk))
         .child(attach_drawer(desk, narrow))
         .child(dynamic(move || {
             let comp = desk.simulator_comparison.get();
@@ -738,6 +1008,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             .child(plot_card)
                             .child(step_inspector(desk, &comp, step)),
                     )
+                    .child(epistemic_decomposition_card(desk, &comp, narrow))
                     .child(
                         surface()
                             .p(px(16.0))

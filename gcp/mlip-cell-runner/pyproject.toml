@@ -44,9 +44,13 @@ dependencies = [
 [project.optional-dependencies]
 # --- Per-backend MLIP stacks. The Docker build installs exactly one of these
 #     via `pip install ".[<backend>]"`, selected by the BACKEND ARG. ---
-mace = ["mace-torch==0.3.16"]
+grace = ["grace-runtime>=0.1.4"]
+upet = ["upet>=0.3.1"]
+nequix = ["nequix>=0.4.5"]
+mace = ["mace-torch>=0.3.16"]
 chgnet = ["chgnet==0.4.2"]
-sevennet = ["sevenn==0.12.1"]
+sevennet = ["sevenn>=0.12.1"]
+# Legacy Orb-v3 extra (Orbital Industries closed Orb-v4 behind CurieOS in Dec 2026).
 orb = [
   "orb-models==0.7.0; python_version >= '3.12'",
   "orb-models==0.5.5; python_version < '3.12'",
