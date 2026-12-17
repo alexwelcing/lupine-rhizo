@@ -167,4 +167,69 @@ theorem calm_extrapolation_trichotomy
   unfold calmInDistribution calmCautionZone calmHaltRefused
   omega
 
+/-! ## 4. Four-tier first-principles DFT-anchored decomposition (`R2-B`) -/
+
+/-- Paired observable evaluations anchored to first-principles 0 K DFT in both
+    exchange-correlation functionals (`F_1 = PBE`, `F_2 = r²SCAN`) and physical
+    experiment (`Exp`), integer-scaled x10000 (e.g. GPa x10000).
+    Separates end-to-end observation error `|q(M, F_1) - E_exp|` into four exact
+    layers without fitting global empirical parameters:
+      1. `t4ExecError`:   `|q(M, F_1) - E(M, F_1)|` (numerical/readout error)
+      2. `mlipFitError`:  `|E(M, F_1) - D(F_1)|`    (pure MLIP fitting residual)
+      3. `dftXcShift`:    `|D(F_1) - D(F_2)|`       (first-principles PBE -> r²SCAN XC shift)
+      4. `dftExpOffset`:  `|D(F_2) - E_exp|`        (target-functional + 0 K vs finite-T/ZPE offset) -/
+structure EpistemicFourTierDftAnchorCell where
+  quantizedModelFunc1 : Int
+  exactModelFunc1 : Int
+  dftAnchorFunc1 : Int
+  dftAnchorFunc2 : Int
+  experimentalRef : Int
+deriving Repr, DecidableEq
+
+def anchorT4Error (c : EpistemicFourTierDftAnchorCell) : Int :=
+  iabs (c.quantizedModelFunc1 - c.exactModelFunc1)
+
+def anchorMlipFitError (c : EpistemicFourTierDftAnchorCell) : Int :=
+  iabs (c.exactModelFunc1 - c.dftAnchorFunc1)
+
+def anchorDftXcShift (c : EpistemicFourTierDftAnchorCell) : Int :=
+  iabs (c.dftAnchorFunc1 - c.dftAnchorFunc2)
+
+def anchorDftExpOffset (c : EpistemicFourTierDftAnchorCell) : Int :=
+  iabs (c.dftAnchorFunc2 - c.experimentalRef)
+
+def anchorTotalExpResidual (c : EpistemicFourTierDftAnchorCell) : Int :=
+  iabs (c.quantizedModelFunc1 - c.experimentalRef)
+
+/-- Four-tier DFT-anchored triangle inequality: total deviation between an
+    unguarded evaluation `q(M, F_1)` and physical experiment `E_exp` is bounded
+    by `T4 + pure MLIP fitting error + DFT XC shift + DFT-to-experiment offset`. -/
+theorem epistemic_four_tier_dft_anchor_bound (c : EpistemicFourTierDftAnchorCell) :
+    anchorTotalExpResidual c ≤
+      anchorT4Error c + anchorMlipFitError c + anchorDftXcShift c + anchorDftExpOffset c := by
+  unfold anchorTotalExpResidual anchorT4Error anchorMlipFitError
+    anchorDftXcShift anchorDftExpOffset iabs
+  repeat (first | split | omega)
+
+/-- Decidable witness that re-referencing an `FP64` MLIP against its matched 0 K
+    DFT functional anchor strictly shrinks apparent error relative to comparing
+    against finite-temperature experiment (`|E(M,F_1) - D(F_1)| < |E(M,F_1) - E_exp|`). -/
+def dftReReferencingShrinksResidual (c : EpistemicFourTierDftAnchorCell) : Prop :=
+  anchorMlipFitError c < iabs (c.exactModelFunc1 - c.experimentalRef)
+
+instance (c : EpistemicFourTierDftAnchorCell) :
+    Decidable (dftReReferencingShrinksResidual c) :=
+  inferInstanceAs (Decidable (_ < _))
+
+/-- Basis/core transfer bound (`All-Electron` vs `PAW`): if an all-electron
+    (`FP-LAPW` / `X2C-1e`) DFT observable `aeVal` and a frozen-core `PAW`
+    observable `pawVal` agree within `epsBasis`, then any MLIP fitting residual
+    measured against `PAW` transfers to all-electron truth within `± epsBasis`. -/
+theorem ae_vs_paw_basis_agreement_bound
+    (mlipVal pawVal aeVal epsBasis : Int)
+    (hBasis : iabs (aeVal - pawVal) ≤ epsBasis) :
+    iabs (iabs (mlipVal - aeVal) - iabs (mlipVal - pawVal)) ≤ epsBasis := by
+  unfold iabs at *
+  repeat (first | split at * | omega)
+
 end Lupine.Shapes
