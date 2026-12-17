@@ -1,0 +1,193 @@
+% TMS 2027 Full Extended Research Manuscript -- Open-Weights Epistemic Qualification
+% Builds deterministically via:
+%   uv run --no-project --with matplotlib python3 paper/tms2027-epistemic-qualification/build_figures_and_tables.py
+%   tectonic paper/tms2027-epistemic-qualification/manuscript.tex
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[letterpaper,margin=0.88in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{seqsplit}
+\usepackage[hidelinks,breaklinks]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+
+\hypersetup{
+  pdftitle={From Transferability to In-Flight Qualification: Three-Tier Epistemic Decomposition and Proof-Carrying Runtime Guards for Open-Weights Interatomic Potentials},
+  pdfauthor={Alex Welcing, Lupine Science}
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\fpath}[1]{\texttt{\seqsplit{#1}}}
+\newcommand{\GPa}{\,\mathrm{GPa}}
+\newcommand{\meV}{\,\mathrm{meV}}
+\newcommand{\eV}{\,\mathrm{eV}}
+\newcommand{\Ang}{\,\text{\AA}}
+\newcommand{\PR}{\mathrm{PR}}
+
+\input{generated_macros}
+
+\captionsetup{font=small,labelfont=bf}
+\emergencystretch=3em
+
+\title{\Large\bfseries From Transferability to In-Flight Qualification:\\
+Three-Tier Epistemic Decomposition and Proof-Carrying Runtime Guards\\
+for Open-Weights Interatomic Potentials}
+
+\author{Alex Welcing\\
+Lupine Science\\
+\texttt{alex@lupinesci.com} \quad ORCID \href{https://orcid.org/0009-0002-1602-8545}{0009-0002-1602-8545}}
+
+\date{Extended TMS 2027 Research Manuscript $\cdot$ December 17, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Evaluating whether an interatomic potential transfers reliably to an unseen alloy, defect, or transition state requires separating three distinct failure modes that scalar leaderboard metrics pool together: numerical execution and readout truncation (\emph{Tier T4}), cross-architecture inductive spread within a fixed electronic reference (\emph{Tier T2}), and density-functional exchange-correlation shift (\emph{Tier T1}). Building on our registered classical OpenKIM denominator audit (559 Born-stable cubic-metal elastic tensors across 15 elements from 965 queried objects) and prospective global-operator falsification (where leave-one-out principal-component projection increased mean elastic error from $14.55$ to $63.40\GPa$), we replace post-hoc global linear adjustment with an in-flight, proof-carrying runtime qualification protocol across \ArchFamilyCount{} ungated open-weights foundation MLIP architecture families (\CudaCheckpointCount{} CUDA checkpoints spanning \code{GRACE-2L} C++/Kokkos polynomial ACE, \code{MACE} equivariant MPNN, \code{PET-MAD-S v1.6.0} \code{BSD-3-Clause} point-edge transformer, and \code{CHGNet v0.3.0} \code{BSD-3-Clause} spin/charge crystal GNN). Across three hard-materials regimes on NVIDIA CUDA hardware, we show that unguarded \code{FP32} round-first evaluation averages $\VMeanTFourDeltaFour{}\GPa$ error in 250-atom BCC Vanadium tetragonal shear curvature $C'(\delta=4\times 10^{-4})$---triggering false Born instabilities at $\delta=2\times 10^{-4}$ and inverting \code{MACE}'s true $\mathrm{PBE}\to\mathrm{r^2SCAN}$ stiffness ordering ($+63.18\GPa \to -107.58\GPa$)---and inflates the apparent \code{PET-MAD} vs.\ \code{MACE-r2SCAN} $\mathrm{Li}^+$ migration-barrier gap $\BarrierGapInflation{}\times$ ($1.27\meV \to 5.86\meV$) in 623-atom $\mathrm{Li_6PS_5Cl}$ while exposing \code{CHGNet}'s softened $-4.64\meV$ saddle pathology. Once \code{T4} noise is eliminated via selective \code{FP64} subtract-first readout, 143-atom $\mathrm{CoCrFeMnNi}$ monovacancy forces exhibit $>0.983$ cosine alignment between \code{GRACE-2L} and \code{MACE} while $\mathrm{PBE}\to\mathrm{r^2SCAN}$ functional shift ($\CantorMeanTOne{}\meV/\text{\AA}$) exceeds within-functional architectural spread ($\CantorMeanTTwo{}\meV/\text{\AA}$). We operationalize these bounds in flight inside both \code{TorchSim} and zero-Python pure-Rust \code{LAMMPS} (\code{lupinectl} wrapping C++/Kokkos \code{pair\_style grace/runtime/kk} with latent-space \code{CALM} extrapolation grade $\gamma$), streaming coordinate-free \code{SHA-256}-committed checkpoints to durable cloud storage and certifying all algebraic decomposition and gating laws in Lean~4 (\code{0 sorry}).
+\end{abstract}
+
+\noindent\textbf{Keywords:} machine-learned interatomic potentials; open-weights foundation models; error geometry; numerical precision; runtime qualification; Lean 4 formal verification
+
+\section{Introduction}
+\label{sec:intro}
+
+Every atomistic simulation outside its calibration set confronts an attribution problem. When a high-entropy alloy relaxation stalls above its force threshold, a cubic refractory metal exhibits a negative tetragonal shear modulus $C' = (C_{11}-C_{12})/2$, or a solid-electrolyte supercell yields a distorted ionic hop barrier $\Delta E^{\ddagger}$, the observed discrepancy can arise from at least three distinct sources: (i)~low-precision GPU accumulation, finite-difference cancellation, or fixed-timestep integrator overshoot (\emph{Taxonomy Type T4}); (ii)~architectural approximation error across inequivalent representation families (\emph{Type T2}); or (iii)~systematic bias inherited from the underlying density-functional-theory (DFT) exchange-correlation approximation (\emph{Type T1}) \citep{frederiksen2004,kurniawan2022,chiang2025mliparena,fu2025esen}.
+
+% ClaimStatus: withdrawn (historical global linear operator cited strictly as falsified baseline)
+In our companion TMS~2027 proceedings audit of the classical OpenKIM and NIST cubic-metal elastic corpus \citep{openkim,nist_ipr,simmons1971}, we showed why static post-hoc residual pooling cannot solve this attribution problem. Querying 965 OpenKIM model objects yielded 559 mechanically admissible (Born-stable) model--element elastic tensors across 15 cubic metals (423 distinct KIM identifiers; 42 short-label families covering $\ge 3$ elements). Although centered residual covariances within families are descriptively anisotropic (median participation ratio $\PR = 1.09$ of $3$), half of the 42 groups contain exactly three elements (rank-limiting centered $3\times 3$ covariances to at most two nonzero eigenvalues), classical family alignment does not predict foundation-MLIP alignment (Spearman $\rho = 0.26$, $p = 0.34$), cross-property mode cosines ($0.96$) fall inside coupling-aware null 95th percentiles ($0.98$), and a prospective leave-one-out global principal-component operator worsened all 16 held-out cubic metals (increasing mean $C_{ij}$ MAE from $14.55\GPa$ to $63.40\GPa$). Global linear residual repair is therefore withdrawn as a deployment strategy.
+
+Yet withdrawing global post-hoc vector repair does not leave practitioners defenseless; rather, it clarifies \emph{where} intervention is mathematically sound. Unlike unknown electronic reference offsets (\code{T1}), execution precision loss (\code{T4}), non-conservative trial-step overshoot, and out-of-distribution (OOD) local environment extrapolation occur \emph{during trajectory integration} and obey exact algebraic invariants. Moreover, the rapid maturation of ungated open-weights foundation MLIPs in 2025--2026---spanning polynomial Graph Atomic Cluster Expansion (\code{GRACE-2L} in TensorFlow-free C++/Kokkos \citep{bochkarev2024grace,lysogorskiy2026grace,lysogorskiy2026calm}), higher-body equivariant message passing (\code{MACE-MPA-0} and \code{MACE-MatPES} \citep{batatia2024mace,kaplan2025matpes}), unconstrained point-edge transformers (\code{PET-MAD-S v1.6.0} \citep{mazitov2025petmad}), and spin/charge crystal graph networks (\code{CHGNet} \citep{deng2023chgnet,deng2025softening})---enables direct multi-architecture cross-checking without closed commercial APIs or proprietary waitlists.
+
+This paper introduces and empirically validates an end-to-end \emph{in-flight epistemic qualification architecture} for open-weights atomistic simulation:
+\begin{enumerate}
+  \item \textbf{Three-tier open-weights CUDA factorial (\S\ref{sec:factorial}):} Across \ArchFamilyCount{} distinct open-weights MLIP architecture families (\CudaCheckpointCount{} checkpoints across $\mathrm{PBE/OAM}$ and $\mathrm{r^2SCAN}$), we quantify \code{T4}, \code{T2}, and \code{T1} across continuum finite-strain shear curvature ($\mathrm{V}_{250}$), disordered 5-element alloy defect forces ($\mathrm{Co_{29}Cr_{29}Fe_{29}Mn_{28}Ni_{28}}$), and 623-atom superionic argyrodite migration barriers ($\mathrm{Li_6PS_5Cl}$).
+  \item \textbf{Selective-precision \& \code{CALM} $\gamma$ runtime guards in \code{TorchSim} and zero-Python \code{LAMMPS} (\S\ref{sec:runtime}):} We attach lightweight runtime monitors (\code{LupineLiveHook} in Python/\code{TorchSim} \citep{torchsim2025} and a static pure-Rust \code{lupinectl} sidecar wrapping native C++/Kokkos \code{LAMMPS} \code{pair\_style grace/runtime/kk} \citep{thompson2022lammps,lysogorskiy2026grace}) that eliminate \code{T4} step erasure via selective \code{FP64} subtract-first escalation, sub-cycle energetic recoil collisions, enforce fail-closed \code{CALM} $\gamma$ soft halts, and stream coordinate-free \code{SHA-256} checkpoints to durable cloud storage.
+  \item \textbf{Machine-checked Lean~4 proof certificates (\S\ref{sec:formal}):} Every decomposition bound, sign-inversion witness, barrier-ordering theorem, and \code{CALM} $\gamma$ trichotomy verdict is formalized in dependency-free Lean~4 (\code{0 sorry}) \citep{moura2021lean4} over \code{SHA-256}-pinned empirical ledgers.
+\end{enumerate}
+
+\section{Formal Three-Tier Epistemic Decomposition}
+\label{sec:formal}
+
+\subsection{Triangle Decomposition and Sign-Inversion Hazard}
+
+Let $q(M_a, F_1)$ denote a scalar physical observable (such as tetragonal shear stiffness $C'$, a projected force norm, or an activation barrier $\Delta E^{\ddagger}$) evaluated on architecture $M_a$ trained on exchange-correlation functional $F_1$ under standard single-precision (\code{FP32} round-first) execution, and let $E(M, F)$ denote the corresponding exact subtract-first \code{FP64} observable. For any peer architecture $M_b$ and target functional $F_2$, define the three non-negative tier residuals:
+\begin{align}
+  \varepsilon_{\mathrm{T4}} &= \bigl|q(M_a, F_1) - E(M_a, F_1)\bigr|, \label{eq:t4}\\
+  \Delta_{\mathrm{T2}} &= \bigl|E(M_a, F_1) - E(M_b, F_1)\bigr|, \label{eq:t2}\\
+  \Delta_{\mathrm{T1}} &= \bigl|E(M_b, F_1) - E(M_b, F_2)\bigr|. \label{eq:t1}
+\end{align}
+In \fpath{lean-spec/LupineEvidence/Shapes/OpenWeightsEpistemic.lean} (\code{EpistemicThreeTierCell}), we machine-check the exact integer-scaled ($\times 10^4$) triangle bound (\code{epistemic\_three\_tier\_bound}):
+\begin{equation}
+  \bigl|q(M_a, F_1) - E(M_b, F_2)\bigr| \le \varepsilon_{\mathrm{T4}} + \Delta_{\mathrm{T2}} + \Delta_{\mathrm{T1}},
+  \label{eq:triangle}
+\end{equation}
+together with decidable dominance predicates \code{t4DominatesFunctional} ($\Delta_{\mathrm{T1}} < \varepsilon_{\mathrm{T4}}$) and \fpath{functionalDominatesArchitecture} ($\Delta_{\mathrm{T2}} < \Delta_{\mathrm{T1}}$). Crucially, theorem \fpath{t4\_inverts\_functional\_sign} proves that whenever true functional ordering satisfies $E(M, F_1) < E(M, F_2)$ but signed \code{FP32} rounding errors $(\eta_1, \eta_2)$ satisfy $E(M, F_2) - E(M, F_1) < \eta_1 - \eta_2$, unguarded observations invert the physical sign of the functional shift ($q(M, F_2) < q(M, F_1)$).
+
+\subsection{Finite-Strain Curvature and Extensive Supercell Barriers}
+
+Two analytical scaling laws explain why \code{T4} vanishes on single-frame local forces yet dominates second derivatives and large-supercell barriers:
+
+\paragraph{Second-difference curvature amplification.}
+Evaluating tetragonal shear stiffness $C'(\delta)$ via centered volume-conserving orthorhombic strain $\boldsymbol{\varepsilon}(\pm\delta) = \mathrm{diag}(1\pm\delta, 1\mp\delta, (1-\delta^2)^{-1})$ requires the numerator $\Delta^2 E = E(+\delta) - 2E(0) + E(-\delta)$ divided by $4 V_0 \delta^2$. If each extensive cell energy $E$ of magnitude $|E_{\mathrm{tot}}| = N|\bar{e}|$ is quantized to IEEE-754 \code{binary32} within $|\tilde{E} - E| \le \varepsilon_{\mathrm{tot}}$ (where 1~\code{FP32} ULP at $|E_{\mathrm{tot}}| = 2{,}277\eV$ equals $0.2441\meV$), theorem \code{secondDiffNum\_error\_le\_four\_eps} in \code{BornConeFiniteStrain.lean} establishes $|\Delta^2 \tilde{E} - \Delta^2 E| \le 4\varepsilon_{\mathrm{tot}}$ (attained tightly under alternating $(+\varepsilon_{\mathrm{tot}}, -\varepsilon_{\mathrm{tot}}, +\varepsilon_{\mathrm{tot}})$ rounding), amplifying stiffness noise as:
+\begin{equation}
+  \bigl|\Delta C'_{\mathrm{T4}}(\delta)\bigr| \le \frac{\varepsilon_{\mathrm{tot}}}{V_0 \delta^2}.
+  \label{eq:cprime_bound}
+\end{equation}
+
+\paragraph{Extensive barrier subtraction and Arrhenius distortion.}
+For a single-ion migration barrier $\Delta E^{\ddagger} = E_{\mathrm{sad}} - E_{\mathrm{min}}$ in an $N$-atom solid-electrolyte supercell, theorem \fpath{barrierGap\_roundFirst\_error\_le\_two\_eps} proves that rounding $E_{\mathrm{sad}}$ and $E_{\mathrm{min}}$ prior to subtraction injects up to $2\varepsilon_{\mathrm{tot}}$ error, distorting 300\,K Nernst--Einstein hop rates by $\exp(\pm 2\varepsilon_{\mathrm{tot}} / k_{\mathrm{B}}T)$ ($k_{\mathrm{B}}T_{300\,\mathrm{K}} \approx 25.852\meV$). Conversely, theorem \fpath{subtractFirst\_preserves\_barrier\_ordering} proves that accumulating extensive sums in \code{FP64} (\code{binary64}, $u = 2^{-53}$) before subtracting preserves strict pathway ordering whenever true barrier separation exceeds $2\varepsilon_{\mathrm{gap}}$.
+
+\subsection{Latent-Space \code{CALM} Extrapolation Trichotomy and Epistemic Scope}
+
+For runtime OOD gating, \code{GRACE} foundation models expose a per-atom latent-space Mahalanobis extrapolation grade $\gamma_i$ normalized so $\gamma_i < 1$ inside the training support \citep{lysogorskiy2026calm}. Defining $\gamma = \max_i \gamma_i$ and pre-registered thresholds $0 < \gamma_{\mathrm{caution}} \le \gamma_{\mathrm{halt}}$ (set to $1.00$ and $2.50$), theorem \code{calm\_extrapolation\_trichotomy} proves that every frame partitions mutually exclusively and exhaustively into \code{calmInDistribution} ($\gamma < \gamma_{\mathrm{caution}}$), \code{calmCautionZone} ($\gamma_{\mathrm{caution}} \le \gamma < \gamma_{\mathrm{halt}}$), or \code{calmHaltRefused} ($\gamma \ge \gamma_{\mathrm{halt}}$).
+
+Following repository formal-verification discipline, Lean~4 checks exact algebraic laws and integer-scaled inequalities over \code{SHA-256}-pinned empirical ledgers (\CoreLeanDecls{} core theorem/lemma declarations across \CoreLeanModules{} modules counted \CoreLeanCountedAt{}, plus \EvidenceLeanModules{} admitted \code{LupineEvidence} certificate modules, all compiled with \code{0 sorry}). These proofs rule out arithmetic, thresholding, and ledger-transcription defects; they do not verify compiled GPU machine code (\code{ptxas}/SASS; cf.\ \code{TensorLean} \citep{qiang2026tensorlean}) and do not substitute for the preregistered all-electron $\mathrm{PBE}/\mathrm{r^2SCAN}$ DFT anchor \citep{basu2026proofcarrying}.
+
+\input{generated_tables}
+
+\section{Four-Architecture Open-Weights CUDA Factorial}
+\label{sec:factorial}
+
+To isolate \code{T4}, \code{T2}, and \code{T1} without proprietary API confounders, we evaluated \CudaCheckpointCount{} ungated public checkpoints spanning \ArchFamilyCount{} mathematically distinct model formalisms on NVIDIA L4 (\code{sm\_89}) CUDA hardware (Table~\ref{tab:factorial4arch}):
+\begin{enumerate}
+  \item \textbf{\code{GRACE-2L} (Polynomial Graph ACE, C++/Kokkos):} \code{grace-2l-oam-l} ($\mathrm{PBE/OAM}$) and \code{grace-2l-r2scan-l} ($\mathrm{r^2SCAN}$, Academic Software Licence) \citep{lysogorskiy2026grace}.
+  \item \textbf{\code{MACE} (Higher-Body Equivariant MPNN):} commercial-permissive \code{mace-mpa-0} ($\mathrm{PBE/OAM}$, \code{MIT}) and \code{mace-matpes-r2scan-0} ($\mathrm{r^2SCAN}$) \citep{batatia2024mace,kaplan2025matpes}.
+  \item \textbf{\code{PET-MAD-S v1.6.0} (Unconstrained Point-Edge Transformer):} commercial-permissive \code{BSD-3-Clause} checkpoint trained on the 102-element $\mathrm{r^2SCAN}$ MAD dataset \citep{mazitov2025petmad}.
+  \item \textbf{\code{CHGNet v0.3.0} (Spin/Charge Crystal GNN):} commercial-permissive \code{BSD-3-Clause} first-generation \code{MPtrj} $\mathrm{PBE+U}$ baseline \citep{deng2023chgnet}.
+\end{enumerate}
+
+\begin{figure*}[htbp]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig1_v250_shear_ladder_and_sign_inversion.pdf}
+  \caption{Regime~I: 250-atom BCC Vanadium ($\mathrm{V}_{250}$, $V_0 = 3408.86\Ang^3$) finite-strain tetragonal shear benchmark across open-weights CUDA checkpoints. (a)~Log--log \code{T4} stiffness error $|C'_{\mathrm{FP32}} - C'_{\mathrm{FP64}}|$ tracks the analytical $\delta^{-2}$ ULP amplification law (Eq.~\ref{eq:cprime_bound}), erasing \code{GRACE-2L-OAM-L} to $0.00\GPa$ at $\delta = 2\times 10^{-4}$. (b)~At $\delta = 4\times 10^{-4}$, unguarded \code{FP32} round-first evaluation completely inverts \code{MACE}'s $\mathrm{PBE}\to\mathrm{r^2SCAN}$ stiffness ordering ($+63.18\GPa \to -107.58\GPa$; certified in Lean~4 by \code{v250\_delta4e4\_mace\_t4\_inverts\_functional\_ordering}).}
+  \label{fig:v250}
+\end{figure*}
+
+\paragraph{Regime I: Continuum $\mathrm{V}_{250}$ shear ladder (Fig.~\ref{fig:v250}).}
+Across $\delta \in \{2\times 10^{-4}, 4\times 10^{-4}, 10^{-3}, 3\times 10^{-3}\}$, mean \code{T4} stiffness error grows from $2.19\GPa$ ($\delta = 3\times 10^{-3}$) to $15.11\GPa$ ($\delta = 10^{-3}$) and $\VMeanTFourDeltaFour{}\GPa$ ($\delta = 4\times 10^{-4}$). At $\delta = 2\times 10^{-4}$, \code{FP32} round-first induces two false Born shear failures ($C' \le 0$), erasing \code{grace-2l-oam-l} from $+15.46\GPa$ (\code{FP64}) to $0.00\GPa$ (\code{v250\_delta2e4\_fp32\_false\_born\_shear\_erasure}). At $\delta = 4\times 10^{-4}$, \code{MACE} provides a striking empirical realization of theorem \code{t4\_inverts\_functional\_sign}: in \code{FP64} subtract-first, $\mathrm{r^2SCAN}$ stiffens $\mathrm{V}_{250}$ relative to $\mathrm{PBE/OAM}$ ($60.16 \to 123.34\GPa$), whereas unguarded \code{FP32} round-first reports the opposite sign ($143.43 \to 35.86\GPa$, an $87.48\GPa$ \code{T4} corruption on \code{mace-matpes-r2scan-0}).
+
+\begin{figure*}[htbp]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig2_cantor_4arch_force_and_li6ps5cl_barriers.pdf}
+  \caption{Regimes~II and III across the four open-weights architecture families. (a)~143-atom disordered 5-element Cantor HEA monovacancy ($\mathrm{Co_{29}Cr_{29}Fe_{29}Mn_{28}Ni_{28}}$) \code{FP64} pairwise force cosine matrix: \code{GRACE-2L} and \code{MACE} align to $0.9867$ in $\mathrm{r^2SCAN}$ and $0.9839$ in $\mathrm{PBE/OAM}$, while $\mathrm{PBE}\to\mathrm{r^2SCAN}$ \code{T1} shift dominates within-functional \code{T2} spread. (b)~623-atom $\mathrm{Li_6PS_5Cl}$ $\mathrm{Li}^+$ migration barriers: \code{FP32} round-first inflates the \code{PET-MAD-S} vs.\ \code{MACE-r2SCAN} gap $\BarrierGapInflation{}\times$ ($1.27 \to 5.86\meV$), while \code{CHGNet v0.3.0} exhibits unphysical negative saddle softening ($-4.64\meV$).}
+  \label{fig:cantor_barrier}
+\end{figure*}
+
+\paragraph{Regime II: 143-atom Cantor HEA defect forces (Fig.~\ref{fig:cantor_barrier}a).}
+On a relaxed 5-element equiatomic $\mathrm{Co_{29}Cr_{29}Fe_{29}Mn_{28}Ni_{28}}$ FCC supercell containing a single vacancy \citep{cantor2004hea}, single-frame \code{FP32} vs.\ \code{FP64} force RMS discrepancy is negligible ($\le 0.0115\meV/\text{\AA}$). Stripping \code{T4} exposes clean functional structure: C++/Kokkos polynomial ACE (\code{GRACE-2L}) and equivariant message passing (\code{MACE}) achieve $0.9867$ force cosine alignment in $\mathrm{r^2SCAN}$ ($307.4\meV/\text{\AA}$ RMS) and $0.9839$ in $\mathrm{PBE/OAM}$ ($232.3\meV/\text{\AA}$ RMS, with \code{CHGNet} aligning at $0.9603$--$0.9618$ inside $\mathrm{PBE}$). Across the full 4-family matrix, mean $\mathrm{PBE}\to\mathrm{r^2SCAN}$ \code{T1} shift ($\CantorMeanTOne{}\meV/\text{\AA}$; $455.9\meV/\text{\AA}$ on \code{GRACE}, $634.5\meV/\text{\AA}$ on \code{MACE}) exceeds mean within-functional \code{T2} spread ($\CantorMeanTTwo{}\meV/\text{\AA}$; certified by \code{cantor\_hea\_functional\_dominates\_architecture}). Native \code{GRACE-2L} latent uncertainty remains strictly in-distribution ($\gamma = 0.5620 < 1.0$).
+
+\paragraph{Regime III: 623-atom $\mathrm{Li_6PS_5Cl}$ migration barriers (Fig.~\ref{fig:cantor_barrier}b).}
+Evaluating $\Delta E^{\ddagger} = E_{\mathrm{sad}} - E_{\mathrm{min}}$ across hyperplane-relaxed 623-atom argyrodite configurations ($|E_{\mathrm{tot}}| \approx 2{,}450$--$3{,}800\eV$, single \code{FP32} ULP $= 0.2441$--$0.4883\meV$) \citep{kraft2017argyrodite} reveals two distinct failure modes. First, in \code{FP64} subtract-first, commercial-permissive \code{PET-MAD-S v1.6.0} ($58.52\meV$) and \code{MACE-MatPES-r2SCAN-0} ($59.79\meV$) agree within $1.27\meV$; under \code{FP32} round-first ($55.66$ vs.\ $61.52\meV$), \code{PET-MAD} incurs $2.85\meV$ ($11.68$~ULPs, $11.66\%$ 300\,K Arrhenius hop-rate error) and opposite-sign rounding inflates their apparent cross-architecture disagreement $\BarrierGapInflation{}\times$ to $5.86\meV$ (\code{li6ps5cl\_r2scan\_fp32\_inflates\_cross\_arch\_gap}). Second, \code{CHGNet v0.3.0} predicts $-4.64\meV < 0$ (saddle energy below the vacancy minimum), directly witnessing first-generation \code{MPtrj} saddle-softening \citep{deng2025softening}, whereas all five second-generation checkpoints certify $+58.52$ to $+101.60\meV$.
+
+\section{In-Flight Runtime Qualification in \code{TorchSim} and Zero-Python \code{LAMMPS}}
+\label{sec:runtime}
+
+\begin{figure*}[htbp]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig3_torchsim_pareto_and_literature_lifts.pdf}
+  \caption{In-flight runtime qualification across \code{TorchSim} and pure-Rust \code{LAMMPS}. (a)~143-atom $\mathrm{CoCrFeMnNi}$ FIRE relaxation under \code{GRACE-2L-OAM-L}: unguarded \code{FP32} stalls at $0.01387\eV/\text{\AA}$ across 135 steps (91 \code{T4} step erasures), whereas Lupine detects uphill \code{T4} work corruption at step~5, backtracks, and escalates to \code{FP64} subtract-first to converge in 99 steps ($0.000493\eV/\text{\AA}$, $28.1\times$ lift; $743.4\times$ against \code{FP64}-audited residual on 165-step live L4 streams). (b)~Primary metric reduction ratios across the benchmark suite (Table~\ref{tab:runtimepresets}; 0 harmful interventions).}
+  \label{fig:runtime_lifts}
+\end{figure*}
+
+\begin{figure*}[htbp]
+  \centering
+  \includegraphics[width=0.98\textwidth]{figures/fig4_kokkos_lammps_grace_calm_guard.pdf}
+  \caption{Zero-Python pure-Rust \code{lupinectl} sidecar attached to native C++/Kokkos CUDA \code{LAMMPS} (\code{pair\_style grace/runtime/kk}, \code{GRACE-2L-OMAT-medium-ft-E}) on a 108-atom 5-element $\mathrm{CoCrFeMnNi}$ $18\eV$ Cobalt knock-on recoil trajectory. (a)~Upgrading default 7-digit \code{LAMMPS} thermo readout to 17-digit IEEE-754 \code{binary64} plus adaptive displacement sub-cycling (\code{fix dt/reset}, $x_{\max}=0.015\Ang$) cuts microcanonical NVE Hamiltonian drift $611.5\times$ ($0.6831 \to 0.0011\meV/\text{atom}$) and cumulative work defect $2{,}034.6\times$. (b)~Real-time \code{GRACE-2L} \code{CALM} $\gamma$ monitoring across the Lean-4-certified trichotomy zones: unassisted fixed-$\Delta t$ collision compression drives $\gamma$ up to $0.903$ ($r_{\min}=1.50\Ang$), whereas active sub-cycling stabilizes $\gamma \in [0.664, 0.665]$ below the $\gamma \ge 2.50$ fail-closed \code{fix halt} guard.}
+  \label{fig:lammps_kokkos}
+\end{figure*}
+
+\subsection{Selective-Precision Escalation in \code{TorchSim} (\code{LupineLiveHook})}
+
+Running an entire million-atom campaign in \code{FP64} sacrifices GPU Tensor Core and \code{FP32} throughput, yet running blindly in \code{FP32} stalls relaxations once forces enter the sub-$10^{-2}\eV/\text{\AA}$ basin. In \code{TorchSim}/ASE (\fpath{python/lupine\_distill\_runtime/simulator\_plugin.py}), \code{LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", mode="active")} monitors step-wise work consistency ($\Delta E_{\mathrm{FP64}}$ vs.\ $\int \mathbf{F}\cdot d\mathbf{r}$), \code{FP32} energy-delta erasure, Born shear stability, and \code{GRACE} \code{CALM} $\gamma$. On the 143-atom Cantor HEA vacancy benchmark (Fig.~\ref{fig:runtime_lifts}a, Table~\ref{tab:runtimepresets}), the unguarded \code{FP32} baseline suffers 91 \code{T4} step erasures and stalls at $f_{\max} = 0.01387\eV/\text{\AA}$; the active hook executes fast \code{FP32} steps during steep initial descent, backtracks a $+137.45\meV$ uphill trial overshoot at step~5, escalates to \code{libgrace} \code{float64}, and reaches $4.93\times 10^{-4}\eV/\text{\AA}$ in 99 steps (saving 36 steps with 0 harmful interventions). Across $\mathrm{Li_6PS_5Cl}$ saddle relaxation ($2.5\times$), 32-$\mathrm{H_2O}$ symplectic NVE dynamics ($5.1\times$), $\mathrm{CoCrFeMnNi}$ vacancy relaxation ($28.1\times$), $\mathrm{V}_{250}$ Born-cone screening ($394.6\times$), and pure-Rust \code{LAMMPS} radiation/defect benchmarks ($1{,}012.8\times$ to $7{,}122.4\times$), selective escalation improves primary physical observables across every tested regime with zero harmful interventions (Fig.~\ref{fig:runtime_lifts}b, Table~\ref{tab:runtimepresets}).
+
+\subsection{Zero-Python C++/Kokkos \code{LAMMPS} (\code{pair\_style grace/runtime/kk}) Sidecar}
+
+Production HPC campaigns execute in native C++ \code{LAMMPS} rather than Python loops \citep{thompson2022lammps}. We pair ICAMS's TensorFlow-free \code{grace-runtime} \code{LAMMPS} branch (\code{pair\_style grace/runtime} on CPU OpenMP and \code{pair\_style grace/runtime/kk} on Kokkos CUDA GPUs, packaged reproducibly in \fpath{tools/build\_lammps\_grace\_cuda.sh} and \fpath{distill/docker/Dockerfile.lammps-grace-cuda}) with a static zero-Python Rust binary (\code{lupinectl}, \fpath{distill/src/lammps\_plugin.rs}). Given any user input deck, \code{lupinectl} executes inside an isolated \code{0700} scratch directory and automatically injects:
+\begin{enumerate}
+  \item \code{fix lupine\_pair\_gamma all pair 1 grace/runtime gamma 1} paired with \code{compute\allowbreak{} lupine\_calm\_max\allowbreak{} all reduce max\allowbreak{} f\_lupine\_pair\_gamma} whenever a \code{grace} or \code{pace} runtime pair style is present;
+  \item IEEE-754 17-digit (\code{\%.17g}) flushed thermo readout and per-step \code{SHA-256} atomic-configuration commitments (retaining all raw 3D coordinates on the compute host);
+  \item \code{Active}-mode fail-closed soft trajectory halts (\code{fix\allowbreak{} lupine\_calm\_guard\allowbreak{} all halt 1}\allowbreak{} \fpath{v\_lupine\_calm\_max}\allowbreak{} \code{> 2.5000\allowbreak{} error soft}) and close-contact collision sub-cycling (\code{fix dt/reset 1 NULL dt 0.015}) \citep{devanathan1998sic,ziegler1985zbl,stillinger1985si,olsson2007fedumbbell,hairer2006geometric}.
+\end{enumerate}
+Executing this stack end-to-end with a static \code{musl} \code{lupinectl --kokkos-cuda --stream-live} binary wrapping \code{LAMMPS (30 Sep 2026 - Update 1)} and \code{GRACE-2L-OMAT-medium-ft-E/kokkos.npz} on NVIDIA CUDA (\code{sm\_75}) over a 108-atom 5-element $\mathrm{CoCrFeMnNi}$ $18\eV$ Cobalt recoil trajectory (Fig.~\ref{fig:lammps_kokkos}, Table~\ref{tab:runtimepresets}) reduced symplectic energy drift $611.5\times$ ($0.6831 \to 0.0011\meV/\text{atom}$), reduced cumulative Hamiltonian work defect $2{,}034.6\times$ ($405.28 \to 0.1992\meV$), prevented 12 \code{T4} step erasures with zero harmful interventions, and held real-time \code{CALM} $\gamma \in [0.664, 0.665] < 1.0$ (vs.\ unassisted compression to $r_{\min}=1.495\Ang$, $\gamma_{\max}=0.903$). With \code{--stream-live}, \code{lupinectl} and \code{LupineLiveHook} push incremental \fpath{dev.lupine.simulator-comparison/v1} checkpoints over HTTPS to a durable Cloudflare D1/R2 control plane, enabling a browser WebAssembly or native desktop client (\code{Lupine Desktop v0.6.0}) to auto-follow trajectories every $2.0\,\mathrm{s}$, survive mid-run laptop-lid disconnects without interrupting GPU execution, and verify cryptographic digests offline upon reconnection.
+
+\section{Discussion and Epistemic Boundaries}
+\label{sec:discussion}
+
+Our findings reconcile the cautionary negative results of the classical/static error-geometry audit with practical simulation reliability. Global post-hoc linear error projection across elements fails because cross-element error directions rotate; however, \emph{local in-flight separation of \code{T4}, \code{T2}, and \code{T1}} succeeds without fitting any unverified correction parameters. Eliminating \code{T4} via selective \code{FP64} subtract-first escalation prevents false Born mechanical rejections, removes $\mathrm{PBE}\to\mathrm{r^2SCAN}$ stiffness sign inversions, and removes multi-ULP supercell barrier drift. Once \code{T4} is stripped, open-weights cross-architecture agreement (\code{GRACE-2L}, \code{MACE}, and commercial-permissive \code{BSD-3-Clause} \code{PET-MAD-S v1.6.0}) and latent-space \code{CALM} $\gamma$ bounds distinguish well-supported predictions from first-generation saddle softening (\code{CHGNet}) and high-energy OOD recoil extrapolation.
+
+Three boundaries remain explicit. First, while three of the four tested open-weights families ship commercial-permissive checkpoints (\code{MIT} \code{mace-mpa-0}, \code{BSD-3-Clause} \code{pet-mad-s-1.6.0}, and \code{BSD-3-Clause} \code{chgnet-0.3.0}), \code{GRACE-2L} foundation weights carry the non-commercial Academic Software Licence; Lupine's model switchboard enforces SPDX license filtering fail-closed for commercial partner workflows. Second, multi-fidelity \code{SevenNet-Omni} modal contrast requires an isolated \code{e3nn >= 0.5.0} environment due to Clebsch--Gordan convention divergence from \code{mace-torch} (\code{e3nn == 0.4.4}). Third, separating residual shared \code{T1} DFT bias from true experimental ground truth still awaits execution of the preregistered paired all-electron $\mathrm{PBE}/\mathrm{r^2SCAN}$ elastic anchor, while extending Lean~4 verification down to compiled GPU PTX assembly (\code{TensorLean} \citep{qiang2026tensorlean}) defines the next formal-methods milestone.
+
+\section*{Data and Code Availability}
+
+All empirical JSON ledgers (\fpath{desktop/research/open\_weights\_4arch\_factorial\_t4\_t2\_t1.json} and simulator comparison bundles), Lean~4 formal proofs (\fpath{lean-spec/LupineEvidence/Shapes/OpenWeightsEpistemic.lean} and \fpath{Certificates\_OpenWeights\_4Arch.lean}), the C++/Kokkos \code{LAMMPS + grace-runtime} builder (\fpath{tools/build\_lammps\_grace\_cuda.sh}, \fpath{distill/docker/Dockerfile.lammps-grace-cuda}), pure-Rust \code{lupinectl} streamer, and \fpath{paper/tms2027-epistemic-qualification/build\_figures\_and\_tables.py} (\code{--check}) are committed with \code{SHA-256} provenance locks in \url{https://github.com/alexwelcing/lupine-rhizo} (release \code{desktop-v0.6.0}). Zero raw atomic coordinates are exported in any cloud or benchmark bundle.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

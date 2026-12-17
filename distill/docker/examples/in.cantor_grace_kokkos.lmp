@@ -1,0 +1,48 @@
+# 5-Element Cantor HEA (`CoCrFeMnNi`, 108 atoms) High-Energy Recoil NVE Deck
+# for Native C++/Kokkos `pair_style grace/runtime` / `grace/runtime/kk` + Lupine `lupinectl`.
+#
+# Run with pure-Rust `lupinectl` (automatic `CALM gamma` extraction, `%.17g` FP64
+# thermo readout, adaptive `dt/reset` sub-cycling, and soft OOD `fix halt`):
+#   lupinectl compare-lammps \
+#     --lammps-bin /opt/lammps-grace/bin/lmp \
+#     --kokkos-cuda \
+#     --lammps-args "-var model /path/to/GRACE-2L-OMAT-medium-ft-E/kokkos.npz" \
+#     --input distill/docker/examples/in.cantor_grace_kokkos.lmp \
+#     --calm-gamma-limit 2.5 \
+#     --output cantor_grace_kokkos.lupine.json
+
+units        metal
+atom_style   atomic
+boundary     p p p
+newton       on
+
+lattice      fcc 3.59
+region       box block 0 3 0 3 0 3
+create_box   5 box
+create_atoms 1 box
+
+set          type 1 type/fraction 2 0.80 104729
+set          type 2 type/fraction 3 0.75 224737
+set          type 3 type/fraction 4 0.67 350377
+set          type 4 type/fraction 5 0.50 479909
+
+mass         1 58.933
+mass         2 51.996
+mass         3 55.845
+mass         4 54.938
+mass         5 58.693
+
+pair_style   grace/runtime
+pair_coeff   * * ${model} Co Cr Fe Mn Ni
+
+neighbor     1.0 bin
+neigh_modify delay 0 every 1 check yes
+
+group        pka id 1
+velocity     all create 300.0 918273 mom yes rot yes
+velocity     pka set 58.0 49.0 11.0 units box
+
+timestep     0.0020
+fix          1 all nve
+thermo       1
+run          24

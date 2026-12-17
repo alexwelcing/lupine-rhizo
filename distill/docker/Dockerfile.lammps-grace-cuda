@@ -1,0 +1,67 @@
+# Reproducible multi-stage CUDA + pure-Rust container packaging:
+#   1. Native C++/Kokkos LAMMPS (`yury-lysogorskiy/lammps`, branch `grace-runtime`)
+#      compiled with `pair_style grace/runtime`, `pair_style grace/runtime/kk`,
+#      `pair_style pace/runtime(/kk)`, and `CALM` per-atom extrapolation grade `gamma`.
+#   2. Zero-Python pure-Rust `lupinectl` sidecar (`attach-lammps` & `compare-lammps`
+#      with `--kokkos-cuda`, `--calm-gamma-limit`, and `--stream-live`).
+#
+# Build for your target NVIDIA GPU architecture (`ADA89`=L4/L40S/RTX40, `AMPERE80`=A100,
+# `AMPERE86`=A40/RTX30, `HOPPER90`=H100/H200, `TURING75`=T4):
+#   docker build -f distill/docker/Dockerfile.lammps-grace-cuda \
+#     --build-arg KOKKOS_ARCH=ADA89 -t lupine-lammps-grace:cuda12 .
+
+ARG CUDA_IMAGE_TAG=12.6.3-devel-ubuntu24.04
+ARG RUNTIME_IMAGE_TAG=12.6.3-runtime-ubuntu24.04
+
+FROM nvidia/cuda:${CUDA_IMAGE_TAG} AS lammps-builder
+ARG KOKKOS_ARCH=ADA89
+ARG JOBS=4
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      cmake \
+      git \
+      libgomp1 \
+      libopenblas-dev \
+      ninja-build \
+      python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY tools/build_lammps_grace_cuda.sh /build/build_lammps_grace_cuda.sh
+RUN bash /build/build_lammps_grace_cuda.sh \
+      --prefix /opt/lammps-grace \
+      --kokkos-arch "${KOKKOS_ARCH}" \
+      --with-manybody \
+      --jobs "${JOBS}"
+
+FROM rust:1.86-bookworm AS rust-builder
+WORKDIR /src
+COPY distill/Cargo.toml distill/Cargo.lock /src/distill/
+COPY distill/crates /src/distill/crates
+COPY distill/src /src/distill/src
+RUN cargo build --release --locked --manifest-path /src/distill/Cargo.toml \
+      -p lupine-distill --bin lupinectl
+
+FROM nvidia/cuda:${RUNTIME_IMAGE_TAG}
+ENV DEBIAN_FRONTEND=noninteractive \
+    LC_ALL=C \
+    PATH="/usr/local/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libgomp1 \
+      libopenblas0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 lupine
+
+COPY --from=lammps-builder /opt/lammps-grace/bin/lmp /usr/local/bin/lmp
+COPY --from=rust-builder /src/distill/target/release/lupinectl /usr/local/bin/lupinectl
+COPY distill/docker/examples/in.cantor_grace_kokkos.lmp /opt/lupine/examples/in.cantor_grace_kokkos.lmp
+
+USER lupine
+WORKDIR /home/lupine
+ENTRYPOINT ["/usr/local/bin/lupinectl"]
+CMD ["--help"]
