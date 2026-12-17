@@ -797,7 +797,11 @@ def load_calculator(mlip_id: str, default_dtype: str = "float32", device_overrid
     if mlip_id in ("orb-v3", "orb-v3-mpa", "orbmol-v2"):
         import torch._dynamo
         from orb_models.forcefield import pretrained
-        from orb_models.forcefield.calculator import ORBCalculator
+
+        try:
+            from orb_models.forcefield.calculator import ORBCalculator
+        except ImportError:
+            from orb_models.forcefield.inference.calculator import ORBCalculator
 
         torch._dynamo.config.suppress_errors = True
         loader_name = {

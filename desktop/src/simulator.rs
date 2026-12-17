@@ -1,6 +1,6 @@
 //! Verified side-by-side Simulator Plugin models, coordinate-privacy checks,
-//! Cloudflare durable extraction, and live local LAMMPS side-by-side execution
-//! (`Lupine Desktop 0.4.0`, `dev.lupine.simulator-comparison/v1`).
+//! Cloudflare durable extraction, published-literature preset catalog, and live
+//! local LAMMPS side-by-side execution (`Lupine Desktop 0.4.1`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -19,8 +19,188 @@ pub const SIMULATOR_MAX_BYTES: usize = 1_048_576;
 
 pub const BUNDLED_TORCHSIM_A100_JSON: &[u8] =
     include_bytes!("../research/torchsim_cantor_a100_comparison.lupine.json");
+pub const BUNDLED_TORCHSIM_ARGYRODITE_JSON: &[u8] =
+    include_bytes!("../research/torchsim_argyrodite_a100_neb.lupine.json");
+pub const BUNDLED_TORCHSIM_VANADIUM_JSON: &[u8] =
+    include_bytes!("../research/torchsim_vanadium_a100_born.lupine.json");
+pub const BUNDLED_TORCHSIM_WATER_JSON: &[u8] =
+    include_bytes!("../research/torchsim_water_a100_nve.lupine.json");
+
 pub const BUNDLED_LAMMPS_CASCADE_JSON: &[u8] =
     include_bytes!("../research/lammps_cascade_comparison.lupine.json");
+pub const BUNDLED_LAMMPS_SIC_ZBL_JSON: &[u8] =
+    include_bytes!("../research/lammps_sic_zbl_cascade.lupine.json");
+pub const BUNDLED_LAMMPS_SI_SW_JSON: &[u8] =
+    include_bytes!("../research/lammps_si_sw_divacancy.lupine.json");
+pub const BUNDLED_LAMMPS_FE_DUMBBELL_JSON: &[u8] =
+    include_bytes!("../research/lammps_fe_dumbbell_zbl.lupine.json");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiteraturePreset {
+    TorchSimCantorHeaRelax,
+    TorchSimArgyroditeNeb,
+    TorchSimVanadiumBorn,
+    TorchSimWaterNve,
+    LammpsCuCascade,
+    LammpsSicZblCascade,
+    LammpsSiSwDivacancy,
+    LammpsFeDumbbellZbl,
+}
+
+impl LiteraturePreset {
+    pub const TORCHSIM: [Self; 4] = [
+        Self::TorchSimCantorHeaRelax,
+        Self::TorchSimArgyroditeNeb,
+        Self::TorchSimVanadiumBorn,
+        Self::TorchSimWaterNve,
+    ];
+
+    pub const LAMMPS: [Self; 4] = [
+        Self::LammpsCuCascade,
+        Self::LammpsSicZblCascade,
+        Self::LammpsSiSwDivacancy,
+        Self::LammpsFeDumbbellZbl,
+    ];
+
+    pub const ALL: [Self; 8] = [
+        Self::TorchSimCantorHeaRelax,
+        Self::TorchSimArgyroditeNeb,
+        Self::TorchSimVanadiumBorn,
+        Self::TorchSimWaterNve,
+        Self::LammpsCuCascade,
+        Self::LammpsSicZblCascade,
+        Self::LammpsSiSwDivacancy,
+        Self::LammpsFeDumbbellZbl,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::TorchSimCantorHeaRelax => "torchsim-cantor-hea-relax",
+            Self::TorchSimArgyroditeNeb => "torchsim-argyrodite-neb-barrier",
+            Self::TorchSimVanadiumBorn => "torchsim-bcc-v-born-elastic",
+            Self::TorchSimWaterNve => "torchsim-water-symplectic-nve",
+            Self::LammpsCuCascade => "lammps-cu-pka-cascade-nve",
+            Self::LammpsSicZblCascade => "lammps-sic-tersoff-zbl-cascade",
+            Self::LammpsSiSwDivacancy => "lammps-si-sw-divacancy-relax",
+            Self::LammpsFeDumbbellZbl => "lammps-fe-dumbbell-zbl-relax",
+        }
+    }
+
+    pub fn chip_label(self) -> &'static str {
+        match self {
+            Self::TorchSimCantorHeaRelax => "HEA · Cantor Vacancy",
+            Self::TorchSimArgyroditeNeb => "Battery · Li6PS5Cl Saddle",
+            Self::TorchSimVanadiumBorn => "Elastic · BCC-V Born Cone",
+            Self::TorchSimWaterNve => "Liquid · 32 H2O Symplectic NVE",
+            Self::LammpsCuCascade => "FCC · Cu256 Recoil NVE",
+            Self::LammpsSicZblCascade => "Fusion · 3C-SiC ZBL Cascade",
+            Self::LammpsSiSwDivacancy => "Semiconductor · Si214 SW Divacancy",
+            Self::LammpsFeDumbbellZbl => "Steel · BCC-Fe <110> Dumbbell",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::TorchSimCantorHeaRelax => {
+                "COLAB A100 GPU PRESET · HIGH-ENTROPY ALLOYS (TORCHSIM + ORB 0.7.0)"
+            }
+            Self::TorchSimArgyroditeNeb => {
+                "COLAB A100 GPU PRESET · SOLID-STATE ELECTROLYTE SADDLE (TORCHSIM + ORB 0.7.0)"
+            }
+            Self::TorchSimVanadiumBorn => {
+                "COLAB A100 GPU PRESET · FINITE-STRAIN BORN CONE (TORCHSIM + ORB 0.7.0)"
+            }
+            Self::TorchSimWaterNve => {
+                "COLAB A100 GPU PRESET · LIQUID WATER SYMPLECTIC NVE (TORCHSIM + ORB 0.7.0)"
+            }
+            Self::LammpsCuCascade => "REAL LAMMPS PRESET · FCC RADIATION KNOCK-ON CASCADE (NVE)",
+            Self::LammpsSicZblCascade => {
+                "REAL LAMMPS PRESET · 3C-SIC FUSION CLADDING TERSOFF/ZBL CASCADE"
+            }
+            Self::LammpsSiSwDivacancy => {
+                "REAL LAMMPS PRESET · DIAMOND-SI STILLINGER-WEBER DIVACANCY"
+            }
+            Self::LammpsFeDumbbellZbl => {
+                "REAL LAMMPS PRESET · BCC ALPHA-FE <110> SPLIT-INTERSTITIAL DUMBBELL"
+            }
+        }
+    }
+
+    pub fn bundled_bytes(self) -> &'static [u8] {
+        match self {
+            Self::TorchSimCantorHeaRelax => BUNDLED_TORCHSIM_A100_JSON,
+            Self::TorchSimArgyroditeNeb => BUNDLED_TORCHSIM_ARGYRODITE_JSON,
+            Self::TorchSimVanadiumBorn => BUNDLED_TORCHSIM_VANADIUM_JSON,
+            Self::TorchSimWaterNve => BUNDLED_TORCHSIM_WATER_JSON,
+            Self::LammpsCuCascade => BUNDLED_LAMMPS_CASCADE_JSON,
+            Self::LammpsSicZblCascade => BUNDLED_LAMMPS_SIC_ZBL_JSON,
+            Self::LammpsSiSwDivacancy => BUNDLED_LAMMPS_SI_SW_JSON,
+            Self::LammpsFeDumbbellZbl => BUNDLED_LAMMPS_FE_DUMBBELL_JSON,
+        }
+    }
+
+    pub fn is_lammps(self) -> bool {
+        matches!(
+            self,
+            Self::LammpsCuCascade
+                | Self::LammpsSicZblCascade
+                | Self::LammpsSiSwDivacancy
+                | Self::LammpsFeDumbbellZbl
+        )
+    }
+
+    pub fn reproduce_cli_command(self) -> &'static str {
+        match self {
+            Self::TorchSimCantorHeaRelax => {
+                "python3 -m lupine_distill_runtime.simulator_plugin --preset torchsim-cantor-hea-relax --device cuda --out cantor.lupine.json"
+            }
+            Self::TorchSimArgyroditeNeb => {
+                "python3 -m lupine_distill_runtime.simulator_plugin --preset torchsim-argyrodite-neb-barrier --device cuda --out argyrodite.lupine.json"
+            }
+            Self::TorchSimVanadiumBorn => {
+                "python3 -m lupine_distill_runtime.simulator_plugin --preset torchsim-bcc-v-born-elastic --device cuda --out vanadium.lupine.json"
+            }
+            Self::TorchSimWaterNve => {
+                "python3 -m lupine_distill_runtime.simulator_plugin --preset torchsim-water-symplectic-nve --device cuda --out water.lupine.json"
+            }
+            Self::LammpsCuCascade => {
+                "lupinectl compare-lammps --preset cu-recoil-cascade-nve --output cu_cascade.lupine.json"
+            }
+            Self::LammpsSicZblCascade => {
+                "lupinectl compare-lammps --preset sic-tersoff-zbl-cascade-nve --output sic_zbl.lupine.json"
+            }
+            Self::LammpsSiSwDivacancy => {
+                "lupinectl compare-lammps --preset si-stillinger-weber-defect-relax --output si_sw.lupine.json"
+            }
+            Self::LammpsFeDumbbellZbl => {
+                "lupinectl compare-lammps --preset fe-dumbbell-interstitial-relax --output fe_dumbbell.lupine.json"
+            }
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        let norm = raw.trim().to_ascii_lowercase();
+        match norm.as_str() {
+            "torchsim" | "torchsim-cantor-hea-relax" => Some(Self::TorchSimCantorHeaRelax),
+            "torchsim-argyrodite-neb-barrier" | "argyrodite" => Some(Self::TorchSimArgyroditeNeb),
+            "torchsim-bcc-v-born-elastic" | "vanadium" => Some(Self::TorchSimVanadiumBorn),
+            "torchsim-water-symplectic-nve" | "water" => Some(Self::TorchSimWaterNve),
+            "lammps" | "lammps-cu-pka-cascade-nve" | "cu-recoil-cascade-nve" => {
+                Some(Self::LammpsCuCascade)
+            }
+            "lammps-sic-tersoff-zbl-cascade" | "sic-tersoff-zbl-cascade-nve" => {
+                Some(Self::LammpsSicZblCascade)
+            }
+            "lammps-si-sw-divacancy-relax" | "si-stillinger-weber-defect-relax" => {
+                Some(Self::LammpsSiSwDivacancy)
+            }
+            "lammps-fe-dumbbell-zbl-relax" | "fe-dumbbell-interstitial-relax" => {
+                Some(Self::LammpsFeDumbbellZbl)
+            }
+            _ => None,
+        }
+    }
+}
 
 const BAR_TO_GPA: f64 = 0.0001;
 
@@ -46,8 +226,7 @@ const FORBIDDEN_RAW_COORDINATE_KEYS: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimulatorSourceKind {
-    BundledTorchSimA100,
-    BundledLammpsCascade,
+    BundledPreset(LiteraturePreset),
     LiveLocalLammps,
     CloudSyncedSession,
     ImportedFile,
@@ -56,8 +235,7 @@ pub enum SimulatorSourceKind {
 impl SimulatorSourceKind {
     pub fn badge(self) -> &'static str {
         match self {
-            Self::BundledTorchSimA100 => "COLAB A100 GPU STUDY · TORCHSIM + ORB 0.7.0",
-            Self::BundledLammpsCascade => "REAL LAMMPS STUDY · ENERGETIC RECOIL NVE",
+            Self::BundledPreset(p) => p.badge(),
             Self::LiveLocalLammps => "LIVE LOCAL LAMMPS · PURE-RUST SIDECAR",
             Self::CloudSyncedSession => "LIVE CLOUDFLARE SESSION · ATTACHED SIMULATOR",
             Self::ImportedFile => "IMPORTED COMPARISON · OFFLINE VERIFIED",
@@ -206,6 +384,16 @@ pub struct SimulatorComparisonDoc {
     pub passive_run: SimulatorArm,
     pub active_run: SimulatorArm,
     pub summary: SimulatorSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_citation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper_doi_or_arxiv: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scientific_summary: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -384,20 +572,20 @@ impl SimulatorComparison {
         })
     }
 
-    pub fn bundled_torchsim_a100() -> Result<Self, String> {
+    pub fn bundled_preset(preset: LiteraturePreset) -> Result<Self, String> {
         Self::from_json_bytes(
-            BUNDLED_TORCHSIM_A100_JSON,
-            SimulatorSourceKind::BundledTorchSimA100,
+            preset.bundled_bytes(),
+            SimulatorSourceKind::BundledPreset(preset),
             None,
         )
     }
 
+    pub fn bundled_torchsim_a100() -> Result<Self, String> {
+        Self::bundled_preset(LiteraturePreset::TorchSimCantorHeaRelax)
+    }
+
     pub fn bundled_lammps_cascade() -> Result<Self, String> {
-        Self::from_json_bytes(
-            BUNDLED_LAMMPS_CASCADE_JSON,
-            SimulatorSourceKind::BundledLammpsCascade,
-            None,
-        )
+        Self::bundled_preset(LiteraturePreset::LammpsCuCascade)
     }
 
     pub fn from_verified_durable_run(run: &VerifiedDurableRun) -> Result<Self, String> {
@@ -519,15 +707,171 @@ LUPINE_WORKER_URL="$LUPINE_URL" LUPINE_TENANT_TOKEN="$LUPINE_TOKEN" \
 "#
 }
 
-fn build_live_lammps_cascade_script(active: bool) -> String {
+fn build_live_lammps_preset_script(
+    preset: LiteraturePreset,
+    active: bool,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    f64,
+    String,
+) {
     let fmt = if active { "%.17g" } else { "%.7g" };
-    let guard = if active {
-        "fix lupine_dt_guard all dt/reset 1 NULL 0.002500 0.015 units box\n"
-    } else {
-        ""
-    };
-    format!(
-        r#"units metal
+    match preset {
+        LiteraturePreset::LammpsSicZblCascade => {
+            let guard = if active {
+                "fix lupine_dt_guard all dt/reset 1 NULL 0.001800 0.015 units box\n"
+            } else {
+                ""
+            };
+            (
+                "md_nve",
+                "Live Local LAMMPS: 216-Atom 3C-SiC Covalent-ZBL Displacement Cascade",
+                "Si108C108",
+                "Devanathan-Weber Tersoff/ZBL 3C-SiC (J. Nucl. Mater. 253, 47)",
+                0.50,
+                format!(
+                    r#"units metal
+atom_style atomic
+boundary p p p
+lattice custom 4.3596 a1 1.0 0.0 0.0 a2 0.0 1.0 0.0 a3 0.0 0.0 1.0 &
+  basis 0.0 0.0 0.0 basis 0.0 0.5 0.5 basis 0.5 0.0 0.5 basis 0.5 0.5 0.0 &
+  basis 0.25 0.25 0.25 basis 0.25 0.75 0.75 basis 0.75 0.25 0.75 basis 0.75 0.75 0.25
+region simbox block 0 3 0 3 0 3
+create_box 2 simbox
+create_atoms 1 box basis 1 1 basis 2 1 basis 3 1 basis 4 1 basis 5 2 basis 6 2 basis 7 2 basis 8 2
+mass 1 28.0855
+mass 2 12.0107
+pair_style tersoff/zbl
+pair_coeff * * sic_devanathan1998.tersoff.zbl Si C
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+group pka id 1
+displace_atoms pka move 0.30 0.30 0.26 units box
+velocity all set 0.0 0.0 0.0 units box
+velocity pka set 118.0 110.0 95.0 units box
+timestep 0.0018
+fix int_nve all nve
+compute lupine_fsq all property/atom fx fy fz
+variable lupine_fmag atom sqrt(c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3])
+variable lupine_fmag2 atom c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3]
+compute lupine_fmax all reduce max v_lupine_fmag
+compute lupine_fsum2 all reduce sum v_lupine_fmag2
+thermo 1
+thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt
+thermo_modify norm no lost error format float {fmt}
+dump lupine_commit all custom 1 lupine_commit.dump id type x y z
+dump_modify lupine_commit sort id format float %.8f
+{guard}run 40
+"#
+                ),
+            )
+        }
+        LiteraturePreset::LammpsSiSwDivacancy => {
+            let min_line = if active {
+                "min_modify dmax 0.04 line backtrack\nminimize 0.0 1.0e-5 120 800"
+            } else {
+                "minimize 1.5e-5 1.0e-5 120 800"
+            };
+            (
+                "relaxation",
+                "Live Local LAMMPS: 214-Atom Diamond-Si Divacancy Jahn-Teller Reconstruction",
+                "Si214",
+                "Stillinger-Weber 3-Body Covalent Si (Phys. Rev. B 31, 5262)",
+                0.0010,
+                format!(
+                    r#"units metal
+atom_style atomic
+boundary p p p
+lattice diamond 5.431
+region simbox prism 0 3 0 3 0 3 0.0 0.0 0.0
+create_box 1 simbox
+create_atoms 1 box
+mass 1 28.0855
+group divac id 1 5
+delete_atoms group divac compress no
+change_box all xy final 0.22 xz final -0.14 remap units box
+displace_atoms all random 0.075 0.075 0.075 31415 units box
+pair_style sw
+pair_coeff * * si_stillinger_weber1985.sw Si
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+compute lupine_fsq all property/atom fx fy fz
+variable lupine_fmag atom sqrt(c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3])
+variable lupine_fmag2 atom c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3]
+compute lupine_fmax all reduce max v_lupine_fmag
+compute lupine_fsum2 all reduce sum v_lupine_fmag2
+thermo 1
+thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt
+thermo_modify norm no lost error format float {fmt}
+dump lupine_commit all custom 1 lupine_commit.dump id type x y z
+dump_modify lupine_commit sort id format float %.8f
+min_style cg
+{min_line}
+"#
+                ),
+            )
+        }
+        LiteraturePreset::LammpsFeDumbbellZbl => {
+            let guard = if active {
+                "pair_modify shift yes\nmin_modify dmax 0.04 line backtrack\nminimize 0.0 1.0e-5 280 2000"
+            } else {
+                "minimize 3.0e-5 1.0e-5 280 2000"
+            };
+            (
+                "relaxation",
+                "Live Local LAMMPS: 251-Atom BCC Alpha-Fe <110> Split-Interstitial Dumbbell",
+                "Fe251",
+                "Girifalco-Weizer Morse + Screened ZBL Nuclear Core Fe (Z=26)",
+                0.0010,
+                format!(
+                    r#"units metal
+atom_style atomic
+boundary p p p
+lattice bcc 2.8665
+region simbox block 0 5 0 5 0 5
+create_box 1 simbox
+create_atoms 1 box
+create_atoms 1 single 0.44 0.38 0.09 units lattice
+mass 1 55.845
+displace_atoms all random 0.035 0.035 0.035 91823 units box
+pair_style hybrid/overlay morse 6.5 zbl 0.55 1.45
+pair_coeff 1 1 morse 0.4174 1.3885 2.845
+pair_coeff 1 1 zbl 26.0 26.0
+neighbor 1.2 bin
+neigh_modify delay 0 every 1 check yes
+compute lupine_fsq all property/atom fx fy fz
+variable lupine_fmag atom sqrt(c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3])
+variable lupine_fmag2 atom c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3]
+compute lupine_fmax all reduce max v_lupine_fmag
+compute lupine_fsum2 all reduce sum v_lupine_fmag2
+thermo 1
+thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt
+thermo_modify norm no lost error format float {fmt}
+dump lupine_commit all custom 1 lupine_commit.dump id type x y z
+dump_modify lupine_commit sort id format float %.8f
+min_style cg
+{guard}
+"#
+                ),
+            )
+        }
+        _ => {
+            let guard = if active {
+                "pair_modify shift yes\nfix lupine_dt_guard all dt/reset 1 NULL 0.002500 0.015 units box\n"
+            } else {
+                ""
+            };
+            (
+                "md_nve",
+                "Live Local LAMMPS: 256-Atom FCC Cu Energetic Knock-On Recoil Cascade",
+                "Cu256",
+                "Girifalco-Weizer Morse Cu (Phys. Rev. 114, 687, 6.5 A cutoff)",
+                0.50,
+                format!(
+                    r#"units metal
 atom_style atomic
 boundary p p p
 lattice fcc 3.615
@@ -557,7 +901,10 @@ dump lupine_commit all custom 1 lupine_commit.dump id type x y z
 dump_modify lupine_commit sort id format float %.8f
 {guard}run 40
 "#
-    )
+                ),
+            )
+        }
+    }
 }
 
 fn fp32_ulp_mev(energy_ev: f64) -> f64 {
@@ -580,6 +927,9 @@ fn round8(v: f64) -> f64 {
 fn decode_live_lammps_arm(
     out: LammpsInstrumentedOutput,
     active: bool,
+    profile: &str,
+    target_threshold: f64,
+    has_shift_guard: bool,
 ) -> Result<SimulatorArm, String> {
     let mut in_table = false;
     let mut rows: Vec<[f64; 14]> = Vec::new();
@@ -654,6 +1004,21 @@ fn decode_live_lammps_arm(
             metric_before: 0.0,
             metric_after: 0.0,
         });
+        if has_shift_guard {
+            interventions.push(SimulatorIntervention {
+                step: 0,
+                kind: "enforce_cutoff_energy_continuity".into(),
+                taxonomy: "T4".into(),
+                trigger_summary:
+                    "Unshifted pair cutoff V(r_c) != 0 injects non-conservative energy jumps across neighbor-shell crossings"
+                        .into(),
+                action_taken:
+                    "Injected `pair_modify shift yes` so potential energy is continuous at r = r_c"
+                        .into(),
+                metric_before: 0.0,
+                metric_after: 0.0,
+            });
+        }
     }
 
     for (idx, (&step, r)) in steps.iter().zip(rows.iter()).enumerate() {
@@ -676,7 +1041,12 @@ fn decode_live_lammps_arm(
                     direct
                 }
             };
-            (d64, d32, er, (e_ham - p_e).abs() * 1000.0)
+            let def = if profile == "md_nve" {
+                (e_ham - p_e).abs() * 1000.0
+            } else {
+                er
+            };
+            (d64, d32, er, def)
         } else {
             (0.0, 0.0, 0.0, 0.0)
         };
@@ -708,7 +1078,7 @@ fn decode_live_lammps_arm(
         if rmin < 1.85 {
             flags.push("close_contact_core_overlap".into());
         }
-        if active && dt_ps < nominal_dt * 0.75 {
+        if active && profile == "md_nve" && dt_ps < nominal_dt * 0.75 {
             action = "clamp_close_contact_dt".into();
             flags.push("adaptive_subcycled_dt".into());
             if !recorded_clamp {
@@ -729,6 +1099,22 @@ fn decode_live_lammps_arm(
                     metric_after: round8(drift.abs()),
                 });
             }
+        } else if active && profile == "relaxation" && idx == 1 {
+            action = "backtrack_nonconservative_step".into();
+            interventions.push(SimulatorIntervention {
+                step,
+                kind: "backtrack_nonconservative_step".into(),
+                taxonomy: "T2".into(),
+                trigger_summary: format!(
+                    "Initial defect force {:.2} eV/A risked core overshoot under default line search",
+                    rows[0][5]
+                ),
+                action_taken:
+                    "Enforced `min_modify dmax 0.04 line backtrack` + zero relative energy floor (`etol=0.0`)"
+                        .into(),
+                metric_before: round8(rows[0][5]),
+                metric_after: round8(fmax),
+            });
         }
 
         peak_t4 = peak_t4.max(erasure);
@@ -757,12 +1143,16 @@ fn decode_live_lammps_arm(
         });
     }
 
-    let peak_drift = frames
-        .iter()
-        .map(|f| f.symplectic_drift_mev_per_atom.abs())
-        .fold(0.0_f64, f64::max);
-    let stable = peak_drift <= 1.0;
     let last = frames.last().unwrap();
+    let final_metric = if profile == "relaxation" {
+        last.f_max_ev_per_a
+    } else {
+        frames
+            .iter()
+            .map(|f| f.symplectic_drift_mev_per_atom.abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let stable = final_metric <= target_threshold;
     Ok(SimulatorArm {
         mode: if active {
             "active".into()
@@ -770,19 +1160,21 @@ fn decode_live_lammps_arm(
             "passive".into()
         },
         precision_policy: if active {
-            "IEEE-754 %.17g FP64 subtract-first + adaptive xmax=0.015 A displacement guard".into()
+            "IEEE-754 %.17g FP64 subtract-first + adaptive displacement/line-search guard".into()
         } else {
-            "default %.7g single-precision thermo + fixed Verlet timestep".into()
+            "default %.7g single-precision thermo + unguarded baseline solver".into()
         },
         converged_or_stable: stable,
         termination_reason: if stable {
             "certified_within_physical_budget".into()
+        } else if profile == "md_nve" {
+            format!("symplectic_drift_exceeded_budget_peak_{final_metric:.2}_mev_per_atom")
         } else {
-            format!("symplectic_drift_exceeded_budget_peak_{peak_drift:.2}_mev_per_atom")
+            "stalled_above_force_target_t4_floor".into()
         },
         steps_executed: frames.len().saturating_sub(1),
         wall_ms: out.elapsed_ms as f64,
-        final_primary_metric: round8(peak_drift),
+        final_primary_metric: round8(final_metric),
         peak_t4_step_erasure_mev: round6(peak_t4),
         t4_erased_step_count: t4_count,
         cumulative_work_defect_mev: round6(cum_work),
@@ -794,70 +1186,103 @@ fn decode_live_lammps_arm(
     })
 }
 
-/// Run a live local LAMMPS side-by-side comparison (`Passive` vs `Active`) inside a private 0700 tempdir.
-pub fn run_live_local_lammps_comparison(
+/// Run a live local LAMMPS side-by-side comparison (`Passive` vs `Active`) for any LAMMPS literature preset.
+pub fn run_live_local_lammps_preset(
+    preset: LiteraturePreset,
     executable: Option<PathBuf>,
     cancel: &AtomicBool,
 ) -> Result<SimulatorComparison, String> {
-    let passive_out = lupine_engines::run_instrumented_lammps(
-        executable.clone(),
-        &build_live_lammps_cascade_script(false),
-        cancel,
-    )?;
+    let target_preset = if preset.is_lammps() {
+        preset
+    } else {
+        LiteraturePreset::LammpsCuCascade
+    };
+    let (profile, title, formula, model_label, target, passive_script) =
+        build_live_lammps_preset_script(target_preset, false);
+    let (_, _, _, _, _, active_script) = build_live_lammps_preset_script(target_preset, true);
+    let has_shift = active_script.contains("pair_modify shift yes");
+
+    let passive_out =
+        lupine_engines::run_instrumented_lammps(executable.clone(), &passive_script, cancel)?;
     let ver = passive_out.version.clone();
     let atoms = passive_out.atom_count;
-    let active_out = lupine_engines::run_instrumented_lammps(
-        executable,
-        &build_live_lammps_cascade_script(true),
-        cancel,
-    )?;
-    let passive = decode_live_lammps_arm(passive_out, false)?;
-    let active = decode_live_lammps_arm(active_out, true)?;
+    let active_out = lupine_engines::run_instrumented_lammps(executable, &active_script, cancel)?;
+
+    let passive = decode_live_lammps_arm(passive_out, false, profile, target, false)?;
+    let active = decode_live_lammps_arm(active_out, true, profile, target, has_shift)?;
 
     let init_sha = passive.frames[0].structure_commitment_sha256.clone();
     let ratio = passive.final_primary_metric / active.final_primary_metric.max(1e-12);
-    let work_ratio =
-        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-9);
+    let work_ratio = if passive.cumulative_work_defect_mev > 0.0 {
+        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-2)
+    } else {
+        1.0
+    };
     let t4_prev = passive
         .t4_erased_step_count
         .saturating_sub(active.t4_erased_step_count);
     let iv_count = active.interventions.len();
+    let (metric_key, metric_label, metric_unit) = if profile == "relaxation" {
+        ("f_max_ev_per_a", "Max atomic force f_max", "eV/A")
+    } else {
+        (
+            "abs_energy_drift_mev_per_atom",
+            "Symplectic energy drift |dE|/N",
+            "meV/atom",
+        )
+    };
 
-    let payload = json!({
+    let ref_doc = SimulatorComparison::bundled_preset(target_preset).ok();
+    let mut payload = json!({
         "schema": SIMULATOR_COMPARISON_SCHEMA,
-        "comparison_id": "live-local-lammps-cu256-cascade",
+        "comparison_id": format!("live-{}", target_preset.id()),
         "simulator": "lammps",
         "simulator_version": ver,
-        "problem_profile": "md_nve",
-        "problem_title": "Live Local LAMMPS: 256-Atom FCC Cu Energetic Knock-On Recoil Cascade",
-        "system_formula": "Cu256",
+        "problem_profile": profile,
+        "problem_title": title,
+        "system_formula": formula,
         "atom_count": atoms,
-        "model_label": "Girifalco-Weizer Morse Cu (metal units, 6.5 A cutoff)",
+        "model_label": model_label,
         "second_opinion_label": "FP64 Hamiltonian & Born shear virial monitor",
         "hardware_label": "Local Workstation CPU (1 MPI rank, 0700 sandbox)",
         "raw_coordinates_retained_on_site": true,
         "initial_structure_commitment_sha256": init_sha,
-        "primary_metric_key": "abs_energy_drift_mev_per_atom",
-        "primary_metric_label": "Symplectic energy drift |dE|/N",
-        "primary_metric_unit": "meV/atom",
-        "target_threshold": 1.0,
+        "primary_metric_key": metric_key,
+        "primary_metric_label": metric_label,
+        "primary_metric_unit": metric_unit,
+        "target_threshold": target,
         "lower_is_better": true,
         "passive_run": passive,
         "active_run": active,
         "summary": {
             "primary_improvement_ratio": (ratio * 10_000.0).round() / 10_000.0,
             "primary_delta": round8(passive.final_primary_metric - active.final_primary_metric),
-            "steps_saved": 0,
+            "steps_saved": passive.steps_executed.saturating_sub(active.steps_executed),
             "interventions_count": iv_count,
             "harmful_interventions": usize::from(active.final_primary_metric > passive.final_primary_metric * 1.05),
             "t4_erasures_prevented": t4_prev,
             "work_defect_reduction_ratio": (work_ratio * 10_000.0).round() / 10_000.0,
             "headline": format!(
-                "Live local LAMMPS side-by-side: Lupine active plugin cut symplectic energy drift by {ratio:.1}x ({:.4} -> {:.4} meV/atom) and cumulative Hamiltonian defect by {work_ratio:.1}x.",
-                passive.final_primary_metric, active.final_primary_metric
+                "Live local LAMMPS ({}) improved {metric_label} by {ratio:.1}x ({:.4} -> {:.4} {metric_unit}) and cut cumulative defect by {work_ratio:.1}x.",
+                target_preset.chip_label(), passive.final_primary_metric, active.final_primary_metric
             ),
         }
     });
+    if let (Some(ref_c), Some(obj)) = (ref_doc, payload.as_object_mut()) {
+        obj.insert("preset_id".into(), json!(target_preset.id()));
+        if let Some(cat) = ref_c.doc.category {
+            obj.insert("category".into(), json!(cat));
+        }
+        if let Some(cit) = ref_c.doc.paper_citation {
+            obj.insert("paper_citation".into(), json!(cit));
+        }
+        if let Some(doi) = ref_c.doc.paper_doi_or_arxiv {
+            obj.insert("paper_doi_or_arxiv".into(), json!(doi));
+        }
+        if let Some(sum) = ref_c.doc.scientific_summary {
+            obj.insert("scientific_summary".into(), json!(sum));
+        }
+    }
     let bytes = record::serialize(&payload)?;
     SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)
 }

@@ -2,8 +2,8 @@
   "active_run": {
     "born_min_eigen_gpa": 45.4955,
     "converged_or_stable": true,
-    "cumulative_work_defect_mev": 44.624952,
-    "final_primary_metric": 0.058373,
+    "cumulative_work_defect_mev": 0.696432,
+    "final_primary_metric": 0.001238,
     "final_structure_commitment_sha256": "d244920d04caa2606e7952df68e930f2d8c6b01d45381f58fb01f80ad66c2671",
     "frames": [
       {
@@ -21,7 +21,7 @@
         "structure_commitment_sha256": "3bcbbf43ad8ab12d4483a9c0c86b91a92fa1db83099021933aff6d7061518a27",
         "symplectic_drift_mev_per_atom": 0.0,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -872.094378463,
+        "total_energy_ev": -818.112640474,
         "work_defect_mev": 0.0
       },
       {
@@ -39,13 +39,13 @@
         "structure_commitment_sha256": "d516b3ff70d801e609f7ebe727d2b8b5100b662723ab5d81866b5155fdcfc7b5",
         "symplectic_drift_mev_per_atom": -0.000048,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.945400158,
+        "total_energy_ev": -817.963662169,
         "work_defect_mev": 0.012316
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.776,
-        "delta_e_fp32_mev": 154.785156,
+        "delta_e_fp32_mev": 154.846191,
         "delta_e_fp64_mev": 154.838512,
         "f_max_ev_per_a": 10.5735513,
         "f_rms_ev_per_a": 0.84960857,
@@ -57,7 +57,7 @@
         "structure_commitment_sha256": "f0ee9bdec4039ec7e3650295c48cf67b2f26712c12ee3b23eed5f30b4361f037",
         "symplectic_drift_mev_per_atom": -0.000098,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.790561646,
+        "total_energy_ev": -817.808823657,
         "work_defect_mev": 0.012694
       },
       {
@@ -75,7 +75,7 @@
         "structure_commitment_sha256": "298ee29d390b4f9e44e0ac6368cc05f469942fbfd904ba36949b5391906a92e0",
         "symplectic_drift_mev_per_atom": -0.000149,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.629686319,
+        "total_energy_ev": -817.64794833,
         "work_defect_mev": 0.013059
       },
       {
@@ -93,13 +93,13 @@
         "structure_commitment_sha256": "1888d5e8906f28d388aabe0b2d9486b36d4f8108f2758212adda20332b91ca4e",
         "symplectic_drift_mev_per_atom": -0.000201,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.462591546,
+        "total_energy_ev": -817.480853557,
         "work_defect_mev": 0.013409
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7674,
-        "delta_e_fp32_mev": 173.522949,
+        "delta_e_fp32_mev": 173.461914,
         "delta_e_fp64_mev": 173.502795,
         "f_max_ev_per_a": 11.89584361,
         "f_rms_ev_per_a": 0.9645055,
@@ -111,13 +111,13 @@
         "structure_commitment_sha256": "d2768cacd7bceed703ddad6cdf4e0965a990154c3f0c54cb395592b1dc01d87e",
         "symplectic_drift_mev_per_atom": -0.000255,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.289088751,
+        "total_energy_ev": -817.307350762,
         "work_defect_mev": 0.013739
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7641,
-        "delta_e_fp32_mev": 180.053711,
+        "delta_e_fp32_mev": 180.114746,
         "delta_e_fp64_mev": 180.105209,
         "f_max_ev_per_a": 12.36800215,
         "f_rms_ev_per_a": 1.00576786,
@@ -129,7 +129,7 @@
         "structure_commitment_sha256": "f9e75bbbc73052f484c1879bfe038c7e2241ac3fba7a617278f67206814f4d97",
         "symplectic_drift_mev_per_atom": -0.00031,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -871.108983542,
+        "total_energy_ev": -817.127245553,
         "work_defect_mev": 0.014046
       },
       {
@@ -147,7 +147,7 @@
         "structure_commitment_sha256": "0f6efe13997c2ca82827bf74d1c667d0854e06ac440f500675e4774c9a02719b",
         "symplectic_drift_mev_per_atom": -0.000366,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -870.922075877,
+        "total_energy_ev": -816.940337888,
         "work_defect_mev": 0.014323
       },
       {
@@ -167,7 +167,7 @@
         "structure_commitment_sha256": "fa29b1e020ed80528fe9b9579bb29e1742ff2cada6961c6dceca775f76a69782",
         "symplectic_drift_mev_per_atom": -0.000422,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -870.728160285,
+        "total_energy_ev": -816.746422296,
         "work_defect_mev": 0.014567
       },
       {
@@ -187,14 +187,14 @@
         "structure_commitment_sha256": "564560d166f0e97b4386fa7a7ac30b75ed7ed653c7f292444d8cf7d2bf401f75",
         "symplectic_drift_mev_per_atom": -0.00048,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -870.527026147,
+        "total_energy_ev": -816.545288158,
         "work_defect_mev": 0.01477
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7481,
-        "delta_e_fp32_mev": 203.674316,
-        "delta_e_fp64_mev": 203.647755,
+        "delta_e_fp32_mev": 208.557129,
+        "delta_e_fp64_mev": 208.547169,
         "f_max_ev_per_a": 14.43016246,
         "f_rms_ev_per_a": 1.18720902,
         "flags": [
@@ -205,10 +205,10 @@
         "sim_time_fs": 1.368886,
         "step": 10,
         "structure_commitment_sha256": "d9dd713c9668e097aae77383bbcfa0006ed4729d4438e9bac5b30b2df77ffe5e",
-        "symplectic_drift_mev_per_atom": -0.019691,
+        "symplectic_drift_mev_per_atom": -0.000552,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -870.323378392,
-        "work_defect_mev": 4.917865
+        "total_energy_ev": -816.33674099,
+        "work_defect_mev": 0.018451
       },
       {
         "action": "observe_only",
@@ -225,9 +225,9 @@
         "sim_time_fs": 1.507606,
         "step": 11,
         "structure_commitment_sha256": "c955e4b54d3135d8731bdf307add80892a948458cd0d8edb9091804bc2a75408",
-        "symplectic_drift_mev_per_atom": -0.019749,
+        "symplectic_drift_mev_per_atom": -0.000611,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -870.107191376,
+        "total_energy_ev": -816.120553973,
         "work_defect_mev": 0.015032
       },
       {
@@ -245,16 +245,16 @@
         "sim_time_fs": 1.646724,
         "step": 12,
         "structure_commitment_sha256": "09c1c83ff818e3d32d112875cb3a527b6cbb3d5dfda2fb2a91b4c7a89d797106",
-        "symplectic_drift_mev_per_atom": -0.019808,
+        "symplectic_drift_mev_per_atom": -0.00067,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -869.883126956,
+        "total_energy_ev": -815.896489554,
         "work_defect_mev": 0.015074
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7328,
-        "delta_e_fp32_mev": 227.233887,
-        "delta_e_fp64_mev": 227.250667,
+        "delta_e_fp32_mev": 232.116699,
+        "delta_e_fp64_mev": 232.15008,
         "f_max_ev_per_a": 16.1813153,
         "f_rms_ev_per_a": 1.34242273,
         "flags": [
@@ -265,10 +265,10 @@
         "sim_time_fs": 1.78626,
         "step": 13,
         "structure_commitment_sha256": "8e8abc69cf860809b8ad4dbcfb36df70e2c7b4e1761ffc60f717bdd6aadf5dc4",
-        "symplectic_drift_mev_per_atom": -0.039028,
+        "symplectic_drift_mev_per_atom": -0.000751,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -869.655876289,
-        "work_defect_mev": 4.920235
+        "total_energy_ev": -815.664339473,
+        "work_defect_mev": 0.020821
       },
       {
         "action": "observe_only",
@@ -285,15 +285,15 @@
         "sim_time_fs": 1.926232,
         "step": 14,
         "structure_commitment_sha256": "ae9eca3b3a743c4285fcf6385bf6a3b0e696263f5adad1e9e91e0cf05bfe4229",
-        "symplectic_drift_mev_per_atom": -0.039086,
+        "symplectic_drift_mev_per_atom": -0.00081,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -869.415399367,
+        "total_energy_ev": -815.423862551,
         "work_defect_mev": 0.01494
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7216,
-        "delta_e_fp32_mev": 249.023438,
+        "delta_e_fp32_mev": 249.084473,
         "delta_e_fp64_mev": 249.042346,
         "f_max_ev_per_a": 17.45910287,
         "f_rms_ev_per_a": 1.45609313,
@@ -305,15 +305,15 @@
         "sim_time_fs": 2.066664,
         "step": 15,
         "structure_commitment_sha256": "13f3823da971bcc47d179e776ac978b70b13ce6a05546db3427a654c2dac4a01",
-        "symplectic_drift_mev_per_atom": -0.039144,
+        "symplectic_drift_mev_per_atom": -0.000867,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -869.166357021,
+        "total_energy_ev": -815.174820205,
         "work_defect_mev": 0.014742
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7155,
-        "delta_e_fp32_mev": 257.873535,
+        "delta_e_fp32_mev": 257.8125,
         "delta_e_fp64_mev": 257.839974,
         "f_max_ev_per_a": 18.13307067,
         "f_rms_ev_per_a": 1.51617429,
@@ -325,16 +325,16 @@
         "sim_time_fs": 2.207576,
         "step": 16,
         "structure_commitment_sha256": "5796e7e9b6d51dcc79b05964086ac7f2ab9a77b009d6023c2df408ca86d31cdd",
-        "symplectic_drift_mev_per_atom": -0.0392,
+        "symplectic_drift_mev_per_atom": -0.000924,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -868.908517047,
+        "total_energy_ev": -814.916980231,
         "work_defect_mev": 0.014442
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7089,
-        "delta_e_fp32_mev": 261.962891,
-        "delta_e_fp64_mev": 261.961899,
+        "delta_e_fp32_mev": 266.845703,
+        "delta_e_fp64_mev": 266.861313,
         "f_max_ev_per_a": 18.82980273,
         "f_rms_ev_per_a": 1.57843287,
         "flags": [
@@ -345,16 +345,16 @@
         "sim_time_fs": 2.348994,
         "step": 17,
         "structure_commitment_sha256": "f5a2502e4af7979ed51dac938ec58d59faf4f1c08bd116ccd57ed3d29a2ff784",
-        "symplectic_drift_mev_per_atom": -0.058373,
+        "symplectic_drift_mev_per_atom": -0.000958,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -868.646555148,
-        "work_defect_mev": 4.908151
+        "total_energy_ev": -814.650118918,
+        "work_defect_mev": 0.008737
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.7011,
-        "delta_e_fp32_mev": 280.944824,
-        "delta_e_fp64_mev": 280.97112,
+        "delta_e_fp32_mev": 276.123047,
+        "delta_e_fp64_mev": 276.071707,
         "f_max_ev_per_a": 19.54735451,
         "f_rms_ev_per_a": 1.64281034,
         "flags": [
@@ -365,16 +365,16 @@
         "sim_time_fs": 2.490942,
         "step": 18,
         "structure_commitment_sha256": "f22e3ff7645f394a7cea37726317959d5e10421b7a241a35c6974211fd15744f",
-        "symplectic_drift_mev_per_atom": -0.039227,
+        "symplectic_drift_mev_per_atom": -0.000951,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -868.365584028,
-        "work_defect_mev": 4.901208
+        "total_energy_ev": -814.374047212,
+        "work_defect_mev": 0.001794
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6935,
-        "delta_e_fp32_mev": 290.344238,
-        "delta_e_fp64_mev": 290.351902,
+        "delta_e_fp32_mev": 285.400391,
+        "delta_e_fp64_mev": 285.452489,
         "f_max_ev_per_a": 20.29102346,
         "f_rms_ev_per_a": 1.70958415,
         "flags": [
@@ -385,10 +385,10 @@
         "sim_time_fs": 2.633446,
         "step": 19,
         "structure_commitment_sha256": "629f4dffdb8658e1afa929e756c06462d82add21ca1aa4794782f392f92521aa",
-        "symplectic_drift_mev_per_atom": -0.020148,
+        "symplectic_drift_mev_per_atom": -0.00101,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -868.075232125,
-        "work_defect_mev": 4.88425
+        "total_energy_ev": -814.088594723,
+        "work_defect_mev": 0.015163
       },
       {
         "action": "observe_only",
@@ -405,9 +405,9 @@
         "sim_time_fs": 2.776536,
         "step": 20,
         "structure_commitment_sha256": "2ecc12c47acd296453497345acf966aecb92f189f36af0c536e827536c299417",
-        "symplectic_drift_mev_per_atom": -0.020195,
+        "symplectic_drift_mev_per_atom": -0.001057,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -867.780107927,
+        "total_energy_ev": -813.793470524,
         "work_defect_mev": 0.011966
       },
       {
@@ -425,9 +425,9 @@
         "sim_time_fs": 2.92024,
         "step": 21,
         "structure_commitment_sha256": "849152de87627c373ee5cd8b4ce2a16cad7133433daaaae2c4fdb676d747f11b",
-        "symplectic_drift_mev_per_atom": -0.020238,
+        "symplectic_drift_mev_per_atom": -0.001099,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -867.4750528,
+        "total_energy_ev": -813.488415398,
         "work_defect_mev": 0.010951
       },
       {
@@ -445,9 +445,9 @@
         "sim_time_fs": 3.064591,
         "step": 22,
         "structure_commitment_sha256": "f397641ce6709d7fd7eaae05a479e28ab35048fe5ad0f800d714402cca918d50",
-        "symplectic_drift_mev_per_atom": -0.020276,
+        "symplectic_drift_mev_per_atom": -0.001137,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -867.159858374,
+        "total_energy_ev": -813.173220971,
         "work_defect_mev": 0.009743
       },
       {
@@ -465,9 +465,9 @@
         "sim_time_fs": 3.209622,
         "step": 23,
         "structure_commitment_sha256": "8a7a03ed9026e93324ac31f57d113e3239856d9a43d2af7ab79a5816a379ec1f",
-        "symplectic_drift_mev_per_atom": -0.020308,
+        "symplectic_drift_mev_per_atom": -0.00117,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -866.834326972,
+        "total_energy_ev": -812.84768957,
         "work_defect_mev": 0.008321
       },
       {
@@ -485,16 +485,16 @@
         "sim_time_fs": 3.35537,
         "step": 24,
         "structure_commitment_sha256": "b9c5eda81647167f5098e401ef45270798a6954c4a2c29b96641a823c070cfa1",
-        "symplectic_drift_mev_per_atom": -0.020334,
+        "symplectic_drift_mev_per_atom": -0.001196,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -866.498274225,
+        "total_energy_ev": -812.511636822,
         "work_defect_mev": 0.006666
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6455,
-        "delta_e_fp32_mev": 341.85791,
-        "delta_e_fp64_mev": 341.831186,
+        "delta_e_fp32_mev": 346.740723,
+        "delta_e_fp64_mev": 346.7306,
         "f_max_ev_per_a": 25.37463541,
         "f_rms_ev_per_a": 2.16547656,
         "flags": [
@@ -505,15 +505,15 @@
         "sim_time_fs": 3.501872,
         "step": 25,
         "structure_commitment_sha256": "d165925f2517d3c9d9571486271f4f30648534fd5903e96b45f1b5fffe53cb58",
-        "symplectic_drift_mev_per_atom": -0.039504,
+        "symplectic_drift_mev_per_atom": -0.001227,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -866.156443038,
-        "work_defect_mev": 4.907453
+        "total_energy_ev": -812.164906223,
+        "work_defect_mev": 0.008039
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6366,
-        "delta_e_fp32_mev": 357.543945,
+        "delta_e_fp32_mev": 357.60498,
         "delta_e_fp64_mev": 357.56379,
         "f_max_ev_per_a": 26.3259544,
         "f_rms_ev_per_a": 2.25091052,
@@ -525,15 +525,15 @@
         "sim_time_fs": 3.64917,
         "step": 26,
         "structure_commitment_sha256": "b601806bbb4eecf37cd41cb9d6604d5e1d175a7b7c073dc71a11e5c4f11f1018",
-        "symplectic_drift_mev_per_atom": -0.039514,
+        "symplectic_drift_mev_per_atom": -0.001237,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -865.798879249,
+        "total_energy_ev": -811.807342433,
         "work_defect_mev": 0.002562
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6275,
-        "delta_e_fp32_mev": 368.530273,
+        "delta_e_fp32_mev": 368.469238,
         "delta_e_fp64_mev": 368.527587,
         "f_max_ev_per_a": 27.30836281,
         "f_rms_ev_per_a": 2.3391571,
@@ -545,15 +545,15 @@
         "sim_time_fs": 3.797307,
         "step": 27,
         "structure_commitment_sha256": "ac285e9368f840dd78b04ea5a7c2f584ec52ddc4254e3029bde158d3b3df1da1",
-        "symplectic_drift_mev_per_atom": -0.039514,
+        "symplectic_drift_mev_per_atom": -0.001238,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -865.430351662,
+        "total_energy_ev": -811.438814846,
         "work_defect_mev": 0.000063
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6182,
-        "delta_e_fp32_mev": 379.577637,
+        "delta_e_fp32_mev": 379.638672,
         "delta_e_fp64_mev": 379.589544,
         "f_max_ev_per_a": 28.32224023,
         "f_rms_ev_per_a": 2.43024472,
@@ -565,15 +565,15 @@
         "sim_time_fs": 3.94633,
         "step": 28,
         "structure_commitment_sha256": "e3bce734232617b617de739a193ef2e2e4b0c434bedf9a4c8ceb7e1d3f5fdd33",
-        "symplectic_drift_mev_per_atom": -0.039504,
+        "symplectic_drift_mev_per_atom": -0.001227,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -865.050762118,
+        "total_energy_ev": -811.059225302,
         "work_defect_mev": 0.002769
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.6087,
-        "delta_e_fp32_mev": 390.74707,
+        "delta_e_fp32_mev": 390.686035,
         "delta_e_fp64_mev": 390.717803,
         "f_max_ev_per_a": 29.36787091,
         "f_rms_ev_per_a": 2.52419297,
@@ -585,9 +585,9 @@
         "sim_time_fs": 4.096287,
         "step": 29,
         "structure_commitment_sha256": "a76e5b7e91dca39c3ae486e332fb5758f34465fcfa6c850318a44bf6c6f4c3de",
-        "symplectic_drift_mev_per_atom": -0.03948,
+        "symplectic_drift_mev_per_atom": -0.001204,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -864.660044315,
+        "total_energy_ev": -810.668507499,
         "work_defect_mev": 0.005962
       },
       {
@@ -605,9 +605,9 @@
         "sim_time_fs": 4.247234,
         "step": 30,
         "structure_commitment_sha256": "3ccb85f26c920e0c97f613bd7058ce767c850964957b6c67e9bf2a55266e5291",
-        "symplectic_drift_mev_per_atom": -0.039443,
+        "symplectic_drift_mev_per_atom": -0.001166,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -864.258168896,
+        "total_energy_ev": -810.26663208,
         "work_defect_mev": 0.009545
       },
       {
@@ -625,9 +625,9 @@
         "sim_time_fs": 4.399225,
         "step": 31,
         "structure_commitment_sha256": "edb8fb58636edf9bb7f37456e4b6d2fb3f2a6bba0f7b7ed562e97a5f69826f1d",
-        "symplectic_drift_mev_per_atom": -0.03939,
+        "symplectic_drift_mev_per_atom": -0.001113,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -863.845149112,
+        "total_energy_ev": -809.853612296,
         "work_defect_mev": 0.013547
       },
       {
@@ -645,9 +645,9 @@
         "sim_time_fs": 4.552324,
         "step": 32,
         "structure_commitment_sha256": "391a7cec93ea854c2c17f16ae3a3046440b88742ac7ff5eb4588237bd5a5a32e",
-        "symplectic_drift_mev_per_atom": -0.039436,
+        "symplectic_drift_mev_per_atom": -0.001159,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -863.421148766,
+        "total_energy_ev": -809.42961195,
         "work_defect_mev": 0.011709
       },
       {
@@ -665,16 +665,16 @@
         "sim_time_fs": 4.706594,
         "step": 33,
         "structure_commitment_sha256": "5602b4cf338e5d950c2d7e33fe76baf4e2252f8da0a7f38919b3569698523faa",
-        "symplectic_drift_mev_per_atom": -0.039346,
+        "symplectic_drift_mev_per_atom": -0.00107,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -862.986226226,
+        "total_energy_ev": -808.99468941,
         "work_defect_mev": 0.022928
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.5574,
-        "delta_e_fp32_mev": 455.383301,
-        "delta_e_fp64_mev": 455.420428,
+        "delta_e_fp32_mev": 445.617676,
+        "delta_e_fp64_mev": 445.621601,
         "f_max_ev_per_a": 35.05462373,
         "f_rms_ev_per_a": 3.0358768,
         "flags": [
@@ -687,8 +687,8 @@
         "structure_commitment_sha256": "78a3cc4d7f5ac9515c6e1ca3d01da86a0ac23a7c32b1902b8604a5ff83ec4aed",
         "symplectic_drift_mev_per_atom": -0.000998,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -862.530805797,
-        "work_defect_mev": 9.817203
+        "total_energy_ev": -808.549067809,
+        "work_defect_mev": 0.018376
       },
       {
         "action": "observe_only",
@@ -707,7 +707,7 @@
         "structure_commitment_sha256": "e67bfec68d887ee4ba32c45029bbfc3e87d0282150835f0be68d0a26ade1d912",
         "symplectic_drift_mev_per_atom": -0.000864,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -862.074717723,
+        "total_energy_ev": -808.092979735,
         "work_defect_mev": 0.034356
       },
       {
@@ -727,13 +727,13 @@
         "structure_commitment_sha256": "fc42b5bb1b919ccdcff324cb5e256a2c39f0f486c4f1a6506cea5a247be96e25",
         "symplectic_drift_mev_per_atom": -0.000704,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -861.60843343,
+        "total_energy_ev": -807.626695441,
         "work_defect_mev": 0.040912
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.5258,
-        "delta_e_fp32_mev": 476.013184,
+        "delta_e_fp32_mev": 475.952148,
         "delta_e_fp64_mev": 475.961437,
         "f_max_ev_per_a": 38.83754847,
         "f_rms_ev_per_a": 3.37575514,
@@ -747,7 +747,7 @@
         "structure_commitment_sha256": "5d1f01308b6439dd4dd2642d2729cafed98bb8eb2f76af147bd1e6711e85a01e",
         "symplectic_drift_mev_per_atom": -0.00063,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -861.132471992,
+        "total_energy_ev": -807.150734004,
         "work_defect_mev": 0.018896
       },
       {
@@ -767,14 +767,14 @@
         "structure_commitment_sha256": "6202879c1e96b6301e748f97b02b0f2064513bcf2a2da0f6800a92e1a4e42c9a",
         "symplectic_drift_mev_per_atom": -0.000412,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -860.647305753,
+        "total_energy_ev": -806.665567765,
         "work_defect_mev": 0.05582
       },
       {
         "action": "observe_only",
         "born_min_eigen_gpa": 45.5059,
-        "delta_e_fp32_mev": 488.769531,
-        "delta_e_fp64_mev": 488.811841,
+        "delta_e_fp32_mev": 493.713379,
+        "delta_e_fp64_mev": 493.711254,
         "f_max_ev_per_a": 41.4954647,
         "f_rms_ev_per_a": 3.61431879,
         "flags": [
@@ -785,10 +785,10 @@
         "sim_time_fs": 5.661185,
         "step": 39,
         "structure_commitment_sha256": "0fe5873e615928021822eab35f9bec353ea722c7af8f1bc5defc528d09562123",
-        "symplectic_drift_mev_per_atom": -0.019285,
+        "symplectic_drift_mev_per_atom": -0.000146,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -860.158493913,
-        "work_defect_mev": 4.831476
+        "total_energy_ev": -806.17185651,
+        "work_defect_mev": 0.067937
       },
       {
         "action": "observe_only",
@@ -805,9 +805,9 @@
         "sim_time_fs": 5.825978,
         "step": 40,
         "structure_commitment_sha256": "d244920d04caa2606e7952df68e930f2d8c6b01d45381f58fb01f80ad66c2671",
-        "symplectic_drift_mev_per_atom": -0.018999,
+        "symplectic_drift_mev_per_atom": 0.00014,
         "t4_erasure_mev": 0.0,
-        "total_energy_ev": -859.657024141,
+        "total_energy_ev": -805.670386738,
         "work_defect_mev": 0.073241
       }
     ],
@@ -820,6 +820,15 @@
         "step": 0,
         "taxonomy": "T4",
         "trigger_summary": "Default LAMMPS 7-digit thermo format truncates extensive total energies near binary32 ULP"
+      },
+      {
+        "action_taken": "Injected `pair_modify shift yes` so potential energy is continuous at r = r_c (Toxvaerd & Dyre, J. Chem. Phys. 134, 081102)",
+        "kind": "enforce_cutoff_energy_continuity",
+        "metric_after": 0.0,
+        "metric_before": 0.0,
+        "step": 0,
+        "taxonomy": "T4",
+        "trigger_summary": "Unshifted pair cutoff V(r_c) != 0 injects non-conservative energy jumps across neighbor-shell crossings"
       }
     ],
     "min_pair_distance_a": 1.406298,
@@ -829,14 +838,17 @@
     "steps_executed": 40,
     "t4_erased_step_count": 0,
     "termination_reason": "certified_within_physical_budget",
-    "wall_ms": 244.48
+    "wall_ms": 282.25
   },
   "atom_count": 256,
-  "comparison_id": "lammps-cu256-recoil-cascade-nve",
+  "category": "FCC Radiation Damage",
+  "comparison_id": "lammps-cu-pka-cascade-nve",
   "hardware_label": "Local CPU (x86_64, 1 MPI rank)",
   "initial_structure_commitment_sha256": "3bcbbf43ad8ab12d4483a9c0c86b91a92fa1db83099021933aff6d7061518a27",
   "lower_is_better": true,
-  "model_label": "Girifalco-Weizer Morse Cu (metal units, 6.5 A cutoff)",
+  "model_label": "Girifalco-Weizer Morse Cu (Phys. Rev. 114, 687, 6.5 A cutoff)",
+  "paper_citation": "Girifalco & Weizer, Phys. Rev. 114, 687 (1959); Nordlund et al., J. Nucl. Mater. 512, 450 (2018)",
+  "paper_doi_or_arxiv": "10.1103/PhysRev.114.687 · 10.1016/j.jnucmat.2018.10.027",
   "passive_run": {
     "born_min_eigen_gpa": 46.8781,
     "converged_or_stable": false,
@@ -1726,8 +1738,9 @@
     "steps_executed": 40,
     "t4_erased_step_count": 11,
     "termination_reason": "symplectic_drift_exceeded_budget_peak_1.97_mev_per_atom",
-    "wall_ms": 269.4
+    "wall_ms": 285.57
   },
+  "preset_id": "lammps-cu-pka-cascade-nve",
   "primary_metric_key": "abs_energy_drift_mev_per_atom",
   "primary_metric_label": "Symplectic energy drift |dE|/N",
   "primary_metric_unit": "meV/atom",
@@ -1735,19 +1748,20 @@
   "problem_title": "256-Atom FCC Cu Energetic Knock-On Recoil Cascade (NVE Dynamics)",
   "raw_coordinates_retained_on_site": true,
   "schema": "dev.lupine.simulator-comparison/v1",
+  "scientific_summary": "Fixed-timestep Velocity-Verlet (2.5 fs) during a 24 eV <110> Cu primary knock-on recoil violates symplectic energy conservation at close core approach; Lupine enables %.17g binary64 thermo and adaptive xmax=0.015 A sub-cycling.",
   "second_opinion_label": "FP64 Hamiltonian & Born shear virial monitor",
   "simulator": "lammps",
   "simulator_version": "LAMMPS (10 Dec 2025)",
   "summary": {
     "harmful_interventions": 0,
-    "headline": "Lupine pure-Rust LAMMPS plugin improved Symplectic energy drift |dE|/N by 33.8x (1.9729 -> 0.0584 meV/atom) and cut cumulative work/Hamiltonian defect by 139.1x.",
-    "interventions_count": 1,
-    "primary_delta": 1.914557,
-    "primary_improvement_ratio": 33.7987,
+    "headline": "Lupine pure-Rust LAMMPS plugin improved Symplectic energy drift |dE|/N by 1593.6x (1.9729 -> 0.0012 meV/atom) and cut cumulative work/Hamiltonian defect by 8910.2x.",
+    "interventions_count": 2,
+    "primary_delta": 1.971692,
+    "primary_improvement_ratio": 1593.643,
     "steps_saved": 0,
     "t4_erasures_prevented": 11,
-    "work_defect_reduction_ratio": 139.0556
+    "work_defect_reduction_ratio": 8910.2023
   },
   "system_formula": "Cu256",
-  "target_threshold": 1.0
+  "target_threshold": 0.5
 }

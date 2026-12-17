@@ -21,11 +21,11 @@ These are local builds. Windows executables have no Authenticode signature and m
 
 ### Check the download
 
-Keep the packages next to the matching `.sha256` file. On Linux, run `sha256sum -c Lupine-0.4.0-linux-x86_64.sha256`. On macOS, use `shasum -a 256 -c` with the corresponding manifest. In Windows PowerShell, compare the following output to each line of the Windows manifest.
+Keep the packages next to the matching `.sha256` file. On Linux, run `sha256sum -c Lupine-0.4.1-linux-x86_64.sha256`. On macOS, use `shasum -a 256 -c` with the corresponding manifest. In Windows PowerShell, compare the following output to each line of the Windows manifest.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Lupine-0.4.0-windows-x86_64-setup.exe
-Get-FileHash -Algorithm SHA256 .\Lupine-0.4.0-windows-x86_64.zip
+Get-FileHash -Algorithm SHA256 .\Lupine-0.4.1-windows-x86_64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Lupine-0.4.1-windows-x86_64.zip
 ```
 
 ## Build from source

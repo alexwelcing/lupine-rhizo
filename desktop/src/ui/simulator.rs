@@ -1,17 +1,16 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.4.0`).
+//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.4.1`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
 //! `TorchSim` (GPU MLIPs: `orb-models 0.7.0`, `MACE`) and `LAMMPS` (`lmp`)
 //! simulations in `passive` (zero-perturbation audit tap) and `active`
 //! (problem-adaptive T4 precision upgrade, mechanical-work backtrack,
-//! close-contact sub-cycling, Born stability gate, and selective second-opinion)
-//! modes—with side-by-side trajectories from identical SHA-256 initial states
-//! and zero raw atomic coordinate leakage.
+//! cutoff energy continuity, close-contact sub-cycling, Born stability gate,
+//! and selective second-opinion) modes across 8 published-literature presets.
 
 use super::*;
 use crate::simulator::{
-    SimulatorComparison, SimulatorIntervention, SimulatorSourceKind, SimulatorTraceMetric,
-    lammps_attach_snippet, torchsim_attach_snippet,
+    LiteraturePreset, SimulatorComparison, SimulatorIntervention, SimulatorSourceKind,
+    SimulatorTraceMetric, lammps_attach_snippet, torchsim_attach_snippet,
 };
 
 fn fmt_metric(v: f64) -> String {
@@ -315,6 +314,34 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                         .child(body(a.precision_policy.clone(), 12.5, FAINT)),
                 ),
         )
+        .child(comp.doc.paper_citation.as_ref().map(|citation| {
+            let cat = comp
+                .doc
+                .category
+                .as_deref()
+                .unwrap_or("Published Research Benchmark");
+            let doi = comp.doc.paper_doi_or_arxiv.as_deref().unwrap_or("");
+            let summary = comp.doc.scientific_summary.as_deref().unwrap_or("");
+            view()
+                .bg(rgb(0x113338))
+                .rounded(px(11.0))
+                .px(px(14.0))
+                .py(px(11.0))
+                .gap(px(4.0))
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(caption(
+                            format!("PUBLISHED LITERATURE SCENARIO   ·   {}", cat.to_uppercase()),
+                            AQUA,
+                        ))
+                        .child((!doi.is_empty()).then(|| caption(doi.to_owned(), LIME))),
+                )
+                .child(strong(citation.clone(), 13.5, ON_NIGHT))
+                .child((!summary.is_empty()).then(|| body(summary.to_owned(), 12.5, FAINT)))
+        }))
 }
 
 fn kv_pair(k: &'static str, passive_v: String, active_v: String) -> View {
@@ -484,74 +511,110 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
 }
 
 pub fn page(desk: Desk, narrow: bool) -> View {
-    let selector_bar = surface().p(px(15.0)).gap(px(12.0)).child(
-        row()
-            .justify_between()
-            .flex_wrap()
-            .gap(px(10.0))
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(switch(
-                        "TorchSim + Orb 0.7.0 · Colab A100",
-                        move || {
-                            desk.simulator_comparison
-                                .with(|c| c.source_kind == SimulatorSourceKind::BundledTorchSimA100)
-                        },
-                        move || desk.load_torchsim_a100_comparison(),
-                        false,
-                    ))
-                    .child(switch(
-                        "LAMMPS · Energetic Recoil NVE",
+    let selector_bar = surface()
+        .p(px(16.0))
+        .gap(px(12.0))
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(
+                    view()
+                        .gap(px(2.0))
+                        .child(caption(
+                            "PUBLISHED LITERATURE SCENARIO PRESETS   ·   8 EMPIRICAL BENCHMARKS",
+                            TEAL,
+                        ))
+                        .child(body(
+                            "Select a peer-reviewed materials simulation scenario across TorchSim + orb-models 0.7.0 (NVIDIA A100 GPU) or pure-Rust LAMMPS, or sync your own attached simulator.",
+                            13.0,
+                            MUTED,
+                        )),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            action(
+                                "Sync attached cloud session",
+                                true,
+                                Some(Glyph::Reset),
+                                move || desk.sync_latest_cloud_simulator_session(),
+                            )
+                            .disabled(move || desk.cloud_busy.get()),
+                        )
+                        .child((!cfg!(target_arch = "wasm32")).then(|| {
+                            action(
+                                "Run live local LAMMPS",
+                                false,
+                                Some(Glyph::Play),
+                                move || desk.run_live_local_lammps_side_by_side(),
+                            )
+                            .disabled(move || desk.simulator_lammps_busy.get())
+                        }))
+                        .child(action(
+                            "Copy preset CLI",
+                            false,
+                            Some(Glyph::Save),
+                            move || desk.copy_active_preset_cli_command(),
+                        ))
+                        .child(action(
+                            "Attach your simulator",
+                            false,
+                            Some(Glyph::UpRight),
+                            move || {
+                                desk.simulator_attach_open
+                                    .set(!desk.simulator_attach_open.get_untracked())
+                            },
+                        ))
+                        .child(action(
+                            "Verify offline",
+                            false,
+                            Some(Glyph::Check),
+                            move || desk.verify_simulator_comparison(),
+                        )),
+                ),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(caption("TORCHSIM + ORB 0.7.0 (A100):", TEAL))
+                .children(LiteraturePreset::TORCHSIM.map(|preset| {
+                    switch(
+                        preset.chip_label(),
                         move || {
                             desk.simulator_comparison.with(|c| {
-                                c.source_kind == SimulatorSourceKind::BundledLammpsCascade
+                                c.source_kind == SimulatorSourceKind::BundledPreset(preset)
                             })
                         },
-                        move || desk.load_lammps_cascade_comparison(),
+                        move || desk.load_literature_preset(preset),
                         false,
-                    ))
-                    .child(
-                        action(
-                            "Sync attached cloud session",
-                            true,
-                            Some(Glyph::Reset),
-                            move || desk.sync_latest_cloud_simulator_session(),
-                        )
-                        .disabled(move || desk.cloud_busy.get()),
                     )
-                    .child((!cfg!(target_arch = "wasm32")).then(|| {
-                        action(
-                            "Run live local LAMMPS",
-                            false,
-                            Some(Glyph::Play),
-                            move || desk.run_live_local_lammps_side_by_side(),
-                        )
-                        .disabled(move || desk.simulator_lammps_busy.get())
-                    })),
-            )
-            .child(
-                row()
-                    .flex_wrap()
-                    .gap(px(8.0))
-                    .child(action(
-                        "Attach your simulator",
-                        false,
-                        Some(Glyph::UpRight),
+                })),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(caption("PURE-RUST LAMMPS SIDECAR:", TEAL))
+                .children(LiteraturePreset::LAMMPS.map(|preset| {
+                    switch(
+                        preset.chip_label(),
                         move || {
-                            desk.simulator_attach_open
-                                .set(!desk.simulator_attach_open.get_untracked())
+                            desk.simulator_comparison.with(|c| {
+                                c.source_kind == SimulatorSourceKind::BundledPreset(preset)
+                            })
                         },
-                    ))
-                    .child(action(
-                        "Verify offline",
+                        move || desk.load_literature_preset(preset),
                         false,
-                        Some(Glyph::Check),
-                        move || desk.verify_simulator_comparison(),
-                    )),
-            ),
-    );
+                    )
+                })),
+        );
 
     view()
         .gap(px(19.0))

@@ -493,42 +493,50 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.4.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.4.1 release).",
                 );
             });
         });
     }
 
-    pub fn load_torchsim_a100_comparison(self) {
-        match SimulatorComparison::bundled_torchsim_a100() {
+    pub fn load_literature_preset(self, preset: simulator::LiteraturePreset) {
+        match SimulatorComparison::bundled_preset(preset) {
             Ok(comp) => {
                 let end_step = comp.doc.active_run.steps_executed;
                 let headline = comp.doc.summary.headline.clone();
+                let title = comp.doc.problem_title.clone();
                 self.simulator_comparison.set(Arc::new(comp));
                 self.simulator_metric.set(SimulatorTraceMetric::Primary);
                 self.selected_sim_step.set(end_step);
-                self.info(format!(
-                    "Loaded Colab NVIDIA A100 TorchSim + orb-models 0.7.0 Cantor-alloy study. {headline}"
-                ));
+                self.info(format!("Loaded preset '{title}'. {headline}"));
             }
             Err(e) => self.error(e),
         }
     }
 
-    pub fn load_lammps_cascade_comparison(self) {
-        match SimulatorComparison::bundled_lammps_cascade() {
-            Ok(comp) => {
-                let end_step = comp.doc.active_run.steps_executed;
-                let headline = comp.doc.summary.headline.clone();
-                self.simulator_comparison.set(Arc::new(comp));
-                self.simulator_metric.set(SimulatorTraceMetric::Primary);
-                self.selected_sim_step.set(end_step);
+    pub fn copy_active_preset_cli_command(self) {
+        let preset = self
+            .simulator_comparison
+            .with_untracked(|c| match c.source_kind {
+                simulator::SimulatorSourceKind::BundledPreset(p) => p,
+                _ => c
+                    .doc
+                    .preset_id
+                    .as_deref()
+                    .and_then(simulator::LiteraturePreset::from_id)
+                    .unwrap_or(simulator::LiteraturePreset::TorchSimCantorHeaRelax),
+            });
+        let cmd = preset.reproduce_cli_command();
+        let label = preset.chip_label();
+        let clip = set_clipboard_text(cmd.to_owned());
+        self.owner.run(|| {
+            spawn(async move {
+                let _ = clip.await;
                 self.info(format!(
-                    "Loaded real LAMMPS 256-atom Cu energetic knock-on recoil study. {headline}"
+                    "Copied '{label}' CLI reproduction command to clipboard."
                 ));
-            }
-            Err(e) => self.error(e),
-        }
+            });
+        });
     }
 
     pub fn step_sim_frame(self, delta: isize) {
@@ -584,17 +592,32 @@ impl Desk {
         if self.simulator_lammps_busy.get_untracked() {
             return;
         }
+        let selected_preset = self
+            .simulator_comparison
+            .with_untracked(|c| match c.source_kind {
+                simulator::SimulatorSourceKind::BundledPreset(p) if p.is_lammps() => p,
+                _ => c
+                    .doc
+                    .preset_id
+                    .as_deref()
+                    .and_then(simulator::LiteraturePreset::from_id)
+                    .filter(|p| p.is_lammps())
+                    .unwrap_or(simulator::LiteraturePreset::LammpsCuCascade),
+            });
         let lmp_path = self.prefs.with_untracked(|p| {
             let trimmed = p.lammps.trim();
             (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
         });
         self.simulator_lammps_busy.set(true);
-        self.info("Executing live local LAMMPS side-by-side comparison (Passive vs Active inside 0700 sandbox)…");
+        self.info(format!(
+            "Executing live local LAMMPS side-by-side preset '{}' inside 0700 sandbox…",
+            selected_preset.chip_label()
+        ));
         let cancel = self.cancel.get();
         self.owner.run(|| {
             spawn(async move {
                 let res = blocking(move || {
-                    simulator::run_live_local_lammps_comparison(lmp_path, &cancel)
+                    simulator::run_live_local_lammps_preset(selected_preset, lmp_path, &cancel)
                 })
                 .await
                 .map_err(|_| "Local LAMMPS task stopped unexpectedly.".to_string())
