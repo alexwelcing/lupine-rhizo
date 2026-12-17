@@ -15,3 +15,7 @@ distill/lammps_runs/** linguist-vendored
 
 # Keep the dependency licenses byte-for-byte as collected by notices.py.
 desktop/packaging/THIRD-PARTY.txt -whitespace linguist-vendored
+
+# Verbatim nvcc-emitted NVIDIA PTX assembly artifacts carry content-addressed
+# SHA-256 digests bound to TensorLean formal proofs; preserve original bytes.
+data/ptx/**/*.ptx -whitespace

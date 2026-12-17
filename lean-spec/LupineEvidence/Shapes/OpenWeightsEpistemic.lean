@@ -232,4 +232,177 @@ theorem ae_vs_paw_basis_agreement_bound
   unfold iabs at *
   repeat (first | split at * | omega)
 
+/-! ## 5. Phase 1 TensorLean PTX Execution-Soundness & Zero-Mutation Causal Refusal Laws -/
+
+/-- Execution-sound PTX barrier residual composition (bridging `TensorLean` per-readout
+    `FP64` tolerance `epsE` into physical migration-barrier error budgets):
+    if exact real/spline arithmetic approximates the reference barrier `bRef` within
+    `deltaModel` (`|barrierGap eSadMath eMinMath - bRef| <= deltaModel`) and compiled
+    PTX readouts satisfy `|eSadPtx - eSadMath| <= epsE` and `|eMinPtx - eMinMath| <= epsE`,
+    then GPU-evaluated barrier error is bounded by `deltaModel + 2 * epsE`. -/
+theorem ptx_barrier_error_le_model_plus_two_ptx_eps
+    (eSadMath eMinMath eSadPtx eMinPtx bRef deltaModel epsE : Int)
+    (hModel : iabs (barrierGap eSadMath eMinMath - bRef) ≤ deltaModel)
+    (hSadPtx : iabs (eSadPtx - eSadMath) ≤ epsE)
+    (hMinPtx : iabs (eMinPtx - eMinMath) ≤ epsE) :
+    iabs (barrierGap eSadPtx eMinPtx - bRef) ≤ deltaModel + 2 * epsE := by
+  unfold iabs barrierGap at *
+  repeat (first | split at * | omega)
+
+/-- Direct subtract-first PTX barrier kernel bound: when a fused subtract-first PTX
+    readout (`mlip_supercell_tree_readout_fp64`) directly certifies `|bPtx - bMath| <= epsBar`,
+    end-to-end GPU barrier deviation from `bRef` is bounded by `deltaModel + epsBar`. -/
+theorem ptx_fused_barrier_error_le_model_plus_ptx_eps
+    (bMath bPtx bRef deltaModel epsBar : Int)
+    (hModel : iabs (bMath - bRef) ≤ deltaModel)
+    (hPtx : iabs (bPtx - bMath) ≤ epsBar) :
+    iabs (bPtx - bRef) ≤ deltaModel + epsBar := by
+  unfold iabs at *
+  repeat (first | split at * | omega)
+
+/-- Calibrated PTX Mahalanobis / `CALM` threshold shift (`tauSqCal = tauSq + epsD2`):
+    whenever compiled PTX squared distance `d2Ptx` approximates exact real `d2Exact`
+    within `epsD2` (`|d2Ptx - d2Exact| <= epsD2`), shifting the acceptance threshold to
+    `tauSq + epsD2` guarantees zero uncalibrated hardware false refusals on every
+    in-distribution frame (`d2Exact <= tauSq -> d2Ptx <= tauSq + epsD2`) while
+    refusing every frame beyond `tauSq + 2 * epsD2`. -/
+theorem ptx_calibrated_refusal_zero_false_refusal
+    (d2Exact d2Ptx tauSq epsD2 : Int)
+    (hPtx : iabs (d2Ptx - d2Exact) ≤ epsD2) :
+    (d2Exact ≤ tauSq → d2Ptx ≤ tauSq + epsD2) ∧
+    (tauSq + 2 * epsD2 < d2Exact → tauSq + epsD2 < d2Ptx) := by
+  unfold iabs at *
+  repeat (first | split at * | omega)
+
+/-- Symmetric integer coordinate clamp `min(B, max(-B, y))` modeling PTX
+    `min.f64(16.0, max.f64(-16.0, y_r))` in `calm_prewhitened_refusal_fp64`. -/
+def clampCoordSym (bound y : Int) : Int :=
+  if bound < y then bound else if y < -bound then -bound else y
+
+/-- Exact 4-component squared Euclidean norm `y0^2 + y1^2 + y2^2 + y3^2`. -/
+def distSq4 (y0 y1 y2 y3 : Int) : Int :=
+  y0 * y0 + y1 * y1 + y2 * y2 + y3 * y3
+
+/-- Clamped 4-component squared norm `(clamp B y0)^2 + ... + (clamp B y3)^2`. -/
+def clampedDistSq4 (bound y0 y1 y2 y3 : Int) : Int :=
+  distSq4 (clampCoordSym bound y0) (clampCoordSym bound y1)
+    (clampCoordSym bound y2) (clampCoordSym bound y3)
+
+private theorem sq_nonneg_int (x : Int) : 0 ≤ x * x := by
+  by_cases h : 0 ≤ x
+  · exact Int.mul_nonneg h h
+  · have hn : 0 ≤ -x := by omega
+    have hp : 0 ≤ (-x) * (-x) := Int.mul_nonneg hn hn
+    have heq : (-x) * (-x) = x * x := by
+      rw [Int.neg_mul_neg]
+    omega
+
+private theorem sq_gt_bound_sq_of_gt {bound x : Int} (hb : 0 ≤ bound) (hx : bound < x) :
+    bound * bound < x * x := by
+  have h1 : bound * bound ≤ bound * x := Int.mul_le_mul_of_nonneg_left (by omega) hb
+  have h2 : bound * x < x * x := Int.mul_lt_mul_of_pos_right hx (by omega)
+  omega
+
+private theorem sq_gt_bound_sq_of_lt_neg {bound x : Int} (hb : 0 ≤ bound) (hx : x < -bound) :
+    bound * bound < x * x := by
+  have hnx : bound < -x := by omega
+  have hsq : bound * bound < (-x) * (-x) := sq_gt_bound_sq_of_gt hb hnx
+  rw [Int.neg_mul_neg] at hsq
+  exact hsq
+
+/-- Threshold-decision invariance of PTX coordinate clamping (`min(B, max(-B, y_r))`):
+    for any threshold `tauSq < B^2` (e.g. `tauSq <= 250 < 16^2 = 256`), clamping each
+    whitened coordinate to `[-B, B]` preserves the exact refusal/acceptance predicate
+    `clampedDistSq4 B y0 y1 y2 y3 <= tauSq <-> distSq4 y0 y1 y2 y3 <= tauSq`. -/
+theorem ptx_clamped_distSq4_le_iff_unclamped
+    (bound tauSq y0 y1 y2 y3 : Int)
+    (hBound : 0 ≤ bound)
+    (hTau : tauSq < bound * bound) :
+    clampedDistSq4 bound y0 y1 y2 y3 ≤ tauSq ↔ distSq4 y0 y1 y2 y3 ≤ tauSq := by
+  have h0_nn := sq_nonneg_int y0
+  have h1_nn := sq_nonneg_int y1
+  have h2_nn := sq_nonneg_int y2
+  have h3_nn := sq_nonneg_int y3
+  have hc0_nn := sq_nonneg_int (clampCoordSym bound y0)
+  have hc1_nn := sq_nonneg_int (clampCoordSym bound y1)
+  have hc2_nn := sq_nonneg_int (clampCoordSym bound y2)
+  have hc3_nn := sq_nonneg_int (clampCoordSym bound y3)
+  by_cases h0 : bound < y0 ∨ y0 < -bound
+  · have hraw_gt : bound * bound < y0 * y0 := by
+      cases h0 with
+      | inl h => exact sq_gt_bound_sq_of_gt hBound h
+      | inr h => exact sq_gt_bound_sq_of_lt_neg hBound h
+    have hcl_eq : clampCoordSym bound y0 * clampCoordSym bound y0 = bound * bound := by
+      unfold clampCoordSym
+      cases h0 with
+      | inl h => simp [h]
+      | inr h =>
+        have hng : ¬ (bound < y0) := by omega
+        simp [hng, h, Int.neg_mul_neg]
+    unfold clampedDistSq4 distSq4; omega
+  · have hc0_id : clampCoordSym bound y0 = y0 := by
+      unfold clampCoordSym; repeat (first | split | omega)
+    by_cases h1 : bound < y1 ∨ y1 < -bound
+    · have hraw_gt : bound * bound < y1 * y1 := by
+        cases h1 with
+        | inl h => exact sq_gt_bound_sq_of_gt hBound h
+        | inr h => exact sq_gt_bound_sq_of_lt_neg hBound h
+      have hcl_eq : clampCoordSym bound y1 * clampCoordSym bound y1 = bound * bound := by
+        unfold clampCoordSym
+        cases h1 with
+        | inl h => simp [h]
+        | inr h =>
+          have hng : ¬ (bound < y1) := by omega
+          simp [hng, h, Int.neg_mul_neg]
+      unfold clampedDistSq4 distSq4; omega
+    · have hc1_id : clampCoordSym bound y1 = y1 := by
+        unfold clampCoordSym; repeat (first | split | omega)
+      by_cases h2 : bound < y2 ∨ y2 < -bound
+      · have hraw_gt : bound * bound < y2 * y2 := by
+          cases h2 with
+          | inl h => exact sq_gt_bound_sq_of_gt hBound h
+          | inr h => exact sq_gt_bound_sq_of_lt_neg hBound h
+        have hcl_eq : clampCoordSym bound y2 * clampCoordSym bound y2 = bound * bound := by
+          unfold clampCoordSym
+          cases h2 with
+          | inl h => simp [h]
+          | inr h =>
+            have hng : ¬ (bound < y2) := by omega
+            simp [hng, h, Int.neg_mul_neg]
+        unfold clampedDistSq4 distSq4; omega
+      · have hc2_id : clampCoordSym bound y2 = y2 := by
+          unfold clampCoordSym; repeat (first | split | omega)
+        by_cases h3 : bound < y3 ∨ y3 < -bound
+        · have hraw_gt : bound * bound < y3 * y3 := by
+            cases h3 with
+            | inl h => exact sq_gt_bound_sq_of_gt hBound h
+            | inr h => exact sq_gt_bound_sq_of_lt_neg hBound h
+          have hcl_eq : clampCoordSym bound y3 * clampCoordSym bound y3 = bound * bound := by
+            unfold clampCoordSym
+            cases h3 with
+            | inl h => simp [h]
+            | inr h =>
+              have hng : ¬ (bound < y3) := by omega
+              simp [hng, h, Int.neg_mul_neg]
+          unfold clampedDistSq4 distSq4; omega
+        · have hc3_id : clampCoordSym bound y3 = y3 := by
+            unfold clampCoordSym; repeat (first | split | omega)
+          unfold clampedDistSq4 distSq4
+          rw [hc0_id, hc1_id, hc2_id, hc3_id]
+
+/-- Predicated zero-mutation refusal frame invariant (bridging `TensorLean`
+    `refused_row_not_written` + `sgrid_frame_and_footprint`):
+    when global writes to `(out_d2, out_accept)` execute only under `@!p2` (`d2Ptx <= tauSq`),
+    every refused configuration (`tauSq < d2Ptx`) leaves persistent state untouched. -/
+def calmRefusalStateStep (stateD2Pre stateAccPre d2Ptx tauSq : Int) : Int × Int :=
+  if d2Ptx ≤ tauSq then (d2Ptx, 1) else (stateD2Pre, stateAccPre)
+
+theorem ptx_refusal_zero_mutation_frame
+    (stateD2Pre stateAccPre d2Ptx tauSq : Int)
+    (hRefuse : tauSq < d2Ptx) :
+    calmRefusalStateStep stateD2Pre stateAccPre d2Ptx tauSq = (stateD2Pre, stateAccPre) := by
+  unfold calmRefusalStateStep
+  have hnot : ¬ (d2Ptx ≤ tauSq) := by omega
+  simp [hnot]
+
 end Lupine.Shapes
