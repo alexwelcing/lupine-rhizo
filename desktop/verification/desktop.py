@@ -328,7 +328,7 @@ def exercise(binary, tmp):
     app("--save-simulator-comparison", "lammps", lmp_comp)
     ts_ver = app("--verify", ts_comp)
     lmp_ver = app("--verify", lmp_comp)
-    require("torchsim, 107 atoms" in ts_ver and "0 raw coordinates" in ts_ver,
+    require("torchsim, 143 atoms" in ts_ver and "0 raw coordinates" in ts_ver,
             "TorchSim A100 comparison verification mismatch")
     require("lammps, 256 atoms" in lmp_ver and "0 raw coordinates" in lmp_ver,
             "LAMMPS comparison verification mismatch")

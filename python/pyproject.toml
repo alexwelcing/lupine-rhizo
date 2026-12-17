@@ -21,23 +21,34 @@ dependencies = [
 # PyYAML parses workflow fixtures in the nightly feedback tests only.
 test = ["pytest", "PyYAML>=6.0"]
 
-# TorchSim batched-GPU backend used by scripts/run_ni_gpu_loop.py and
-# lupine_distill/backends/torchsim.py. Installs the torch-sim-atomistic
-# distribution (import name torch_sim) plus the MACE foundation model stack.
+# TorchSim batched-GPU backend used by scripts/run_ni_gpu_loop.py,
+# lupine_distill/backends/torchsim.py, and lupine_distill_runtime/simulator_plugin.py.
+# Defaults to open-weights foundation MLIP stacks with prebuilt wheels (GRACE C++/Kokkos + MACE).
 torchsim = [
     "torch-sim-atomistic>=0.7.0; python_version >= '3.12'",
     "torch-sim-atomistic>=0.2.0; python_version < '3.12'",
-    "orb-models>=0.7.0; python_version >= '3.12'",
-    "nvalchemi-toolkit-ops[torch]>=0.3.1; python_version >= '3.12'",
+    "grace-runtime>=0.1.4",
     "mace-torch>=0.3.16",
 ]
 
 # Per-MLIP backend extras. These mirror the BACKEND build args used by
 # gcp/mlip-cell-runner/Dockerfile.unified so one image can install exactly
 # the stack it needs.
+grace = [
+    "grace-runtime>=0.1.4",
+]
+grace_cuda12 = [
+    "grace-runtime-cuda12[cublas]>=0.1.4; sys_platform == 'linux'",
+]
+upet = [
+    "upet>=0.3.1",
+    "metatomic-torchsim>=0.1.9; python_version >= '3.12'",
+]
+nequix = ["nequix>=0.4.5"]
 mace = ["mace-torch>=0.3.16"]
 chgnet = ["chgnet>=0.4.2"]
 sevennet = ["sevenn>=0.12.1"]
+# Legacy Apache-2.0 Orb-v3 / OrbMol-v2 extra (Orb-v4 pivoted closed-weights behind CurieOS).
 orb = [
     "orb-models>=0.7.0; python_version >= '3.12'",
     "nvalchemi-toolkit-ops[torch]>=0.3.1; python_version >= '3.12'",

@@ -211,6 +211,8 @@ pub struct Desk {
     pub simulator_metric: Signal<SimulatorTraceMetric>,
     pub selected_sim_step: Signal<usize>,
     pub simulator_attach_open: Signal<bool>,
+    pub simulator_switchboard_open: Signal<bool>,
+    pub simulator_commercial_only: Signal<bool>,
     pub simulator_lammps_busy: Signal<bool>,
     pub analysis: Signal<Arc<Analysis>>,
     pub geometry_study: Signal<Arc<GeometryStudy>>,
@@ -262,6 +264,8 @@ impl Desk {
             simulator_metric: signal(SimulatorTraceMetric::Primary),
             selected_sim_step: signal(initial_sim_step),
             simulator_attach_open: signal(false),
+            simulator_switchboard_open: signal(false),
+            simulator_commercial_only: signal(false),
             simulator_lammps_busy: signal(false),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
@@ -493,7 +497,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.4.1 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.5.0 release).",
                 );
             });
         });
@@ -537,6 +541,83 @@ impl Desk {
                 ));
             });
         });
+    }
+
+    pub fn copy_switchboard_model_cli(self, model_id: &'static str, commercial_only: bool) {
+        let preset = self
+            .simulator_comparison
+            .with_untracked(|c| match c.source_kind {
+                simulator::SimulatorSourceKind::BundledPreset(p) if !p.is_lammps() => p,
+                _ => c
+                    .doc
+                    .preset_id
+                    .as_deref()
+                    .and_then(simulator::LiteraturePreset::from_id)
+                    .filter(|p| !p.is_lammps())
+                    .unwrap_or(simulator::LiteraturePreset::TorchSimCantorHeaRelax),
+            });
+        let flag = if commercial_only {
+            " --commercial-only"
+        } else {
+            ""
+        };
+        let cmd = format!(
+            "python3 -m lupine_distill_runtime.simulator_plugin --preset {} --model {model_id}{flag} --device cuda --out {model_id}.lupine.json",
+            preset.id()
+        );
+        let clip = set_clipboard_text(cmd);
+        self.owner.run(|| {
+            spawn(async move {
+                let _ = clip.await;
+                self.info(format!(
+                    "Copied open-weights '{model_id}' CLI command for '{}' to clipboard.",
+                    preset.chip_label()
+                ));
+            });
+        });
+    }
+
+    pub fn copy_citable_run_receipt(self) {
+        let (receipt, id) = self.simulator_comparison.with_untracked(|c| {
+            (
+                c.format_citable_methods_receipt(),
+                c.doc.comparison_id.clone(),
+            )
+        });
+        let clip = set_clipboard_text(receipt);
+        self.owner.run(|| {
+            spawn(async move {
+                let _ = clip.await;
+                self.info(format!(
+                    "Copied Proof-Carrying Markdown receipt for '{id}' to clipboard (ready for paper SI)."
+                ));
+            });
+        });
+    }
+
+    pub fn open_simulator_in_error_geometry(self) {
+        let formula = self
+            .simulator_comparison
+            .with_untracked(|c| c.doc.system_formula.clone());
+        let target_sym = if formula.contains('V') {
+            "V"
+        } else if formula.contains("Cu") {
+            "Cu"
+        } else if formula.contains("Fe") {
+            "Fe"
+        } else if formula.contains("Ni") {
+            "Ni"
+        } else {
+            "Au"
+        };
+        let idx = self
+            .geometry_study
+            .with_untracked(|g| g.index_of_element(target_sym).unwrap_or(0));
+        self.selected_element.set(idx);
+        self.go(Page::Geometry);
+        self.info(format!(
+            "Switched to Cross-Model Error Geometry (focused on '{target_sym}') to compare T2 architectural vs T1 functional ribbons."
+        ));
     }
 
     pub fn step_sim_frame(self, delta: isize) {

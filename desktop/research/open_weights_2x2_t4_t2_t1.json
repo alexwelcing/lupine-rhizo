@@ -1,0 +1,58 @@
+{
+  "schema": "dev.lupine.open-weights-epistemic-decomposition/v1",
+  "hardware_label": "Tesla T4 (CUDA 13.2)",
+  "factorial_models": {
+    "grace_pbe_oam": "grace-2l-oam-l",
+    "grace_r2scan": "grace-2l-r2scan-l",
+    "mace_pbe_oam": "mace-mpa-0",
+    "mace_r2scan": "mace-matpes-r2scan-0"
+  },
+  "bcc_vanadium_shear_cprime_delta_4e4": {
+    "atom_count": 250,
+    "structure_commitment_sha256": "249db53c56a9bf1085d1774e9ff3e82ca3c8a75bbfe75cd7735ca79ddbde5278",
+    "strain_delta": 0.0004,
+    "cprime_fp32_round_first_gpa": {
+      "grace_pbe_oam": 71.7168,
+      "grace_r2scan": 62.7522,
+      "mace_pbe_oam": 143.4336,
+      "mace_r2scan": 35.8584
+    },
+    "cprime_fp64_subtract_first_gpa": {
+      "grace_pbe_oam": 66.4304,
+      "grace_r2scan": 58.9976,
+      "mace_pbe_oam": 60.1615,
+      "mace_r2scan": 123.3397
+    },
+    "mean_t4_numerical_error_gpa": 44.9486,
+    "mean_t2_architecture_spread_gpa": 35.3055,
+    "mean_t1_functional_shift_pbe_to_r2scan_gpa": 35.3055,
+    "t4_to_t1_distortion_ratio": 1.27
+  },
+  "cantor_hea_monovacancy_forces": {
+    "atom_count": 143,
+    "structure_commitment_sha256": "10e054f19a025e70cc3a7169163044131f318018162294b1e07b84c8a84a37ae",
+    "calm_gamma_max": {
+      "grace_pbe_oam": 0.56202
+    },
+    "t4_single_step_force_rms_mev_per_a": {
+      "grace_pbe_oam": 0.003,
+      "grace_r2scan": 0.0032,
+      "mace_pbe_oam": 0.0113,
+      "mace_r2scan": 0.0093
+    },
+    "t2_architecture_spread_rms_mev_per_a": {
+      "pbe_oam": 232.2976,
+      "r2scan": 307.3782
+    },
+    "t1_functional_shift_rms_mev_per_a": {
+      "grace": 455.9198,
+      "mace": 634.4528
+    },
+    "cross_model_force_cosine_alignment_fp64": {
+      "grace_vs_mace_pbe": 0.983855,
+      "grace_vs_mace_r2scan": 0.986718,
+      "pbe_vs_r2scan_grace": 0.957924,
+      "pbe_vs_r2scan_mace": 0.938042
+    }
+  }
+}

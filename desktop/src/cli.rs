@@ -62,6 +62,10 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                     ));
                 }
             }
+            let epi = crate::simulator::bundled_open_weights_epistemic_study()?;
+            if epi.factorial_models.len() != 4 {
+                return Err("Bundled 2x2 open-weights epistemic study failed verification.".into());
+            }
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
                 analysis.rows.len(),
