@@ -547,7 +547,7 @@ pub fn compute_rdf(
         let vc = [cell.h[6], cell.h[7], cell.h[8]];
         let m_rad = |axis: usize| -> i32 {
             if cell.pbc[axis] && cell.perp_widths_a[axis] > 1e-6 {
-                ((r_max_a / cell.perp_widths_a[axis]).ceil() as i32).clamp(1, 5)
+                ((r_max_a / cell.perp_widths_a[axis] + 0.5001).floor() as i32).clamp(1, 6)
             } else {
                 0
             }
@@ -584,18 +584,35 @@ pub fn compute_rdf(
                     }
                 }
             }
-            // Distinct atom pairs `i < j` across all periodic lattice shifts:
+            // Distinct atom pairs `i < j` wrapped into fractional `[-0.5, 0.5]^3` before sweeping `-m..=m`:
             for (j, &pj) in pts64.iter().enumerate().skip(i + 1) {
                 if !pj.iter().all(|v| v.is_finite()) {
                     continue;
                 }
                 let raw = [pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]];
+                let r_base = if let Some(ref inv) = cell.h_inv {
+                    let s_raw = [
+                        raw[0] * inv[0] + raw[1] * inv[3] + raw[2] * inv[6],
+                        raw[0] * inv[1] + raw[1] * inv[4] + raw[2] * inv[7],
+                        raw[0] * inv[2] + raw[1] * inv[5] + raw[2] * inv[8],
+                    ];
+                    let m0i = if cell.pbc[0] { -s_raw[0].round() } else { 0.0 };
+                    let m1i = if cell.pbc[1] { -s_raw[1].round() } else { 0.0 };
+                    let m2i = if cell.pbc[2] { -s_raw[2].round() } else { 0.0 };
+                    [
+                        raw[0] + m0i * va[0] + m1i * vb[0] + m2i * vc[0],
+                        raw[1] + m0i * va[1] + m1i * vb[1] + m2i * vc[1],
+                        raw[2] + m0i * va[2] + m1i * vb[2] + m2i * vc[2],
+                    ]
+                } else {
+                    raw
+                };
                 for i0 in -m0..=m0 {
                     let f0 = f64::from(i0);
                     let b0 = [
-                        raw[0] + f0 * va[0],
-                        raw[1] + f0 * va[1],
-                        raw[2] + f0 * va[2],
+                        r_base[0] + f0 * va[0],
+                        r_base[1] + f0 * va[1],
+                        r_base[2] + f0 * va[2],
                     ];
                     for i1 in -m1..=m1 {
                         let f1 = f64::from(i1);
@@ -963,5 +980,27 @@ mod tests {
         assert!(ch4_rdf.g_total.iter().all(|v| v.is_finite() && *v >= 0.0));
         // Total directed pairs in 5-atom cluster = `5 * 4 = 20` -> final `running_cn == 20 / 5 = 4.0`!
         assert!((*ch4_rdf.running_cn.last().expect("last cn") - 4.0).abs() < 1e-9);
+
+        // 4. Unwrapped small-cell periodic coordinates (`atom 4` shifted by `+3 * a_sic` and
+        //    boundary-straddling `-0.20 A` vs `4.31 A` pair at `r_max_a = 4.30 A`):
+        let mut sic_unwrapped = sic_pos.clone();
+        sic_unwrapped[4][0] += 3.0 * a_sic;
+        sic_unwrapped[6][1] -= 2.0 * a_sic;
+        let sic_unwrapped_rdf = compute_rdf(&sic_cell, &sic_z, &sic_unwrapped, 4.0, 80);
+        for (&g_orig, &g_unw) in sic_rdf.g_total.iter().zip(sic_unwrapped_rdf.g_total.iter()) {
+            assert!(
+                (g_orig - g_unw).abs() < 1e-9,
+                "unwrapped 3C-SiC RDF diverged from wrapped RDF"
+            );
+        }
+
+        let straddle_pos = [[-0.20_f32, 0.0, 0.0], [4.31, 0.0, 0.0]];
+        let straddle_rdf = compute_rdf(&sic_cell, &[14, 6], &straddle_pos, 4.30, 86);
+        // Must count BOTH `+0.15 A` AND `-4.21 A` (`|d| = 4.21 A < 4.30 A`) periodic images -> `running_cn == 2.0`!
+        assert!(
+            (*straddle_rdf.running_cn.last().expect("straddle cn") - 2.0).abs() < 1e-9,
+            "expected both 0.15 A and 4.21 A periodic images, got CN={}",
+            straddle_rdf.running_cn.last().copied().unwrap_or(0.0)
+        );
     }
 }

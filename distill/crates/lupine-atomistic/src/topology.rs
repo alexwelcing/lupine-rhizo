@@ -197,7 +197,13 @@ struct SiteSpatialIndex<'a> {
 impl<'a> SiteSpatialIndex<'a> {
     fn build(cell: &'a PeriodicCell, sites: &'a [[f64; 3]], query_count: usize) -> Self {
         let n = sites.len();
-        if n == 0 || n.saturating_mul(query_count.max(n)) <= 16_384 || cell.h_inv.is_none() {
+        let any_bad_perp = (0..3)
+            .any(|axis| !cell.perp_widths_a[axis].is_finite() || cell.perp_widths_a[axis] <= 1e-6);
+        if n == 0
+            || n.saturating_mul(query_count.max(n)) <= 16_384
+            || cell.h_inv.is_none()
+            || any_bad_perp
+        {
             return Self {
                 cell,
                 sites,
@@ -298,22 +304,19 @@ impl<'a> SiteSpatialIndex<'a> {
             let nb = periodic_bins[0];
             ((s[0].rem_euclid(1.0) * f64::from(nb)).floor() as i32).clamp(0, nb - 1)
         } else {
-            let w = cell.perp_widths_a[0].max(slab_widths[0]);
-            ((s[0] * w) / slab_widths[0]).floor() as i32
+            ((s[0] * cell.perp_widths_a[0]) / slab_widths[0]).floor() as i32
         };
         let k1 = if cell.pbc[1] {
             let nb = periodic_bins[1];
             ((s[1].rem_euclid(1.0) * f64::from(nb)).floor() as i32).clamp(0, nb - 1)
         } else {
-            let w = cell.perp_widths_a[1].max(slab_widths[1]);
-            ((s[1] * w) / slab_widths[1]).floor() as i32
+            ((s[1] * cell.perp_widths_a[1]) / slab_widths[1]).floor() as i32
         };
         let k2 = if cell.pbc[2] {
             let nb = periodic_bins[2];
             ((s[2].rem_euclid(1.0) * f64::from(nb)).floor() as i32).clamp(0, nb - 1)
         } else {
-            let w = cell.perp_widths_a[2].max(slab_widths[2]);
-            ((s[2] * w) / slab_widths[2]).floor() as i32
+            ((s[2] * cell.perp_widths_a[2]) / slab_widths[2]).floor() as i32
         };
         (k0, k1, k2)
     }
@@ -623,7 +626,7 @@ fn collect_local_neighbor_shells(
         let vc = [cell.h[6], cell.h[7], cell.h[8]];
         let m_rad = |axis: usize| -> i32 {
             if cell.pbc[axis] && cell.perp_widths_a[axis] > 1e-6 {
-                ((r_search / cell.perp_widths_a[axis]).ceil() as i32).clamp(1, 4)
+                ((r_search / cell.perp_widths_a[axis] + 0.5001).floor() as i32).clamp(1, 6)
             } else {
                 0
             }
@@ -642,12 +645,29 @@ fn collect_local_neighbor_shells(
                     continue;
                 }
                 let raw = sub3(pj, pi);
+                let r_base = if let Some(ref inv) = cell.h_inv {
+                    let s_raw = [
+                        raw[0] * inv[0] + raw[1] * inv[3] + raw[2] * inv[6],
+                        raw[0] * inv[1] + raw[1] * inv[4] + raw[2] * inv[7],
+                        raw[0] * inv[2] + raw[1] * inv[5] + raw[2] * inv[8],
+                    ];
+                    let m0i = if cell.pbc[0] { -s_raw[0].round() } else { 0.0 };
+                    let m1i = if cell.pbc[1] { -s_raw[1].round() } else { 0.0 };
+                    let m2i = if cell.pbc[2] { -s_raw[2].round() } else { 0.0 };
+                    [
+                        raw[0] + m0i * va[0] + m1i * vb[0] + m2i * vc[0],
+                        raw[1] + m0i * va[1] + m1i * vb[1] + m2i * vc[1],
+                        raw[2] + m0i * va[2] + m1i * vb[2] + m2i * vc[2],
+                    ]
+                } else {
+                    raw
+                };
                 for i0 in -m0..=m0 {
                     let f0 = f64::from(i0);
                     let base0 = [
-                        raw[0] + f0 * va[0],
-                        raw[1] + f0 * va[1],
-                        raw[2] + f0 * va[2],
+                        r_base[0] + f0 * va[0],
+                        r_base[1] + f0 * va[1],
+                        r_base[2] + f0 * va[2],
                     ];
                     for i1 in -m1..=m1 {
                         let f1 = f64::from(i1);
@@ -1423,5 +1443,74 @@ mod tests {
 
         let rattled_phases = classify_local_crystal_phase(&cu_exp_cell, &cu_exp_pos);
         assert!(rattled_phases.iter().all(|&p| p == CrystalPhase::Fcc));
+    }
+
+    #[test]
+    fn thin_2d_open_slab_wigner_seitz_and_unwrapped_small_cell_cna_regressions() {
+        // 1. Thin open-z 2D periodic sheet (`pbc_mask = 0b011`, `h_zz = 0.5 A < slab_width`, `N = 169 > 128`
+        //    so `SiteSpatialIndex` spatial-hash path executes):
+        let sheet_cell = PeriodicCell::from_row_major_f32(
+            &[30.0, 0.0, 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, 0.5],
+            0b011,
+        );
+        let mut sheet_ref = Vec::with_capacity(169);
+        for ix in 0..13 {
+            for iy in 0..13 {
+                sheet_ref.push([(ix as f32) * 2.2, (iy as f32) * 2.2, 0.0]);
+            }
+        }
+        // Site 0 at `[0, 0, 0]`, place site 1 at `[1.6, 0, 0.6]`, and displace atom 0 to `[0, 0, 1.1]`
+        // (true nearest site is site 0 at `d = 1.10 A`, NOT site 1 at `d = 1.6763 A`!):
+        sheet_ref[1] = [1.6, 0.0, 0.6];
+        let sheet_z = vec![6_u8; sheet_ref.len()];
+        let mut sheet_cur = sheet_ref.clone();
+        sheet_cur[0] = [0.0, 0.0, 1.1];
+
+        let ws_sheet =
+            analyze_wigner_seitz(&sheet_cell, &sheet_z, &sheet_ref, &sheet_cell, &sheet_cur);
+        assert!(
+            ws_sheet.vacancies.is_empty(),
+            "thin open-axis slab must not emit false vacancies: {:?}",
+            ws_sheet.vacancies
+        );
+        assert!(
+            ws_sheet.interstitial_atoms.is_empty(),
+            "thin open-axis slab must not emit false interstitials: {:?}",
+            ws_sheet.interstitial_atoms
+        );
+        assert_eq!(ws_sheet.nearest_site[0], 0);
+        assert_eq!(ws_sheet.roles[0], DefectRole::DisplacedShell);
+
+        // 2. Small periodic 8-atom Diamond/3C-SiC cell (`a = 4.360 A`) with unwrapped `xu yu zu`
+        //    coordinates shifted by `+3*a`, `-2*a`, and negative origin offset:
+        let a_sic = 4.360_f32;
+        let sic_cell = PeriodicCell::from_row_major_f32(
+            &[a_sic, 0.0, 0.0, 0.0, a_sic, 0.0, 0.0, 0.0, a_sic],
+            0b111,
+        );
+        let basis = [
+            [0.0_f32, 0.0, 0.0],
+            [0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 0.5, 0.0],
+            [0.25, 0.25, 0.25],
+            [0.25, 0.75, 0.75],
+            [0.75, 0.25, 0.75],
+            [0.75, 0.75, 0.25],
+        ];
+        let mut sic_unwrapped: Vec<[f32; 3]> = basis
+            .iter()
+            .map(|f| [f[0] * a_sic, f[1] * a_sic, f[2] * a_sic])
+            .collect();
+        sic_unwrapped[0][0] -= a_sic;
+        sic_unwrapped[4][0] += 3.0 * a_sic;
+        sic_unwrapped[4][1] -= 2.0 * a_sic;
+        sic_unwrapped[7][2] += 4.0 * a_sic;
+
+        let sic_phases = classify_local_crystal_phase(&sic_cell, &sic_unwrapped);
+        assert!(
+            sic_phases.iter().all(|&p| p == CrystalPhase::DiamondTetra),
+            "unwrapped 3C-SiC phases failed: {sic_phases:?}"
+        );
     }
 }
