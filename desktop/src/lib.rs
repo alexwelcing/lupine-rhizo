@@ -6,6 +6,7 @@ mod desk;
 pub mod durable;
 mod exact;
 pub mod geometry;
+pub mod molecule;
 mod record;
 pub mod simulator;
 mod study;

@@ -19,6 +19,954 @@ use std::time::Instant;
 pub const SIMULATOR_COMPARISON_SCHEMA: &str = "dev.lupine.simulator-comparison/v1";
 const BAR_TO_GPA: f64 = 0.0001;
 
+pub const LPT1_MAGIC: [u8; 4] = *b"LPT1";
+pub const LPT1_VERSION: u16 = 1;
+pub const LPT1_FLAG_HAS_T4_VECTORS: u16 = 0x0001;
+pub const LPT1_FLAG_HAS_CALM_GAMMA: u16 = 0x0002;
+pub const LPT1_FLAG_HAS_DEFORMING_CELL: u16 = 0x0004;
+
+const RFC6455_WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+const PROHIBITED_COORDINATE_JSON_KEYS: &[&str] = &[
+    "positions",
+    "coords",
+    "coordinates",
+    "cartesian_positions",
+    "fractional_positions",
+    "scaled_positions",
+    "xyz",
+    "atoms_xyz",
+    "lattice_vectors",
+    "cell_matrix",
+    "velocities",
+    "raw_forces",
+    "on_site_frames",
+    "lpt1_bytes",
+    "on_site_cap",
+];
+
+#[inline]
+const fn pad4(n: usize) -> usize {
+    (n + 3) & !3
+}
+
+/// Fail-closed check ensuring JSON receipts never contain raw 3D coordinates or capability tokens.
+pub fn assert_no_raw_coordinates_json(val: &Value) -> Result<()> {
+    fn walk(v: &Value, path: &str) -> Result<()> {
+        match v {
+            Value::Object(map) => {
+                for (k, child) in map {
+                    let norm = k.trim().to_ascii_lowercase();
+                    if PROHIBITED_COORDINATE_JSON_KEYS.contains(&norm.as_str()) {
+                        bail!("prohibited raw coordinate or secret key '{k}' at {path}.{k}");
+                    }
+                    walk(child, &format!("{path}.{k}"))?;
+                }
+            }
+            Value::Array(arr) => {
+                for (idx, child) in arr.iter().enumerate() {
+                    walk(child, &format!("{path}[{idx}]"))?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(val, "$")
+}
+
+/// In-memory on-site atomic geometry frame for `LPT1` `.lptraj` and loopback WebSocket streaming.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lpt1Frame {
+    pub step: usize,
+    pub commitment_sha256: String,
+    pub cell: [f32; 9],
+    pub atomic_numbers: Vec<u8>,
+    pub positions: Vec<[f32; 3]>,
+    pub f_t4_max_ev_a: f32,
+    pub t4_force_vectors: Option<Vec<[f32; 3]>>,
+    pub calm_gamma: Option<Vec<f32>>,
+}
+
+const PERIODIC_TABLE_Z1_TO_92: [(&str, f64); 92] = [
+    ("H", 1.008),
+    ("He", 4.0026),
+    ("Li", 6.94),
+    ("Be", 9.0122),
+    ("B", 10.81),
+    ("C", 12.011),
+    ("N", 14.007),
+    ("O", 15.999),
+    ("F", 18.998),
+    ("Ne", 20.180),
+    ("Na", 22.990),
+    ("Mg", 24.305),
+    ("Al", 26.982),
+    ("Si", 28.085),
+    ("P", 30.974),
+    ("S", 32.06),
+    ("Cl", 35.45),
+    ("Ar", 39.948),
+    ("K", 39.098),
+    ("Ca", 40.078),
+    ("Sc", 44.956),
+    ("Ti", 47.867),
+    ("V", 50.942),
+    ("Cr", 51.996),
+    ("Mn", 54.938),
+    ("Fe", 55.845),
+    ("Co", 58.933),
+    ("Ni", 58.693),
+    ("Cu", 63.546),
+    ("Zn", 65.38),
+    ("Ga", 69.723),
+    ("Ge", 72.630),
+    ("As", 74.922),
+    ("Se", 78.971),
+    ("Br", 79.904),
+    ("Kr", 83.798),
+    ("Rb", 85.468),
+    ("Sr", 87.62),
+    ("Y", 88.906),
+    ("Zr", 91.224),
+    ("Nb", 92.906),
+    ("Mo", 95.95),
+    ("Tc", 98.0),
+    ("Ru", 101.07),
+    ("Rh", 102.91),
+    ("Pd", 106.42),
+    ("Ag", 107.87),
+    ("Cd", 112.41),
+    ("In", 114.82),
+    ("Sn", 118.71),
+    ("Sb", 121.76),
+    ("Te", 127.60),
+    ("I", 126.90),
+    ("Xe", 131.29),
+    ("Cs", 132.91),
+    ("Ba", 137.33),
+    ("La", 138.91),
+    ("Ce", 140.12),
+    ("Pr", 140.91),
+    ("Nd", 144.24),
+    ("Pm", 145.0),
+    ("Sm", 150.36),
+    ("Eu", 151.96),
+    ("Gd", 157.25),
+    ("Tb", 158.93),
+    ("Dy", 162.50),
+    ("Ho", 164.93),
+    ("Er", 167.26),
+    ("Tm", 168.93),
+    ("Yb", 173.05),
+    ("Lu", 174.97),
+    ("Hf", 178.49),
+    ("Ta", 180.95),
+    ("W", 183.84),
+    ("Re", 186.21),
+    ("Os", 190.23),
+    ("Ir", 192.22),
+    ("Pt", 195.08),
+    ("Au", 196.97),
+    ("Hg", 200.59),
+    ("Tl", 204.38),
+    ("Pb", 207.2),
+    ("Bi", 208.98),
+    ("Po", 209.0),
+    ("At", 210.0),
+    ("Rn", 222.0),
+    ("Fr", 223.0),
+    ("Ra", 226.0),
+    ("Ac", 227.0),
+    ("Th", 232.04),
+    ("Pa", 231.04),
+    ("U", 238.03),
+];
+
+fn symbol_to_atomic_number(sym: &str) -> Option<u8> {
+    PERIODIC_TABLE_Z1_TO_92
+        .iter()
+        .position(|&(s, _)| s == sym)
+        .map(|idx| (idx + 1) as u8)
+}
+
+fn mass_to_atomic_number(mass_amu: f64, is_lj_units: bool) -> Option<u8> {
+    if is_lj_units && (mass_amu - 1.0).abs() < 1e-3 {
+        return Some(18);
+    }
+    let mut best: Option<(u8, f64)> = None;
+    for (idx, &(_, ref_m)) in PERIODIC_TABLE_Z1_TO_92.iter().enumerate() {
+        let diff = (mass_amu - ref_m).abs();
+        if diff <= 1.25 && best.is_none_or(|(_, b)| diff < b) {
+            best = Some(((idx + 1) as u8, diff));
+        }
+    }
+    best.map(|(z, _)| z)
+}
+
+pub fn infer_lammps_atomic_numbers(script_text: &str) -> std::collections::BTreeMap<u32, u8> {
+    let mut map = std::collections::BTreeMap::new();
+    let is_lj = script_text.lines().any(|l| {
+        let t = l.trim();
+        !t.starts_with('#') && t.starts_with("units ") && t.split_whitespace().nth(1) == Some("lj")
+    });
+    for line in script_text.lines() {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let toks: Vec<&str> = trimmed.split_whitespace().collect();
+        if toks.len() >= 3 && toks[0] == "mass" {
+            if let (Ok(ty), Ok(m)) = (toks[1].parse::<u32>(), toks[2].parse::<f64>()) {
+                if let Some(z) = mass_to_atomic_number(m, is_lj) {
+                    map.entry(ty).or_insert(z);
+                }
+            }
+        } else if toks.len() >= 5 && toks[0] == "pair_coeff" && toks[1] == "*" && toks[2] == "*" {
+            let elems: Vec<Option<u8>> = toks[4..]
+                .iter()
+                .map(|&t| {
+                    if t == "NULL" {
+                        Some(0)
+                    } else {
+                        symbol_to_atomic_number(t)
+                    }
+                })
+                .collect();
+            if !elems.is_empty() && elems.iter().all(Option::is_some) {
+                for (i, z_opt) in elems.into_iter().enumerate() {
+                    if let Some(z) = z_opt.filter(|&z| z > 0) {
+                        map.insert((i + 1) as u32, z);
+                    }
+                }
+            }
+        }
+    }
+    map
+}
+
+fn decode_hex_prefix<const N: usize>(hex: &str) -> [u8; N] {
+    let mut out = [0_u8; N];
+    let bytes = hex.trim().as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let hi_idx = i * 2;
+        if hi_idx + 1 >= bytes.len() {
+            break;
+        }
+        let nibble = |b: u8| -> Option<u8> {
+            match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                b'A'..=b'F' => Some(b - b'A' + 10),
+                _ => None,
+            }
+        };
+        if let (Some(hi), Some(lo)) = (nibble(bytes[hi_idx]), nibble(bytes[hi_idx + 1])) {
+            *slot = (hi << 4) | lo;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Encode passive and/or active `Lpt1Frame` sequences into a little-endian, 4-byte-aligned `LPT1` blob.
+pub fn encode_lpt1_trajectory(
+    passive_frames: &[Lpt1Frame],
+    active_frames: &[Lpt1Frame],
+    init_sha256: &str,
+    pbc_mask: u16,
+) -> Result<Vec<u8>> {
+    let anchor = passive_frames
+        .first()
+        .or_else(|| active_frames.first())
+        .ok_or_else(|| anyhow!("LPT1 encoding requires at least one passive or active frame"))?;
+    let n_atoms = anchor.positions.len();
+    if n_atoms == 0 || n_atoms > u16::MAX as usize {
+        bail!("LPT1 atom count {n_atoms} must be within 1..=65535");
+    }
+    if passive_frames.len() > u16::MAX as usize || active_frames.len() > u16::MAX as usize {
+        bail!("LPT1 frame count exceeds u16::MAX");
+    }
+    if passive_frames
+        .iter()
+        .chain(active_frames.iter())
+        .any(|f| f.positions.len() != n_atoms)
+    {
+        bail!("LPT1 frames have inconsistent atom counts");
+    }
+
+    let cell0 = anchor.cell;
+    let pos0 = &anchor.positions;
+    let mut flags: u16 = 0;
+    let mut max_abs_disp: f64 = 0.0;
+
+    for frame in passive_frames.iter().chain(active_frames.iter()) {
+        if frame
+            .t4_force_vectors
+            .as_ref()
+            .is_some_and(|v| v.len() == n_atoms)
+        {
+            flags |= LPT1_FLAG_HAS_T4_VECTORS;
+        }
+        if frame.calm_gamma.as_ref().is_some_and(|g| !g.is_empty()) {
+            flags |= LPT1_FLAG_HAS_CALM_GAMMA;
+        }
+        if frame
+            .cell
+            .iter()
+            .zip(cell0.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-5)
+        {
+            flags |= LPT1_FLAG_HAS_DEFORMING_CELL;
+        }
+        for (p, p0) in frame.positions.iter().zip(pos0.iter()) {
+            for axis in 0..3 {
+                let d = ((p[axis] as f64) - (p0[axis] as f64)).abs();
+                if d > max_abs_disp {
+                    max_abs_disp = d;
+                }
+            }
+        }
+    }
+
+    let pos_scale_a = ((max_abs_disp / 32000.0).max(1e-6)) as f32;
+    let scale_f64 = (pos_scale_a as f64).max(1e-12);
+    let init_prefix12 = decode_hex_prefix::<12>(init_sha256);
+
+    let total_frames = passive_frames.len() + active_frames.len();
+    let per_frame_est =
+        16 + if (flags & LPT1_FLAG_HAS_DEFORMING_CELL) != 0 {
+            36
+        } else {
+            0
+        } + pad4(6 * n_atoms)
+            + if (flags & LPT1_FLAG_HAS_T4_VECTORS) != 0 {
+                pad4(3 * n_atoms)
+            } else {
+                0
+            }
+            + if (flags & LPT1_FLAG_HAS_CALM_GAMMA) != 0 {
+                pad4(n_atoms)
+            } else {
+                0
+            };
+    let mut buf =
+        Vec::with_capacity(32 + pad4(n_atoms) + 36 + 12 * n_atoms + total_frames * per_frame_est);
+
+    // Header (32 B)
+    buf.extend_from_slice(&LPT1_MAGIC);
+    buf.extend_from_slice(&LPT1_VERSION.to_le_bytes());
+    buf.extend_from_slice(&flags.to_le_bytes());
+    buf.extend_from_slice(&(n_atoms as u16).to_le_bytes());
+    buf.extend_from_slice(&(passive_frames.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&(active_frames.len() as u16).to_le_bytes());
+    buf.extend_from_slice(&pbc_mask.to_le_bytes());
+    buf.extend_from_slice(&pos_scale_a.to_le_bytes());
+    buf.extend_from_slice(&init_prefix12);
+
+    // Anchor Block
+    for i in 0..n_atoms {
+        buf.push(anchor.atomic_numbers.get(i).copied().unwrap_or(1));
+    }
+    buf.resize(buf.len() + (pad4(n_atoms) - n_atoms), 0);
+    for &c in &cell0 {
+        buf.extend_from_slice(&c.to_le_bytes());
+    }
+    for p in pos0 {
+        buf.extend_from_slice(&p[0].to_le_bytes());
+        buf.extend_from_slice(&p[1].to_le_bytes());
+        buf.extend_from_slice(&p[2].to_le_bytes());
+    }
+
+    // Keyframes (passive, then active)
+    for frame in passive_frames.iter().chain(active_frames.iter()) {
+        let step_u16 = frame.step.min(u16::MAX as usize) as u16;
+        let mut f_t4_max = frame.f_t4_max_ev_a.max(0.0);
+        if let Some(vecs) = &frame.t4_force_vectors {
+            for v in vecs.iter().take(n_atoms) {
+                let mag = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if mag > f_t4_max {
+                    f_t4_max = mag;
+                }
+            }
+        }
+        let sha_prefix8 = decode_hex_prefix::<8>(&frame.commitment_sha256);
+        buf.extend_from_slice(&step_u16.to_le_bytes());
+        buf.extend_from_slice(&0_u16.to_le_bytes());
+        buf.extend_from_slice(&f_t4_max.to_le_bytes());
+        buf.extend_from_slice(&sha_prefix8);
+
+        if (flags & LPT1_FLAG_HAS_DEFORMING_CELL) != 0 {
+            for &c in &frame.cell {
+                buf.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+
+        let disp_raw = 6 * n_atoms;
+        for (p, p0) in frame.positions.iter().zip(pos0.iter()) {
+            for axis in 0..3 {
+                let d = ((p[axis] as f64) - (p0[axis] as f64)) / scale_f64;
+                let q = d.round().clamp(-32767.0, 32767.0) as i16;
+                buf.extend_from_slice(&q.to_le_bytes());
+            }
+        }
+        buf.resize(buf.len() + (pad4(disp_raw) - disp_raw), 0);
+
+        if (flags & LPT1_FLAG_HAS_T4_VECTORS) != 0 {
+            let t4_raw = 3 * n_atoms;
+            if let Some(vecs) = frame
+                .t4_force_vectors
+                .as_ref()
+                .filter(|v| v.len() == n_atoms && f_t4_max > 1e-12)
+            {
+                for v in vecs {
+                    for &comp in v {
+                        let q = ((comp / f_t4_max) * 127.0).round().clamp(-127.0, 127.0) as i8;
+                        buf.push(q as u8);
+                    }
+                }
+            } else {
+                buf.resize(buf.len() + t4_raw, 0);
+            }
+            buf.resize(buf.len() + (pad4(t4_raw) - t4_raw), 0);
+        }
+
+        if (flags & LPT1_FLAG_HAS_CALM_GAMMA) != 0 {
+            if let Some(gammas) = frame.calm_gamma.as_ref().filter(|g| !g.is_empty()) {
+                for i in 0..n_atoms {
+                    let g = gammas
+                        .get(i)
+                        .or_else(|| gammas.first())
+                        .copied()
+                        .unwrap_or(0.0);
+                    let q = (g / 0.02).round().clamp(0.0, 255.0) as u8;
+                    buf.push(q);
+                }
+            } else {
+                buf.resize(buf.len() + n_atoms, 0);
+            }
+            buf.resize(buf.len() + (pad4(n_atoms) - n_atoms), 0);
+        }
+    }
+
+    if buf.len() % 4 != 0 {
+        bail!(
+            "internal LPT1 alignment error: length {} is not 4-byte aligned",
+            buf.len()
+        );
+    }
+    Ok(buf)
+}
+
+/// Atomically write a local `0600`-permissioned `LPT1` `.lptraj` file.
+pub fn write_lptraj_atomic_0600(path: &Path, lpt1_bytes: &[u8]) -> Result<()> {
+    if lpt1_bytes.len() < 32 || &lpt1_bytes[0..4] != b"LPT1" || !lpt1_bytes.len().is_multiple_of(4)
+    {
+        bail!(
+            "refusing to write malformed LPT1 buffer to '{}'",
+            path.display()
+        );
+    }
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            fs::create_dir_all(p)?;
+            p.to_path_buf()
+        }
+        _ => PathBuf::from("."),
+    };
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("trajectory.lptraj");
+    let tmp_path = parent.join(format!(".{fname}.tmp-{}", uuid::Uuid::new_v4().simple()));
+    let write_res: Result<()> = (|| {
+        #[cfg(unix)]
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut f = fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp_path)
+                .with_context(|| {
+                    format!(
+                        "failed opening temporary LPT1 file '{}'",
+                        tmp_path.display()
+                    )
+                })?;
+            fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
+            f.write_all(lpt1_bytes)?;
+            f.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        {
+            fs::write(&tmp_path, lpt1_bytes)?;
+        }
+        fs::rename(&tmp_path, path).with_context(|| {
+            format!(
+                "failed renaming temporary LPT1 file to '{}'",
+                path.display()
+            )
+        })?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+/// Pure-Rust FIPS 180-4 SHA-1 implementation used solely for RFC-6455 `Sec-WebSocket-Accept`.
+fn sha1_bytes(data: &[u8]) -> [u8; 20] {
+    let mut h0: u32 = 0x6745_2301;
+    let mut h1: u32 = 0xEFCD_AB89;
+    let mut h2: u32 = 0x98BA_DCFE;
+    let mut h3: u32 = 0x1032_5476;
+    let mut h4: u32 = 0xC3D2_E1F0;
+
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0x00);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut w = [0_u32; 80];
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999_u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1_u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC_u32),
+                _ => (b ^ c ^ d, 0xCA62_C1D6_u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h0 = h0.wrapping_add(a);
+        h1 = h1.wrapping_add(b);
+        h2 = h2.wrapping_add(c);
+        h3 = h3.wrapping_add(d);
+        h4 = h4.wrapping_add(e);
+    }
+
+    let mut out = [0_u8; 20];
+    out[0..4].copy_from_slice(&h0.to_be_bytes());
+    out[4..8].copy_from_slice(&h1.to_be_bytes());
+    out[8..12].copy_from_slice(&h2.to_be_bytes());
+    out[12..16].copy_from_slice(&h3.to_be_bytes());
+    out[16..20].copy_from_slice(&h4.to_be_bytes());
+    out
+}
+
+pub fn websocket_accept_key(sec_websocket_key: &str) -> String {
+    use base64::Engine as _;
+    let mut input = String::with_capacity(sec_websocket_key.trim().len() + RFC6455_WS_GUID.len());
+    input.push_str(sec_websocket_key.trim());
+    input.push_str(RFC6455_WS_GUID);
+    base64::engine::general_purpose::STANDARD.encode(sha1_bytes(input.as_bytes()))
+}
+
+pub fn encode_ws_binary_frame(payload: &[u8]) -> Vec<u8> {
+    let len = payload.len();
+    let mut frame = Vec::with_capacity(10 + len);
+    frame.push(0x82); // FIN=1, opcode=0x2 (binary)
+    if len <= 125 {
+        frame.push(len as u8);
+    } else if len <= u16::MAX as usize {
+        frame.push(126);
+        frame.extend_from_slice(&(len as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(len as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Strictly validate that a requested `--on-site-ws` bind address is IPv4/IPv6 loopback (`127.x.x.x` or `[::1]`).
+pub fn parse_strict_loopback_bind_addr(addr_spec: &str) -> Result<std::net::SocketAddr> {
+    let trimmed = addr_spec.trim();
+    if trimmed.is_empty() {
+        bail!("--on-site-ws bind address cannot be empty");
+    }
+    let normalized = if let Some(port_str) = trimmed.strip_prefix("localhost:") {
+        format!("127.0.0.1:{port_str}")
+    } else {
+        trimmed.to_string()
+    };
+    let sock: std::net::SocketAddr = normalized.parse().map_err(|_| {
+        anyhow!(
+            "invalid --on-site-ws bind address '{trimmed}': expected loopback IP:PORT such as 127.0.0.1:7491"
+        )
+    })?;
+    if !sock.ip().is_loopback() || sock.ip().is_unspecified() {
+        bail!(
+            "refusing non-loopback --on-site-ws bind address '{trimmed}': raw on-site 3D coordinates may only bind to loopback (127.0.0.1 or [::1])"
+        );
+    }
+    Ok(sock)
+}
+
+fn mint_onsite_capability_token(explicit_cap: Option<&str>) -> Result<String> {
+    let env_cap = env::var("LUPINE_ONSITE_CAP").ok();
+    let candidate = explicit_cap
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| env_cap.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+    if let Some(tok) = candidate {
+        if tok.len() < 16
+            || !tok
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            bail!("LUPINE_ONSITE_CAP must be >=16 ASCII alphanumeric/'-'/'_' characters");
+        }
+        return Ok(tok.to_string());
+    }
+    use rand::RngCore as _;
+    let mut raw = [0_u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut raw);
+    let mut hex = String::with_capacity(64);
+    for b in raw {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+struct WsSharedState {
+    latest_lpt1: Option<std::sync::Arc<Vec<u8>>>,
+    latest_generation: u64,
+    final_generation: Option<u64>,
+    delivered_final_clients: usize,
+    total_authenticated_deliveries: usize,
+    clients: Vec<std::net::TcpStream>,
+    stopping: bool,
+}
+
+/// Zero-dependency loopback-only RFC-6455 WebSocket server streaming capability-gated `LPT1` binary frames.
+pub struct OnSiteLoopbackWsServer {
+    local_addr: std::net::SocketAddr,
+    cap_token: String,
+    shared: std::sync::Arc<(std::sync::Mutex<WsSharedState>, std::sync::Condvar)>,
+    accept_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl OnSiteLoopbackWsServer {
+    pub fn bind(addr_spec: &str, explicit_cap: Option<&str>) -> Result<Self> {
+        let bind_addr = parse_strict_loopback_bind_addr(addr_spec)?;
+        let cap_token = mint_onsite_capability_token(explicit_cap)?;
+        let listener = std::net::TcpListener::bind(bind_addr).with_context(|| {
+            format!("failed binding loopback on-site WebSocket server on '{bind_addr}'")
+        })?;
+        let local_addr = listener.local_addr()?;
+        if !local_addr.ip().is_loopback() {
+            bail!("bound socket address '{local_addr}' is not loopback");
+        }
+
+        let shared = std::sync::Arc::new((
+            std::sync::Mutex::new(WsSharedState {
+                latest_lpt1: None,
+                latest_generation: 0,
+                final_generation: None,
+                delivered_final_clients: 0,
+                total_authenticated_deliveries: 0,
+                clients: Vec::new(),
+                stopping: false,
+            }),
+            std::sync::Condvar::new(),
+        ));
+        let shared_bg = std::sync::Arc::clone(&shared);
+        let expected_cap = cap_token.clone();
+
+        let accept_thread = std::thread::Builder::new()
+            .name("lupine-onsite-ws".to_string())
+            .spawn(move || {
+                for incoming in listener.incoming() {
+                    let Ok(mut stream) = incoming else {
+                        let (lock, _) = &*shared_bg;
+                        if lock.lock().map_or(true, |st| st.stopping) {
+                            break;
+                        }
+                        continue;
+                    };
+                    {
+                        let (lock, _) = &*shared_bg;
+                        if lock.lock().map_or(true, |st| st.stopping) {
+                            break;
+                        }
+                    }
+                    let _ = stream.set_nodelay(true);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
+                    if Self::handle_upgrade(&mut stream, &expected_cap).is_ok() {
+                        let _ = stream.set_read_timeout(None);
+                        let (lock, cvar) = &*shared_bg;
+                        if let Ok(mut st) = lock.lock() {
+                            if st.stopping {
+                                break;
+                            }
+                            let mut alive = true;
+                            if let Some(ref payload) = st.latest_lpt1 {
+                                let frame = encode_ws_binary_frame(payload);
+                                use std::io::Write as _;
+                                if stream
+                                    .write_all(&frame)
+                                    .and_then(|()| stream.flush())
+                                    .is_ok()
+                                {
+                                    st.total_authenticated_deliveries += 1;
+                                    if st.final_generation == Some(st.latest_generation) {
+                                        st.delivered_final_clients += 1;
+                                    }
+                                    cvar.notify_all();
+                                } else {
+                                    alive = false;
+                                }
+                            }
+                            if alive {
+                                st.clients.push(stream);
+                            }
+                        }
+                    }
+                }
+            })
+            .context("failed spawning loopback on-site WebSocket thread")?;
+
+        Ok(Self {
+            local_addr,
+            cap_token,
+            shared,
+            accept_thread: Some(accept_thread),
+        })
+    }
+
+    fn handle_upgrade(stream: &mut std::net::TcpStream, expected_cap: &str) -> Result<()> {
+        use std::io::{Read as _, Write as _};
+        let mut req_buf = Vec::with_capacity(1024);
+        let mut chunk = [0_u8; 512];
+        while !req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            if req_buf.len() >= 8192 {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                bail!("HTTP header too large");
+            }
+            let n = stream.read(&mut chunk)?;
+            if n == 0 {
+                bail!("client closed before HTTP upgrade completed");
+            }
+            req_buf.extend_from_slice(&chunk[..n]);
+        }
+
+        let header_end = req_buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .unwrap_or(req_buf.len());
+        let text = String::from_utf8_lossy(&req_buf[..header_end]);
+        let mut lines = text.split("\r\n");
+        let req_line = lines.next().unwrap_or("");
+        let mut parts = req_line.split_whitespace();
+        let method = parts.next().unwrap_or("");
+        let target = parts.next().unwrap_or("");
+        if method != "GET" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+            bail!("unsupported method");
+        }
+
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        if path != "/onsite" && path != "/onsite/" {
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+            bail!("unexpected path '{path}'");
+        }
+
+        let provided_cap = query.split('&').find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            (k == "cap").then_some(v)
+        });
+        let cap_ok =
+            provided_cap.is_some_and(|c| constant_time_eq(c.as_bytes(), expected_cap.as_bytes()));
+        if !cap_ok {
+            let _ = stream.write_all(
+                b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden",
+            );
+            let _ = stream.flush();
+            bail!("rejected invalid or missing capability token");
+        }
+
+        let mut ws_key: Option<String> = None;
+        let mut has_upgrade = false;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let k_low = k.trim().to_ascii_lowercase();
+                let v_trim = v.trim();
+                if k_low == "sec-websocket-key" && !v_trim.is_empty() {
+                    ws_key = Some(v_trim.to_string());
+                } else if k_low == "upgrade" && v_trim.to_ascii_lowercase().contains("websocket") {
+                    has_upgrade = true;
+                }
+            }
+        }
+        let Some(sec_key) = ws_key.filter(|_| has_upgrade) else {
+            let _ = stream.write_all(
+                b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+            bail!("missing WebSocket upgrade headers");
+        };
+
+        let accept = websocket_accept_key(&sec_key);
+        let resp = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes())?;
+        stream.flush()?;
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn local_addr(&self) -> std::net::SocketAddr {
+        self.local_addr
+    }
+
+    #[allow(dead_code)]
+    pub fn capability_token(&self) -> &str {
+        &self.cap_token
+    }
+
+    /// Client-only RFC-3986 `#` URL fragment (never transmitted in HTTP requests to cloud servers).
+    pub fn fragment(&self) -> String {
+        format!("#on_site_ws={}&cap={}", self.local_addr, self.cap_token)
+    }
+
+    /// Update the latest `LPT1` binary trajectory and push an RFC-6455 binary frame (`0x82`)
+    /// to all currently connected authenticated loopback clients.
+    pub fn publish(&self, lpt1_bytes: Vec<u8>, is_final: bool) {
+        let frame = encode_ws_binary_frame(&lpt1_bytes);
+        let arc_payload = std::sync::Arc::new(lpt1_bytes);
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut st) = lock.lock() {
+            st.latest_generation += 1;
+            let gen = st.latest_generation;
+            if is_final {
+                st.final_generation = Some(gen);
+            }
+            st.latest_lpt1 = Some(arc_payload);
+            let mut delivered_now = 0_usize;
+            st.clients.retain_mut(|client| {
+                use std::io::Write as _;
+                if client
+                    .write_all(&frame)
+                    .and_then(|()| client.flush())
+                    .is_ok()
+                {
+                    delivered_now += 1;
+                    true
+                } else {
+                    false
+                }
+            });
+            st.total_authenticated_deliveries += delivered_now;
+            if is_final {
+                st.delivered_final_clients += delivered_now;
+            }
+            cvar.notify_all();
+        }
+    }
+
+    /// Wait until at least one authenticated loopback client receives the final `LPT1` binary frame.
+    pub fn wait_for_final_delivery(&self, timeout: std::time::Duration) -> Result<usize> {
+        let deadline = Instant::now() + timeout;
+        let (lock, cvar) = &*self.shared;
+        let mut st = lock
+            .lock()
+            .map_err(|_| anyhow!("on-site WebSocket state mutex poisoned"))?;
+        while st.delivered_final_clients == 0 && !st.stopping {
+            let now = Instant::now();
+            if now >= deadline {
+                bail!(
+                    "timed out after {:.1}s waiting for authenticated loopback WebSocket client on {}",
+                    timeout.as_secs_f64(),
+                    self.local_addr
+                );
+            }
+            let (guard, _) = cvar
+                .wait_timeout(st, deadline - now)
+                .map_err(|_| anyhow!("on-site WebSocket condvar poisoned"))?;
+            st = guard;
+        }
+        Ok(st.delivered_final_clients)
+    }
+
+    pub fn shutdown(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        if let Ok(mut st) = lock.lock() {
+            if st.stopping {
+                return;
+            }
+            st.stopping = true;
+            for mut client in st.clients.drain(..) {
+                use std::io::Write as _;
+                let _ = client.write_all(&[0x88, 0x00]);
+                let _ = client.flush();
+                let _ = client.shutdown(std::net::Shutdown::Both);
+            }
+            cvar.notify_all();
+        }
+        let _ = std::net::TcpStream::connect_timeout(
+            &self.local_addr,
+            std::time::Duration::from_millis(50),
+        );
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for OnSiteLoopbackWsServer {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
 pub enum LammpsPluginMode {
     Passive,
@@ -443,17 +1391,25 @@ type DumpStepCommitment = (usize, String, f64);
 
 /// Hash a LAMMPS custom dump (`id type x y z` sorted by id) into per-frame 64-hex
 /// SHA-256 commitments AND exact minimum-image `r_min_a` (working across all pair
-/// and manybody styles) without retaining any raw coordinates in memory or output.
-fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpStepCommitment>)> {
-    let raw = fs::read_to_string(dump_path).with_context(|| {
+/// and manybody styles), optionally capturing in-memory `Lpt1Frame` geometry before
+/// `lupine_commit.dump` is unlinked.
+fn parse_dump_commitments_and_on_site(
+    dump_path: &Path,
+    type_to_z: &std::collections::BTreeMap<u32, u8>,
+    capture_on_site: bool,
+) -> Result<(usize, Vec<DumpStepCommitment>, Vec<Lpt1Frame>)> {
+    let raw_res = fs::read_to_string(dump_path).with_context(|| {
         format!(
             "failed reading temporary LAMMPS dump '{}'",
             dump_path.display()
         )
-    })?;
+    });
+    let _ = fs::remove_file(dump_path);
+    let raw = raw_res?;
     let mut lines = raw.lines();
     let mut atom_count = 0_usize;
     let mut commitments = Vec::new();
+    let mut on_site_frames = Vec::new();
 
     while let Some(line) = lines.next() {
         if line.trim() == "ITEM: TIMESTEP" {
@@ -490,7 +1446,7 @@ fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpS
                 hasher.update(canon_b.join(",").as_bytes());
                 hasher.update(b"\n");
             }
-            let (lx, ly, lz) = if is_triclinic {
+            let (lx, ly, lz, xlo, ylo, zlo, cell) = if is_triclinic {
                 let xy = box_rows[0][2];
                 let xz = box_rows[1][2];
                 let yz = box_rows[2][2];
@@ -498,18 +1454,49 @@ fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpS
                 let xhi = box_rows[0][1] - 0.0_f64.max(xy).max(xz).max(xy + xz);
                 let ylo = box_rows[1][0] - 0.0_f64.min(yz);
                 let yhi = box_rows[1][1] - 0.0_f64.max(yz);
-                (xhi - xlo, yhi - ylo, box_rows[2][1] - box_rows[2][0])
-            } else {
+                let zlo = box_rows[2][0];
+                let zhi = box_rows[2][1];
+                let (ax, by, cz) = (xhi - xlo, yhi - ylo, zhi - zlo);
                 (
-                    box_rows[0][1] - box_rows[0][0],
-                    box_rows[1][1] - box_rows[1][0],
-                    box_rows[2][1] - box_rows[2][0],
+                    ax,
+                    by,
+                    cz,
+                    xlo,
+                    ylo,
+                    zlo,
+                    [
+                        ax as f32, 0.0, 0.0, xy as f32, by as f32, 0.0, xz as f32, yz as f32,
+                        cz as f32,
+                    ],
+                )
+            } else {
+                let (xlo, ylo, zlo) = (box_rows[0][0], box_rows[1][0], box_rows[2][0]);
+                let (lx, ly, lz) = (
+                    box_rows[0][1] - xlo,
+                    box_rows[1][1] - ylo,
+                    box_rows[2][1] - zlo,
+                );
+                (
+                    lx,
+                    ly,
+                    lz,
+                    xlo,
+                    ylo,
+                    zlo,
+                    [
+                        lx as f32, 0.0, 0.0, 0.0, ly as f32, 0.0, 0.0, 0.0, lz as f32,
+                    ],
                 )
             };
 
             let _ = lines.next(); // ITEM: ATOMS id type x y z
             let mut pos_frame: Vec<[f64; 3]> = Vec::with_capacity(n_atoms);
-            for _ in 0..n_atoms {
+            let mut atoms_sorted: Vec<(u64, u8, [f32; 3])> = if capture_on_site {
+                Vec::with_capacity(n_atoms)
+            } else {
+                Vec::new()
+            };
+            for idx in 0..n_atoms {
                 let a_line = lines.next().unwrap_or("");
                 let mut parts = a_line.split_whitespace();
                 let id_tok = parts.next().unwrap_or("0");
@@ -520,6 +1507,23 @@ fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpS
                     .collect();
                 if raw_xyz.len() == 3 {
                     pos_frame.push([raw_xyz[0], raw_xyz[1], raw_xyz[2]]);
+                    if capture_on_site {
+                        let atom_id = id_tok.parse::<u64>().unwrap_or(idx as u64);
+                        let ty_id = ty_tok.parse::<u32>().unwrap_or(1);
+                        let z = type_to_z
+                            .get(&ty_id)
+                            .copied()
+                            .unwrap_or_else(|| ty_id.clamp(1, 118) as u8);
+                        atoms_sorted.push((
+                            atom_id,
+                            z,
+                            [
+                                (raw_xyz[0] - xlo) as f32,
+                                (raw_xyz[1] - ylo) as f32,
+                                (raw_xyz[2] - zlo) as f32,
+                            ],
+                        ));
+                    }
                 }
                 let coords: Vec<String> = raw_xyz
                     .iter()
@@ -558,14 +1562,33 @@ fn parse_dump_commitments_and_rmin(dump_path: &Path) -> Result<(usize, Vec<DumpS
                 99.0
             };
             drop(pos_frame);
-            commitments.push((step, format!("{:x}", hasher.finalize()), r_min));
+            let commitment_sha = format!("{:x}", hasher.finalize());
+            if capture_on_site && atoms_sorted.len() == n_atoms && n_atoms > 0 {
+                atoms_sorted.sort_by_key(|a| a.0);
+                let mut atomic_numbers = Vec::with_capacity(n_atoms);
+                let mut positions = Vec::with_capacity(n_atoms);
+                for (_, z, p) in atoms_sorted {
+                    atomic_numbers.push(z);
+                    positions.push(p);
+                }
+                on_site_frames.push(Lpt1Frame {
+                    step,
+                    commitment_sha256: commitment_sha.clone(),
+                    cell,
+                    atomic_numbers,
+                    positions,
+                    f_t4_max_ev_a: 0.0,
+                    t4_force_vectors: None,
+                    calm_gamma: None,
+                });
+            }
+            commitments.push((step, commitment_sha, r_min));
         }
     }
-    let _ = fs::remove_file(dump_path);
     if atom_count == 0 || commitments.is_empty() {
         bail!("LAMMPS dump yielded zero committed frames");
     }
-    Ok((atom_count, commitments))
+    Ok((atom_count, commitments, on_site_frames))
 }
 
 pub fn list_lammps_literature_presets() -> Vec<LammpsPresetMetadata> {
@@ -1096,6 +2119,27 @@ fn execute_lammps_arm_with_options(
     target_threshold: f64,
     launch_cfg: &LammpsLaunchConfig,
 ) -> Result<(SimArmReport, usize, String)> {
+    let (report, atom_count, ver, _) = execute_lammps_arm_with_options_and_on_site(
+        lmp,
+        base_script,
+        mode,
+        resolved_profile,
+        target_threshold,
+        launch_cfg,
+        false,
+    )?;
+    Ok((report, atom_count, ver))
+}
+
+fn execute_lammps_arm_with_options_and_on_site(
+    lmp: &Path,
+    base_script: &str,
+    mode: LammpsPluginMode,
+    resolved_profile: &str,
+    target_threshold: f64,
+    launch_cfg: &LammpsLaunchConfig,
+    capture_on_site: bool,
+) -> Result<(SimArmReport, usize, String, Vec<Lpt1Frame>)> {
     let calm_halt_limit = launch_cfg.calm_halt_limit;
     let scratch = PrivateScratchDir::create("lupine-lmp")?;
     if base_script.contains("sic_devanathan1998.tersoff.zbl") {
@@ -1111,6 +2155,11 @@ fn execute_lammps_arm_with_options(
         )?;
     }
     let calm_det = detect_grace_calm_source(base_script);
+    let type_to_z = if capture_on_site {
+        infer_lammps_atomic_numbers(base_script)
+    } else {
+        std::collections::BTreeMap::new()
+    };
     let instrumented =
         instrument_lammps_script_with_options(base_script, mode, resolved_profile, calm_halt_limit);
     let script_path = scratch.path.join("run.in");
@@ -1119,13 +2168,26 @@ fn execute_lammps_arm_with_options(
     let (stdout, wall_ms) = run_lammps_command(lmp, &scratch.path, "run.in", launch_cfg)?;
     let lmp_version = detect_lammps_version(&stdout);
     let thermo_rows = parse_lammps_thermo_rows(&stdout)?;
-    let (atom_count, dump_commits) =
-        parse_dump_commitments_and_rmin(&scratch.path.join("lupine_commit.dump"))?;
+    let (atom_count, dump_commits, raw_on_site) = parse_dump_commitments_and_on_site(
+        &scratch.path.join("lupine_commit.dump"),
+        &type_to_z,
+        capture_on_site,
+    )?;
 
     let mut commit_by_step = std::collections::BTreeMap::new();
     for (st, sha, rmin) in &dump_commits {
         commit_by_step.insert(*st, (sha.clone(), *rmin));
     }
+    let mut on_site_by_step = std::collections::BTreeMap::new();
+    for f in raw_on_site {
+        on_site_by_step.insert(f.step, f);
+    }
+    let fallback_on_site = on_site_by_step.values().last().cloned();
+    let mut aligned_on_site = if capture_on_site {
+        Vec::with_capacity(thermo_rows.len())
+    } else {
+        Vec::new()
+    };
     let fallback_entry = dump_commits
         .last()
         .map(|(_, s, r)| (s.clone(), *r))
@@ -1337,6 +2399,20 @@ fn execute_lammps_arm_with_options(
         prev_pe = Some(row.pe_ev);
         prev_etot = Some(e_ham);
 
+        if capture_on_site {
+            if let Some(mut os_frame) = on_site_by_step
+                .get(&row.step)
+                .cloned()
+                .or_else(|| fallback_on_site.clone())
+            {
+                os_frame.step = row.step;
+                os_frame.commitment_sha256 = commit.clone();
+                if let Some(gamma) = row.calm_gamma {
+                    os_frame.calm_gamma = Some(vec![gamma as f32; atom_count]);
+                }
+                aligned_on_site.push(os_frame);
+            }
+        }
         frames.push(SimFrameRecord {
             step: row.step,
             sim_time_fs: round6(row.time_ps * 1000.0),
@@ -1408,7 +2484,7 @@ fn execute_lammps_arm_with_options(
         frames,
         interventions: (mode == LammpsPluginMode::Active).then_some(interventions),
     };
-    Ok((report, atom_count, lmp_version))
+    Ok((report, atom_count, lmp_version, aligned_on_site))
 }
 
 #[allow(dead_code)]
@@ -1437,6 +2513,27 @@ pub fn run_lammps_single_attach_with_config(
     profile: LammpsProblemProfile,
     launch_cfg: &LammpsLaunchConfig,
 ) -> Result<Value> {
+    let (receipt, _) = run_lammps_single_attach_with_on_site(
+        lmp_binary,
+        input_script,
+        preset,
+        mode,
+        profile,
+        launch_cfg,
+        false,
+    )?;
+    Ok(receipt)
+}
+
+pub fn run_lammps_single_attach_with_on_site(
+    lmp_binary: Option<&Path>,
+    input_script: Option<&Path>,
+    preset: LammpsBenchmarkPreset,
+    mode: LammpsPluginMode,
+    profile: LammpsProblemProfile,
+    launch_cfg: &LammpsLaunchConfig,
+    capture_on_site: bool,
+) -> Result<(Value, Option<Vec<u8>>)> {
     let lmp = discover_lammps_binary(lmp_binary)?;
     let (id, title, formula, script_text) = if let Some(p) = input_script {
         let txt = fs::read_to_string(p)
@@ -1478,15 +2575,26 @@ pub fn run_lammps_single_attach_with_config(
         |m| m.target_threshold,
     );
 
-    let (arm, atom_count, lmp_ver) = execute_lammps_arm_with_options(
+    let (arm, atom_count, lmp_ver, on_site_frames) = execute_lammps_arm_with_options_and_on_site(
         &lmp,
         &script_text,
         mode,
         resolved_prof,
         target,
         launch_cfg,
+        capture_on_site,
     )?;
-    Ok(json!({
+    let lpt1_opt = if capture_on_site && !on_site_frames.is_empty() {
+        let init_sha = &arm.frames[0].structure_commitment_sha256;
+        let bytes = match mode {
+            LammpsPluginMode::Passive => encode_lpt1_trajectory(&on_site_frames, &[], init_sha, 7)?,
+            LammpsPluginMode::Active => encode_lpt1_trajectory(&[], &on_site_frames, init_sha, 7)?,
+        };
+        Some(bytes)
+    } else {
+        None
+    };
+    let receipt = json!({
         "schema": "dev.lupine.simulator-attach-receipt/v1",
         "session_id": id,
         "simulator": "lammps",
@@ -1503,7 +2611,9 @@ pub fn run_lammps_single_attach_with_config(
         "target_threshold": target,
         "lower_is_better": lower_is_better,
         "run": arm,
-    }))
+    });
+    assert_no_raw_coordinates_json(&receipt)?;
+    Ok((receipt, lpt1_opt))
 }
 
 #[allow(dead_code)]
@@ -1781,6 +2891,34 @@ pub fn stream_lammps_side_by_side_comparison_with_config<F>(
 where
     F: FnMut(usize, &str, &Value) -> Result<()>,
 {
+    stream_lammps_side_by_side_comparison_with_on_site(
+        lmp_binary,
+        input_script,
+        preset,
+        profile,
+        comparison_id_override,
+        launch_cfg,
+        stream_every_steps,
+        false,
+        |step_no, suffix, snap, _lpt1| on_checkpoint(step_no, suffix, snap),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn stream_lammps_side_by_side_comparison_with_on_site<F>(
+    lmp_binary: Option<&Path>,
+    input_script: Option<&Path>,
+    preset: LammpsBenchmarkPreset,
+    profile: LammpsProblemProfile,
+    comparison_id_override: Option<&str>,
+    launch_cfg: &LammpsLaunchConfig,
+    stream_every_steps: usize,
+    capture_on_site: bool,
+    mut on_checkpoint: F,
+) -> Result<Value>
+where
+    F: FnMut(usize, &str, &Value, Option<Vec<u8>>) -> Result<()>,
+{
     let lmp = discover_lammps_binary(lmp_binary)?;
     let (default_id, title, formula, script_text) = if let Some(p) = input_script {
         let txt = fs::read_to_string(p)
@@ -1824,58 +2962,64 @@ where
 
     // On single-GPU Kokkos CUDA, run sequentially so VRAM and GPU wall_ms are uncontended;
     // on CPU, run Passive and Active concurrently on two OS threads.
-    let ((passive_full, atom_count_p, lmp_ver), (active_full, atom_count_a, _)) =
-        if launch_cfg.kokkos_cuda {
-            let rp = execute_lammps_arm_with_options(
-                &lmp,
-                &script_text,
-                LammpsPluginMode::Passive,
-                resolved_prof,
-                target,
-                launch_cfg,
-            )?;
-            let ra = execute_lammps_arm_with_options(
-                &lmp,
-                &script_text,
-                LammpsPluginMode::Active,
-                resolved_prof,
-                target,
-                launch_cfg,
-            )?;
-            (rp, ra)
-        } else {
-            std::thread::scope(|s| -> Result<_> {
-                let lmp_ref = &lmp;
-                let script_ref = &script_text;
-                let h_p = s.spawn(move || {
-                    execute_lammps_arm_with_options(
-                        lmp_ref,
-                        script_ref,
-                        LammpsPluginMode::Passive,
-                        resolved_prof,
-                        target,
-                        launch_cfg,
-                    )
-                });
-                let h_a = s.spawn(move || {
-                    execute_lammps_arm_with_options(
-                        lmp_ref,
-                        script_ref,
-                        LammpsPluginMode::Active,
-                        resolved_prof,
-                        target,
-                        launch_cfg,
-                    )
-                });
-                let rp = h_p
-                    .join()
-                    .map_err(|_| anyhow!("Passive LAMMPS worker thread panicked"))??;
-                let ra = h_a
-                    .join()
-                    .map_err(|_| anyhow!("Active LAMMPS worker thread panicked"))??;
-                Ok((rp, ra))
-            })?
-        };
+    let (
+        (passive_full, atom_count_p, lmp_ver, passive_on_site),
+        (active_full, atom_count_a, _, active_on_site),
+    ) = if launch_cfg.kokkos_cuda {
+        let rp = execute_lammps_arm_with_options_and_on_site(
+            &lmp,
+            &script_text,
+            LammpsPluginMode::Passive,
+            resolved_prof,
+            target,
+            launch_cfg,
+            capture_on_site,
+        )?;
+        let ra = execute_lammps_arm_with_options_and_on_site(
+            &lmp,
+            &script_text,
+            LammpsPluginMode::Active,
+            resolved_prof,
+            target,
+            launch_cfg,
+            capture_on_site,
+        )?;
+        (rp, ra)
+    } else {
+        std::thread::scope(|s| -> Result<_> {
+            let lmp_ref = &lmp;
+            let script_ref = &script_text;
+            let h_p = s.spawn(move || {
+                execute_lammps_arm_with_options_and_on_site(
+                    lmp_ref,
+                    script_ref,
+                    LammpsPluginMode::Passive,
+                    resolved_prof,
+                    target,
+                    launch_cfg,
+                    capture_on_site,
+                )
+            });
+            let h_a = s.spawn(move || {
+                execute_lammps_arm_with_options_and_on_site(
+                    lmp_ref,
+                    script_ref,
+                    LammpsPluginMode::Active,
+                    resolved_prof,
+                    target,
+                    launch_cfg,
+                    capture_on_site,
+                )
+            });
+            let rp = h_p
+                .join()
+                .map_err(|_| anyhow!("Passive LAMMPS worker thread panicked"))??;
+            let ra = h_a
+                .join()
+                .map_err(|_| anyhow!("Active LAMMPS worker thread panicked"))??;
+            Ok((rp, ra))
+        })?
+    };
 
     if atom_count_p != atom_count_a {
         bail!("Passive ({atom_count_p}) and Active ({atom_count_a}) atom counts diverged");
@@ -1929,7 +3073,26 @@ where
         }
     };
 
-    let build_doc = |idx: usize, is_final: bool| -> Value {
+    let build_lpt1_slice = |idx: usize| -> Result<Option<Vec<u8>>> {
+        if !capture_on_site || (passive_on_site.is_empty() && active_on_site.is_empty()) {
+            return Ok(None);
+        }
+        let take_p = (idx + 1)
+            .clamp(1, passive_on_site.len().max(1))
+            .min(passive_on_site.len());
+        let take_a = (idx + 1)
+            .clamp(1, active_on_site.len().max(1))
+            .min(active_on_site.len());
+        let bytes = encode_lpt1_trajectory(
+            &passive_on_site[..take_p],
+            &active_on_site[..take_a],
+            init_sha_p,
+            7,
+        )?;
+        Ok(Some(bytes))
+    };
+
+    let build_doc = |idx: usize, is_final: bool| -> Result<Value> {
         let mut p_slice = slice_arm_prefix(&passive_full, idx, is_final);
         let mut a_slice = slice_arm_prefix(&active_full, idx, is_final);
         p_slice.final_primary_metric = round8(primary_for_slice(&p_slice));
@@ -2010,7 +3173,8 @@ where
                 json!(meta.scientific_summary),
             );
         }
-        doc
+        assert_no_raw_coordinates_json(&doc)?;
+        Ok(doc)
     };
 
     for idx in 1..max_idx {
@@ -2028,8 +3192,9 @@ where
             } else {
                 ""
             };
-            let snap = build_doc(idx, false);
-            on_checkpoint(cur_step.max(1), suffix, &snap)?;
+            let snap = build_doc(idx, false)?;
+            let lpt1_slice = build_lpt1_slice(idx)?;
+            on_checkpoint(cur_step.max(1), suffix, &snap, lpt1_slice)?;
         }
     }
 
@@ -2039,8 +3204,9 @@ where
         .map_or(max_idx, |f| f.step)
         .max(passive_full.frames.last().map_or(max_idx, |f| f.step))
         .max(1);
-    let final_doc = build_doc(max_idx, true);
-    on_checkpoint(final_step, "final", &final_doc)?;
+    let final_doc = build_doc(max_idx, true)?;
+    let final_lpt1 = build_lpt1_slice(max_idx)?;
+    on_checkpoint(final_step, "final", &final_doc, final_lpt1)?;
     Ok(final_doc)
 }
 
@@ -2205,5 +3371,250 @@ run 10
             "/opt/grace/kokkos.npz".to_string(),
         ]));
         assert!(args.ends_with(&["-in".to_string(), "run.in".to_string()]));
+    }
+
+    #[test]
+    fn rfc6455_sha1_accept_key_and_non_loopback_rejection_fail_closed() {
+        // Official RFC 6455 Section 1.3 handshake test vector
+        assert_eq!(
+            websocket_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+
+        // Non-loopback bind addresses MUST reject fail-closed so coordinates never bind public NICs
+        for forbidden in [
+            "0.0.0.0:7491",
+            "[::]:7491",
+            "192.168.1.42:7491",
+            "10.0.0.5:7491",
+            "8.8.8.8:7491",
+            "example.invalid:7491",
+        ] {
+            assert!(
+                parse_strict_loopback_bind_addr(forbidden).is_err(),
+                "must reject non-loopback address {forbidden}"
+            );
+            assert!(
+                OnSiteLoopbackWsServer::bind(forbidden, None).is_err(),
+                "server bind must fail closed on {forbidden}"
+            );
+        }
+
+        assert!(parse_strict_loopback_bind_addr("127.0.0.1:7491").is_ok());
+        assert!(parse_strict_loopback_bind_addr("[::1]:7491").is_ok());
+    }
+
+    #[test]
+    fn lpt1_encoding_atomic_0600_write_and_capability_gated_websocket_delivery() {
+        use std::io::{Read as _, Write as _};
+
+        // 5 atoms (odd count exercises pad4(5)=8, pad4(30)=32, pad4(15)=16) + deforming cell + T4 + CALM
+        let init_sha = "deadbeefcafebabe0123456789abcdef0123456789abcdef0123456789abcdef";
+        let frame0 = Lpt1Frame {
+            step: 0,
+            commitment_sha256: init_sha.to_string(),
+            cell: [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0],
+            atomic_numbers: vec![29, 29, 29, 14, 6],
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.8, 1.8, 0.0],
+                [1.8, 0.0, 1.8],
+                [0.0, 1.8, 1.8],
+                [3.6, 3.6, 3.6],
+            ],
+            f_t4_max_ev_a: 0.0,
+            t4_force_vectors: None,
+            calm_gamma: Some(vec![0.20, 0.20, 0.20, 0.40, 0.60]),
+        };
+        let mut frame1_active = frame0.clone();
+        frame1_active.step = 1;
+        frame1_active.commitment_sha256 =
+            "feedface112233445566778899aabbccddeeff00112233445566778899aabbcc".to_string();
+        frame1_active.cell[3] = 0.15; // deforming cell -> flags & 0x0004
+        frame1_active.positions[0] = [0.25, -0.12, 0.08];
+        frame1_active.t4_force_vectors = Some(vec![
+            [0.08, -0.06, 0.0],
+            [0.0, 0.01, 0.0],
+            [-0.02, 0.0, 0.01],
+            [0.0, 0.0, -0.03],
+            [0.01, 0.01, 0.01],
+        ]);
+        frame1_active.calm_gamma = Some(vec![0.40, 0.80, 1.00, 1.50, 2.40]);
+
+        let lpt1 = encode_lpt1_trajectory(
+            std::slice::from_ref(&frame0),
+            &[frame0.clone(), frame1_active],
+            init_sha,
+            7,
+        )
+        .expect("encode LPT1");
+        assert_eq!(lpt1.len() % 4, 0);
+        assert_eq!(&lpt1[0..4], b"LPT1");
+        assert_eq!(u16::from_le_bytes([lpt1[4], lpt1[5]]), 1);
+        let flags = u16::from_le_bytes([lpt1[6], lpt1[7]]);
+        assert_eq!(
+            flags,
+            LPT1_FLAG_HAS_T4_VECTORS | LPT1_FLAG_HAS_CALM_GAMMA | LPT1_FLAG_HAS_DEFORMING_CELL
+        );
+        assert_eq!(u16::from_le_bytes([lpt1[8], lpt1[9]]), 5);
+        assert_eq!(u16::from_le_bytes([lpt1[10], lpt1[11]]), 1);
+        assert_eq!(u16::from_le_bytes([lpt1[12], lpt1[13]]), 2);
+        assert_eq!(u16::from_le_bytes([lpt1[14], lpt1[15]]), 7);
+
+        let scratch = PrivateScratchDir::create("lupine-lpt1-test").unwrap();
+        let traj_path = scratch.path.join("onsite.lptraj");
+        write_lptraj_atomic_0600(&traj_path, &lpt1).expect("atomic 0600 write");
+        assert_eq!(fs::read(&traj_path).unwrap(), lpt1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&traj_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                ".lptraj file must have strict 0600 permissions"
+            );
+        }
+
+        let det_cap = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let mut ws =
+            OnSiteLoopbackWsServer::bind("127.0.0.1:0", Some(det_cap)).expect("bind loopback ws");
+        let addr = ws.local_addr();
+        assert_eq!(
+            ws.fragment(),
+            format!("#on_site_ws=127.0.0.1:{}&cap={det_cap}", addr.port())
+        );
+        ws.publish(lpt1.clone(), true);
+
+        // 1. Wrong capability token must return HTTP 403 Forbidden and zero LPT1 payload
+        {
+            let mut bad_client = std::net::TcpStream::connect(addr).unwrap();
+            let req = format!(
+                "GET /onsite?cap=wrong_token_000000000000 HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            bad_client.write_all(req.as_bytes()).unwrap();
+            let mut resp = Vec::new();
+            bad_client.read_to_end(&mut resp).unwrap();
+            let resp_txt = String::from_utf8_lossy(&resp);
+            assert!(resp_txt.starts_with("HTTP/1.1 403 Forbidden"));
+            assert!(!resp.windows(4).any(|w| w == b"LPT1"));
+        }
+
+        // 2. Valid capability token upgrades to WebSocket and receives opcode 0x82 binary LPT1 frame
+        {
+            let mut ok_client = std::net::TcpStream::connect(addr).unwrap();
+            ok_client
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let req = format!(
+                "GET /onsite?cap={det_cap} HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            );
+            ok_client.write_all(req.as_bytes()).unwrap();
+
+            let mut hdr = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !hdr.windows(4).any(|w| w == b"\r\n\r\n") {
+                ok_client.read_exact(&mut byte).unwrap();
+                hdr.push(byte[0]);
+            }
+            let hdr_str = String::from_utf8_lossy(&hdr);
+            assert!(hdr_str.starts_with("HTTP/1.1 101 Switching Protocols"));
+            assert!(hdr_str.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+
+            let mut fh = [0_u8; 2];
+            ok_client.read_exact(&mut fh).unwrap();
+            assert_eq!(fh[0], 0x82, "expected FIN + binary WebSocket opcode 0x82");
+            let len_code = (fh[1] & 0x7F) as usize;
+            let payload_len = if len_code <= 125 {
+                len_code
+            } else if len_code == 126 {
+                let mut ext = [0_u8; 2];
+                ok_client.read_exact(&mut ext).unwrap();
+                u16::from_be_bytes(ext) as usize
+            } else {
+                let mut ext = [0_u8; 8];
+                ok_client.read_exact(&mut ext).unwrap();
+                u64::from_be_bytes(ext) as usize
+            };
+            assert_eq!(payload_len, lpt1.len());
+            let mut received = vec![0_u8; payload_len];
+            ok_client.read_exact(&mut received).unwrap();
+            assert_eq!(received, lpt1);
+        }
+
+        assert!(
+            ws.wait_for_final_delivery(std::time::Duration::from_secs(2))
+                .unwrap()
+                >= 1
+        );
+        ws.shutdown();
+    }
+
+    #[test]
+    fn coordinate_leak_guard_and_live_lammps_on_site_capture_keep_json_coordinate_free() {
+        assert!(assert_no_raw_coordinates_json(&json!({
+            "schema": SIMULATOR_COMPARISON_SCHEMA,
+            "active_run": {"frames": [{"step": 0, "positions": [[0.0, 0.0, 0.0]]}]}
+        }))
+        .is_err());
+
+        let Ok(lmp) = discover_lammps_binary(None) else {
+            return;
+        };
+        let mini_script = r#"units metal
+atom_style atomic
+boundary p p p
+lattice fcc 3.615
+region simbox block 0 2 0 2 0 2
+create_box 1 simbox
+create_atoms 1 box
+mass 1 63.546
+pair_style morse 6.5
+pair_coeff 1 1 0.3429 1.3588 2.866
+neighbor 1.0 bin
+neigh_modify delay 0 every 1 check yes
+group pka id 1
+displace_atoms pka move 0.25 0.25 0.02 units box
+velocity all set 0.0 0.0 0.0 units box
+velocity pka set 35.0 30.0 4.0 units box
+timestep 0.0020
+fix int_nve all nve
+run 6
+"#;
+        let scratch = PrivateScratchDir::create("lupine-lmp-onsite").unwrap();
+        let script_file = scratch.path.join("in.mini_cu");
+        fs::write(&script_file, mini_script).unwrap();
+
+        let mut final_lpt1: Option<Vec<u8>> = None;
+        let doc = stream_lammps_side_by_side_comparison_with_on_site(
+            Some(&lmp),
+            Some(&script_file),
+            LammpsBenchmarkPreset::CuRecoilCascadeNve,
+            LammpsProblemProfile::MdNve,
+            Some("unit-onsite-cu-zero-leak"),
+            &LammpsLaunchConfig::default(),
+            4,
+            true,
+            |_step_no, suffix, snap, lpt1_opt| {
+                assert_no_raw_coordinates_json(snap)?;
+                if suffix == "final" {
+                    final_lpt1 = lpt1_opt;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_no_raw_coordinates_json(&doc).unwrap();
+        let raw_json = serde_json::to_string(&doc).unwrap();
+        assert!(!raw_json.contains("\"positions\""));
+        assert!(!raw_json.contains("on_site_ws"));
+
+        let blob = final_lpt1.expect("final LPT1 blob captured on site");
+        assert_eq!(&blob[0..4], b"LPT1");
+        assert_eq!(blob.len() % 4, 0);
+        let n_atoms = u16::from_le_bytes([blob[8], blob[9]]) as usize;
+        assert_eq!(n_atoms, 32);
+        // Atom Z inferred from `mass 1 63.546` -> Cu (29)
+        assert_eq!(blob[32], 29);
     }
 }

@@ -309,6 +309,15 @@ enum Commands {
         /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
         #[arg(long, allow_hyphen_values = true)]
         lammps_args: Option<String>,
+        /// Optional local `0600` path for binary `LPT1` `.lptraj` on-site 3D trajectory output (zero cloud upload).
+        #[arg(long)]
+        on_site_traj: Option<PathBuf>,
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT1` streaming.
+        #[arg(long)]
+        on_site_ws: Option<String>,
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        #[arg(long, default_value_t = false)]
+        on_site_ws_once: bool,
     },
     /// Execute a side-by-side `Passive` (unassisted) vs `Active` (With-Lupine) LAMMPS comparison (`dev.lupine.simulator-comparison/v1`).
     CompareLammps {
@@ -350,6 +359,15 @@ enum Commands {
         /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
         #[arg(long, allow_hyphen_values = true)]
         lammps_args: Option<String>,
+        /// Optional local `0600` path for binary `LPT1` `.lptraj` on-site 3D trajectory output (zero cloud upload).
+        #[arg(long)]
+        on_site_traj: Option<PathBuf>,
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT1` streaming.
+        #[arg(long)]
+        on_site_ws: Option<String>,
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        #[arg(long, default_value_t = false)]
+        on_site_ws_once: bool,
     },
 }
 
@@ -1348,20 +1366,42 @@ async fn run_async(cli: Cli) -> Result<()> {
             calm_gamma_limit,
             kokkos_cuda,
             lammps_args,
+            on_site_traj,
+            on_site_ws,
+            on_site_ws_once,
         } => {
+            let mut ws_server = match on_site_ws.as_deref() {
+                Some(addr) => {
+                    let srv = lammps_plugin::OnSiteLoopbackWsServer::bind(addr, None)?;
+                    eprintln!("{}", srv.fragment());
+                    Some(srv)
+                }
+                None => None,
+            };
+            let capture_on_site = on_site_traj.is_some() || ws_server.is_some();
             let launch_cfg = lammps_plugin::LammpsLaunchConfig::from_env_and_cli(
                 kokkos_cuda,
                 lammps_args.as_deref(),
                 calm_gamma_limit,
             );
-            let receipt = lammps_plugin::run_lammps_single_attach_with_config(
+            let (receipt, lpt1_opt) = lammps_plugin::run_lammps_single_attach_with_on_site(
                 lammps_bin.as_deref(),
                 input.as_deref(),
                 preset,
                 mode,
                 profile,
                 &launch_cfg,
+                capture_on_site,
             )?;
+            lammps_plugin::assert_no_raw_coordinates_json(&receipt)?;
+            if let Some(lpt1_bytes) = lpt1_opt {
+                if let Some(ref traj_path) = on_site_traj {
+                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                }
+                if let Some(ref ws) = ws_server {
+                    ws.publish(lpt1_bytes, true);
+                }
+            }
             let pretty = serde_json::to_string_pretty(&receipt)?;
             if let Some(out_path) = output {
                 if let Some(parent) = out_path.parent() {
@@ -1372,6 +1412,12 @@ async fn run_async(cli: Cli) -> Result<()> {
                 fs::write(&out_path, &pretty)?;
             }
             println!("{pretty}");
+            if let Some(ref mut ws) = ws_server {
+                if on_site_ws_once {
+                    ws.wait_for_final_delivery(Duration::from_secs(30))?;
+                }
+                ws.shutdown();
+            }
         }
         Commands::CompareLammps {
             auth,
@@ -1388,7 +1434,19 @@ async fn run_async(cli: Cli) -> Result<()> {
             calm_gamma_limit,
             kokkos_cuda,
             lammps_args,
+            on_site_traj,
+            on_site_ws,
+            on_site_ws_once,
         } => {
+            let mut ws_server = match on_site_ws.as_deref() {
+                Some(addr) => {
+                    let srv = lammps_plugin::OnSiteLoopbackWsServer::bind(addr, None)?;
+                    eprintln!("{}", srv.fragment());
+                    Some(srv)
+                }
+                None => None,
+            };
+            let capture_on_site = on_site_traj.is_some() || ws_server.is_some();
             let launch_cfg = lammps_plugin::LammpsLaunchConfig::from_env_and_cli(
                 kokkos_cuda,
                 lammps_args.as_deref(),
@@ -1398,6 +1456,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                 let client = client.clone();
                 let auth_ref = auth.clone();
                 async move {
+                    lammps_plugin::assert_no_raw_coordinates_json(&snap)?;
                     let base = resolve_worker_url(&auth_ref)?;
                     let manifest_bytes = lammps_plugin::build_simulator_comparison_manifest(&snap)?;
                     let input_sha = sha256_hex(&manifest_bytes);
@@ -1510,11 +1569,12 @@ async fn run_async(cli: Cli) -> Result<()> {
             };
 
             if stream_live {
-                let base_rid = push_run_id.ok_or_else(|| {
-                    anyhow!("--push-run-id <BASE_ID> is required when --stream-live is set")
-                })?;
-                let mut staged_checkpoints: Vec<(usize, String, Value)> = Vec::new();
-                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_config(
+                if push_run_id.is_none() && !capture_on_site {
+                    bail!("--push-run-id <BASE_ID> is required when --stream-live is set without --on-site-ws/--on-site-traj");
+                }
+                let mut staged_checkpoints: Vec<(usize, String, Value, Option<Vec<u8>>)> =
+                    Vec::new();
+                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_on_site(
                     lammps_bin.as_deref(),
                     input.as_deref(),
                     preset,
@@ -1522,11 +1582,18 @@ async fn run_async(cli: Cli) -> Result<()> {
                     comparison_id.as_deref(),
                     &launch_cfg,
                     stream_every_steps,
-                    |step_no, suffix, snap| {
-                        staged_checkpoints.push((step_no, suffix.to_string(), snap.clone()));
+                    capture_on_site,
+                    |step_no, suffix, snap, lpt1_opt| {
+                        staged_checkpoints.push((
+                            step_no,
+                            suffix.to_string(),
+                            snap.clone(),
+                            lpt1_opt,
+                        ));
                         Ok(())
                     },
                 )?;
+                lammps_plugin::assert_no_raw_coordinates_json(&comparison)?;
                 let pretty = serde_json::to_string_pretty(&comparison)?;
                 if let Some(out_path) = &output {
                     if let Some(parent) = out_path.parent() {
@@ -1537,31 +1604,50 @@ async fn run_async(cli: Cli) -> Result<()> {
                     fs::write(out_path, &pretty)?;
                 }
                 let mut receipts = Vec::with_capacity(staged_checkpoints.len());
-                for (idx, (step_no, suffix, snap)) in staged_checkpoints.into_iter().enumerate() {
-                    let tag = if suffix.is_empty() {
-                        String::new()
-                    } else {
-                        format!("-{suffix}")
-                    };
-                    let rid = format!("{base_rid}-s{step_no:04}{tag}");
-                    let rcpt =
-                        push_one_bundle(rid, snap, "lupine-rust-lammps-live-stream-v0.6.0").await?;
-                    receipts.push(rcpt);
-                    if step_delay_ms > 0 && suffix != "final" && idx < 32 {
+                for (idx, (step_no, suffix, snap, lpt1_opt)) in
+                    staged_checkpoints.into_iter().enumerate()
+                {
+                    let is_final = suffix == "final";
+                    if let Some(lpt1_bytes) = lpt1_opt {
+                        if let Some(ref traj_path) = on_site_traj {
+                            lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                        }
+                        if let Some(ref ws) = ws_server {
+                            ws.publish(lpt1_bytes, is_final);
+                        }
+                    }
+                    if let Some(ref base_rid) = push_run_id {
+                        let tag = if suffix.is_empty() {
+                            String::new()
+                        } else {
+                            format!("-{suffix}")
+                        };
+                        let rid = format!("{base_rid}-s{step_no:04}{tag}");
+                        let rcpt =
+                            push_one_bundle(rid, snap, "lupine-rust-lammps-live-stream-v0.6.0")
+                                .await?;
+                        receipts.push(rcpt);
+                    }
+                    if step_delay_ms > 0 && !is_final && idx < 32 {
                         tokio::time::sleep(std::time::Duration::from_millis(step_delay_ms)).await;
                     }
                 }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "stream_base_run_id": base_rid,
-                        "checkpoints_pushed": receipts.len(),
-                        "final_receipt": receipts.last(),
-                        "summary": comparison.get("summary"),
-                    }))?
-                );
+                if let Some(base_rid) = push_run_id {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "stream_base_run_id": base_rid,
+                            "checkpoints_pushed": receipts.len(),
+                            "final_receipt": receipts.last(),
+                            "summary": comparison.get("summary"),
+                        }))?
+                    );
+                } else {
+                    println!("{pretty}");
+                }
             } else {
-                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_config(
+                let mut final_lpt1: Option<Vec<u8>> = None;
+                let comparison = lammps_plugin::stream_lammps_side_by_side_comparison_with_on_site(
                     lammps_bin.as_deref(),
                     input.as_deref(),
                     preset,
@@ -1569,8 +1655,23 @@ async fn run_async(cli: Cli) -> Result<()> {
                     comparison_id.as_deref(),
                     &launch_cfg,
                     usize::MAX / 2,
-                    |_step_no, _suffix, _snap| Ok(()),
+                    capture_on_site,
+                    |_step_no, suffix, _snap, lpt1_opt| {
+                        if suffix == "final" {
+                            final_lpt1 = lpt1_opt;
+                        }
+                        Ok(())
+                    },
                 )?;
+                lammps_plugin::assert_no_raw_coordinates_json(&comparison)?;
+                if let Some(lpt1_bytes) = final_lpt1 {
+                    if let Some(ref traj_path) = on_site_traj {
+                        lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                    }
+                    if let Some(ref ws) = ws_server {
+                        ws.publish(lpt1_bytes, true);
+                    }
+                }
                 let pretty = serde_json::to_string_pretty(&comparison)?;
                 if let Some(out_path) = &output {
                     if let Some(parent) = out_path.parent() {
@@ -1600,6 +1701,12 @@ async fn run_async(cli: Cli) -> Result<()> {
                 } else {
                     println!("{pretty}");
                 }
+            }
+            if let Some(ref mut ws) = ws_server {
+                if on_site_ws_once {
+                    ws.wait_for_final_delivery(Duration::from_secs(30))?;
+                }
+                ws.shutdown();
             }
         }
     }
@@ -1812,6 +1919,33 @@ mod tests {
                     lammps_args.as_deref(),
                     Some("-var model /root/.cache/grace/GRACE-2L-OMAT-medium-ft-E/kokkos.npz")
                 );
+            }
+            other => panic!("unexpected command variant: {other:?}"),
+        }
+
+        let cli_onsite = Cli::try_parse_from([
+            "lupinectl",
+            "compare-lammps",
+            "--on-site-traj",
+            "/tmp/cu_recoil.lptraj",
+            "--on-site-ws",
+            "127.0.0.1:7491",
+            "--on-site-ws-once",
+        ])
+        .expect("--on-site-traj / --on-site-ws / --on-site-ws-once must parse cleanly");
+        match cli_onsite.command {
+            Commands::CompareLammps {
+                on_site_traj,
+                on_site_ws,
+                on_site_ws_once,
+                ..
+            } => {
+                assert_eq!(
+                    on_site_traj.as_deref(),
+                    Some(Path::new("/tmp/cu_recoil.lptraj"))
+                );
+                assert_eq!(on_site_ws.as_deref(), Some("127.0.0.1:7491"));
+                assert!(on_site_ws_once);
             }
             other => panic!("unexpected command variant: {other:?}"),
         }

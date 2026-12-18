@@ -239,6 +239,7 @@ pub struct Desk {
     pub step: Signal<usize>,
     pub playing: Signal<bool>,
     pub checkout_visible: Signal<bool>,
+    pub molecule_ui: crate::ui::molecule::MoleculeUiState,
 }
 
 impl Desk {
@@ -301,6 +302,7 @@ impl Desk {
             step: signal(0),
             playing: signal(false),
             checkout_visible: signal(visible),
+            molecule_ui: crate::ui::molecule::MoleculeUiState::new(),
         };
         desk.bind_shortcuts();
         effect(move || {
@@ -512,7 +514,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.6.1 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.7.0 release).",
                 );
             });
         });
@@ -528,6 +530,8 @@ impl Desk {
                 self.simulator_comparison.set(Arc::new(comp));
                 self.simulator_metric.set(SimulatorTraceMetric::Primary);
                 self.selected_sim_step.set(end_step);
+                self.molecule_ui.selected_atom.set(None);
+                self.molecule_ui.mode_override.set(None);
                 self.info(format!("Loaded preset '{title}'. {headline}"));
             }
             Err(e) => self.error(e),
@@ -716,16 +720,33 @@ impl Desk {
         self.owner.run(|| {
             spawn(async move {
                 let res = blocking(move || {
-                    simulator::run_live_local_lammps_preset(selected_preset, lmp_path, &cancel)
+                    simulator::run_live_local_lammps_preset_with_lptraj(
+                        selected_preset,
+                        lmp_path,
+                        &cancel,
+                    )
                 })
                 .await
                 .map_err(|_| "Local LAMMPS task stopped unexpectedly.".to_string())
                 .and_then(|r| r);
                 self.simulator_lammps_busy.set(false);
                 match res {
-                    Ok(comp) => {
+                    Ok((comp, maybe_lptraj)) => {
                         let end_step = comp.doc.active_run.steps_executed;
                         let headline = comp.doc.summary.headline.clone();
+                        let comp_id = comp.doc.comparison_id.clone();
+                        if let Some(bytes) = maybe_lptraj
+                            && let Ok(arch) = crate::molecule::LptrajArchive::from_bytes(&bytes)
+                        {
+                            self.molecule_ui
+                                .on_site_lptraj
+                                .set(Some(Arc::new((comp_id, bytes, arch))));
+                            self.molecule_ui.on_site_status.set(Some(
+                                "Live local LAMMPS 3D frames captured in RAM (0700 sandbox unlinked, 0 cloud bytes)."
+                                    .into(),
+                            ));
+                        }
+                        self.molecule_ui.selected_atom.set(None);
                         self.simulator_comparison.set(Arc::new(comp));
                         self.simulator_metric.set(SimulatorTraceMetric::Primary);
                         self.selected_sim_step.set(end_step);

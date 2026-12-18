@@ -429,6 +429,7 @@ pub fn trajectory(desk: Desk) -> CanvasView {
 
 /// The centers are placed using sampled separation. The two circles use the
 /// same scale, with a diameter of one reduced length unit.
+#[allow(dead_code)]
 pub fn dimer(desk: Desk) -> CanvasView {
     let width = signal(0.0_f32);
     canvas(move || {

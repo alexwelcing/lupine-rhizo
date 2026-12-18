@@ -5,6 +5,7 @@ mod charts;
 mod geometry;
 mod lab;
 mod methods;
+pub mod molecule;
 mod precision;
 mod recovery;
 mod simulator;

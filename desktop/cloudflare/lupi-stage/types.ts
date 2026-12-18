@@ -1,0 +1,163 @@
+/**
+ * Shared TypeScript contracts and color palette tokens for Lupine × Lupi Stage.
+ */
+
+export interface NshComponentContext {
+  emit(event: string, data?: unknown): void;
+  setSize(width: number, height: number): void;
+}
+
+export interface NshComponentInstance {
+  element: HTMLElement;
+  setProp(name: string, value: unknown): void;
+  command?(name: string, args: unknown): unknown;
+  destroy?(): void;
+}
+
+export interface NshPlayer {
+  registerComponent(name: string, factory: (ctx: NshComponentContext) => NshComponentInstance): void;
+}
+
+export interface PresetLptrajScene {
+  kind: 'preset_lptraj';
+  preset_id: string;
+  url: string;
+  initial_sha256?: string;
+  problem_profile?: string;
+  system_formula?: string;
+  default_mode?: StageViewMode;
+}
+
+export interface InlineLptrajScene {
+  kind: 'inline_lptraj_b64';
+  b64: string;
+  initial_sha256?: string;
+  problem_profile?: string;
+  system_formula?: string;
+  default_mode?: StageViewMode;
+}
+
+export interface MetalUnitCellScene {
+  kind: 'metal_unit_cell';
+  symbol: string;
+  atomic_number: number;
+  structure: string;
+  a0_angstrom: number;
+  is_afm_b2?: boolean;
+  c11_fp64_gpa: number;
+  c12_fp64_gpa: number;
+  c44_fp64_gpa: number;
+  cprime_fp64_gpa: number;
+  cprime_fp32_gpa: number;
+  cprime_dft_r2scan_gpa?: number | null;
+  born_stable_fp64: boolean;
+  born_stable_fp32: boolean;
+}
+
+export interface DimerScene {
+  kind: 'dimer';
+  atomic_number: number;
+  sigma_angstrom: number;
+  separations_sigma: number[];
+  energies_epsilon: number[];
+}
+
+export interface RedactedInvariantScene {
+  kind: 'redacted_invariant';
+  comparison_id?: string;
+  system_formula?: string;
+  atom_count?: number;
+  initial_sha256?: string;
+}
+
+export type LupiSceneProp =
+  | PresetLptrajScene
+  | InlineLptrajScene
+  | MetalUnitCellScene
+  | DimerScene
+  | RedactedInvariantScene;
+
+export type StageViewMode = 'ghost_diff' | 'split_lockstep' | 'active_only';
+export type CameraPresetName = 'iso' | 'xy' | 'xz' | 'yz' | 'fit';
+
+export interface LupiStateProp {
+  step: number;
+  max_steps: number;
+  mode: StageViewMode;
+  camera_preset: CameraPresetName;
+  camera_nonce: number;
+  selected_atom: number | null;
+  show_unit_cell: boolean;
+  show_t4_vectors: boolean;
+  show_calm_halos: boolean;
+  show_trails: boolean;
+  supercell_100k_scale: boolean;
+  shear_delta: number;
+  shear_magnify: number;
+  calm_gamma: number;
+  passive_r_min_a: number;
+  active_r_min_a: number;
+  born_min_eigen_gpa: number;
+  t4_erasure_mev: number;
+  work_defect_mev: number;
+  ptx_spotlight: unknown;
+  structure_sha256: string;
+}
+
+export interface SelectAtomPayload {
+  index: number;
+  atomic_number: number;
+  symbol: string;
+  disp_a: number;
+  t4_df_ev_a: number;
+  calm_gamma: number;
+}
+
+export interface HudCallout {
+  world: [number, number, number];
+  text: string;
+  tone: 'aqua' | 'apricot' | 'rust' | 'lime' | 'muted';
+  pane?: 'both' | 'left' | 'right';
+}
+
+export const PALETTE = {
+  NIGHT_HEX: '#0b3035',
+  ON_NIGHT_HEX: '#f1faf5',
+  TEAL_HEX: '#096a5e',
+  AQUA_HEX: '#79e6c2',
+  APRICOT_HEX: '#ffb16f',
+  RUST_HEX: '#a94714',
+  LIME_HEX: '#ddf6a7',
+  CELL_SLATE_HEX: '#538080',
+  AQUA: [0x79 / 255, 0xe6 / 255, 0xc2 / 255] as const,
+  APRICOT: [0xff / 255, 0xb1 / 255, 0x6f / 255] as const,
+  RUST: [0xa9 / 255, 0x47 / 255, 0x14 / 255] as const,
+  TEAL: [0x09 / 255, 0x6a / 255, 0x5e / 255] as const,
+  LIME: [0xdd / 255, 0xf6 / 255, 0xa7 / 255] as const,
+  CELL_SLATE: [0x53 / 255, 0x80 / 255, 0x80 / 255] as const,
+  ON_NIGHT: [0xf1 / 255, 0xfa / 255, 0xf5 / 255] as const,
+};
+
+export const DEFAULT_STAGE_STATE: LupiStateProp = {
+  step: 0,
+  max_steps: 100,
+  mode: 'ghost_diff',
+  camera_preset: 'iso',
+  camera_nonce: 0,
+  selected_atom: null,
+  show_unit_cell: true,
+  show_t4_vectors: true,
+  show_calm_halos: true,
+  show_trails: true,
+  supercell_100k_scale: false,
+  shear_delta: 0.003,
+  shear_magnify: 40,
+  calm_gamma: 0.45,
+  passive_r_min_a: 1.52,
+  active_r_min_a: 2.18,
+  born_min_eigen_gpa: 42.0,
+  t4_erasure_mev: 0.0,
+  work_defect_mev: 0.0,
+  ptx_spotlight: null,
+  structure_sha256: '',
+};
