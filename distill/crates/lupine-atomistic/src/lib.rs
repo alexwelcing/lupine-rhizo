@@ -9,8 +9,11 @@
 pub mod calm;
 pub mod cell;
 pub mod elements;
+pub mod isosurface;
+pub mod metrology;
 pub mod parsers;
 pub mod qualifier;
+pub mod topology;
 
 pub use calm::{
     cordero_zbl_contact_ood_proxy, CalmFrameView, CalmSidecarModel, CALM_CALIBRATION_SCHEMA,
@@ -24,6 +27,14 @@ pub use elements::{
     element_or_fallback, format_hill_formula, infer_lammps_type_map_from_script,
     zbl_screening_length_a, zbl_universal_screening_phi, ElementSpec, BOHR_RADIUS_A,
     PERIODIC_TABLE, ZBL_SCREENING_PREFACTOR,
+};
+pub use isosurface::{
+    extract_isosurface_marching_tetrahedra, splat_atom_scalar_field, splat_ion_percolation_density,
+    IsosurfaceMesh, TriclinicScalarGrid,
+};
+pub use metrology::{
+    compute_rdf, measure_angle, measure_dihedral, measure_pair, measure_pair_coords,
+    measure_pair_trajectory, AngleMeasurement, DihedralMeasurement, PairMeasurement, RdfCurve,
 };
 pub use parsers::{
     detect_atomistic_format, merge_lammps_thermo_into_frames, parse_atomistic_bytes,
@@ -41,4 +52,8 @@ pub use qualifier::{
     SimulatorComparisonDoc, SimulatorFrame, SimulatorIntervention, SimulatorSummary,
     DEFAULT_CALM_GAMMA_CAUTION_LIMIT, DEFAULT_CALM_GAMMA_HALT_LIMIT, DEFAULT_MIN_PAIR_DISTANCE_A,
     FOUNDATION_INT32_STRIDE_CEILINGS, SIMULATOR_COMPARISON_SCHEMA, STRUCTURE_COMMITMENT_DOMAIN_V2,
+};
+pub use topology::{
+    analyze_wigner_seitz, classify_local_crystal_phase, CrystalPhase, DefectRole, VacancySite,
+    WignerSeitzResult, WIGNER_SEITZ_DISPLACED_SHELL_FRACTION,
 };
