@@ -274,13 +274,15 @@ fn header(desk: Desk, compact: bool) -> View {
                                 if compact {
                                     "Open"
                                 } else {
-                                    "Open CSV, study or run"
+                                    "Open trajectory, deck or run"
                                 },
                                 false,
                                 Some(Glyph::Open),
                                 move || desk.open_study(),
                             )
-                            .label("Open an energy CSV, saved study, or exported durable run")
+                            .label(
+                                "Open an atomistic trajectory (.extxyz, .lammpstrj, OUTCAR, .lptraj), LAMMPS deck, study, or durable run",
+                            )
                             .disabled(move || desk.file_busy.get()),
                         )
                         .child(
@@ -339,6 +341,7 @@ pub fn root(desk: Desk) -> View {
     view()
         .flex_1()
         .bg(PAPER)
+        .on_file_drop(move |ev: &FileDropEvent| desk.handle_native_file_drop(ev))
         .child(dynamic(move || header(desk, compact.get())))
         .child(banner(desk))
         .child(dynamic(move || {

@@ -1,18 +1,22 @@
-//! Simulator Plugin, Side-by-Side Comparison Workbench, & `lupi.live` 3D Stage (`Lupine Desktop 0.7.0`).
+//! Pure-Rust Bring-Your-Own-Experiment Lab Workbench, Universal `lupinectl` Simulator Guard,
+//! Side-by-Side Comparison Bench, & `lupi.live` 3D Stage (`Lupine Desktop 0.8.0`).
 //!
-//! Shows computational materials scientists how Lupine attaches to running
-//! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
-//! simulations in `passive` (zero-perturbation audit tap) and `active`
-//! (problem-adaptive T4 precision upgrade, mechanical-work backtrack,
-//! cutoff energy continuity, close-contact sub-cycling, Born stability gate,
-//! and cross-architecture second-opinion) modes across 8 published-literature presets.
+//! Empowers materials simulation laboratories to drop/open their own native trajectories
+//! and crystal structures (`.extxyz`, `.xyz`, `.lammpstrj`, `.dump`, VASP `OUTCAR`/`POSCAR`,
+//! `.lptraj`) in 100% pure Rust/WASM (`0` Python, `0` cloud coordinates), or attach
+//! zero-Python `lupinectl` (`qualify`, `watch`, `exec`, `compare-lammps`) to live LAMMPS,
+//! VASP, CP2K, Quantum ESPRESSO, TorchSim, and custom MD simulators.
 
 use super::*;
-use crate::simulator::{
-    LiteraturePreset, OPEN_WEIGHTS_CATALOG, SimulatorComparison, SimulatorIntervention,
-    SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_4arch_factorial,
-    bundled_open_weights_epistemic_study, lammps_attach_snippet, torchsim_attach_snippet,
+use crate::{
+    desk::{ByoCliMode, build_byo_lupinectl_command},
+    simulator::{
+        LiteraturePreset, OPEN_WEIGHTS_CATALOG, SimulatorComparison, SimulatorIntervention,
+        SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_4arch_factorial,
+        bundled_open_weights_epistemic_study, lammps_attach_snippet, torchsim_attach_snippet,
+    },
 };
+use nsh_core::element::input;
 
 fn fmt_metric(v: f64) -> String {
     let s = if v == 0.0 {
@@ -212,15 +216,15 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .flex_wrap()
                                         .gap(px(8.0))
                                         .child(strong(
-                                            "1. 1-Line Live Hook: TorchSim / ASE + GRACE / MACE / UPET",
+                                            "1. Primary: Universal Pure-Rust lupinectl CLI (Zero Python — Any Simulator)",
                                             14.0,
                                             INK,
                                         ))
                                         .child(action(
-                                            "Copy TorchSim plugin",
-                                            false,
+                                            "Copy lupinectl CLI",
+                                            true,
                                             Some(Glyph::Save),
-                                            move || desk.copy_simulator_attach_snippet(true),
+                                            move || desk.copy_simulator_attach_snippet(false),
                                         )),
                                 )
                                 .child(
@@ -229,7 +233,7 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .rounded(px(9.0))
                                         .p(px(12.0))
                                         .child(
-                                            body(torchsim_attach_snippet().trim(), 12.0, ON_NIGHT)
+                                            body(lammps_attach_snippet().trim(), 12.0, ON_NIGHT)
                                                 .line_height(px(17.0)),
                                         ),
                                 ),
@@ -247,15 +251,15 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .flex_wrap()
                                         .gap(px(8.0))
                                         .child(strong(
-                                            "2. LAMMPS Pure-Rust Sidecar (Zero Python)",
+                                            "2. Optional Python Hook: TorchSim / ASE + Open-Weights GRACE / MACE / UPET",
                                             14.0,
                                             INK,
                                         ))
                                         .child(action(
-                                            "Copy LAMMPS commands",
+                                            "Copy Python hook",
                                             false,
                                             Some(Glyph::Save),
-                                            move || desk.copy_simulator_attach_snippet(false),
+                                            move || desk.copy_simulator_attach_snippet(true),
                                         )),
                                 )
                                 .child(
@@ -264,7 +268,7 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .rounded(px(9.0))
                                         .p(px(12.0))
                                         .child(
-                                            body(lammps_attach_snippet().trim(), 12.0, ON_NIGHT)
+                                            body(torchsim_attach_snippet().trim(), 12.0, ON_NIGHT)
                                                 .line_height(px(17.0)),
                                         ),
                                 ),
@@ -1111,10 +1115,303 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
     card
 }
 
-pub fn page(desk: Desk, narrow: bool) -> View {
-    let selector_bar = surface()
-        .p(px(16.0))
-        .gap(px(12.0))
+fn format_badge(tag: &'static str) -> View {
+    view()
+        .bg(WASH)
+        .border_1()
+        .border_color(BORDER)
+        .rounded(px(6.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .child(strong(tag, 11.5, TEAL))
+}
+
+fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
+    let path_focus = signal(false);
+    let cmd_focus = signal(false);
+    let ws_focus = signal(false);
+
+    let lane_1 = view()
+        .flex_1()
+        .min_w(px(260.0))
+        .bg(PAPER)
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(BORDER)
+        .p(px(15.0))
+        .gap(px(10.0))
+        .child(caption("1 · DROP OR OPEN YOUR LAB TRAJECTORY", TEAL))
+        .child(strong(
+            "Instant pure-Rust 3D & T4/CALM qualification",
+            15.0,
+            INK,
+        ))
+        .child(body(
+            "Drag any trajectory or crystal structure anywhere onto this window, or browse from disk. Parsed locally in Rust/WASM — 0 atomic coordinates ever leave your machine.",
+            12.5,
+            MUTED,
+        ))
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(
+                    action(
+                        "Open trajectory or deck…",
+                        true,
+                        Some(Glyph::Open),
+                        move || desk.open_study(),
+                    )
+                    .disabled(move || desk.file_busy.get()),
+                )
+                .child((!cfg!(target_arch = "wasm32")).then(|| {
+                    action(
+                        "Run custom .lmp deck…",
+                        false,
+                        Some(Glyph::Play),
+                        move || desk.open_and_run_custom_lammps_deck(),
+                    )
+                    .disabled(move || desk.simulator_lammps_busy.get() || desk.file_busy.get())
+                })),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(action(
+                    "Try sample lab .extxyz",
+                    false,
+                    Some(Glyph::Play),
+                    move || desk.load_sample_lab_extxyz(),
+                ))
+                .child(action(
+                    "Save sample .extxyz",
+                    false,
+                    Some(Glyph::Save),
+                    move || desk.save_sample_lab_extxyz(),
+                )),
+        );
+
+    let lane_2 = view()
+        .flex_1()
+        .min_w(px(280.0))
+        .bg(PAPER)
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(BORDER)
+        .p(px(15.0))
+        .gap(px(9.0))
+        .selectable(true)
+        .child(caption(
+            "2 · ZERO-PYTHON LUPINECTL CLI (ANY SIMULATOR)",
+            TEAL,
+        ))
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(ByoCliMode::ALL.map(|m| {
+                    switch(
+                        m.label(),
+                        move || desk.byo_cli_mode.get() == m,
+                        move || {
+                            desk.byo_cli_mode.set(m);
+                            if m == ByoCliMode::CompareLammps
+                                && desk.byo_cli_path.get_untracked() == "traj.extxyz"
+                            {
+                                desk.byo_cli_path.set("in.alloy.lmp".into());
+                            } else if m != ByoCliMode::CompareLammps
+                                && desk.byo_cli_path.get_untracked() == "in.alloy.lmp"
+                            {
+                                desk.byo_cli_path.set("traj.extxyz".into());
+                            }
+                        },
+                        false,
+                    )
+                })),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(7.0))
+                .child(
+                    input()
+                        .value(move || desk.byo_cli_path.get())
+                        .placeholder("traj.extxyz, dump.lammpstrj, OUTCAR, or in.alloy.lmp")
+                        .placeholder_color(MUTED)
+                        .label("Your trajectory or input deck path")
+                        .on_focus(move || path_focus.set(true))
+                        .on_blur(move || path_focus.set(false))
+                        .on_change(move |v: &str| desk.byo_cli_path.set(v.to_owned()))
+                        .text_size(px(13.0))
+                        .text_color(INK)
+                        .bg(PANEL)
+                        .px(px(10.0))
+                        .h(px(36.0))
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .rounded(px(7.0))
+                        .border_1()
+                        .border_color(move || if path_focus.get() { FOCUS } else { BORDER })
+                        .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
+                )
+                .child(dynamic(move || {
+                    if desk.byo_cli_mode.get() != ByoCliMode::SuperviseExec {
+                        return None;
+                    }
+                    Some(
+                        input()
+                            .value(move || desk.byo_cli_cmd.get())
+                            .placeholder("mpirun -np 8 vasp_std  or  ./my_cuda_md")
+                            .placeholder_color(MUTED)
+                            .label("Simulator command to supervise")
+                            .on_focus(move || cmd_focus.set(true))
+                            .on_blur(move || cmd_focus.set(false))
+                            .on_change(move |v: &str| desk.byo_cli_cmd.set(v.to_owned()))
+                            .text_size(px(13.0))
+                            .text_color(INK)
+                            .bg(PANEL)
+                            .px(px(10.0))
+                            .h(px(36.0))
+                            .flex_1()
+                            .min_w(px(160.0))
+                            .rounded(px(7.0))
+                            .border_1()
+                            .border_color(move || if cmd_focus.get() { FOCUS } else { BORDER })
+                            .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
+                    )
+                })),
+        )
+        .child(
+            view()
+                .bg(NIGHT)
+                .rounded(px(8.0))
+                .px(px(11.0))
+                .py(px(9.0))
+                .child(
+                    body(
+                        move || {
+                            build_byo_lupinectl_command(
+                                desk.byo_cli_mode.get(),
+                                &desk.byo_cli_path.get(),
+                                &desk.byo_cli_cmd.get(),
+                            )
+                        },
+                        11.5,
+                        ON_NIGHT,
+                    )
+                    .line_height(px(16.0)),
+                ),
+        )
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(action(
+                    "Copy pure-Rust lupinectl",
+                    true,
+                    Some(Glyph::Save),
+                    move || desk.copy_byo_lupinectl_command(),
+                ))
+                .child(action(
+                    "CLI & optional Python hook",
+                    false,
+                    Some(Glyph::Down),
+                    move || {
+                        desk.simulator_attach_open
+                            .set(!desk.simulator_attach_open.get_untracked())
+                    },
+                )),
+        );
+
+    let lane_3 = view()
+        .flex_1()
+        .min_w(px(260.0))
+        .bg(PAPER)
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(BORDER)
+        .p(px(15.0))
+        .gap(px(9.0))
+        .child(caption(
+            "3 · LIVE 127.0.0.1 3D STREAM & CLOUD RECEIPTS",
+            TEAL,
+        ))
+        .child(body(
+            "Streaming lupinectl watch, exec, or compare-lammps on this machine? Paste its loopback token to watch atoms live in 3D (0 cloud bytes), or sync Cloudflare receipts.",
+            12.5,
+            MUTED,
+        ))
+        .child(
+            row()
+                .gap(px(7.0))
+                .child(
+                    input()
+                        .value(move || desk.byo_ws_input.get())
+                        .placeholder("#on_site_ws=127.0.0.1:7491&cap=…")
+                        .placeholder_color(MUTED)
+                        .label("Loopback 127.0.0.1 LPT1 WebSocket token")
+                        .on_focus(move || ws_focus.set(true))
+                        .on_blur(move || ws_focus.set(false))
+                        .on_change(move |v: &str| desk.byo_ws_input.set(v.to_owned()))
+                        .on_submit(move |_: &str| desk.connect_byo_loopback_ws())
+                        .text_size(px(12.5))
+                        .text_color(INK)
+                        .bg(PANEL)
+                        .px(px(10.0))
+                        .h(px(36.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .rounded(px(7.0))
+                        .border_1()
+                        .border_color(move || if ws_focus.get() { FOCUS } else { BORDER })
+                        .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
+                )
+                .child(action(
+                    "Connect 3D",
+                    false,
+                    Some(Glyph::UpRight),
+                    move || desk.connect_byo_loopback_ws(),
+                )),
+        )
+        .child(dynamic(move || {
+            desk.molecule_ui
+                .on_site_status
+                .get()
+                .map(|msg| body(msg, 12.0, TEAL))
+        }))
+        .child(
+            row()
+                .flex_wrap()
+                .gap(px(7.0))
+                .child(
+                    action(
+                        "Sync cloud receipt",
+                        false,
+                        Some(Glyph::Reset),
+                        move || desk.sync_latest_cloud_simulator_session(),
+                    )
+                    .disabled(move || desk.cloud_busy.get()),
+                )
+                .child(switch(
+                    "Live follow (2s)",
+                    move || desk.simulator_live_follow.get(),
+                    move || desk.toggle_live_follow_cloud(),
+                    false,
+                ))
+                .child(action(
+                    "Verify offline",
+                    false,
+                    Some(Glyph::Check),
+                    move || desk.verify_simulator_comparison(),
+                )),
+        );
+
+    surface()
+        .p(px(18.0))
+        .gap(px(14.0))
+        .border_color(TEAL)
         .child(
             row()
                 .justify_between()
@@ -1124,11 +1421,11 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     view()
                         .gap(px(2.0))
                         .child(caption(
-                            "PUBLISHED LITERATURE SCENARIO PRESETS   ·   8 EMPIRICAL BENCHMARKS",
+                            "START WITH YOUR OWN LAB EXPERIMENT   ·   100% PURE RUST / WASM   ·   ZERO PYTHON",
                             TEAL,
                         ))
                         .child(body(
-                            "Select a peer-reviewed materials simulation scenario across TorchSim + Open-Weights MLIPs (GRACE C++/Kokkos & MACE) or pure-Rust LAMMPS, or sync your own attached simulator.",
+                            "Supports LAMMPS, VASP, CP2K, Quantum ESPRESSO, TorchSim, MACE, GRACE, and custom MD trajectories — no Python required.",
                             13.0,
                             MUTED,
                         )),
@@ -1136,25 +1433,201 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .child(
                     row()
                         .flex_wrap()
-                        .gap(px(8.0))
-                        .child(switch(
-                            "Live follow cloud (2s)",
-                            move || desk.simulator_live_follow.get(),
-                            move || desk.toggle_live_follow_cloud(),
-                            false,
+                        .gap(px(6.0))
+                        .child(format_badge(".extxyz / .xyz"))
+                        .child(format_badge(".lammpstrj / .dump"))
+                        .child(format_badge("VASP OUTCAR / POSCAR"))
+                        .child(format_badge(".lptraj"))
+                        .child(format_badge(".lupine.json")),
+                ),
+        )
+        .child(
+            view()
+                .gap(px(13.0))
+                .when(!narrow, |v| v.flex_row().items_stretch())
+                .child(lane_1)
+                .child(lane_2)
+                .child(lane_3),
+        )
+}
+
+fn active_byo_banner(desk: Desk) -> AnyElement {
+    dynamic(move || {
+        let meta = desk.active_byo_summary.get()?;
+        let comp = desk.simulator_comparison.get();
+        let energy_lbl = if meta.has_explicit_energy {
+            "Explicit frame E(t)"
+        } else {
+            "Geometric pair-energy proxy"
+        };
+        let force_lbl = if meta.has_explicit_forces {
+            "Explicit forces F_i"
+        } else {
+            "Kinematic force proxy"
+        };
+        let mut stride_row = row().flex_wrap().items_center().gap(px(7.0));
+        stride_row = stride_row.child(
+            view()
+                .bg(PANEL)
+                .border_1()
+                .border_color(BORDER)
+                .rounded(px(6.0))
+                .px(px(9.0))
+                .py(px(3.5))
+                .child(strong(
+                    format!(
+                        "FP32 ULP @ E_tot: {:.3} meV · {} · {}",
+                        meta.fp32_ulp_at_etot_mev, energy_lbl, force_lbl
+                    ),
+                    11.5,
+                    INK,
+                )),
+        );
+        for chk in &meta.int64_stride_checks {
+            let (bg, fg, txt) = if chk.overflows_int32 {
+                (
+                    PEACH,
+                    RUST,
+                    format!(
+                        "⚠ {} overflows int32 (> {} atoms → int64 required)",
+                        chk.model_family, chk.int32_atom_ceiling
+                    ),
+                )
+            } else {
+                (
+                    PANEL,
+                    TEAL,
+                    format!(
+                        "✓ {} int32 safe (≤ {} atoms)",
+                        chk.model_family, chk.int32_atom_ceiling
+                    ),
+                )
+            };
+            stride_row = stride_row.child(
+                view()
+                    .bg(bg)
+                    .border_1()
+                    .border_color(BORDER)
+                    .rounded(px(6.0))
+                    .px(px(9.0))
+                    .py(px(3.5))
+                    .child(strong(txt, 11.5, fg)),
+            );
+        }
+
+        Some(
+            view()
+                .bg(WASH)
+                .border_1()
+                .border_color(TEAL)
+                .rounded(px(14.0))
+                .overflow_hidden()
+                .p(px(15.0))
+                .gap(px(9.0))
+                .selectable(true)
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(caption(
+                            format!(
+                                "YOUR QUALIFIED LAB EXPERIMENT   ·   {}   ·   {} ATOMS ({})",
+                                meta.format_label.to_uppercase(),
+                                comp.doc.atom_count,
+                                comp.doc.system_formula
+                            ),
+                            TEAL,
                         ))
                         .child(
-                            action(
-                                "Sync attached cloud session",
-                                true,
-                                Some(Glyph::Reset),
-                                move || desk.sync_latest_cloud_simulator_session(),
-                            )
-                            .disabled(move || desk.cloud_busy.get()),
-                        )
+                            row()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .child(action(
+                                    "Save .lupine.json receipt",
+                                    true,
+                                    Some(Glyph::Save),
+                                    move || desk.save(),
+                                ))
+                                .child(action(
+                                    "Save .lptraj 3D archive",
+                                    false,
+                                    Some(Glyph::Save),
+                                    move || desk.save_active_on_site_lptraj(),
+                                ))
+                                .child(action(
+                                    "Copy tailored lupinectl",
+                                    false,
+                                    Some(Glyph::UpRight),
+                                    move || desk.copy_recommended_byo_command(),
+                                )),
+                        ),
+                )
+                .child(strong(
+                    format!("{} — {}", meta.filename, meta.diagnosis_headline),
+                    13.5,
+                    INK,
+                ))
+                .child(stride_row),
+        )
+    })
+}
+
+fn reference_examples_bar(desk: Desk) -> View {
+    surface()
+        .px(px(16.0))
+        .py(px(12.0))
+        .gap(px(11.0))
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(
+                        row()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(caption("REFERENCE EXAMPLES & OPEN-WEIGHTS:", TEAL))
+                            .child(body(
+                                format!(
+                                    "Viewing {} ({} atoms · {})",
+                                    comp.doc.problem_title,
+                                    comp.doc.atom_count,
+                                    comp.source_kind.badge()
+                                ),
+                                12.5,
+                                MUTED,
+                            )),
+                    )
+                }))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(switch(
+                            "Reference examples (8)",
+                            move || desk.simulator_presets_open.get(),
+                            move || {
+                                desk.simulator_presets_open
+                                    .set(!desk.simulator_presets_open.get_untracked())
+                            },
+                            false,
+                        ))
+                        .child(switch(
+                            "Open-weights models (10)",
+                            move || desk.simulator_switchboard_open.get(),
+                            move || {
+                                desk.simulator_switchboard_open
+                                    .set(!desk.simulator_switchboard_open.get_untracked())
+                            },
+                            false,
+                        ))
                         .child((!cfg!(target_arch = "wasm32")).then(|| {
                             action(
-                                "Run live local LAMMPS",
+                                "Run preset in local LAMMPS",
                                 false,
                                 Some(Glyph::Play),
                                 move || desk.run_live_local_lammps_side_by_side(),
@@ -1162,83 +1635,77 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             .disabled(move || desk.simulator_lammps_busy.get())
                         }))
                         .child(action(
-                            "Open-weights models",
-                            false,
-                            Some(Glyph::Down),
-                            move || {
-                                desk.simulator_switchboard_open
-                                    .set(!desk.simulator_switchboard_open.get_untracked())
-                            },
-                        ))
-                        .child(action(
                             "Copy preset CLI",
                             false,
                             Some(Glyph::Save),
                             move || desk.copy_active_preset_cli_command(),
-                        ))
-                        .child(action(
-                            "Attach your simulator",
-                            false,
-                            Some(Glyph::UpRight),
-                            move || {
-                                desk.simulator_attach_open
-                                    .set(!desk.simulator_attach_open.get_untracked())
-                            },
-                        ))
-                        .child(action(
-                            "Verify offline",
-                            false,
-                            Some(Glyph::Check),
-                            move || desk.verify_simulator_comparison(),
                         )),
                 ),
         )
-        .child(
-            row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .child(caption("TORCHSIM + OPEN-WEIGHTS (GRACE / MACE):", TEAL))
-                .children(LiteraturePreset::TORCHSIM.map(|preset| {
-                    switch(
-                        preset.chip_label(),
-                        move || {
-                            desk.simulator_comparison.with(|c| {
-                                c.source_kind == SimulatorSourceKind::BundledPreset(preset)
-                            })
-                        },
-                        move || desk.load_literature_preset(preset),
-                        false,
+        .child(dynamic(move || {
+            if !desk.simulator_presets_open.get() {
+                return None;
+            }
+            Some(
+                view()
+                    .gap(px(9.0))
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_color(LINE)
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(caption("TORCHSIM + OPEN-WEIGHTS (GRACE / MACE):", TEAL))
+                            .children(LiteraturePreset::TORCHSIM.map(|preset| {
+                                switch(
+                                    preset.chip_label(),
+                                    move || {
+                                        desk.simulator_comparison.with(|c| {
+                                            c.source_kind
+                                                == SimulatorSourceKind::BundledPreset(preset)
+                                        })
+                                    },
+                                    move || desk.load_literature_preset(preset),
+                                    false,
+                                )
+                            })),
                     )
-                })),
-        )
-        .child(
-            row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .child(caption("PURE-RUST LAMMPS SIDECAR:", TEAL))
-                .children(LiteraturePreset::LAMMPS.map(|preset| {
-                    switch(
-                        preset.chip_label(),
-                        move || {
-                            desk.simulator_comparison.with(|c| {
-                                c.source_kind == SimulatorSourceKind::BundledPreset(preset)
-                            })
-                        },
-                        move || desk.load_literature_preset(preset),
-                        false,
-                    )
-                })),
-        );
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(caption("PURE-RUST LAMMPS SIDECAR:", TEAL))
+                            .children(LiteraturePreset::LAMMPS.map(|preset| {
+                                switch(
+                                    preset.chip_label(),
+                                    move || {
+                                        desk.simulator_comparison.with(|c| {
+                                            c.source_kind
+                                                == SimulatorSourceKind::BundledPreset(preset)
+                                        })
+                                    },
+                                    move || desk.load_literature_preset(preset),
+                                    false,
+                                )
+                            })),
+                    ),
+            )
+        }))
+}
 
+pub fn page(desk: Desk, narrow: bool) -> View {
     view()
         .gap(px(19.0))
         .child(title(
-            "Simulator plugin & side-by-side bench",
-            "Attach Lupine in passive (observe-only) or active (in-flight precision, work-energy & collision guard) mode to TorchSim and LAMMPS.",
+            "Bring your own experiment & simulator guard",
+            "Qualify your lab's native trajectories in pure Rust (0 Python, 0 cloud coordinates), or attach lupinectl to live LAMMPS, VASP, CP2K, TorchSim, and custom MD runs.",
         ))
-        .child(selector_bar)
+        .child(byo_lab_workbench_card(desk, narrow))
+        .child(active_byo_banner(desk))
+        .child(reference_examples_bar(desk))
         .child(live_cloud_stream_banner(desk))
         .child(open_weights_switchboard_drawer(desk))
         .child(attach_drawer(desk, narrow))

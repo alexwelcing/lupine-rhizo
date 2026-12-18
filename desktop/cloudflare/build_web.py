@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Lupine Desktop 0.7.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2)."""
+"""Build Lupine Desktop 0.8.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2 + BYOE)."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lupine Desktop 0.7.0 · Cloud GPU Lab &amp; 3D Atomistic Stage</title>
+<title>Lupine Desktop 0.8.0 · Pure-Rust Lab BYOE &amp; 3D Atomistic Stage</title>
 <link rel="icon" type="image/svg+xml" href="./lupine.svg">
 <style>
   html, body {
@@ -52,12 +52,12 @@ INDEX_HTML = """<!doctype html>
 <body>
 <div id="app"></div>
 <div id="boot-banner">
-  <strong>Lupine Desktop 0.7.0</strong>
+  <strong>Lupine Desktop 0.8.0</strong>
   <span id="boot-detail">Initializing Native Shell WebAssembly &amp; Lupi 3D Impostor engine…</span>
 </div>
 <script type="module">
   import { createPlayer } from "./nsh.js";
-  import { registerLupiStage } from "./lupi-stage.js";
+  import { registerLupiStage, installLupineGlobalFileDrop } from "./lupi-stage.js";
 
   window.__lupineErrors = [];
   window.__lupineLogs = [];
@@ -82,6 +82,7 @@ INDEX_HTML = """<!doctype html>
     });
     window.__lupinePlayer = player;
     registerLupiStage(player);
+    installLupineGlobalFileDrop(player);
     player.runRust();
     window.__lupineReady = true;
     banner.style.opacity = "0";

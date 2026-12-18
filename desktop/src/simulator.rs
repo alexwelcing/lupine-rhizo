@@ -4,8 +4,9 @@
 //! 1-line live `LupineLiveHook` streaming, pure-Rust LAMMPS `pair_style grace`
 //! `CALM γ` live streaming, and Lean-4-certified 4-architecture `T4 -> T2 -> T1`
 //! epistemic factorial, and 12-kernel `TensorLean` (`arXiv:2612.05654v1`) NVIDIA
-//! Hopper `sm_90` PTX verification, `int64` edge-stride audit, and `lupi.live` 3D
-//! atomistic trajectory stage (`Lupine Desktop 0.7.0`, `dev.lupine.simulator-comparison/v1`).
+//! Hopper `sm_90` PTX verification, `int64` edge-stride audit, pure-Rust BYOE
+//! trajectory/deck lab workbench, and `lupi.live` 3D atomistic trajectory stage
+//! (`Lupine Desktop 0.8.0`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -614,6 +615,7 @@ const FORBIDDEN_RAW_COORDINATE_KEYS: &[&str] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimulatorSourceKind {
     BundledPreset(LiteraturePreset),
+    ByoLocalTrajectory,
     LiveLocalLammps,
     CloudSyncedSession,
     ImportedFile,
@@ -623,6 +625,7 @@ impl SimulatorSourceKind {
     pub fn badge(self) -> &'static str {
         match self {
             Self::BundledPreset(p) => p.badge(),
+            Self::ByoLocalTrajectory => "YOUR LAB EXPERIMENT · PURE-RUST ON-SITE QUALIFIED",
             Self::LiveLocalLammps => "LIVE LOCAL LAMMPS · PURE-RUST SIDECAR",
             Self::CloudSyncedSession => "LIVE CLOUDFLARE SESSION · ATTACHED SIMULATOR",
             Self::ImportedFile => "IMPORTED COMPARISON · OFFLINE VERIFIED",
@@ -1352,14 +1355,17 @@ passive, active, _ = build_open_model_adapters("grace-2l-oam-l", device="cuda")
 }
 
 pub fn lammps_attach_snippet() -> &'static str {
-    r#"# Zero-Python pure-Rust LAMMPS sidecar (supports `pair_style grace/fs` CALM gamma + classical/ZBL decks)
-lupinectl attach-lammps --input in.grace_lammps --mode passive --profile auto
-lupinectl attach-lammps --input in.grace_lammps --mode active  --calm-gamma-limit 2.5
+    r#"# 1. Qualify ANY finished trajectory offline (.extxyz, .lammpstrj, VASP OUTCAR) — 0 Python, 0 cloud coords:
+lupinectl qualify --input traj.extxyz --output qualified.lupine.json --on-site-traj qualified.lptraj
 
-# Lockstep side-by-side comparison + real-time live cloud streaming (raw coordinates stay on site)
+# 2. Supervise ANY running simulator fail-closed (VASP, CP2K, QE, CUDA MD) + stream live 3D on 127.0.0.1:
+lupinectl exec --watch traj.extxyz --calm-gamma-limit 2.5 --min-distance-a 1.45 \
+  --on-site-ws 127.0.0.1:7491 --output guarded.lupine.json -- ./your_simulator --input md.in
+
+# 3. LAMMPS lockstep Passive-vs-Active comparison + live Cloudflare receipt stream:
 LUPINE_WORKER_URL="$LUPINE_URL" LUPINE_TENANT_TOKEN="$LUPINE_TOKEN" \
   lupinectl compare-lammps --input in.grace_lammps --stream-live --calm-gamma-limit 2.5 \
-  --output comparison.lupine.json --push-run-id sim-lammps-01
+  --on-site-ws 127.0.0.1:7491 --output comparison.lupine.json --push-run-id sim-lammps-01
 "#
 }
 
@@ -1956,6 +1962,213 @@ pub fn run_live_local_lammps_preset_with_lptraj(
             obj.insert("scientific_summary".into(), json!(sum));
         }
     }
+    let bytes = record::serialize(&payload)?;
+    let comp =
+        SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)?;
+    Ok((comp, maybe_lptraj))
+}
+
+fn instrument_custom_lammps_deck(
+    script_text: &str,
+    active: bool,
+) -> Result<(&'static str, String), String> {
+    let mut is_relax = false;
+    let mut found_driver = false;
+    let mut dt_val = 0.0020_f64;
+    for raw_line in script_text.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut toks = line.split_whitespace();
+        match toks.next().unwrap_or("") {
+            "minimize" => {
+                is_relax = true;
+                found_driver = true;
+            }
+            "run" => {
+                found_driver = true;
+            }
+            "timestep" => {
+                if let Some(v) = toks.next().and_then(|s| s.parse::<f64>().ok())
+                    && v.is_finite()
+                    && v > 0.0
+                {
+                    dt_val = v;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !found_driver {
+        return Err(
+            "Custom LAMMPS deck must contain at least one `run <steps>` or `minimize ...` command."
+                .into(),
+        );
+    }
+
+    let fmt = if active { "%.17g" } else { "%.7g" };
+    let mut out = String::with_capacity(script_text.len() + 640);
+    let mut injected = false;
+    for raw_line in script_text.lines() {
+        let clean = raw_line.split('#').next().unwrap_or("").trim();
+        let first = clean.split_whitespace().next().unwrap_or("");
+        if matches!(first, "thermo" | "thermo_style" | "thermo_modify") {
+            continue;
+        }
+        if !injected && matches!(first, "run" | "minimize") {
+            injected = true;
+            out.push_str(
+                "compute lupine_fsq all property/atom fx fy fz\n\
+                 variable lupine_fmag atom sqrt(c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3])\n\
+                 variable lupine_fmag2 atom c_lupine_fsq[1]*c_lupine_fsq[1]+c_lupine_fsq[2]*c_lupine_fsq[2]+c_lupine_fsq[3]*c_lupine_fsq[3]\n\
+                 compute lupine_fmax all reduce max v_lupine_fmag\n\
+                 compute lupine_fsum2 all reduce sum v_lupine_fmag2\n\
+                 thermo 1\n\
+                 thermo_style custom step time pe ke etotal c_lupine_fmax c_lupine_fsum2 pxx pyy pzz pxy pxz pyz dt\n",
+            );
+            out.push_str(&format!(
+                "thermo_modify norm no lost error format float {fmt}\n\
+                 dump lupine_commit all custom 1 lupine_commit.dump id type x y z\n\
+                 dump_modify lupine_commit sort id format float %.8f\n"
+            ));
+            if active {
+                if is_relax {
+                    out.push_str("min_modify dmax 0.04 line backtrack\n");
+                } else {
+                    out.push_str(&format!(
+                        "fix lupine_dt_guard all dt/reset 1 NULL {dt_val:.6} 0.015 units box\n"
+                    ));
+                }
+            }
+            if active && first == "minimize" {
+                let toks: Vec<&str> = clean.split_whitespace().collect();
+                if toks.len() >= 5 {
+                    out.push_str(&format!(
+                        "minimize 0.0 {} {} {}\n",
+                        toks[2], toks[3], toks[4]
+                    ));
+                    continue;
+                }
+            }
+        }
+        out.push_str(raw_line);
+        out.push('\n');
+    }
+
+    Ok((if is_relax { "relaxation" } else { "md_nve" }, out))
+}
+
+/// Execute a user-supplied local LAMMPS input script (`in.lammps` / `*.lmp`) side-by-side
+/// (`Passive` vs `Active`) inside a private `0700` sandbox, returning both the coordinate-free
+/// comparison receipt and in-memory `LPT1` 3D trajectory bytes.
+pub fn run_live_local_custom_lammps_deck(
+    deck_name: &str,
+    script_text: &str,
+    executable: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<(SimulatorComparison, Option<Vec<u8>>), String> {
+    let (profile, passive_script) = instrument_custom_lammps_deck(script_text, false)?;
+    let (_, active_script) = instrument_custom_lammps_deck(script_text, true)?;
+    let target = if profile == "relaxation" {
+        0.0020
+    } else {
+        0.50
+    };
+
+    let passive_out =
+        lupine_engines::run_instrumented_lammps(executable.clone(), &passive_script, cancel)?;
+    let ver = passive_out.version.clone();
+    let atoms = passive_out.atom_count;
+    let active_out = lupine_engines::run_instrumented_lammps(executable, &active_script, cancel)?;
+
+    let init_sha_preview = passive_out
+        .commitments
+        .first()
+        .map(|c| c.commitment_sha256.clone())
+        .unwrap_or_default();
+    let maybe_lptraj =
+        lupine_engines::encode_dual_arm_lpt1(&passive_out, &active_out, &init_sha_preview);
+
+    let passive = decode_live_lammps_arm(passive_out, false, profile, target, false)?;
+    let active = decode_live_lammps_arm(active_out, true, profile, target, false)?;
+    let init_sha = passive.frames[0].structure_commitment_sha256.clone();
+
+    let ratio = (passive.final_primary_metric / active.final_primary_metric.max(1e-12)).max(1e-6);
+    let work_ratio = if passive.cumulative_work_defect_mev > 0.0 {
+        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-2)
+    } else {
+        1.0
+    };
+    let t4_prev = passive
+        .t4_erased_step_count
+        .saturating_sub(active.t4_erased_step_count);
+    let iv_count = active.interventions.len();
+    let (metric_key, metric_label, metric_unit) = if profile == "relaxation" {
+        ("f_max_ev_per_a", "Max atomic force f_max", "eV/A")
+    } else {
+        (
+            "abs_energy_drift_mev_per_atom",
+            "Symplectic energy drift |dE|/N",
+            "meV/atom",
+        )
+    };
+    let clean_stem: String = deck_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned();
+    let comp_id = format!(
+        "byo-lammps-{}",
+        if clean_stem.is_empty() {
+            "deck"
+        } else {
+            &clean_stem
+        }
+    );
+
+    let payload = json!({
+        "schema": SIMULATOR_COMPARISON_SCHEMA,
+        "comparison_id": comp_id,
+        "simulator": "lammps",
+        "simulator_version": ver,
+        "problem_profile": profile,
+        "problem_title": format!("Live Local LAMMPS Deck: {deck_name}"),
+        "system_formula": format!("Atoms{atoms}"),
+        "atom_count": atoms,
+        "model_label": format!("Custom LAMMPS Input Deck ({deck_name})"),
+        "second_opinion_label": "FP64 Hamiltonian & Born shear virial monitor",
+        "hardware_label": "Local Workstation CPU (1 MPI rank, 0700 sandbox)",
+        "raw_coordinates_retained_on_site": true,
+        "initial_structure_commitment_sha256": init_sha,
+        "primary_metric_key": metric_key,
+        "primary_metric_label": metric_label,
+        "primary_metric_unit": metric_unit,
+        "target_threshold": target,
+        "lower_is_better": true,
+        "passive_run": passive,
+        "active_run": active,
+        "summary": {
+            "primary_improvement_ratio": (ratio * 10_000.0).round() / 10_000.0,
+            "primary_delta": round8(passive.final_primary_metric - active.final_primary_metric),
+            "steps_saved": passive.steps_executed.saturating_sub(active.steps_executed),
+            "interventions_count": iv_count,
+            "harmful_interventions": usize::from(active.final_primary_metric > passive.final_primary_metric * 1.05 + 1e-9),
+            "t4_erasures_prevented": t4_prev,
+            "work_defect_reduction_ratio": (work_ratio * 10_000.0).round() / 10_000.0,
+            "headline": format!(
+                "Custom local LAMMPS deck '{deck_name}' improved {metric_label} by {:.1}x ({:.4} -> {:.4} {metric_unit}) inside 0700 sandbox.",
+                ratio.max(1.0), passive.final_primary_metric, active.final_primary_metric
+            ),
+        }
+    });
     let bytes = record::serialize(&payload)?;
     let comp =
         SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)?;

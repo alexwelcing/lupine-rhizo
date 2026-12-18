@@ -344,7 +344,23 @@ def exercise(binary, tmp):
     tampered_sim.write_text(json.dumps(mismatch_init), encoding="utf-8")
     app("--verify", tampered_sim, accept=False)
 
-    print("Reference, CSV, partner-lab error geometry, simulator plugin (TorchSim + LAMMPS), durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
+    # Exercise pure-Rust Bring-Your-Own-Experiment (.extxyz -> coordinate-free .lupine.json + LPT1 .lptraj).
+    byo_extxyz = tmp / "fe_cr_ni_vacancy_hop_lab.extxyz"
+    byo_receipt = tmp / "fe_cr_ni_vacancy_hop_lab.lupine.json"
+    byo_lptraj = tmp / "fe_cr_ni_vacancy_hop_lab.lptraj"
+    app("--save-sample-trajectory", byo_extxyz)
+    app("--save-sample-trajectory", byo_extxyz, accept=False)
+    byo_out = app("--qualify", byo_extxyz, byo_receipt, byo_lptraj)
+    require("Extended XYZ (.extxyz), 24 atoms, Fe14Cr5Ni5" in byo_out and "0 raw coordinates" in byo_out,
+            "BYOE .extxyz qualification summary mismatch")
+    byo_ver = app("--verify", byo_receipt)
+    require("24 atoms" in byo_ver and "0 raw coordinates" in byo_ver,
+            "BYOE .lupine.json receipt verification failed")
+    lpt_raw = byo_lptraj.read_bytes()
+    require(len(lpt_raw) >= 32 and lpt_raw[:4] == b"LPT1" and len(lpt_raw) % 4 == 0,
+            "BYOE LPT1 .lptraj binary header or 4-byte alignment invalid")
+
+    print("Reference, CSV, partner-lab error geometry, simulator plugin (TorchSim + LAMMPS + pure-Rust BYOE), durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
     return rows
 
 

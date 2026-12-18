@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker hosting Lupine Desktop 0.7.0 (Rust -> WebAssembly via nsh-platform-web + lupi.live WebGL2 3D stage)
+ * Cloudflare Worker hosting Lupine Desktop 0.8.0 (Rust -> WebAssembly via nsh-platform-web + lupi.live WebGL2 3D stage)
  * and brokering least-privilege durable run inspection & GPU run submission to the
  * Lupine Durable Session Control Plane (`UPSTREAM_CONTROL_URL`) using server-held
  * tenant credentials (`DURABLE_TENANT_BEARER_TOKEN`), plus caller-authenticated
@@ -31,7 +31,7 @@ export default {
       return jsonResponse({
         ok: true,
         service: "lupine-desktop",
-        version: "0.7.0",
+        version: "0.8.0",
         runtime: "nsh-platform-web-wasm32",
         molecule_stage: "lupi-webgl2-raycast-impostor-v1",
         cloud_bridge_configured: Boolean(

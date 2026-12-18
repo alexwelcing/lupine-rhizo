@@ -16,6 +16,7 @@ export interface NshComponentInstance {
 
 export interface NshPlayer {
   registerComponent(name: string, factory: (ctx: NshComponentContext) => NshComponentInstance): void;
+  hostEvent?(event: string, payload?: unknown): void;
 }
 
 export interface PresetLptrajScene {
@@ -102,6 +103,7 @@ export interface LupiStateProp {
   work_defect_mev: number;
   ptx_spotlight: unknown;
   structure_sha256: string;
+  on_site_ws_target: string;
 }
 
 export interface SelectAtomPayload {
@@ -160,4 +162,5 @@ export const DEFAULT_STAGE_STATE: LupiStateProp = {
   work_defect_mev: 0.0,
   ptx_spotlight: null,
   structure_sha256: '',
+  on_site_ws_target: '',
 };

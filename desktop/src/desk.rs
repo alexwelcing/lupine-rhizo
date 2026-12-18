@@ -3,9 +3,11 @@
 //! selecting an environment, or starting Lupine.
 
 use crate::{
+    byo::{self, QualifiedByoExperiment},
     cloud::{self, CloudGpuWorkload, DEFAULT_CLOUD_API_BASE},
     durable::{self, VerifiedDurableRun},
     geometry::{self, GeometrySettings, GeometrySourceKind, GeometryStudy, LAB_EXAMPLE_CSV},
+    molecule::{LptrajArchive, decode_base64_any},
     record,
     simulator::{
         self, SIMULATOR_DURABLE_TASK_ID, SimulatorComparison, SimulatorSourceKind,
@@ -16,7 +18,9 @@ use crate::{
 };
 use lupine_engines::{Config, Engine, Probe, Progress, Receipt, Sample, Status};
 use nsh_core::{
+    element::on_host_event,
     file_dialog::{FileFilter, OpenDialog, SaveDialog},
+    picker::{FilePickRequest, PickedStatus},
     prelude::*,
     storage::Storage,
 };
@@ -203,6 +207,104 @@ pub enum Series {
     Energy,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByoCliMode {
+    QualifyFile,
+    WatchGrowing,
+    SuperviseExec,
+    CompareLammps,
+}
+
+impl ByoCliMode {
+    pub const ALL: [Self; 4] = [
+        Self::QualifyFile,
+        Self::WatchGrowing,
+        Self::SuperviseExec,
+        Self::CompareLammps,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::QualifyFile => "Qualify file",
+            Self::WatchGrowing => "Watch live",
+            Self::SuperviseExec => "Supervise exec",
+            Self::CompareLammps => "LAMMPS 2-arm",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveByoSummary {
+    pub filename: String,
+    pub format_label: String,
+    pub has_explicit_energy: bool,
+    pub has_explicit_forces: bool,
+    pub fp32_ulp_at_etot_mev: f64,
+    pub int64_stride_checks: Vec<byo::Int64StrideCheck>,
+    pub diagnosis_headline: String,
+    pub recommended_lupinectl_cmd: String,
+}
+
+fn stem_for_cli_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return "experiment".into();
+    }
+    let base = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    let stem = base
+        .split_once('.')
+        .map_or(base, |(s, _)| if s.is_empty() { base } else { s });
+    let clean: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if clean.is_empty() {
+        "experiment".into()
+    } else {
+        clean
+    }
+}
+
+pub fn build_byo_lupinectl_command(mode: ByoCliMode, traj_path: &str, sim_cmd: &str) -> String {
+    let raw_path = traj_path.trim();
+    let path = if raw_path.is_empty() {
+        match mode {
+            ByoCliMode::CompareLammps => "in.alloy.lmp",
+            _ => "traj.extxyz",
+        }
+    } else {
+        raw_path
+    };
+    let stem = stem_for_cli_path(path);
+    match mode {
+        ByoCliMode::QualifyFile => format!(
+            "lupinectl qualify --input {path} --output {stem}.lupine.json --on-site-traj {stem}.lptraj"
+        ),
+        ByoCliMode::WatchGrowing => format!(
+            "lupinectl watch --input {path} --calm-gamma-limit 2.5 --min-distance-a 1.45 \\\n  --on-site-ws 127.0.0.1:7491 --output {stem}.lupine.json --on-site-traj {stem}.lptraj"
+        ),
+        ByoCliMode::SuperviseExec => {
+            let cmd = if sim_cmd.trim().is_empty() {
+                "./your_simulator --input md.in"
+            } else {
+                sim_cmd.trim()
+            };
+            format!(
+                "lupinectl exec --watch {path} --calm-gamma-limit 2.5 --min-distance-a 1.45 \\\n  --on-site-ws 127.0.0.1:7491 --output {stem}.lupine.json -- {cmd}"
+            )
+        }
+        ByoCliMode::CompareLammps => format!(
+            "lupinectl compare-lammps --input {path} --calm-gamma-limit 2.5 \\\n  --on-site-ws 127.0.0.1:7491 --output {stem}.lupine.json --on-site-traj {stem}.lptraj"
+        ),
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Desk {
     owner: Owner,
@@ -210,6 +312,7 @@ pub struct Desk {
     pub simulator_comparison: Signal<Arc<SimulatorComparison>>,
     pub simulator_metric: Signal<SimulatorTraceMetric>,
     pub selected_sim_step: Signal<usize>,
+    pub simulator_presets_open: Signal<bool>,
     pub simulator_attach_open: Signal<bool>,
     pub simulator_switchboard_open: Signal<bool>,
     pub simulator_commercial_only: Signal<bool>,
@@ -218,6 +321,13 @@ pub struct Desk {
     pub simulator_live_polling: Signal<bool>,
     pub simulator_live_polls: Signal<u64>,
     pub cloud_sim_runs: Signal<Vec<cloud::CloudRunListItem>>,
+    pub active_byo_summary: Signal<Option<Arc<ActiveByoSummary>>>,
+    pub byo_cli_mode: Signal<ByoCliMode>,
+    pub byo_cli_path: Signal<String>,
+    pub byo_cli_cmd: Signal<String>,
+    pub byo_ws_input: Signal<String>,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    download_nonce: Signal<u64>,
     pub analysis: Signal<Arc<Analysis>>,
     pub geometry_study: Signal<Arc<GeometryStudy>>,
     pub selected_element: Signal<usize>,
@@ -268,6 +378,7 @@ impl Desk {
             simulator_comparison: signal(Arc::new(simulator_comparison)),
             simulator_metric: signal(SimulatorTraceMetric::Primary),
             selected_sim_step: signal(initial_sim_step),
+            simulator_presets_open: signal(false),
             simulator_attach_open: signal(false),
             simulator_switchboard_open: signal(false),
             simulator_commercial_only: signal(false),
@@ -276,6 +387,12 @@ impl Desk {
             simulator_live_polling: signal(false),
             simulator_live_polls: signal(0),
             cloud_sim_runs: signal(Vec::new()),
+            active_byo_summary: signal(None),
+            byo_cli_mode: signal(ByoCliMode::QualifyFile),
+            byo_cli_path: signal("traj.extxyz".into()),
+            byo_cli_cmd: signal("mpirun -np 8 vasp_std".into()),
+            byo_ws_input: signal(String::new()),
+            download_nonce: signal(0),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
             selected_element: signal(selected_element),
@@ -305,6 +422,7 @@ impl Desk {
             molecule_ui: crate::ui::molecule::MoleculeUiState::new(),
         };
         desk.bind_shortcuts();
+        desk.bind_host_drop_events();
         effect(move || {
             if desk.playing.get() {
                 set_interval(Duration::from_millis(80), move || desk.advance(1));
@@ -514,7 +632,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.7.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.8.0 release).",
                 );
             });
         });
@@ -527,15 +645,373 @@ impl Desk {
                 let end_step = comp.doc.active_run.steps_executed;
                 let headline = comp.doc.summary.headline.clone();
                 let title = comp.doc.problem_title.clone();
+                self.active_byo_summary.set(None);
+                self.molecule_ui.on_site_lptraj.set(None);
+                self.molecule_ui.on_site_status.set(None);
                 self.simulator_comparison.set(Arc::new(comp));
                 self.simulator_metric.set(SimulatorTraceMetric::Primary);
                 self.selected_sim_step.set(end_step);
                 self.molecule_ui.selected_atom.set(None);
                 self.molecule_ui.mode_override.set(None);
-                self.info(format!("Loaded preset '{title}'. {headline}"));
+                self.info(format!("Loaded reference example '{title}'. {headline}"));
             }
             Err(e) => self.error(e),
         }
+    }
+
+    fn bind_host_drop_events(self) {
+        on_host_event("openDroppedFileError", move |payload| {
+            let err = payload
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Failed to read dropped file.");
+            self.error(err.to_owned());
+        });
+        on_host_event("openDroppedFile", move |payload| {
+            let name = payload
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("experiment.extxyz")
+                .to_owned();
+            let Some(b64) = payload.get("b64").and_then(|v| v.as_str()) else {
+                self.error(format!("Dropped file '{name}' carried no byte payload."));
+                return;
+            };
+            match decode_base64_any(b64) {
+                Ok(bytes) => self.ingest_named_bytes(name, bytes),
+                Err(err) => self.error(format!("Failed decoding '{name}': {err}")),
+            }
+        });
+    }
+
+    pub fn handle_native_file_drop(self, ev: &FileDropEvent) {
+        if let Some(picked) = ev.files.first() {
+            if picked.status == PickedStatus::TooLarge {
+                self.error(format!(
+                    "'{}' exceeds the 16 MiB window drop limit — run `lupinectl qualify --input` directly for multi-GB dumps.",
+                    picked.name
+                ));
+                return;
+            }
+            self.ingest_named_bytes(picked.name.clone(), picked.data.to_vec());
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(uri) = ev.uris.first() {
+            let raw_path = uri.strip_prefix("file://").unwrap_or(uri.as_str());
+            let decoded_path = percent_decode_path(raw_path);
+            let path = PathBuf::from(&decoded_path);
+            let filename = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("experiment.extxyz")
+                .to_owned();
+            match std::fs::read(&path) {
+                Ok(bytes) => self.ingest_named_bytes(filename, bytes),
+                Err(e) => self.error(format!("Could not read dropped file '{filename}': {e}")),
+            }
+        }
+    }
+
+    fn apply_qualified_byo(self, qualified: QualifiedByoExperiment) {
+        let end_step = qualified.comparison.doc.active_run.steps_executed;
+        let focus_step = qualified
+            .comparison
+            .doc
+            .active_run
+            .interventions
+            .iter()
+            .find(|iv| iv.step > 0)
+            .map(|iv| iv.step.min(end_step))
+            .unwrap_or(end_step);
+        let filename = qualified.filename.clone();
+        let fmt_label = qualified.format_label.clone();
+        let diag = qualified.diagnosis_headline.clone();
+        let atoms = qualified.comparison.doc.atom_count;
+        let formula = qualified.comparison.doc.system_formula.clone();
+
+        self.simulator_live_follow.set(false);
+        self.byo_cli_path.set(filename.clone());
+        self.active_byo_summary.set(Some(Arc::new(ActiveByoSummary {
+            filename: filename.clone(),
+            format_label: fmt_label.clone(),
+            has_explicit_energy: qualified.has_explicit_energy,
+            has_explicit_forces: qualified.has_explicit_forces,
+            fp32_ulp_at_etot_mev: qualified.fp32_ulp_at_etot_mev,
+            int64_stride_checks: qualified.int64_stride_checks,
+            diagnosis_headline: diag.clone(),
+            recommended_lupinectl_cmd: qualified.recommended_lupinectl_cmd,
+        })));
+        self.molecule_ui.on_site_lptraj.set(Some(Arc::new((
+            filename.clone(),
+            qualified.lptraj_bytes,
+            qualified.archive,
+        ))));
+        self.molecule_ui.on_site_status.set(Some(format!(
+            "Qualified '{filename}' locally in pure Rust ({fmt_label} · {atoms} atoms · 0 cloud bytes)."
+        )));
+        self.molecule_ui.selected_atom.set(None);
+        self.molecule_ui.mode_override.set(None);
+        self.simulator_comparison
+            .set(Arc::new(qualified.comparison));
+        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+        self.selected_sim_step.set(focus_step);
+        self.go(Page::Simulator);
+        self.info(format!(
+            "Qualified '{filename}' ({fmt_label}, {formula}, {atoms} atoms, 0 cloud bytes). {diag}"
+        ));
+    }
+
+    pub fn load_sample_lab_extxyz(self) {
+        let (name, txt) = byo::sample_lab_extxyz_fixture();
+        match byo::qualify_byo_experiment(name, txt.as_bytes()) {
+            Ok(qualified) => self.apply_qualified_byo(qualified),
+            Err(err) => self.error(err),
+        }
+    }
+
+    fn trigger_browser_or_native_save(
+        self,
+        default_name: String,
+        filter_label: &'static str,
+        ext: &'static str,
+        mime: &'static str,
+        bytes: Vec<u8>,
+    ) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (filter_label, ext);
+            let b64 = crate::molecule::encode_base64(&bytes);
+            let hash = record::digest(&bytes);
+            let len = bytes.len();
+            self.download_nonce.update(|n| *n = n.wrapping_add(1));
+            let nonce = self.download_nonce.get_untracked();
+            self.molecule_ui.download_request.set(Some((
+                nonce,
+                default_name.clone(),
+                mime.to_owned(),
+                b64,
+            )));
+            if let Ok(utf8) = std::str::from_utf8(&bytes) {
+                let clip = set_clipboard_text(utf8.to_owned());
+                self.owner_task(async move {
+                    let _ = clip.await;
+                });
+            }
+            self.info(format!(
+                "Downloaded {default_name} ({len} bytes, SHA-256 {}…).",
+                &hash[..16]
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = mime;
+            if self.file_busy.get_untracked() {
+                return;
+            }
+            self.file_busy.set(true);
+            let chosen = pick_save_path(
+                SaveDialog::new()
+                    .file_name(&default_name)
+                    .filter(FileFilter::new(filter_label, [ext]))
+                    .button_label("Save"),
+            );
+            self.owner.run(|| {
+                spawn(async move {
+                    let res: Result<Option<(usize, String)>, String> = async {
+                        let Some(path) = chosen.await? else {
+                            return Ok(None);
+                        };
+                        let len = bytes.len();
+                        let sha = record::digest(&bytes);
+                        blocking(move || record::write(&path, &bytes, true))
+                            .await
+                            .map_err(|_| "Save task stopped unexpectedly.")??;
+                        Ok(Some((len, sha)))
+                    }
+                    .await;
+                    self.file_busy.set(false);
+                    match res {
+                        Ok(Some((len, sha))) => self.info(format!(
+                            "Saved {default_name} ({len} bytes, SHA-256 {}…).",
+                            &sha[..16]
+                        )),
+                        Ok(None) => {}
+                        Err(e) => self.error(e),
+                    }
+                });
+            });
+        }
+    }
+
+    pub fn save_sample_lab_extxyz(self) {
+        let (name, txt) = byo::sample_lab_extxyz_fixture();
+        self.trigger_browser_or_native_save(
+            name.to_owned(),
+            "Extended XYZ trajectory",
+            "extxyz",
+            "chemical/x-xyz",
+            txt.as_bytes().to_vec(),
+        );
+    }
+
+    pub fn save_active_on_site_lptraj(self) {
+        let Some((label, bytes)) = self
+            .molecule_ui
+            .on_site_lptraj
+            .with_untracked(|slot| slot.as_ref().map(|a| (a.0.clone(), a.1.clone())))
+        else {
+            self.error(
+                "Open or qualify a local trajectory first to export its binary .lptraj archive.",
+            );
+            return;
+        };
+        let stem = stem_for_cli_path(&label);
+        self.trigger_browser_or_native_save(
+            format!("{stem}.lptraj"),
+            "Lupine LPT1 binary 3D trajectory",
+            "lptraj",
+            "application/octet-stream",
+            bytes,
+        );
+    }
+
+    pub fn copy_byo_lupinectl_command(self) {
+        let cmd = build_byo_lupinectl_command(
+            self.byo_cli_mode.get_untracked(),
+            &self.byo_cli_path.get_untracked(),
+            &self.byo_cli_cmd.get_untracked(),
+        );
+        let clip = set_clipboard_text(cmd);
+        self.owner_task(async move {
+            let _ = clip.await;
+            self.info(
+                "Copied pure-Rust lupinectl command to clipboard (zero Python, zero raw coordinates exported).",
+            );
+        });
+    }
+
+    pub fn copy_recommended_byo_command(self) {
+        let Some(cmd) = self
+            .active_byo_summary
+            .with_untracked(|s| s.as_ref().map(|a| a.recommended_lupinectl_cmd.clone()))
+        else {
+            self.copy_byo_lupinectl_command();
+            return;
+        };
+        let clip = set_clipboard_text(cmd);
+        self.owner_task(async move {
+            let _ = clip.await;
+            self.info("Copied tailored pure-Rust lupinectl command for this experiment.");
+        });
+    }
+
+    pub fn connect_byo_loopback_ws(self) {
+        let raw = self.byo_ws_input.get_untracked();
+        let trimmed = raw.trim().to_owned();
+        if trimmed.is_empty() {
+            self.molecule_ui.on_site_ws_target.set(String::new());
+            self.molecule_ui.on_site_status.set(None);
+            self.info("Cleared manual 127.0.0.1 loopback WebSocket stream target.");
+            return;
+        }
+        if !trimmed.contains("127.0.0.1")
+            && !trimmed.contains("[::1]")
+            && !trimmed.contains("localhost")
+        {
+            self.error(
+                "Refused non-loopback WebSocket host: on-site 3D trajectories only stream over 127.0.0.1 or [::1].",
+            );
+            return;
+        }
+        self.molecule_ui.on_site_ws_target.set(trimmed.clone());
+        self.molecule_ui.on_site_status.set(Some(format!(
+            "Connecting to local 127.0.0.1 LPT1 WebSocket ({trimmed})…"
+        )));
+        self.go(Page::Simulator);
+        self.info(
+            "Connecting 3D stage to your local 127.0.0.1 LPT1 WebSocket stream (0 bytes transit Cloudflare).",
+        );
+    }
+
+    pub fn open_and_run_custom_lammps_deck(self) {
+        if self.simulator_lammps_busy.get_untracked() || self.file_busy.get_untracked() {
+            return;
+        }
+        let picked = pick_files(FilePickRequest::new(false, 1).max_size(4 * 1024 * 1024));
+        self.owner_task(async move {
+            let mut files = picked.await;
+            let Some(file) = files.pop() else {
+                return;
+            };
+            if file.status == PickedStatus::TooLarge {
+                self.error(format!(
+                    "'{}' exceeds 4 MiB LAMMPS script limit.",
+                    file.name
+                ));
+                return;
+            }
+            match String::from_utf8(file.data.to_vec()) {
+                Ok(script_text) => self.run_custom_lammps_deck_text(file.name, script_text),
+                Err(_) => self.error("Selected LAMMPS input deck is not valid UTF-8 text."),
+            }
+        });
+    }
+
+    fn run_custom_lammps_deck_text(self, deck_name: String, script_text: String) {
+        if self.simulator_lammps_busy.get_untracked() {
+            return;
+        }
+        let lmp_path = self.prefs.with_untracked(|p| {
+            let trimmed = p.lammps.trim();
+            (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+        });
+        self.simulator_lammps_busy.set(true);
+        self.info(format!(
+            "Executing your local LAMMPS deck '{deck_name}' side-by-side inside 0700 sandbox…"
+        ));
+        let cancel = self.cancel.get();
+        let label_name = deck_name.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                let res = blocking(move || {
+                    simulator::run_live_local_custom_lammps_deck(
+                        &deck_name,
+                        &script_text,
+                        lmp_path,
+                        &cancel,
+                    )
+                })
+                .await
+                .map_err(|_| "Local custom LAMMPS deck run stopped unexpectedly.".to_string())
+                .and_then(|r| r);
+                self.simulator_lammps_busy.set(false);
+                match res {
+                    Ok((comp, maybe_lptraj)) => {
+                        let end_step = comp.doc.active_run.steps_executed;
+                        let headline = comp.doc.summary.headline.clone();
+                        self.active_byo_summary.set(None);
+                        if let Some(bytes) = maybe_lptraj
+                            && let Ok(arch) = LptrajArchive::from_bytes(&bytes)
+                        {
+                            self.molecule_ui
+                                .on_site_lptraj
+                                .set(Some(Arc::new((label_name.clone(), bytes, arch))));
+                            self.molecule_ui.on_site_status.set(Some(format!(
+                                "Live local LAMMPS deck '{label_name}' 3D frames captured in RAM (0700 sandbox unlinked)."
+                            )));
+                        }
+                        self.molecule_ui.selected_atom.set(None);
+                        self.simulator_comparison.set(Arc::new(comp));
+                        self.simulator_metric.set(SimulatorTraceMetric::Primary);
+                        self.selected_sim_step.set(end_step);
+                        self.go(Page::Simulator);
+                        self.info(headline);
+                    }
+                    Err(e) => self.error(e),
+                }
+            });
+        });
     }
 
     pub fn copy_active_preset_cli_command(self) {
@@ -1366,100 +1842,191 @@ impl Desk {
             return;
         }
         self.file_busy.set(true);
-        let chosen = pick_paths(
-            OpenDialog::files()
-                .title("Open energy pairs in eV, a saved study, or an exported durable run")
-                .filter(FileFilter::new(
-                    "Energy CSV, study or durable run",
-                    ["csv", "json"],
-                ))
-                .button_label("Open"),
-        );
+        let picked = pick_files(FilePickRequest::new(false, 1).max_size(16 * 1024 * 1024));
+        self.owner.run(|| {
+            spawn(async move {
+                let mut files = picked.await;
+                self.file_busy.set(false);
+                let Some(file) = files.pop() else {
+                    return;
+                };
+                if file.status == PickedStatus::TooLarge {
+                    self.error(format!(
+                        "'{}' exceeds the 16 MiB desktop open limit — run `lupinectl qualify --input` directly for multi-GB dumps.",
+                        file.name
+                    ));
+                    return;
+                }
+                self.ingest_named_bytes(file.name, file.data.to_vec());
+            });
+        });
+    }
+
+    pub fn ingest_named_bytes(self, filename: String, data: Vec<u8>) {
+        if data.is_empty() {
+            self.error(format!("'{filename}' is empty."));
+            return;
+        }
+
+        // 1. If a binary LPT1 `.lptraj` matches the currently open SimulatorComparison's
+        //    initial SHA-256 prefix, hydrate Tier-B 3D geometry on the open receipt directly.
+        if data.starts_with(b"LPT1") {
+            let matches_current = self.simulator_comparison.with_untracked(|comp| {
+                LptrajArchive::from_bytes(&data)
+                    .ok()
+                    .filter(|arch| arch.verify_against_comparison(comp).is_ok())
+            });
+            if let Some(archive) = matches_current {
+                let n = archive.header.n_atoms;
+                let sha = archive.header.initial_sha256_prefix_hex();
+                self.molecule_ui.on_site_lptraj.set(Some(Arc::new((
+                    filename.clone(),
+                    data,
+                    archive,
+                ))));
+                let note = format!(
+                    "Attached on-site 3D trajectory '{filename}' ({n} atoms, SHA-256 {sha}…; 0 cloud bytes)."
+                );
+                self.molecule_ui.on_site_status.set(Some(note.clone()));
+                self.go(Page::Simulator);
+                self.info(note);
+                return;
+            }
+        }
+
+        // 2. Custom LAMMPS input decks (`*.lmp`, `in.*`)
+        let lower_name = filename.to_ascii_lowercase();
+        let is_lammps_deck = (lower_name.ends_with(".lmp")
+            || lower_name.starts_with("in.")
+            || lower_name == "lammps.in")
+            && !byo::looks_like_byo_trajectory(&filename, &data);
+        if is_lammps_deck {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                match String::from_utf8(data) {
+                    Ok(script_text) => self.run_custom_lammps_deck_text(filename, script_text),
+                    Err(_) => {
+                        self.error(format!("LAMMPS deck '{filename}' is not valid UTF-8 text."))
+                    }
+                }
+                return;
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                self.byo_cli_mode.set(ByoCliMode::CompareLammps);
+                self.byo_cli_path.set(filename.clone());
+                self.go(Page::Simulator);
+                let cmd = build_byo_lupinectl_command(ByoCliMode::CompareLammps, &filename, "");
+                let clip = set_clipboard_text(cmd);
+                self.owner_task(async move {
+                    let _ = clip.await;
+                    self.info(format!(
+                        "Prepared & copied pure-Rust LAMMPS side-by-side command for '{filename}' (run locally with `lupinectl compare-lammps`, or drop its `.lammpstrj` dump here for instant 3D qualification)."
+                    ));
+                });
+                return;
+            }
+        }
+
         enum OpenedDocument {
+            Byo(Box<QualifiedByoExperiment>),
             Simulator(Arc<SimulatorComparison>),
             Study(Analysis, usize, String, bool),
             Geometry(Arc<GeometryStudy>, usize, String, bool),
             Durable(Arc<VerifiedDurableRun>),
             ExperimentReceipt(String),
         }
+
+        self.file_busy.set(true);
         self.owner.run(|| {
             spawn(async move {
-                let result: Result<_, String> = async {
-                    let Some(path) = chosen.await?.and_then(|mut v| v.pop()) else {
-                        return Ok(None);
-                    };
-                    let opened = blocking(move || {
-                        let data = record::read(&path)?;
-                        let csv = path
-                            .extension()
-                            .and_then(|x| x.to_str())
-                            .is_some_and(|v| v.eq_ignore_ascii_case("csv"));
-                        if csv && geometry::is_geometry_csv(&data) {
-                            let geom =
-                                GeometryStudy::from_csv_bytes(&data, GeometrySettings::default())?;
-                            let sel = geom.index_of_element("Au").unwrap_or(0);
-                            return Ok::<_, String>(OpenedDocument::Geometry(
-                                Arc::new(geom),
-                                sel,
-                                record::digest(&data),
-                                true,
-                            ));
-                        }
-                        if !csv && simulator::is_simulator_comparison_json(&data) {
-                            let comp = SimulatorComparison::from_json_bytes(
-                                &data,
-                                SimulatorSourceKind::ImportedFile,
-                                None,
-                            )?;
-                            return Ok::<_, String>(OpenedDocument::Simulator(Arc::new(comp)));
-                        }
-                        if !csv && geometry::is_geometry_study_json(&data) {
-                            let (geom, sel, sha) = GeometryStudy::replay_document(&data)?;
-                            return Ok::<_, String>(OpenedDocument::Geometry(
-                                Arc::new(geom),
-                                sel,
-                                sha,
-                                false,
-                            ));
-                        }
-                        if !csv && durable::is_durable_run_json(&data) {
-                            let verified = durable::replay(&data)?;
-                            return Ok::<_, String>(OpenedDocument::Durable(Arc::new(verified)));
-                        }
-                        if !csv && durable::is_experiment_receipt_json(&data) {
-                            let summary = durable::verify_experiment_receipt_offline(&data, false)?;
-                            return Ok::<_, String>(OpenedDocument::ExperimentReceipt(summary));
-                        }
-                        let (study, index) = if csv {
-                            let study = Analysis::from_csv(&data, Settings::default())?;
-                            let index = if study.local() {
-                                0
-                            } else {
-                                study.index_of(EXAMPLE_FRAME).unwrap_or(0)
-                            };
-                            (study, index)
+                let opened_res = blocking(move || {
+                    if byo::looks_like_byo_trajectory(&filename, &data) {
+                        let qualified = byo::qualify_byo_experiment(&filename, &data)?;
+                        return Ok::<_, String>(OpenedDocument::Byo(Box::new(qualified)));
+                    }
+                    let csv = PathBuf::from(&filename)
+                        .extension()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|v| v.eq_ignore_ascii_case("csv"));
+                    if csv && geometry::is_geometry_csv(&data) {
+                        let geom =
+                            GeometryStudy::from_csv_bytes(&data, GeometrySettings::default())?;
+                        let sel = geom.index_of_element("Au").unwrap_or(0);
+                        return Ok(OpenedDocument::Geometry(
+                            Arc::new(geom),
+                            sel,
+                            record::digest(&data),
+                            true,
+                        ));
+                    }
+                    if !csv && simulator::is_simulator_comparison_json(&data) {
+                        let comp = SimulatorComparison::from_json_bytes(
+                            &data,
+                            SimulatorSourceKind::ImportedFile,
+                            None,
+                        )?;
+                        return Ok(OpenedDocument::Simulator(Arc::new(comp)));
+                    }
+                    if !csv && geometry::is_geometry_study_json(&data) {
+                        let (geom, sel, sha) = GeometryStudy::replay_document(&data)?;
+                        return Ok(OpenedDocument::Geometry(Arc::new(geom), sel, sha, false));
+                    }
+                    if !csv && durable::is_durable_run_json(&data) {
+                        let verified = durable::replay(&data)?;
+                        return Ok(OpenedDocument::Durable(Arc::new(verified)));
+                    }
+                    if !csv && durable::is_experiment_receipt_json(&data) {
+                        let summary = durable::verify_experiment_receipt_offline(&data, false)?;
+                        return Ok(OpenedDocument::ExperimentReceipt(summary));
+                    }
+                    if csv {
+                        let study = Analysis::from_csv(&data, Settings::default())?;
+                        let index = if study.local() {
+                            0
                         } else {
-                            record::replay(&data)?
+                            study.index_of(EXAMPLE_FRAME).unwrap_or(0)
                         };
-                        Ok(OpenedDocument::Study(
+                        return Ok(OpenedDocument::Study(
                             study,
                             index,
                             record::digest(&data),
-                            csv,
-                        ))
-                    })
-                    .await
-                    .map_err(|_| "Replay task stopped unexpectedly.")??;
-                    Ok(Some(opened))
-                }
-                .await;
+                            true,
+                        ));
+                    }
+                    match record::replay(&data) {
+                        Ok((study, index)) => Ok(OpenedDocument::Study(
+                            study,
+                            index,
+                            record::digest(&data),
+                            false,
+                        )),
+                        Err(study_err) => {
+                            if let Ok(qualified) = byo::qualify_byo_experiment(&filename, &data) {
+                                Ok(OpenedDocument::Byo(Box::new(qualified)))
+                            } else {
+                                Err(format!(
+                                    "Could not recognize '{filename}' as an atomistic trajectory (.extxyz, .xyz, .lammpstrj, OUTCAR, POSCAR, .lptraj), Lupine receipt (.lupine.json), or CSV study: {study_err}"
+                                ))
+                            }
+                        }
+                    }
+                })
+                .await
+                .map_err(|_| "Qualification task stopped unexpectedly.".to_string())
+                .and_then(|r| r);
+
                 self.file_busy.set(false);
-                match result {
-                    Ok(Some(OpenedDocument::Simulator(comp))) => {
+                match opened_res {
+                    Ok(OpenedDocument::Byo(qualified)) => {
+                        self.apply_qualified_byo(*qualified);
+                    }
+                    Ok(OpenedDocument::Simulator(comp)) => {
                         let end_step = comp.doc.active_run.steps_executed;
                         let id = comp.doc.comparison_id.clone();
                         let headline = comp.doc.summary.headline.clone();
                         let sha_pre = comp.file_sha256[..16].to_owned();
+                        self.active_byo_summary.set(None);
                         self.go(Page::Simulator);
                         self.simulator_comparison.set(comp);
                         self.simulator_metric.set(SimulatorTraceMetric::Primary);
@@ -1468,7 +2035,7 @@ impl Desk {
                             "Verified simulator comparison {id}. {headline} File SHA-256 {sha_pre}…"
                         ));
                     }
-                    Ok(Some(OpenedDocument::Study(study, index, hash, csv))) => {
+                    Ok(OpenedDocument::Study(study, index, hash, csv)) => {
                         let n = study.rows.len();
                         let bundled = !study.local();
                         self.load(study, index);
@@ -1488,7 +2055,7 @@ impl Desk {
                             )
                         });
                     }
-                    Ok(Some(OpenedDocument::Geometry(geom, sel, hash, csv))) => {
+                    Ok(OpenedDocument::Geometry(geom, sel, hash, csv)) => {
                         let cells = geom.total_cells;
                         let els = geom.elements.len();
                         let stable = geom.born_stable_cells;
@@ -1506,13 +2073,15 @@ impl Desk {
                             )
                         });
                     }
-                    Ok(Some(OpenedDocument::Durable(verified))) => {
+                    Ok(OpenedDocument::Durable(verified)) => {
                         let run_id = verified.bundle.run.run_id.clone();
                         let verified_parts = verified.verified_parts_count;
                         let total_parts = verified.parts.len();
                         let hash_prefix = verified.file_sha256[..16].to_owned();
-                        if let Ok(comp) = SimulatorComparison::from_verified_durable_run(&verified) {
+                        if let Ok(comp) = SimulatorComparison::from_verified_durable_run(&verified)
+                        {
                             let end_step = comp.doc.active_run.steps_executed;
+                            self.active_byo_summary.set(None);
                             self.simulator_comparison.set(Arc::new(comp));
                             self.simulator_metric.set(SimulatorTraceMetric::Primary);
                             self.selected_sim_step.set(end_step);
@@ -1526,10 +2095,9 @@ impl Desk {
                             "Verified durable run {run_id} offline ({verified_parts}/{total_parts} parts verified). File SHA-256 {hash_prefix}…"
                         ));
                     }
-                    Ok(Some(OpenedDocument::ExperimentReceipt(summary))) => {
+                    Ok(OpenedDocument::ExperimentReceipt(summary)) => {
                         self.info(summary);
                     }
-                    Ok(None) => {}
                     Err(err) => self.error(err),
                 }
             });
@@ -1564,23 +2132,28 @@ impl Desk {
         });
         let study = self.analysis.get_untracked();
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
-        let name = if is_sim {
-            "simulator-comparison.lupine.json"
+        let name: String = if is_sim {
+            self.active_byo_summary
+                .with_untracked(|s| {
+                    s.as_ref()
+                        .map(|a| format!("{}.lupine.json", stem_for_cli_path(&a.filename)))
+                })
+                .unwrap_or_else(|| "simulator-comparison.lupine.json".to_owned())
         } else if lab {
-            "lupine-run.json"
+            "lupine-run.json".to_owned()
         } else if recovery {
-            "recovered-run.lupine.json"
+            "recovered-run.lupine.json".to_owned()
         } else if let Some((ref g, _)) = geom_snapshot {
             match g.source_kind {
-                GeometrySourceKind::BundledBenchmark165 => "error-geometry.lupine.json",
+                GeometrySourceKind::BundledBenchmark165 => "error-geometry.lupine.json".to_owned(),
                 GeometrySourceKind::LabExample12 | GeometrySourceKind::CustomLabCsv => {
-                    "lab-error-geometry.lupine.json"
+                    "lab-error-geometry.lupine.json".to_owned()
                 }
             }
         } else if study.local() {
-            "energy-pairs.lupine.json"
+            "energy-pairs.lupine.json".to_owned()
         } else {
-            "halides.lupine.json"
+            "halides.lupine.json".to_owned()
         };
         #[cfg(target_arch = "wasm32")]
         {
@@ -1616,6 +2189,15 @@ impl Desk {
                 Ok(bytes) => {
                     let hash = record::digest(&bytes);
                     let len = bytes.len();
+                    let b64 = crate::molecule::encode_base64(&bytes);
+                    self.download_nonce.update(|n| *n = n.wrapping_add(1));
+                    let nonce = self.download_nonce.get_untracked();
+                    self.molecule_ui.download_request.set(Some((
+                        nonce,
+                        name.clone(),
+                        "application/json".to_owned(),
+                        b64,
+                    )));
                     let text = String::from_utf8_lossy(&bytes).into_owned();
                     self.file_busy.set(true);
                     let clip = set_clipboard_text(text);
@@ -1624,7 +2206,7 @@ impl Desk {
                             let _ = clip.await;
                             self.file_busy.set(false);
                             self.info(format!(
-                                "Copied {name} ({len} bytes, SHA-256 {}…) to clipboard.",
+                                "Downloaded & copied {name} ({len} bytes, 0 raw coordinates, SHA-256 {}…).",
                                 &hash[..16]
                             ));
                         });
@@ -1639,7 +2221,7 @@ impl Desk {
             self.file_busy.set(true);
             let chosen = pick_save_path(
                 SaveDialog::new()
-                    .file_name(name)
+                    .file_name(&name)
                     .filter(FileFilter::new("JSON", ["json"]))
                     .button_label("Save"),
             );
@@ -1925,4 +2507,32 @@ impl Desk {
     pub fn toggle_play(self) {
         self.playing.update(|v| *v = !*v);
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn percent_decode_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
 }

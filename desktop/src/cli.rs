@@ -16,6 +16,10 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
                               Save the 12-row partner-lab cubic elasticity CSV template
   lupine --save-simulator-comparison <torchsim|lammps> PATH
                               Save a bundled verified side-by-side simulator comparison
+  lupine --save-sample-trajectory PATH
+                              Save the 24-atom Fe14Cr5Ni5 lab .extxyz sample trajectory
+  lupine --qualify IN OUT.lupine.json [OUT.lptraj]
+                              Qualify any .extxyz, .xyz, .lammpstrj, OUTCAR, POSCAR or .lptraj in pure Rust (0 Python, 0 exported coordinates)
   lupine --check-csv PATH     Compare local energy gaps or cubic elastic predictions
   lupine --import-csv IN OUT  Save a replayable JSON study from an energy or elastic CSV
   lupine --verify PATH        Recalculate a saved precision, error-geometry, or simulator comparison offline
@@ -66,6 +70,11 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             if epi.factorial_models.len() != 4 {
                 return Err("Bundled 2x2 open-weights epistemic study failed verification.".into());
             }
+            let (sample_name, sample_txt) = crate::byo::sample_lab_extxyz_fixture();
+            let byo = crate::byo::qualify_byo_experiment(sample_name, sample_txt.as_bytes())?;
+            if byo.comparison.doc.atom_count == 0 || byo.lptraj_bytes.len() < 32 {
+                return Err("Pure-Rust BYOE sample trajectory qualification failed.".into());
+            }
             Ok(format!(
                 "PASS  {} halide pairs, {} vs {} above 1.5 meV, {} archived dimer samples, study replay matched. No external engines were run.",
                 analysis.rows.len(),
@@ -85,6 +94,37 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 false,
             )?;
             Ok("Saved 12-row partner-lab cubic elasticity CSV template (in GPa).".into())
+        }
+        ("--save-sample-trajectory", 2) => {
+            let (name, text) = crate::byo::sample_lab_extxyz_fixture();
+            record::write(Path::new(&args[1]), text.as_bytes(), false)?;
+            Ok(format!(
+                "Saved sample lab trajectory {name} ({} bytes).",
+                text.len()
+            ))
+        }
+        ("--qualify", 3 | 4) => {
+            let in_path = Path::new(&args[1]);
+            let filename = in_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("experiment.extxyz");
+            let raw = record::read(in_path)?;
+            let qualified = crate::byo::qualify_byo_experiment(filename, &raw)?;
+            record::write(Path::new(&args[2]), &qualified.comparison.raw_json, false)?;
+            if args.len() == 4 {
+                record::write(Path::new(&args[3]), &qualified.lptraj_bytes, false)?;
+            }
+            Ok(format!(
+                "PASS  Qualified {} ({}, {} atoms, {}, {:.2}x guard improvement, {} interventions, 0 raw coordinates). Receipt SHA-256 {}",
+                filename,
+                qualified.format_label,
+                qualified.comparison.doc.atom_count,
+                qualified.comparison.doc.system_formula,
+                qualified.comparison.doc.summary.primary_improvement_ratio,
+                qualified.comparison.doc.summary.interventions_count,
+                qualified.comparison.file_sha256
+            ))
         }
         ("--save-simulator-comparison", 3) => {
             let which = args[1].to_str().unwrap_or_default();
