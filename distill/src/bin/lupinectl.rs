@@ -21,6 +21,8 @@ use std::time::Duration;
 
 #[path = "../byo_trajectory.rs"]
 mod byo_trajectory;
+#[path = "../ipi_driver.rs"]
+mod ipi_driver;
 #[path = "../lammps_plugin.rs"]
 mod lammps_plugin;
 
@@ -562,8 +564,114 @@ enum Commands {
         /// Frame interval between live Cloudflare checkpoints when `--stream-live` is active.
         #[arg(long, default_value_t = 5)]
         stream_every_steps: usize,
+        /// Grace period in seconds between `SIGTERM` and `SIGKILL` across the `-pgid` child process group.
+        #[arg(long, default_value_t = ipi_driver::DEFAULT_KILL_GRACE_SECONDS)]
+        kill_grace_seconds: u64,
         /// Child simulator executable and arguments (pass after `--`).
         #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+    /// Zero-Python in-flight `i-PI` UNIX/TCP socket pre-commit split router, built-in `LJ+ZBL`/`Morse+ZBL` evaluator, and bidirectional loopback WebSocket cockpit.
+    ServeIpi {
+        #[command(flatten)]
+        auth: AuthArgs,
+        /// UNIX domain socket path for `i-PI` simulator clients (e.g. `/tmp/lupine_ipi.sock`).
+        #[arg(long)]
+        unix: Option<PathBuf>,
+        /// TCP listen address for `i-PI` simulator clients (e.g. `127.0.0.1:31415`).
+        #[arg(long)]
+        tcp: Option<String>,
+        /// Optional comma- or whitespace-separated chemical species list (e.g. `Cu,Zr` or `Cu`).
+        #[arg(long)]
+        species: Option<String>,
+        /// Optional template structure file (`extxyz`, `POSCAR`, `lammpstrj`, or `lammps-data`) for `Z` resolution.
+        #[arg(long)]
+        template: Option<PathBuf>,
+        /// Optional `.calm.json` (`dev.lupine.calm-calibration/v1`) prewhitened Cholesky FP64 OOD sidecar model.
+        #[arg(long)]
+        calm_model: Option<PathBuf>,
+        /// Pre-commit `CALM γ` OOD refusal threshold `τ_refuse` triggering `certified_fp64` escalation.
+        #[arg(
+            long,
+            visible_alias = "tau-refuse",
+            default_value_t = lammps_plugin::DEFAULT_CALM_GAMMA_HALT_LIMIT
+        )]
+        calm_gamma_limit: f64,
+        /// Pre-commit interatomic distance floor `r_ZBL` (Å) triggering `zbl_shield` core-overlap escalation.
+        #[arg(
+            long,
+            visible_alias = "r-zbl-a",
+            default_value_t = byo_trajectory::DEFAULT_MIN_PAIR_DISTANCE_A
+        )]
+        min_distance_a: f64,
+        /// Optional upstream fast `i-PI` evaluator UNIX domain socket.
+        #[arg(long)]
+        fast_unix: Option<PathBuf>,
+        /// Optional upstream fast `i-PI` evaluator TCP address (`HOST:PORT`).
+        #[arg(long)]
+        fast_tcp: Option<String>,
+        /// Optional upstream certified FP64/DFT `i-PI` evaluator UNIX domain socket.
+        #[arg(long)]
+        certified_unix: Option<PathBuf>,
+        /// Optional upstream certified FP64/DFT `i-PI` evaluator TCP address (`HOST:PORT`).
+        #[arg(long)]
+        certified_tcp: Option<String>,
+        /// Built-in pure-Rust potential (`lj-zbl` or `morse-zbl`) used when upstream sockets are omitted.
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ipi_driver::BuiltinIpiPotential::MorseZbl
+        )]
+        builtin_potential: ipi_driver::BuiltinIpiPotential,
+        /// Optional directory for auto-written `0600` `.extxyz` DFT relabel snapshots on pre-commit escalation.
+        #[arg(long)]
+        relabel_dir: Option<PathBuf>,
+        /// Optional maximum number of `POSDATA -> FORCEREADY` steps to serve before exiting cleanly.
+        #[arg(long)]
+        max_steps: Option<usize>,
+        /// Start in paused cockpit mode until a loopback WebSocket `resume` or `step_once` command arrives.
+        #[arg(long, default_value_t = false)]
+        start_paused: bool,
+        #[arg(long, value_enum, default_value_t = byo_trajectory::ByoProblemProfile::Auto)]
+        profile: byo_trajectory::ByoProblemProfile,
+        /// Optional simulator label override.
+        #[arg(long)]
+        simulator_label: Option<String>,
+        /// Optional force-field / MLIP model label override.
+        #[arg(long)]
+        model_label: Option<String>,
+        /// Optional explicit `comparison_id` override.
+        #[arg(long)]
+        comparison_id: Option<String>,
+        /// Optional output path for coordinate-free `dev.lupine.simulator-comparison/v1` JSON receipt.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Optional local `0600` path updated atomically with live binary `LPT2` `.lptraj` frames.
+        #[arg(long)]
+        on_site_traj: Option<PathBuf>,
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) bidirectional WebSocket address for live `LPT2` + `ipi_control`/`ipi_telemetry`.
+        #[arg(long)]
+        on_site_ws: Option<String>,
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
+        #[arg(long, default_value_t = false)]
+        on_site_ws_once: bool,
+        /// Optional durable Cloudflare `run_id` (or base prefix with `--stream-live`).
+        #[arg(long)]
+        push_run_id: Option<String>,
+        /// Stream incremental live checkpoints to Cloudflare Durable Runs as steps commit.
+        #[arg(long, default_value_t = false)]
+        stream_live: bool,
+        /// Step interval between live Cloudflare checkpoints when `--stream-live` is active.
+        #[arg(long, default_value_t = 5)]
+        stream_every_steps: usize,
+        /// Spawn a supervised multi-rank MPI / SLURM simulator process group (`-- <CMD...>`) after binding the `i-PI` socket.
+        #[arg(long, default_value_t = false)]
+        spawn: bool,
+        /// Grace period in seconds between `SIGTERM` and `SIGKILL` across the `-pgid` child process group.
+        #[arg(long, default_value_t = ipi_driver::DEFAULT_KILL_GRACE_SECONDS)]
+        kill_grace_seconds: u64,
+        /// Optional child simulator command and arguments (pass after `--` with `--spawn`).
+        #[arg(num_args = 0.., trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
 }
@@ -2314,6 +2422,7 @@ async fn run_async(cli: Cli) -> Result<()> {
             push_run_id,
             stream_live,
             stream_every_steps,
+            kill_grace_seconds,
             command,
         } => {
             if command.is_empty() {
@@ -2344,13 +2453,13 @@ async fn run_async(cli: Cli) -> Result<()> {
             let stderr_file = stdout_file.try_clone()?;
 
             let t0 = std::time::Instant::now();
-            let mut child = Command::new(&command[0])
-                .args(&command[1..])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::from(stdout_file))
-                .stderr(std::process::Stdio::from(stderr_file))
-                .spawn()
-                .with_context(|| format!("failed spawning child command '{}'", command[0]))?;
+            let mut supervised_child = ipi_driver::SupervisedProcessGroup::spawn(
+                &command,
+                stdout_file,
+                stderr_file,
+                &[],
+                kill_grace_seconds,
+            )?;
 
             let filename = watch
                 .file_name()
@@ -2405,7 +2514,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                                 byo_trajectory::write_halt_receipt_atomic(hpath, breach, &watch)?;
                             }
                             if !no_kill_on_breach {
-                                graceful_terminate_child_process(&mut child);
+                                child_exit_status = supervised_child.terminate_group();
                                 actively_killed = true;
                                 break;
                             }
@@ -2465,7 +2574,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                     }
                 }
 
-                if let Some(status) = child.try_wait()? {
+                if let Some(status) = supervised_child.try_wait()? {
                     child_exit_status = Some(status);
                     break;
                 }
@@ -2584,6 +2693,193 @@ async fn run_async(cli: Cli) -> Result<()> {
                 ws.shutdown();
             }
         }
+        Commands::ServeIpi {
+            auth,
+            unix,
+            tcp,
+            species,
+            template,
+            calm_model,
+            calm_gamma_limit,
+            min_distance_a,
+            fast_unix,
+            fast_tcp,
+            certified_unix,
+            certified_tcp,
+            builtin_potential,
+            relabel_dir,
+            max_steps,
+            start_paused,
+            profile,
+            simulator_label,
+            model_label,
+            comparison_id,
+            output,
+            on_site_traj,
+            on_site_ws,
+            on_site_ws_once,
+            push_run_id,
+            stream_live,
+            stream_every_steps,
+            spawn,
+            kill_grace_seconds,
+            command,
+        } => {
+            if spawn && command.is_empty() {
+                bail!("--spawn requires a child simulator command after `--`");
+            }
+            let fast_endpoint = match (fast_unix, fast_tcp) {
+                (Some(_), Some(_)) => bail!("pass either --fast-unix or --fast-tcp, not both"),
+                #[cfg(unix)]
+                (Some(p), None) => Some(ipi_driver::IpiEndpointSpec::Unix(p)),
+                #[cfg(not(unix))]
+                (Some(_), None) => bail!("--fast-unix is only supported on Unix platforms"),
+                (None, Some(a)) => Some(ipi_driver::IpiEndpointSpec::Tcp(a)),
+                (None, None) => None,
+            };
+            let certified_endpoint = match (certified_unix, certified_tcp) {
+                (Some(_), Some(_)) => {
+                    bail!("pass either --certified-unix or --certified-tcp, not both")
+                }
+                #[cfg(unix)]
+                (Some(p), None) => Some(ipi_driver::IpiEndpointSpec::Unix(p)),
+                #[cfg(not(unix))]
+                (Some(_), None) => bail!("--certified-unix is only supported on Unix platforms"),
+                (None, Some(a)) => Some(ipi_driver::IpiEndpointSpec::Tcp(a)),
+                (None, None) => None,
+            };
+
+            let mut ws_server = match on_site_ws.as_deref() {
+                Some(addr) => {
+                    let srv = ipi_driver::BidirectionalIpiWsServer::bind(addr, None)?;
+                    eprintln!("{}", srv.fragment());
+                    Some(srv)
+                }
+                None => None,
+            };
+            let capture_on_site = on_site_traj.is_some() || ws_server.is_some();
+            if stream_live && push_run_id.is_none() && !capture_on_site {
+                bail!(
+                    "--push-run-id <BASE_ID> is required when --stream-live is set without --on-site-ws/--on-site-traj"
+                );
+            }
+
+            let serve_cfg = ipi_driver::ServeIpiConfig {
+                unix_socket: unix,
+                tcp_addr: tcp,
+                species_spec: species,
+                template_path: template,
+                calm_model_path: calm_model,
+                tau_refuse: calm_gamma_limit,
+                min_distance_a,
+                fast_endpoint,
+                certified_endpoint,
+                builtin_potential,
+                relabel_dir,
+                max_steps,
+                start_paused,
+                profile,
+                simulator_label,
+                model_label,
+                comparison_id,
+                spawn_command: command,
+                kill_grace_seconds,
+            };
+
+            let stride = stream_every_steps.max(1);
+            let mut staged_live_snaps: Vec<(usize, Value)> = Vec::new();
+            let session_out = ipi_driver::run_serve_ipi_session(
+                &serve_cfg,
+                ws_server.as_ref(),
+                on_site_traj.as_deref(),
+                capture_on_site,
+                |step_count, snap_doc, _lpt2_opt| {
+                    if stream_live
+                        && push_run_id.is_some()
+                        && (step_count == 1 || step_count.is_multiple_of(stride))
+                    {
+                        staged_live_snaps.push((step_count, snap_doc.clone()));
+                    }
+                    Ok(())
+                },
+            )?;
+
+            byo_trajectory::assert_valid_simulator_comparison_doc(&session_out.comparison_doc)?;
+            let mut pretty = serde_json::to_string_pretty(&session_out.comparison_doc)?;
+            pretty.push('\n');
+            if let Some(ref out_path) = output {
+                byo_trajectory::write_utf8_atomic_0600(out_path, &pretty)?;
+            }
+
+            if let Some(base_rid) = push_run_id {
+                if stream_live {
+                    let mut receipts = Vec::with_capacity(staged_live_snaps.len() + 1);
+                    for (idx, (step_no, snap)) in staged_live_snaps.into_iter().enumerate() {
+                        let suffix = if idx == 0 { "-init" } else { "" };
+                        let rid = format!("{base_rid}-s{step_no:04}{suffix}");
+                        let rcpt = push_simulator_comparison_bundle(
+                            &client,
+                            &auth,
+                            rid,
+                            snap,
+                            "lupine-rust-ipi-guard-stream-v1.0.0",
+                        )
+                        .await?;
+                        receipts.push(rcpt);
+                    }
+                    let final_rid =
+                        format!("{base_rid}-s{:04}-final", session_out.steps_executed.max(1));
+                    let final_rcpt = push_simulator_comparison_bundle(
+                        &client,
+                        &auth,
+                        final_rid,
+                        session_out.comparison_doc.clone(),
+                        "lupine-rust-ipi-guard-stream-v1.0.0",
+                    )
+                    .await?;
+                    receipts.push(final_rcpt);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "stream_base_run_id": base_rid,
+                            "checkpoints_pushed": receipts.len(),
+                            "final_receipt": receipts.last(),
+                            "relabel_snapshots_saved": session_out.relabel_snapshots_saved,
+                            "summary": session_out.comparison_doc.get("summary"),
+                        }))?
+                    );
+                } else {
+                    let rcpt = push_simulator_comparison_bundle(
+                        &client,
+                        &auth,
+                        base_rid,
+                        session_out.comparison_doc.clone(),
+                        "lupine-rust-ipi-guard-v1.0.0",
+                    )
+                    .await?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "pushed_run_id": rcpt.get("pushed_run_id"),
+                            "task_id": rcpt.get("task_id"),
+                            "output_sha256": rcpt.get("output_sha256"),
+                            "run_status": rcpt.get("run_status"),
+                            "relabel_snapshots_saved": session_out.relabel_snapshots_saved,
+                            "summary": session_out.comparison_doc.get("summary"),
+                        }))?
+                    );
+                }
+            } else {
+                print!("{pretty}");
+            }
+
+            if let Some(ref mut ws) = ws_server {
+                if on_site_ws_once {
+                    ws.wait_for_final_delivery(Duration::from_secs(30))?;
+                }
+                ws.shutdown();
+            }
+        }
     }
     Ok(())
 }
@@ -2650,31 +2946,6 @@ fn write_pretty_json_output(out_path: Option<&Path>, pretty: &str) -> Result<()>
         fs::write(path, pretty)?;
     }
     Ok(())
-}
-
-fn graceful_terminate_child_process(child: &mut std::process::Child) {
-    if child.try_wait().ok().flatten().is_some() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        let pid_str = child.id().to_string();
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid_str])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        let deadline = std::time::Instant::now() + Duration::from_millis(300);
-        while std::time::Instant::now() < deadline {
-            if child.try_wait().ok().flatten().is_some() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(15));
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 async fn push_simulator_comparison_bundle(
@@ -3546,5 +3817,181 @@ mod tests {
         assert_eq!(&wlpt[0..4], b"LPT2");
         let warch = lupine_protocol::UnifiedLptrajArchive::from_bytes(&wlpt).unwrap();
         assert_eq!(warch.header.n_passive_frames, 12);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn serve_ipi_cli_and_spawn_pgid_supervision_run_end_to_end_with_zero_orphans() {
+        let cli_parsed = Cli::try_parse_from([
+            "lupinectl",
+            "serve-ipi",
+            "--unix",
+            "/tmp/lupine_ipi.sock",
+            "--species",
+            "Cu,Zr",
+            "--tau-refuse",
+            "2.35",
+            "--min-distance-a",
+            "1.45",
+            "--builtin-potential",
+            "lj-zbl",
+            "--relabel-dir",
+            "/tmp/relabels",
+            "--on-site-ws",
+            "127.0.0.1:7491",
+            "--kill-grace-seconds",
+            "4",
+            "--spawn",
+            "--",
+            "mpirun",
+            "-np",
+            "4",
+            "lmp",
+            "-in",
+            "in.ipi",
+        ])
+        .expect("serve-ipi CLI flags must parse cleanly");
+        match cli_parsed.command {
+            Commands::ServeIpi {
+                calm_gamma_limit,
+                builtin_potential,
+                kill_grace_seconds,
+                spawn,
+                command,
+                ..
+            } => {
+                assert!((calm_gamma_limit - 2.35).abs() < 1e-9);
+                assert_eq!(builtin_potential, ipi_driver::BuiltinIpiPotential::LjZbl);
+                assert_eq!(kill_grace_seconds, 4);
+                assert!(spawn);
+                assert_eq!(command, vec!["mpirun", "-np", "4", "lmp", "-in", "in.ipi"]);
+            }
+            other => panic!("expected ServeIpi, got {other:?}"),
+        }
+
+        // End-to-end `serve-ipi` with `--spawn` spawning a background rank grandchild (`sleep 30`),
+        // driving 2 steps over the UNIX socket (1 safe + 1 core-overlap `zbl_shield`), and proving
+        // the spawned background grandchild is cleanly reaped with 0 orphans upon completion!
+        let scratch = TestScratchDir::new("lupinectl-serve-ipi-e2e");
+        let sock_path = scratch.path.join("guard_e2e.sock");
+        let relabel_dir = scratch.path.join("relabels_e2e");
+        let out_json = scratch.path.join("ipi_e2e.lupine.json");
+        let out_lptraj = scratch.path.join("ipi_e2e.lptraj");
+        let bg_pid_path = scratch.path.join("bg_rank.pid");
+
+        let sock_for_client = sock_path.clone();
+        let client_thr = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                if let Ok(s) = std::os::unix::net::UnixStream::connect(&sock_for_client) {
+                    break s;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            use std::io::Write as _;
+            let cell = [7.2_f64, 0.0, 0.0, 0.0, 7.2, 0.0, 0.0, 0.0, 7.2];
+
+            // Step 0: safe 2-atom Cu-Zr (`r_min = 2.60 A` -> `fast`)
+            lupine_protocol::IpiPosData::from_row_major_angstrom(
+                &cell,
+                &[[0.0, 0.0, 0.0], [2.60, 0.0, 0.0]],
+            )
+            .write_message(&mut stream)
+            .unwrap();
+            stream.flush().unwrap();
+            lupine_protocol::IpiHeader::GetForce
+                .write_to(&mut stream)
+                .unwrap();
+            stream.flush().unwrap();
+            let fr0 = match lupine_protocol::IpiMessage::read_from(&mut stream)
+                .unwrap()
+                .unwrap()
+            {
+                lupine_protocol::IpiMessage::ForceReady(f) => f,
+                other => panic!("unexpected {other:?}"),
+            };
+            assert_eq!(fr0.extra_json().unwrap()["routed_backend"], "fast");
+
+            // Step 1: core overlap (`r_min = 1.05 A < 1.45 A` -> `zbl_shield` + 0600 `.extxyz` relabel)
+            lupine_protocol::IpiPosData::from_row_major_angstrom(
+                &cell,
+                &[[0.0, 0.0, 0.0], [1.05, 0.0, 0.0]],
+            )
+            .write_message(&mut stream)
+            .unwrap();
+            stream.flush().unwrap();
+            lupine_protocol::IpiHeader::GetForce
+                .write_to(&mut stream)
+                .unwrap();
+            stream.flush().unwrap();
+            let fr1 = match lupine_protocol::IpiMessage::read_from(&mut stream)
+                .unwrap()
+                .unwrap()
+            {
+                lupine_protocol::IpiMessage::ForceReady(f) => f,
+                other => panic!("unexpected {other:?}"),
+            };
+            assert_eq!(fr1.extra_json().unwrap()["routed_backend"], "zbl_shield");
+        });
+
+        let spawn_script = format!("sleep 30 & echo $! > '{}'; wait", bg_pid_path.display());
+        let run_cli = Cli::try_parse_from([
+            "lupinectl",
+            "serve-ipi",
+            "--unix",
+            sock_path.to_str().unwrap(),
+            "--species",
+            "Cu,Zr",
+            "--builtin-potential",
+            "lj-zbl",
+            "--max-steps",
+            "2",
+            "--relabel-dir",
+            relabel_dir.to_str().unwrap(),
+            "--output",
+            out_json.to_str().unwrap(),
+            "--on-site-traj",
+            out_lptraj.to_str().unwrap(),
+            "--kill-grace-seconds",
+            "1",
+            "--spawn",
+            "--",
+            "/bin/sh",
+            "-c",
+            &spawn_script,
+        ])
+        .unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(run_async(run_cli)).unwrap();
+        client_thr.join().unwrap();
+
+        // Verify spawned background rank process was killed with zero orphans
+        let bg_pid: u32 = fs::read_to_string(&bg_pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let bg_still_alive = Command::new("/bin/kill")
+            .args(["-0", &bg_pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(
+            !bg_still_alive,
+            "spawned rank grandchild {bg_pid} must be reaped cleanly"
+        );
+
+        let doc: Value = serde_json::from_slice(&fs::read(&out_json).unwrap()).unwrap();
+        lupine_protocol::assert_no_raw_coordinates(&doc, "$").unwrap();
+        byo_trajectory::assert_valid_simulator_comparison_doc(&doc).unwrap();
+        assert_eq!(doc["active_arm_provenance"], "live_coupled_simulator");
+        assert_eq!(doc["system_formula"], "CuZr");
+        assert!(relabel_dir.join("step_000001_zbl_shield.extxyz").is_file());
     }
 }

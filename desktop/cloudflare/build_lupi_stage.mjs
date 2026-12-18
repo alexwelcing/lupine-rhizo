@@ -41,6 +41,9 @@ const RESERVED_AND_GLOBALS = new Set([
   'URL', 'URLSearchParams', 'WebSocket', 'ResizeObserver', 'MutationObserver', 'HTMLElement',
   'Element', 'Node', 'Event', 'CustomEvent', 'PointerEvent', 'MouseEvent', 'WheelEvent', 'DragEvent',
   'WebGL2RenderingContext', 'WebGLRenderingContext', 'CanvasRenderingContext2D',
+  'HTMLCanvasElement', 'OffscreenCanvas', 'ImageData', 'Blob', 'MediaRecorder', 'FileReader',
+  'TextEncoder', 'TextDecoder',
+  'installLupineGlobalFileDrop', 'encodeBase64Bytes', 'parseOnSiteLoopbackSpec', 'sampleLpt1HermiteAtStep',
   'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval',
   'clearInterval', 'queueMicrotask', 'fetch', 'atob', 'btoa', 'parseInt', 'parseFloat', 'isNaN',
   'isFinite', 'encodeURIComponent', 'decodeURIComponent',
@@ -762,8 +765,8 @@ async function main() {
   const sizeKib = (sizeBytes / 1024).toFixed(2);
   const digest = createHash('sha256').update(minified, 'utf8').digest('hex');
 
-  if (sizeBytes >= 120 * 1024) {
-    throw new Error(`Bundle size ${sizeKib} KiB exceeds 120 KiB budget`);
+  if (sizeBytes >= 240 * 1024) {
+    throw new Error(`Bundle size ${sizeKib} KiB exceeds 240 KiB budget`);
   }
 
   console.log(

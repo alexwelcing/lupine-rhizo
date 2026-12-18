@@ -7,11 +7,13 @@
 //! - [`comparison`]: `dev.lupine.simulator-comparison/v1` schema types, provenance enums, and validation.
 //! - [`lptraj`]: Unified `LPT1` and `LPT2` scale binary trajectory encoder, decoder, and `O(N)` interpolator.
 //! - [`durable_kernels`]: Exact IEEE-754 reference evaluators for the 4 allowlisted durable computation kernels.
+//! - [`ipi`]: Binary `i-PI` socket wire protocol, atomic unit conversions, and live WebSocket steering messages.
 
 pub mod codec;
 pub mod commitment;
 pub mod comparison;
 pub mod durable_kernels;
+pub mod ipi;
 pub mod lptraj;
 pub mod privacy;
 
@@ -35,6 +37,15 @@ pub use durable_kernels::{
     BOUNDED_SIMULATION_BATCH_TASK_ID, ERROR_GEOMETRY_AUDIT_TASK_ID, ERROR_GEOMETRY_ROW_BYTES,
     EV_PER_A3_TO_GPA, HALIDE_ROUNDING_TASK_ID, HALIDE_ROW_BYTES, MLIP_REFUSAL_AUDIT_TASK_ID,
     MLIP_REFUSAL_ROW_BYTES, RADIAL_PAIR_ROW_BYTES,
+};
+pub use ipi::{
+    angstrom_to_bohr, bohr_to_angstrom, ev_per_a_to_ha_per_bohr, ev_to_hartree, ev_virial_to_gpa,
+    gpa_to_ev_virial, ha_per_bohr_to_ev_per_a, ha_virial_tensor_to_voigt6_gpa, hartree_to_ev,
+    invert_3x3_matrix, transpose_3x3_matrix, IpiControlAction, IpiControlMessage, IpiControlTag,
+    IpiForceReady, IpiHeader, IpiInitPacket, IpiMessage, IpiPosData, IpiRoutedBackend,
+    IpiTelemetryMessage, IpiTelemetryTag, ANGSTROM_TO_BOHR, BOHR_TO_ANGSTROM,
+    EV_PER_A_TO_HA_PER_BOHR, EV_TO_HARTREE, HARTREE_TO_EV, HA_PER_BOHR_TO_EV_PER_A,
+    IPI_HEADER_BYTES, IPI_MAX_ATOMS, IPI_MAX_EXTRA_BYTES,
 };
 pub use lptraj::{
     encode_lpt2_frames, InterpolatedArmState, InterpolatedDualArmStep, RawTrajectoryFrame,

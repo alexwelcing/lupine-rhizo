@@ -69,6 +69,271 @@ impl StageCompareMode {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 4D Observatory Control Modes & Scientific Colormaps (v1.0.0)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColormapMode {
+    #[default]
+    Species,
+    CalmGamma,
+    T4Force,
+    Displacement,
+    ForceMag,
+    Coordination,
+    CrystalPhase,
+    WignerSeitz,
+}
+
+impl ColormapMode {
+    pub const ALL: [Self; 8] = [
+        Self::Species,
+        Self::CalmGamma,
+        Self::T4Force,
+        Self::Displacement,
+        Self::ForceMag,
+        Self::Coordination,
+        Self::CrystalPhase,
+        Self::WignerSeitz,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Species => "species",
+            Self::CalmGamma => "calm_gamma",
+            Self::T4Force => "t4_force",
+            Self::Displacement => "displacement",
+            Self::ForceMag => "force_mag",
+            Self::Coordination => "coordination",
+            Self::CrystalPhase => "crystal_phase",
+            Self::WignerSeitz => "wigner_seitz",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == s.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Species => "Species",
+            Self::CalmGamma => "CALM γ",
+            Self::T4Force => "|ΔF_T4|",
+            Self::Displacement => "|Δr|",
+            Self::ForceMag => "|F|",
+            Self::Coordination => "Coord",
+            Self::CrystalPhase => "Phase",
+            Self::WignerSeitz => "Wigner–Seitz",
+        }
+    }
+
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Species | Self::CrystalPhase | Self::WignerSeitz => "",
+            Self::CalmGamma => "σ",
+            Self::T4Force => "meV/Å",
+            Self::Displacement => "Å",
+            Self::ForceMag => "eV/Å",
+            Self::Coordination => "CN",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SupercellMode {
+    #[default]
+    #[serde(rename = "1x1x1")]
+    Unit1x1x1,
+    #[serde(rename = "ghost_shell")]
+    GhostShell,
+    #[serde(rename = "2x2x2")]
+    Super2x2x2,
+}
+
+impl SupercellMode {
+    pub const ALL: [Self; 3] = [Self::Unit1x1x1, Self::GhostShell, Self::Super2x2x2];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Unit1x1x1 => "1x1x1",
+            Self::GhostShell => "ghost_shell",
+            Self::Super2x2x2 => "2x2x2",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == s.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unit1x1x1 => "1×1×1",
+            Self::GhostShell => "+Ghost",
+            Self::Super2x2x2 => "2×2×2",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClipHklMode {
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "100")]
+    H100,
+    #[serde(rename = "110")]
+    H110,
+    #[serde(rename = "111")]
+    H111,
+    #[serde(rename = "001")]
+    H001,
+}
+
+impl ClipHklMode {
+    pub const ALL: [Self; 5] = [Self::Off, Self::H100, Self::H110, Self::H111, Self::H001];
+    pub const UI_PILLS: [Self; 4] = [Self::Off, Self::H100, Self::H110, Self::H111];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::H100 => "100",
+            Self::H110 => "110",
+            Self::H111 => "111",
+            Self::H001 => "001",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == s.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::H100 => "(100)",
+            Self::H110 => "(110)",
+            Self::H111 => "(111)",
+            Self::H001 => "(001)",
+        }
+    }
+
+    pub fn miller_indices(self) -> Option<[f64; 3]> {
+        match self {
+            Self::Off => None,
+            Self::H100 => Some([1.0, 0.0, 0.0]),
+            Self::H110 => Some([1.0, 1.0, 0.0]),
+            Self::H111 => Some([1.0, 1.0, 1.0]),
+            Self::H001 => Some([0.0, 0.0, 1.0]),
+        }
+    }
+
+    /// World-space crystallographic plane unit normal from reciprocal lattice `H^-T * [h, k, l]`.
+    pub fn world_normal(self, cell: Option<&[f32; 9]>) -> Option<[f32; 3]> {
+        let [mh, mk, ml] = self.miller_indices()?;
+        let g = if let Some(c) = cell {
+            let pcell = lupine_atomistic::PeriodicCell::from_row_major_f32(c, 0b111);
+            if let Some(inv) = pcell.h_inv {
+                // Columns of H^-1 are reciprocal basis vectors b1, b2, b3 (without 2π)
+                [
+                    mh * inv[0] + mk * inv[1] + ml * inv[2],
+                    mh * inv[3] + mk * inv[4] + ml * inv[5],
+                    mh * inv[6] + mk * inv[7] + ml * inv[8],
+                ]
+            } else {
+                [mh, mk, ml]
+            }
+        } else {
+            [mh, mk, ml]
+        };
+        let norm = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+        if norm > 1e-12 && norm.is_finite() {
+            Some([
+                (g[0] / norm) as f32,
+                (g[1] / norm) as f32,
+                (g[2] / norm) as f32,
+            ])
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkFilterMode {
+    #[default]
+    All,
+    XrayBulk,
+    DefectPocketOnly,
+}
+
+impl BulkFilterMode {
+    pub const ALL: [Self; 3] = [Self::All, Self::XrayBulk, Self::DefectPocketOnly];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::XrayBulk => "xray_bulk",
+            Self::DefectPocketOnly => "defect_pocket_only",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == s.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::XrayBulk => "X-Ray",
+            Self::DefectPocketOnly => "Defect Pocket",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IsosurfaceMode {
+    #[default]
+    Off,
+    CalmEnvelope,
+    T4Cloud,
+    IonPercolation,
+}
+
+impl IsosurfaceMode {
+    pub const ALL: [Self; 4] = [
+        Self::Off,
+        Self::CalmEnvelope,
+        Self::T4Cloud,
+        Self::IonPercolation,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::CalmEnvelope => "calm_envelope",
+            Self::T4Cloud => "t4_cloud",
+            Self::IonPercolation => "ion_percolation",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == s.trim())
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::CalmEnvelope => "CALM γ",
+            Self::T4Cloud => "|ΔF_T4|",
+            Self::IonPercolation => "Ion Percolation",
+        }
+    }
+}
+
 /// Auto-selects `SplitLockstep` for `"md_nve"` or large-displacement cascades
 /// (`max_disp_a >= 1.5 Å`) and `GhostDiff` for `"relaxation"`, `"neb_barrier"`,
 /// and `"elastic_strain"`.
@@ -531,75 +796,177 @@ pub fn parse_formula_species(formula: &str) -> Vec<u8> {
 // Spatial-Hash Covalent Bond Perception & Closest-Pair Search (lupine-atomistic)
 // ---------------------------------------------------------------------------
 
-type BondsAndClosestPair = (Vec<(usize, usize)>, Option<(usize, usize, f32)>);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeriodicBond {
+    pub i: usize,
+    pub j: usize,
+    pub crosses_pbc: bool,
+    pub mic_vec: [f32; 3],
+}
 
-fn analyze_cartesian_bonds_and_closest(
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClosestMicContact {
+    pub i: usize,
+    pub j: usize,
+    pub dist_a: f32,
+    pub mic_vec: [f32; 3],
+    pub crosses_pbc: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeriodicNeighborSummary {
+    pub non_pbc_bonds: Vec<(usize, usize)>,
+    pub periodic_bonds: Vec<PeriodicBond>,
+    pub closest_contact: Option<ClosestMicContact>,
+    pub coord_counts: Vec<u16>,
+}
+
+pub fn build_periodic_cell(
+    cell: Option<&[f32; 9]>,
+    pbc_mask: u16,
+    positions: &[[f32; 3]],
+) -> lupine_atomistic::PeriodicCell {
+    if let Some(c) = cell
+        && pbc_mask != 0
+    {
+        let pcell = lupine_atomistic::PeriodicCell::from_row_major_f32(c, pbc_mask);
+        if pcell.has_active_pbc() && pcell.volume_a3 > 1e-3 {
+            return pcell;
+        }
+    }
+    lupine_atomistic::PeriodicCell::inferred_open_bounding_box(positions, 4.0)
+}
+
+pub fn analyze_periodic_bonds_and_closest(
     atomic_numbers: &[u8],
     positions: &[[f32; 3]],
-) -> BondsAndClosestPair {
+    cell: Option<&[f32; 9]>,
+    pbc_mask: u16,
+) -> PeriodicNeighborSummary {
     let n = atomic_numbers.len().min(positions.len());
-    if n < 2 {
-        return (Vec::new(), None);
+    if n == 0 {
+        return PeriodicNeighborSummary {
+            non_pbc_bonds: Vec::new(),
+            periodic_bonds: Vec::new(),
+            closest_contact: None,
+            coord_counts: Vec::new(),
+        };
     }
+    if n == 1 {
+        return PeriodicNeighborSummary {
+            non_pbc_bonds: Vec::new(),
+            periodic_bonds: Vec::new(),
+            closest_contact: None,
+            coord_counts: vec![0],
+        };
+    }
+
     let mut max_cov = 0.31_f32;
     for &z in &atomic_numbers[..n] {
         max_cov = max_cov.max(lupine_atomistic::elements::cordero_covalent_radius_a(z));
     }
     let cutoff = f64::from((2.0 * max_cov * BOND_COVALENT_TOLERANCE_FACTOR).max(3.6));
-    let open_cell =
-        lupine_atomistic::PeriodicCell::inferred_open_bounding_box(&positions[..n], 4.0);
-    let nb = open_cell.analyze_neighbors_and_bonds(&atomic_numbers[..n], &positions[..n], cutoff);
+    let pcell = build_periodic_cell(cell, pbc_mask, &positions[..n]);
+    let nb = pcell.analyze_neighbors_and_bonds(&atomic_numbers[..n], &positions[..n], cutoff);
 
-    let mut candidates: Vec<(f32, usize, usize)> = Vec::with_capacity(nb.perceived_bonds.len());
+    let mut candidates: Vec<(f32, PeriodicBond)> = Vec::with_capacity(nb.perceived_bonds.len());
     for (i, j, crosses_pbc) in nb.perceived_bonds {
-        if crosses_pbc {
-            continue;
-        }
-        let d = dist3(positions[i], positions[j]);
+        let mic = pcell.mic_delta(positions[i], positions[j]);
+        let d = (mic[0] * mic[0] + mic[1] * mic[1] + mic[2] * mic[2]).sqrt() as f32;
         if d >= 0.24 {
             let r_sum = (lupine_atomistic::elements::cordero_covalent_radius_a(atomic_numbers[i])
                 + lupine_atomistic::elements::cordero_covalent_radius_a(atomic_numbers[j]))
                 * BOND_COVALENT_TOLERANCE_FACTOR;
             let rel = d / r_sum.max(1e-3);
-            candidates.push((rel, i, j));
+            candidates.push((
+                rel,
+                PeriodicBond {
+                    i,
+                    j,
+                    crosses_pbc,
+                    mic_vec: [mic[0] as f32, mic[1] as f32, mic[2] as f32],
+                },
+            ));
         }
     }
     if candidates.len() > MAX_PERCEIVED_BONDS {
         candidates.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
-                .then_with(|| a.1.cmp(&b.1))
-                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| a.1.i.cmp(&b.1.i))
+                .then_with(|| a.1.j.cmp(&b.1.j))
         });
         candidates.truncate(MAX_PERCEIVED_BONDS);
     }
-    let mut bonds: Vec<(usize, usize)> = candidates.into_iter().map(|(_, i, j)| (i, j)).collect();
-    bonds.sort_unstable();
-    bonds.dedup();
+    let mut periodic_bonds: Vec<PeriodicBond> = candidates.into_iter().map(|(_, b)| b).collect();
+    periodic_bonds.sort_by(|a, b| a.i.cmp(&b.i).then_with(|| a.j.cmp(&b.j)));
+    periodic_bonds.dedup_by(|a, b| a.i == b.i && a.j == b.j);
 
-    let closest = if let Some((i, j, d, _)) = nb.closest_pair {
-        Some((i, j, d as f32))
+    let non_pbc_bonds: Vec<(usize, usize)> = periodic_bonds
+        .iter()
+        .filter(|b| !b.crosses_pbc)
+        .map(|b| (b.i, b.j))
+        .collect();
+
+    let closest_contact = if let Some((i, j, d, mic)) = nb.closest_pair {
+        let (_, crossed) = pcell.mic_delta_f64_with_pbc(
+            [
+                f64::from(positions[i][0]),
+                f64::from(positions[i][1]),
+                f64::from(positions[i][2]),
+            ],
+            [
+                f64::from(positions[j][0]),
+                f64::from(positions[j][1]),
+                f64::from(positions[j][2]),
+            ],
+        );
+        Some(ClosestMicContact {
+            i,
+            j,
+            dist_a: d as f32,
+            mic_vec: [mic[0] as f32, mic[1] as f32, mic[2] as f32],
+            crosses_pbc: crossed,
+        })
     } else if n <= 256 {
-        let mut best_d2 = f32::INFINITY;
-        let mut best_pair = (0_usize, 1_usize);
-        for i in 0..n {
-            let pa = positions[i];
+        let mut best_d2 = f64::INFINITY;
+        let mut best_contact = None;
+        for (i, &pa) in positions[..n].iter().enumerate() {
+            let pa64 = [f64::from(pa[0]), f64::from(pa[1]), f64::from(pa[2])];
             for (j, &pb) in positions[..n].iter().enumerate().skip(i + 1) {
-                let d2 =
-                    (pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2);
+                let pb64 = [f64::from(pb[0]), f64::from(pb[1]), f64::from(pb[2])];
+                let (mic, crossed) = pcell.mic_delta_f64_with_pbc(pa64, pb64);
+                let d2 = mic[0] * mic[0] + mic[1] * mic[1] + mic[2] * mic[2];
                 if d2 > 1e-10 && d2 < best_d2 {
                     best_d2 = d2;
-                    best_pair = (i, j);
+                    best_contact = Some(ClosestMicContact {
+                        i,
+                        j,
+                        dist_a: d2.sqrt() as f32,
+                        mic_vec: [mic[0] as f32, mic[1] as f32, mic[2] as f32],
+                        crosses_pbc: crossed,
+                    });
                 }
             }
         }
-        best_d2
-            .is_finite()
-            .then(|| (best_pair.0, best_pair.1, best_d2.sqrt()))
+        best_contact
     } else {
-        Some((0, 1, dist3(positions[0], positions[1])))
+        let mic = pcell.mic_delta(positions[0], positions[1]);
+        let d = (mic[0] * mic[0] + mic[1] * mic[1] + mic[2] * mic[2]).sqrt() as f32;
+        Some(ClosestMicContact {
+            i: 0,
+            j: 1,
+            dist_a: d,
+            mic_vec: [mic[0] as f32, mic[1] as f32, mic[2] as f32],
+            crosses_pbc: false,
+        })
     };
 
-    (bonds, closest)
+    PeriodicNeighborSummary {
+        non_pbc_bonds,
+        periodic_bonds,
+        closest_contact,
+        coord_counts: nb.per_atom_coord_count,
+    }
 }
 
 /// Perceive covalent bonds using `lupine_atomistic::PeriodicCell` (`O(N)` linked-cell spatial hash).
@@ -607,7 +974,7 @@ fn analyze_cartesian_bonds_and_closest(
 /// `0.24 <= |r_i - r_j| <= (r_cov(i) + r_cov(j)) * 1.18`, capped at
 /// `<= 1,600` tightest bonds.
 pub fn perceive_bonds(atomic_numbers: &[u8], positions: &[[f32; 3]]) -> Vec<(usize, usize)> {
-    analyze_cartesian_bonds_and_closest(atomic_numbers, positions).0
+    analyze_periodic_bonds_and_closest(atomic_numbers, positions, None, 0).non_pbc_bonds
 }
 
 // ---------------------------------------------------------------------------
@@ -686,7 +1053,11 @@ pub type LptrajKeyframe = UnifiedLptrajKeyframe;
 #[derive(Clone, Debug, PartialEq)]
 pub struct DualArmSnapshot {
     pub step: usize,
+    pub fractional_step: f64,
+    pub pbc_mask: u16,
     pub atomic_numbers: Vec<u8>,
+    pub ref_pos0: Vec<[f32; 3]>,
+    pub ref_cell0: [f32; 9],
     pub passive_pos: Vec<[f32; 3]>,
     pub active_pos: Vec<[f32; 3]>,
     pub passive_cell: [f32; 9],
@@ -697,17 +1068,23 @@ pub struct DualArmSnapshot {
     pub active_t4_df: Vec<[f32; 3]>,
     pub calm_gamma: Vec<f32>,
     pub peak_calm_gamma: f32,
+    pub force_mag_ev_a: Vec<f32>,
+    pub coordination_counts: Vec<u16>,
     pub atom_displacements_a: Vec<f32>,
     pub max_displacement_a: f32,
     /// `(atom_a, atom_b, r_min_passive, r_min_active)` for the closest contact pair.
     pub closest_pair: Option<(usize, usize, f32, f32)>,
     pub passive_closest_pair: Option<(usize, usize, f32)>,
     pub active_closest_pair: Option<(usize, usize, f32)>,
+    pub passive_mic_contact: Option<ClosestMicContact>,
+    pub active_mic_contact: Option<ClosestMicContact>,
     pub hero_atom_index: usize,
     pub passive_trail: Vec<[f32; 3]>,
     pub active_trail: Vec<[f32; 3]>,
     pub passive_bonds: Vec<(usize, usize)>,
     pub bonds: Vec<(usize, usize)>,
+    pub passive_periodic_bonds: Vec<PeriodicBond>,
+    pub periodic_bonds: Vec<PeriodicBond>,
 }
 
 impl DualArmSnapshot {
@@ -788,20 +1165,123 @@ impl LptrajArchive {
     }
 
     pub fn interpolate_step(&self, step: usize) -> DualArmSnapshot {
-        self.interpolate_step_u64(step as u64)
+        self.interpolate_step_f64(step as f64)
     }
 
     pub fn interpolate_step_u64(&self, step: u64) -> DualArmSnapshot {
-        let dual = self.inner.interpolate_step(step);
-        let (bonds, active_closest_pair) =
-            analyze_cartesian_bonds_and_closest(&dual.atomic_numbers, &dual.active.positions);
-        let (passive_bonds, passive_closest_pair) = if dual.max_displacement_a > 0.35 {
-            analyze_cartesian_bonds_and_closest(&dual.atomic_numbers, &dual.passive.positions)
+        self.interpolate_step_f64(step as f64)
+    }
+
+    /// MIC-unwrapped Catmull–Rom / cubic Hermite sub-step interpolation across `[k-1, k, k+1, k+2]`
+    /// keyframes for smooth `60–120 Hz` 4D playback, preserving exact keyframe values at integer
+    /// keyframe steps and handling both periodic wrapped jumps and unwrapped diffusive trajectories.
+    pub fn interpolate_step_f64(&self, step_f64: f64) -> DualArmSnapshot {
+        let clamped_step = if step_f64.is_finite() && step_f64 >= 0.0 {
+            step_f64
         } else {
-            let (_, p_close) =
-                analyze_cartesian_bonds_and_closest(&dual.atomic_numbers, &dual.passive.positions);
-            (bonds.clone(), p_close)
+            0.0
         };
+        let n = self.header.n_atoms as usize;
+        let pbc_mask = self.header.pbc_mask;
+        let mut ref_pos0 = Vec::with_capacity(n);
+        for i in 0..n {
+            ref_pos0.push([self.pos0[3 * i], self.pos0[3 * i + 1], self.pos0[3 * i + 2]]);
+        }
+
+        let passive =
+            interpolate_arm_hermite_f64(&self.inner, &self.inner.passive_frames, clamped_step);
+        let active =
+            interpolate_arm_hermite_f64(&self.inner, &self.inner.active_frames, clamped_step);
+
+        let active_pcell = build_periodic_cell(Some(&active.cell), pbc_mask, &active.positions);
+        let passive_pcell = build_periodic_cell(Some(&passive.cell), pbc_mask, &passive.positions);
+
+        let mut primary_t4_df = Vec::with_capacity(n);
+        let mut combined_calm_gamma = Vec::with_capacity(n);
+        let mut peak_calm_gamma = 0.0_f32;
+        let mut atom_displacements_a = Vec::with_capacity(n);
+        let mut max_displacement_a = 0.0_f32;
+        let mut force_mag_ev_a = Vec::with_capacity(n);
+
+        for i in 0..n {
+            let pdf = passive.t4_df[i];
+            let adf = active.t4_df[i];
+            let p_norm2 = pdf[0] * pdf[0] + pdf[1] * pdf[1] + pdf[2] * pdf[2];
+            let a_norm2 = adf[0] * adf[0] + adf[1] * adf[1] + adf[2] * adf[2];
+            let chosen_df = if p_norm2 >= a_norm2 {
+                [pdf[0] - adf[0], pdf[1] - adf[1], pdf[2] - adf[2]]
+            } else {
+                adf
+            };
+            let final_df = if p_norm2 > 1e-12
+                && (chosen_df[0].powi(2) + chosen_df[1].powi(2) + chosen_df[2].powi(2)) < 1e-12
+            {
+                pdf
+            } else {
+                chosen_df
+            };
+            primary_t4_df.push(final_df);
+
+            let cg = passive.calm_gamma[i].max(active.calm_gamma[i]);
+            peak_calm_gamma = peak_calm_gamma.max(cg);
+            combined_calm_gamma.push(cg);
+
+            let fm = active.force_mag_ev_a[i]
+                .max(passive.force_mag_ev_a[i])
+                .max((final_df[0].powi(2) + final_df[1].powi(2) + final_df[2].powi(2)).sqrt());
+            force_mag_ev_a.push(fm);
+
+            let mic_arm = active_pcell.mic_delta(passive.positions[i], active.positions[i]);
+            let disp = if active_pcell.has_active_pbc() {
+                (mic_arm[0] * mic_arm[0] + mic_arm[1] * mic_arm[1] + mic_arm[2] * mic_arm[2]).sqrt()
+                    as f32
+            } else {
+                dist3(passive.positions[i], active.positions[i])
+            };
+            max_displacement_a = max_displacement_a.max(disp);
+            atom_displacements_a.push(disp);
+        }
+
+        let active_nb = analyze_periodic_bonds_and_closest(
+            &self.atomic_numbers,
+            &active.positions,
+            Some(&active.cell),
+            pbc_mask,
+        );
+        let passive_nb = if max_displacement_a > 0.35 {
+            analyze_periodic_bonds_and_closest(
+                &self.atomic_numbers,
+                &passive.positions,
+                Some(&passive.cell),
+                pbc_mask,
+            )
+        } else {
+            let p_only = analyze_periodic_bonds_and_closest(
+                &self.atomic_numbers,
+                &passive.positions,
+                Some(&passive.cell),
+                pbc_mask,
+            );
+            PeriodicNeighborSummary {
+                non_pbc_bonds: active_nb.non_pbc_bonds.clone(),
+                periodic_bonds: active_nb.periodic_bonds.clone(),
+                closest_contact: p_only.closest_contact,
+                coord_counts: p_only.coord_counts,
+            }
+        };
+
+        let active_closest_pair = active_nb.closest_contact.map(|c| (c.i, c.j, c.dist_a));
+        let passive_closest_pair = passive_nb.closest_contact.map(|c| (c.i, c.j, c.dist_a));
+
+        let mic_pair_dist = |pcell: &lupine_atomistic::PeriodicCell,
+                             pos: &[[f32; 3]],
+                             ia: usize,
+                             ib: usize|
+         -> f32 {
+            let d = pcell.mic_delta(pos[ia], pos[ib]);
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32
+        };
+
         let closest_pair = match (passive_closest_pair, active_closest_pair) {
             (Some((pa, pb, pd)), Some((aa, ab, ad))) => {
                 if pd <= ad {
@@ -809,13 +1289,13 @@ impl LptrajArchive {
                         pa,
                         pb,
                         pd,
-                        dist3(dual.active.positions[pa], dual.active.positions[pb]),
+                        mic_pair_dist(&active_pcell, &active.positions, pa, pb),
                     ))
                 } else {
                     Some((
                         aa,
                         ab,
-                        dist3(dual.passive.positions[aa], dual.passive.positions[ab]),
+                        mic_pair_dist(&passive_pcell, &passive.positions, aa, ab),
                         ad,
                     ))
                 }
@@ -826,29 +1306,879 @@ impl LptrajArchive {
         };
 
         DualArmSnapshot {
-            step: usize::try_from(dual.step).unwrap_or(usize::MAX),
-            atomic_numbers: dual.atomic_numbers,
-            passive_pos: dual.passive.positions,
-            active_pos: dual.active.positions,
-            passive_cell: dual.passive.cell,
-            cell: dual.active.cell,
-            t4_df: dual.primary_t4_df,
-            passive_t4_df: dual.passive.t4_df,
-            active_t4_df: dual.active.t4_df,
-            calm_gamma: dual.combined_calm_gamma,
-            peak_calm_gamma: dual.peak_calm_gamma,
-            atom_displacements_a: dual.atom_displacements_a,
-            max_displacement_a: dual.max_displacement_a,
+            step: usize::try_from(clamped_step.round() as u64).unwrap_or(usize::MAX),
+            fractional_step: clamped_step,
+            pbc_mask,
+            atomic_numbers: self.atomic_numbers.clone(),
+            ref_pos0,
+            ref_cell0: self.cell0,
+            passive_pos: passive.positions,
+            active_pos: active.positions,
+            passive_cell: passive.cell,
+            cell: active.cell,
+            t4_df: primary_t4_df,
+            passive_t4_df: passive.t4_df,
+            active_t4_df: active.t4_df,
+            calm_gamma: combined_calm_gamma,
+            peak_calm_gamma,
+            force_mag_ev_a,
+            coordination_counts: active_nb.coord_counts,
+            atom_displacements_a,
+            max_displacement_a,
             closest_pair,
             passive_closest_pair,
             active_closest_pair,
-            hero_atom_index: dual.hero_atom_index,
-            passive_trail: dual.passive.hero_trail,
-            active_trail: dual.active.hero_trail,
-            passive_bonds,
-            bonds,
+            passive_mic_contact: passive_nb.closest_contact,
+            active_mic_contact: active_nb.closest_contact,
+            hero_atom_index: self.hero_atom_index,
+            passive_trail: passive.hero_trail,
+            active_trail: active.hero_trail,
+            passive_bonds: passive_nb.non_pbc_bonds,
+            bonds: active_nb.non_pbc_bonds,
+            passive_periodic_bonds: passive_nb.periodic_bonds,
+            periodic_bonds: active_nb.periodic_bonds,
         }
     }
+}
+
+fn is_wrapped_inside_cell(pcell: &lupine_atomistic::PeriodicCell, pt: [f32; 3]) -> bool {
+    let Some(ref inv) = pcell.h_inv else {
+        return false;
+    };
+    let r = [f64::from(pt[0]), f64::from(pt[1]), f64::from(pt[2])];
+    let s = [
+        r[0] * inv[0] + r[1] * inv[3] + r[2] * inv[6],
+        r[0] * inv[1] + r[1] * inv[4] + r[2] * inv[7],
+        r[0] * inv[2] + r[1] * inv[5] + r[2] * inv[8],
+    ];
+    for (axis, &sc) in s.iter().enumerate() {
+        if pcell.pbc[axis] && !(-0.15..=1.15).contains(&sc) {
+            return false;
+        }
+    }
+    true
+}
+
+fn unwrap_step_delta(
+    pcell: &lupine_atomistic::PeriodicCell,
+    from: [f32; 3],
+    to: [f32; 3],
+    allow_mic_unwrap: bool,
+) -> ([f32; 3], bool) {
+    let raw = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    if !allow_mic_unwrap || !pcell.has_active_pbc() {
+        return (raw, false);
+    }
+    let (mic, crossed) = pcell.mic_delta_f64_with_pbc(
+        [f64::from(from[0]), f64::from(from[1]), f64::from(from[2])],
+        [f64::from(to[0]), f64::from(to[1]), f64::from(to[2])],
+    );
+    let raw_d2 = f64::from(raw[0]).powi(2) + f64::from(raw[1]).powi(2) + f64::from(raw[2]).powi(2);
+    let mic_d2 = mic[0] * mic[0] + mic[1] * mic[1] + mic[2] * mic[2];
+    if crossed && mic_d2 + 1e-6 < raw_d2 {
+        ([mic[0] as f32, mic[1] as f32, mic[2] as f32], true)
+    } else {
+        (raw, false)
+    }
+}
+
+fn wrap_point_into_cell(pcell: &lupine_atomistic::PeriodicCell, pt: [f32; 3]) -> [f32; 3] {
+    let Some(ref inv) = pcell.h_inv else {
+        return pt;
+    };
+    let r = [f64::from(pt[0]), f64::from(pt[1]), f64::from(pt[2])];
+    let mut s = [
+        r[0] * inv[0] + r[1] * inv[3] + r[2] * inv[6],
+        r[0] * inv[1] + r[1] * inv[4] + r[2] * inv[7],
+        r[0] * inv[2] + r[1] * inv[5] + r[2] * inv[8],
+    ];
+    for (axis, sc) in s.iter_mut().enumerate() {
+        if pcell.pbc[axis] {
+            *sc = sc.rem_euclid(1.0);
+        }
+    }
+    let h = &pcell.h;
+    [
+        (s[0] * h[0] + s[1] * h[3] + s[2] * h[6]) as f32,
+        (s[0] * h[1] + s[1] * h[4] + s[2] * h[7]) as f32,
+        (s[0] * h[2] + s[1] * h[5] + s[2] * h[8]) as f32,
+    ]
+}
+
+fn interpolate_arm_hermite_f64(
+    archive: &UnifiedLptrajArchive,
+    arm_frames: &[UnifiedLptrajKeyframe],
+    step: f64,
+) -> InterpolatedArmState {
+    let n = archive.header.n_atoms as usize;
+    if arm_frames.is_empty() {
+        return archive.interpolate_arm(arm_frames, step.round() as u64);
+    }
+    let first_step = arm_frames[0].step as f64;
+    let last_idx = arm_frames.len() - 1;
+    let last_step = arm_frames[last_idx].step as f64;
+    if arm_frames.len() == 1 || step <= first_step {
+        return archive.interpolate_arm(arm_frames, arm_frames[0].step);
+    }
+    if step >= last_step {
+        return archive.interpolate_arm(arm_frames, arm_frames[last_idx].step);
+    }
+
+    let hi = arm_frames
+        .partition_point(|kf| (kf.step as f64) <= step)
+        .clamp(1, last_idx);
+    let lo = hi - 1;
+    let s0 = arm_frames[lo].step as f64;
+    let s1 = arm_frames[hi].step as f64;
+    let dt01 = (s1 - s0).max(1e-9);
+    let t = ((step - s0) / dt01).clamp(0.0, 1.0) as f32;
+    if t <= 1e-6 {
+        return archive.interpolate_arm(arm_frames, arm_frames[lo].step);
+    }
+    if t >= 1.0 - 1e-6 {
+        return archive.interpolate_arm(arm_frames, arm_frames[hi].step);
+    }
+
+    let kf0 = &arm_frames[lo];
+    let kf1 = &arm_frames[hi];
+    let c0 = kf0.cell.unwrap_or(archive.cell0);
+    let c1 = kf1.cell.unwrap_or(archive.cell0);
+    let mut cell = [0.0_f32; 9];
+    for ((dst, &a), &b) in cell.iter_mut().zip(c0.iter()).zip(c1.iter()) {
+        *dst = a + t * (b - a);
+    }
+    let pcell = lupine_atomistic::PeriodicCell::from_row_major_f32(&cell, archive.header.pbc_mask);
+
+    let idx_m1 = lo.saturating_sub(1);
+    let idx_p2 = (hi + 1).min(last_idx);
+    let pos_m1 = archive.resolved_keyframe_positions(arm_frames, idx_m1);
+    let pos_0 = archive.resolved_keyframe_positions(arm_frames, lo);
+    let pos_1 = archive.resolved_keyframe_positions(arm_frames, hi);
+    let pos_2 = archive.resolved_keyframe_positions(arm_frames, idx_p2);
+
+    let s_m1 = arm_frames[idx_m1].step as f64;
+    let s_p2 = arm_frames[idx_p2].step as f64;
+    let w0 = if lo > idx_m1 && s1 > s_m1 {
+        (dt01 / (s1 - s_m1)).clamp(0.0, 1.5) as f32
+    } else {
+        0.5_f32
+    };
+    let w1 = if idx_p2 > hi && s_p2 > s0 {
+        (dt01 / (s_p2 - s0)).clamp(0.0, 1.5) as f32
+    } else {
+        0.5_f32
+    };
+
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + t;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+
+    let mut positions = Vec::with_capacity(n);
+    for i in 0..n {
+        let p0 = pos_0[i];
+        let p1_raw = pos_1[i];
+        let allow_unwrap = pcell.has_active_pbc()
+            && is_wrapped_inside_cell(&pcell, p0)
+            && is_wrapped_inside_cell(&pcell, p1_raw);
+        let (d01, wrapped_01) = unwrap_step_delta(&pcell, p0, p1_raw, allow_unwrap);
+        let p1 = [p0[0] + d01[0], p0[1] + d01[1], p0[2] + d01[2]];
+
+        let m0 = if lo > idx_m1 {
+            let (dm10, _) = unwrap_step_delta(&pcell, pos_m1[i], p0, allow_unwrap);
+            let pm1 = [p0[0] - dm10[0], p0[1] - dm10[1], p0[2] - dm10[2]];
+            [
+                w0 * (p1[0] - pm1[0]),
+                w0 * (p1[1] - pm1[1]),
+                w0 * (p1[2] - pm1[2]),
+            ]
+        } else {
+            d01
+        };
+
+        let m1 = if idx_p2 > hi {
+            let (d12, _) = unwrap_step_delta(&pcell, p1_raw, pos_2[i], allow_unwrap);
+            let p2 = [p1[0] + d12[0], p1[1] + d12[1], p1[2] + d12[2]];
+            [
+                w1 * (p2[0] - p0[0]),
+                w1 * (p2[1] - p0[1]),
+                w1 * (p2[2] - p0[2]),
+            ]
+        } else {
+            d01
+        };
+
+        let interp = [
+            h00 * p0[0] + h10 * m0[0] + h01 * p1[0] + h11 * m1[0],
+            h00 * p0[1] + h10 * m0[1] + h01 * p1[1] + h11 * m1[1],
+            h00 * p0[2] + h10 * m0[2] + h01 * p1[2] + h11 * m1[2],
+        ];
+        positions.push(if wrapped_01 {
+            wrap_point_into_cell(&pcell, interp)
+        } else {
+            interp
+        });
+    }
+
+    let mut t4_df = vec![[0.0_f32; 3]; n];
+    if let (Some(df0), Some(df1)) = (&kf0.t4_df, &kf1.t4_df) {
+        let m0 = kf0.f_t4_max_ev_a / 127.0;
+        let m1 = kf1.f_t4_max_ev_a / 127.0;
+        for (i, slot) in t4_df.iter_mut().enumerate() {
+            for (c, slot_c) in slot.iter_mut().enumerate() {
+                let k = 3 * i + c;
+                let v0 = f32::from(df0[k]) * m0;
+                let v1 = f32::from(df1[k]) * m1;
+                *slot_c = v0 + t * (v1 - v0);
+            }
+        }
+    }
+
+    let mut calm_gamma = vec![0.0_f32; n];
+    if let (Some(cm0), Some(cm1)) = (&kf0.calm_milli, &kf1.calm_milli) {
+        for (slot, (&g0_raw, &g1_raw)) in calm_gamma.iter_mut().zip(cm0.iter().zip(cm1.iter())) {
+            let g0 = f32::from(g0_raw) * 0.001;
+            let g1 = f32::from(g1_raw) * 0.001;
+            *slot = g0 + t * (g1 - g0);
+        }
+    }
+
+    let mut force_mag_ev_a = vec![0.0_f32; n];
+    if let (Some(fm0), Some(fm1)) = (&kf0.force_mag_q8, &kf1.force_mag_q8) {
+        let sc0 = kf0.f_mag_max_ev_a / 255.0;
+        let sc1 = kf1.f_mag_max_ev_a / 255.0;
+        for (slot, (&q0, &q1)) in force_mag_ev_a.iter_mut().zip(fm0.iter().zip(fm1.iter())) {
+            let v0 = f32::from(q0) * sc0;
+            let v1 = f32::from(q1) * sc1;
+            *slot = v0 + t * (v1 - v0);
+        }
+    }
+
+    let hero = archive.hero_atom_index.min(n.saturating_sub(1));
+    let trail_stride = ((lo + 1) / 256).max(1);
+    let mut hero_trail = Vec::with_capacity(((lo + 1) / trail_stride) + 4);
+    let mut t_idx = 0_usize;
+    while t_idx <= lo {
+        let kf_pos = archive.resolved_keyframe_positions(arm_frames, t_idx);
+        if let Some(&hp) = kf_pos.get(hero) {
+            hero_trail.push(hp);
+        }
+        t_idx += trail_stride;
+    }
+    if !lo.is_multiple_of(trail_stride)
+        && let Some(&hp) = pos_0.get(hero)
+    {
+        hero_trail.push(hp);
+    }
+    if let Some(&cur_hp) = positions.get(hero) {
+        hero_trail.push(cur_hp);
+    }
+
+    InterpolatedArmState {
+        step: step.round() as u64,
+        sim_time_fs: kf0.sim_time_fs + f64::from(t) * (kf1.sim_time_fs - kf0.sim_time_fs),
+        positions,
+        cell,
+        t4_df,
+        calm_gamma,
+        force_mag_ev_a,
+        hero_trail,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4D Observatory Topology, Phase Classifier, Colormaps, Supercells & Metrology
+// (Delegated to `lupine_atomistic::{topology, metrology, isosurface}`)
+// ---------------------------------------------------------------------------
+
+pub use lupine_atomistic::isosurface::{
+    IsosurfaceMesh, TriclinicScalarGrid, extract_isosurface_marching_tetrahedra,
+    splat_atom_scalar_field, splat_ion_percolation_density,
+};
+pub use lupine_atomistic::metrology::{
+    AngleMeasurement, DihedralMeasurement, PairMeasurement, RdfCurve, compute_rdf, measure_angle,
+    measure_dihedral, measure_pair, measure_pair_coords, measure_pair_trajectory,
+};
+pub use lupine_atomistic::topology::{
+    CrystalPhase, DefectRole, VacancySite, WignerSeitzResult,
+    WignerSeitzResult as WignerSeitzAnalysis, analyze_wigner_seitz, classify_local_crystal_phase,
+};
+
+pub const CRYSTAL_PHASES_ALL: [CrystalPhase; 6] = [
+    CrystalPhase::Fcc,
+    CrystalPhase::Hcp,
+    CrystalPhase::Bcc,
+    CrystalPhase::Icosahedral,
+    CrystalPhase::DiamondTetra,
+    CrystalPhase::Disordered,
+];
+
+pub fn crystal_phase_color(phase: CrystalPhase) -> Rgba {
+    match phase {
+        CrystalPhase::Fcc => rgb(0x2dd4aa),
+        CrystalPhase::Hcp => rgb(0xff9f5a),
+        CrystalPhase::Bcc => rgb(0x4cb5f5),
+        CrystalPhase::Icosahedral => rgb(0xf5cb5c),
+        CrystalPhase::DiamondTetra => rgb(0x9ef0c8),
+        CrystalPhase::Disordered => rgb(0xc77dff),
+    }
+}
+
+/// Adaptive Common Neighbor / Ackland–Jones local crystal phase classifier delegated to
+/// [`lupine_atomistic::topology::classify_local_crystal_phase`].
+#[inline]
+pub fn classify_crystal_phases(
+    cell: &lupine_atomistic::PeriodicCell,
+    positions: &[[f32; 3]],
+) -> Vec<CrystalPhase> {
+    classify_local_crystal_phase(cell, positions)
+}
+
+pub fn defect_role_color(role: DefectRole) -> Rgba {
+    match role {
+        DefectRole::BulkLattice => rgb(0x617d7e),
+        DefectRole::DisplacedShell => rgb(0xffb16f),
+        DefectRole::Interstitial => rgb(0xe84a27),
+    }
+}
+
+fn lerp_lut(lut: &[[u8; 3]], t: f32) -> Rgba {
+    let clamped = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let max_idx = (lut.len() - 1) as f32;
+    let scaled = clamped * max_idx;
+    let i0 = (scaled.floor() as usize).min(lut.len() - 1);
+    let i1 = (i0 + 1).min(lut.len() - 1);
+    let f = scaled - (i0 as f32);
+    let c0 = lut[i0];
+    let c1 = lut[i1];
+    Rgba {
+        r: (f32::from(c0[0]) + f * (f32::from(c1[0]) - f32::from(c0[0]))) / 255.0,
+        g: (f32::from(c0[1]) + f * (f32::from(c1[1]) - f32::from(c0[1]))) / 255.0,
+        b: (f32::from(c0[2]) + f * (f32::from(c1[2]) - f32::from(c0[2]))) / 255.0,
+        a: 1.0,
+    }
+}
+
+const TURBO_LUT: [[u8; 3]; 9] = [
+    [48, 18, 59],
+    [70, 107, 227],
+    [40, 188, 235],
+    [50, 242, 152],
+    [164, 252, 60],
+    [238, 207, 58],
+    [251, 126, 33],
+    [208, 47, 5],
+    [122, 4, 3],
+];
+
+const INFERNO_LUT: [[u8; 3]; 9] = [
+    [4, 3, 20],
+    [44, 11, 84],
+    [101, 21, 110],
+    [159, 42, 99],
+    [212, 72, 66],
+    [245, 125, 21],
+    [250, 185, 39],
+    [246, 235, 117],
+    [252, 255, 164],
+];
+
+const VIRIDIS_LUT: [[u8; 3]; 9] = [
+    [68, 1, 84],
+    [71, 44, 122],
+    [59, 81, 139],
+    [44, 113, 142],
+    [33, 144, 141],
+    [39, 173, 129],
+    [92, 200, 99],
+    [170, 220, 50],
+    [253, 231, 37],
+];
+
+const CIVIDIS_LUT: [[u8; 3]; 9] = [
+    [0, 32, 77],
+    [26, 56, 108],
+    [65, 78, 108],
+    [97, 101, 111],
+    [127, 124, 117],
+    [159, 150, 118],
+    [194, 178, 109],
+    [228, 207, 91],
+    [253, 234, 69],
+];
+
+/// Map a scalar or categorical value into an `Rgba` color across all 8 Observatory modes.
+pub fn map_observatory_colormap(
+    mode: ColormapMode,
+    value: f32,
+    min_val: f32,
+    max_val: f32,
+    fallback: Rgba,
+) -> Rgba {
+    match mode {
+        ColormapMode::Species => fallback,
+        ColormapMode::CrystalPhase => match (value.round() as i32).clamp(0, 5) {
+            0 => crystal_phase_color(CrystalPhase::Fcc),
+            1 => crystal_phase_color(CrystalPhase::Hcp),
+            2 => crystal_phase_color(CrystalPhase::Bcc),
+            3 => crystal_phase_color(CrystalPhase::Icosahedral),
+            4 => crystal_phase_color(CrystalPhase::DiamondTetra),
+            _ => crystal_phase_color(CrystalPhase::Disordered),
+        },
+        ColormapMode::WignerSeitz => match (value.round() as i32).clamp(0, 3) {
+            0 => defect_role_color(DefectRole::BulkLattice),
+            1 => defect_role_color(DefectRole::DisplacedShell),
+            2 => defect_role_color(DefectRole::Interstitial),
+            _ => rgb(0x79e6c2),
+        },
+        ColormapMode::CalmGamma
+        | ColormapMode::T4Force
+        | ColormapMode::Displacement
+        | ColormapMode::ForceMag
+        | ColormapMode::Coordination => {
+            let span = (max_val - min_val).max(1e-6);
+            let t = ((value - min_val) / span).clamp(0.0, 1.0);
+            match mode {
+                ColormapMode::CalmGamma => lerp_lut(&TURBO_LUT, t),
+                ColormapMode::T4Force => lerp_lut(&INFERNO_LUT, t),
+                ColormapMode::Displacement | ColormapMode::ForceMag => lerp_lut(&VIRIDIS_LUT, t),
+                ColormapMode::Coordination => lerp_lut(&CIVIDIS_LUT, t),
+                _ => fallback,
+            }
+        }
+    }
+}
+
+pub fn compute_histogram_16(values: &[f32], min_val: f32, max_val: f32) -> [f32; 16] {
+    let mut bins = [0.0_f32; 16];
+    if values.is_empty() {
+        return bins;
+    }
+    let span = (max_val - min_val).max(1e-6);
+    for &v in values {
+        if v.is_finite() {
+            let idx = (((v - min_val) / span) * 16.0).floor() as isize;
+            bins[idx.clamp(0, 15) as usize] += 1.0;
+        }
+    }
+    let peak = bins.iter().copied().fold(0.0_f32, f32::max).max(1.0);
+    for b in &mut bins {
+        *b /= peak;
+    }
+    bins
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SupercellExpansion {
+    pub cell: [f32; 9],
+    pub ghost_images: Vec<(usize, [f32; 3])>,
+    pub replicated_atoms: Vec<(usize, [f32; 3])>,
+}
+
+/// Expand periodic primary positions for `1x1x1`, `ghost_shell` (within `3.2 Å` of periodic faces),
+/// or `2x2x2` supercell rendering.
+pub fn expand_periodic_supercell(
+    mode: SupercellMode,
+    cell: &[f32; 9],
+    pbc_mask: u16,
+    positions: &[[f32; 3]],
+) -> SupercellExpansion {
+    if mode == SupercellMode::Unit1x1x1 || pbc_mask == 0 {
+        return SupercellExpansion {
+            cell: *cell,
+            ghost_images: Vec::new(),
+            replicated_atoms: Vec::new(),
+        };
+    }
+    let pcell = lupine_atomistic::PeriodicCell::from_row_major_f32(cell, pbc_mask);
+    if !pcell.has_active_pbc() {
+        return SupercellExpansion {
+            cell: *cell,
+            ghost_images: Vec::new(),
+            replicated_atoms: Vec::new(),
+        };
+    }
+    let va = [cell[0], cell[1], cell[2]];
+    let vb = [cell[3], cell[4], cell[5]];
+    let vc = [cell[6], cell[7], cell[8]];
+
+    match mode {
+        SupercellMode::Unit1x1x1 => unreachable!(),
+        SupercellMode::Super2x2x2 => {
+            let rx = if pcell.pbc[0] { 0..=1 } else { 0..=0 };
+            let ry = if pcell.pbc[1] { 0..=1 } else { 0..=0 };
+            let rz = if pcell.pbc[2] { 0..=1 } else { 0..=0 };
+            let mut replicated = Vec::new();
+            for ix in rx {
+                for iy in ry.clone() {
+                    for iz in rz.clone() {
+                        if ix == 0 && iy == 0 && iz == 0 {
+                            continue;
+                        }
+                        let sx = ix as f32;
+                        let sy = iy as f32;
+                        let sz = iz as f32;
+                        let shift = [
+                            sx * va[0] + sy * vb[0] + sz * vc[0],
+                            sx * va[1] + sy * vb[1] + sz * vc[1],
+                            sx * va[2] + sy * vb[2] + sz * vc[2],
+                        ];
+                        for (idx, &p) in positions.iter().enumerate() {
+                            replicated
+                                .push((idx, [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]]));
+                        }
+                    }
+                }
+            }
+            let m0 = if pcell.pbc[0] { 2.0 } else { 1.0 };
+            let m1 = if pcell.pbc[1] { 2.0 } else { 1.0 };
+            let m2 = if pcell.pbc[2] { 2.0 } else { 1.0 };
+            let cell2 = [
+                va[0] * m0,
+                va[1] * m0,
+                va[2] * m0,
+                vb[0] * m1,
+                vb[1] * m1,
+                vb[2] * m1,
+                vc[0] * m2,
+                vc[1] * m2,
+                vc[2] * m2,
+            ];
+            SupercellExpansion {
+                cell: cell2,
+                ghost_images: Vec::new(),
+                replicated_atoms: replicated,
+            }
+        }
+        SupercellMode::GhostShell => {
+            let Some(ref inv) = pcell.h_inv else {
+                return SupercellExpansion {
+                    cell: *cell,
+                    ghost_images: Vec::new(),
+                    replicated_atoms: Vec::new(),
+                };
+            };
+            let shell_a = 3.2_f64;
+            let ds = [
+                if pcell.perp_widths_a[0] > 1e-6 {
+                    (shell_a / pcell.perp_widths_a[0]).min(0.48)
+                } else {
+                    0.0
+                },
+                if pcell.perp_widths_a[1] > 1e-6 {
+                    (shell_a / pcell.perp_widths_a[1]).min(0.48)
+                } else {
+                    0.0
+                },
+                if pcell.perp_widths_a[2] > 1e-6 {
+                    (shell_a / pcell.perp_widths_a[2]).min(0.48)
+                } else {
+                    0.0
+                },
+            ];
+            let mut ghosts = Vec::new();
+            let cap = 1_200_usize;
+            'atoms: for (idx, &p) in positions.iter().enumerate() {
+                let r = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+                let s = [
+                    (r[0] * inv[0] + r[1] * inv[3] + r[2] * inv[6]).rem_euclid(1.0),
+                    (r[0] * inv[1] + r[1] * inv[4] + r[2] * inv[7]).rem_euclid(1.0),
+                    (r[0] * inv[2] + r[1] * inv[5] + r[2] * inv[8]).rem_euclid(1.0),
+                ];
+                let dx_opts = if !pcell.pbc[0] {
+                    &[0_i32][..]
+                } else if s[0] < ds[0] {
+                    &[0, 1][..]
+                } else if s[0] > 1.0 - ds[0] {
+                    &[-1, 0][..]
+                } else {
+                    &[0][..]
+                };
+                let dy_opts = if !pcell.pbc[1] {
+                    &[0_i32][..]
+                } else if s[1] < ds[1] {
+                    &[0, 1][..]
+                } else if s[1] > 1.0 - ds[1] {
+                    &[-1, 0][..]
+                } else {
+                    &[0][..]
+                };
+                let dz_opts = if !pcell.pbc[2] {
+                    &[0_i32][..]
+                } else if s[2] < ds[2] {
+                    &[0, 1][..]
+                } else if s[2] > 1.0 - ds[2] {
+                    &[-1, 0][..]
+                } else {
+                    &[0][..]
+                };
+
+                let h = &pcell.h;
+                for &ox in dx_opts {
+                    for &oy in dy_opts {
+                        for &oz in dz_opts {
+                            if ox == 0 && oy == 0 && oz == 0 {
+                                continue;
+                            }
+                            let sx = s[0] + f64::from(ox);
+                            let sy = s[1] + f64::from(oy);
+                            let sz = s[2] + f64::from(oz);
+                            ghosts.push((
+                                idx,
+                                [
+                                    (sx * h[0] + sy * h[3] + sz * h[6]) as f32,
+                                    (sx * h[1] + sy * h[4] + sz * h[7]) as f32,
+                                    (sx * h[2] + sy * h[5] + sz * h[8]) as f32,
+                                ],
+                            ));
+                            if ghosts.len() >= cap {
+                                break 'atoms;
+                            }
+                        }
+                    }
+                }
+            }
+            SupercellExpansion {
+                cell: *cell,
+                ghost_images: ghosts,
+                replicated_atoms: Vec::new(),
+            }
+        }
+    }
+}
+
+#[inline]
+pub fn measure_pair_mic(
+    cell: &lupine_atomistic::PeriodicCell,
+    positions: &[[f32; 3]],
+    i: usize,
+    j: usize,
+) -> Option<PairMeasurement> {
+    measure_pair(cell, positions, i, j)
+}
+
+#[inline]
+pub fn measure_angle_mic(
+    cell: &lupine_atomistic::PeriodicCell,
+    positions: &[[f32; 3]],
+    a: usize,
+    vertex_b: usize,
+    c: usize,
+) -> Option<AngleMeasurement> {
+    measure_angle(cell, positions, a, vertex_b, c)
+        .filter(|m| m.arm_ba_a > 1e-12 && m.arm_bc_a > 1e-12)
+}
+
+#[inline]
+pub fn measure_dihedral_mic(
+    cell: &lupine_atomistic::PeriodicCell,
+    positions: &[[f32; 3]],
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+) -> Option<DihedralMeasurement> {
+    measure_dihedral(cell, positions, a, b, c, d)
+}
+
+/// Compute radial distribution function `g(r)` delegated to
+/// [`lupine_atomistic::metrology::compute_rdf`].
+#[inline]
+pub fn compute_rdf_curve(
+    cell: &lupine_atomistic::PeriodicCell,
+    atomic_numbers: &[u8],
+    positions: &[[f32; 3]],
+    r_max_a: f64,
+    n_bins: usize,
+) -> RdfCurve {
+    compute_rdf(
+        cell,
+        atomic_numbers,
+        positions,
+        r_max_a.clamp(2.5, 10.0),
+        n_bins.clamp(8, 256),
+    )
+}
+
+/// Peak height `g(r_1)` within the first coordination shell (`r <= 4.2 Å`).
+#[inline]
+pub fn rdf_first_peak_g(rdf: &RdfCurve) -> f64 {
+    rdf.r_centers_a
+        .iter()
+        .zip(rdf.g_total.iter())
+        .filter(|&(&r, &g)| r <= 4.2 && g.is_finite())
+        .map(|(_, &g)| g)
+        .fold(0.0_f64, f64::max)
+}
+
+/// Build a 3D Marching-Tetrahedra volumetric isosurface mesh for `CalmEnvelope`, `T4Cloud`, or
+/// time-integrated `IonPercolation` via [`lupine_atomistic::isosurface`].
+#[allow(clippy::too_many_arguments)]
+pub fn extract_observatory_isosurface_mesh(
+    mode: IsosurfaceMode,
+    iso_level: f32,
+    archive: Option<&LptrajArchive>,
+    pcell: &lupine_atomistic::PeriodicCell,
+    atomic_numbers: &[u8],
+    positions: &[[f32; 3]],
+    calm_gammas: &[f32],
+    t4_dfs: &[[f32; 3]],
+    dims: [usize; 3],
+) -> IsosurfaceMesh {
+    let n = atomic_numbers.len().min(positions.len());
+    if mode == IsosurfaceMode::Off || n == 0 {
+        return IsosurfaceMesh::default();
+    }
+    match mode {
+        IsosurfaceMode::Off => IsosurfaceMesh::default(),
+        IsosurfaceMode::CalmEnvelope => {
+            let weights: Vec<f32> = (0..n)
+                .map(|i| calm_gammas.get(i).copied().unwrap_or(0.0))
+                .collect();
+            let grid = splat_atom_scalar_field(pcell, &positions[..n], &weights, dims, 0.85);
+            extract_isosurface_marching_tetrahedra(pcell, &grid, iso_level.max(0.25))
+        }
+        IsosurfaceMode::T4Cloud => {
+            let mut peak_t4 = 0.0_f32;
+            let raw_mags: Vec<f32> = (0..n)
+                .map(|i| {
+                    let df = t4_dfs.get(i).copied().unwrap_or([0.0; 3]);
+                    let m = (df[0] * df[0] + df[1] * df[1] + df[2] * df[2]).sqrt();
+                    peak_t4 = peak_t4.max(m);
+                    m
+                })
+                .collect();
+            if peak_t4 <= 1e-6 {
+                return IsosurfaceMesh::default();
+            }
+            let weights: Vec<f32> = raw_mags.into_iter().map(|m| (m / peak_t4) * 2.0).collect();
+            let grid = splat_atom_scalar_field(pcell, &positions[..n], &weights, dims, 0.85);
+            extract_isosurface_marching_tetrahedra(
+                pcell,
+                &grid,
+                (iso_level * 0.45).clamp(0.20, 1.60),
+            )
+        }
+        IsosurfaceMode::IonPercolation => {
+            let mut mobile_mask: Vec<bool> = atomic_numbers[..n]
+                .iter()
+                .map(|&z| matches!(z, 1 | 3 | 9 | 11))
+                .collect();
+            if let Some(arch) = archive {
+                let frames = &arch.inner.active_frames;
+                if !frames.is_empty() {
+                    if !mobile_mask.iter().any(|&b| b) {
+                        let first_pos = arch.inner.resolved_keyframe_positions(frames, 0);
+                        let last_pos = arch
+                            .inner
+                            .resolved_keyframe_positions(frames, frames.len() - 1);
+                        let mut ranked: Vec<(f32, usize)> =
+                            (0..n.min(first_pos.len()).min(last_pos.len()))
+                                .map(|i| (dist3(first_pos[i], last_pos[i]), i))
+                                .collect();
+                        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        for (_, idx) in ranked.into_iter().take(10) {
+                            mobile_mask[idx] = true;
+                        }
+                    }
+                    let stride = (frames.len() / 16).max(1);
+                    let mut owned_frames: Vec<(lupine_atomistic::PeriodicCell, Vec<[f32; 3]>)> =
+                        Vec::new();
+                    let mut kf_idx = 0_usize;
+                    while kf_idx < frames.len() {
+                        let kf_cell = frames[kf_idx].cell.unwrap_or(arch.cell0);
+                        let kf_pos = arch.inner.resolved_keyframe_positions(frames, kf_idx);
+                        let fc = build_periodic_cell(Some(&kf_cell), arch.header.pbc_mask, &kf_pos);
+                        owned_frames.push((fc, kf_pos));
+                        kf_idx += stride;
+                    }
+                    let frame_refs: Vec<(&lupine_atomistic::PeriodicCell, &[[f32; 3]])> =
+                        owned_frames
+                            .iter()
+                            .map(|(c, pts)| (c, pts.as_slice()))
+                            .collect();
+                    let grid = splat_ion_percolation_density(&frame_refs, &mobile_mask, dims, 0.78);
+                    let peak = grid.max_value();
+                    if peak <= 1e-5 {
+                        return IsosurfaceMesh::default();
+                    }
+                    let level = (peak * (iso_level * 0.22).clamp(0.14, 0.72)).max(0.08);
+                    return extract_isosurface_marching_tetrahedra(pcell, &grid, level);
+                }
+            }
+            if !mobile_mask.iter().any(|&b| b) {
+                mobile_mask.fill(true);
+            }
+            let single = [(pcell, &positions[..n])];
+            let grid = splat_ion_percolation_density(&single, &mobile_mask, dims, 0.78);
+            extract_isosurface_marching_tetrahedra(pcell, &grid, 0.35)
+        }
+    }
+}
+
+/// Extract time-integrated mobile-ion (`Li`/`Na`/`H`/`F`, or top-mobility defect atoms) worldlines
+/// across an [`LptrajArchive`] for 2.5D percolation channel contour rendering.
+pub fn sample_ion_percolation_waypoints(archive: &LptrajArchive) -> Vec<Vec<[f32; 3]>> {
+    let frames = &archive.inner.active_frames;
+    let n = archive.atomic_numbers.len();
+    if frames.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let mobile_species = |z: u8| matches!(z, 1 | 3 | 9 | 11 | 19 | 29);
+    let mut selected: Vec<usize> = archive
+        .atomic_numbers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &z)| (z == 3 || z == 11 || z == 1 || z == 9).then_some(i))
+        .take(24)
+        .collect();
+
+    let first_pos = archive.inner.resolved_keyframe_positions(frames, 0);
+    let last_pos = archive
+        .inner
+        .resolved_keyframe_positions(frames, frames.len() - 1);
+
+    if selected.is_empty() {
+        let mut ranked: Vec<(f32, usize)> = (0..n)
+            .map(|i| {
+                let bonus = if mobile_species(archive.atomic_numbers[i]) {
+                    1.15
+                } else {
+                    1.0
+                };
+                (dist3(first_pos[i], last_pos[i]) * bonus, i)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        selected = ranked.into_iter().take(10).map(|(_, i)| i).collect();
+    }
+
+    let stride = (frames.len() / 20).max(1);
+    let mut tracks = vec![Vec::new(); selected.len()];
+    let mut kf_idx = 0_usize;
+    while kf_idx < frames.len() {
+        let pos = archive.inner.resolved_keyframe_positions(frames, kf_idx);
+        for (slot, &atom_idx) in tracks.iter_mut().zip(selected.iter()) {
+            if let Some(&p) = pos.get(atom_idx) {
+                slot.push(p);
+            }
+        }
+        kf_idx += stride;
+    }
+    if !(frames.len() - 1).is_multiple_of(stride) {
+        for (slot, &atom_idx) in tracks.iter_mut().zip(selected.iter()) {
+            if let Some(&p) = last_pos.get(atom_idx) {
+                slot.push(p);
+            }
+        }
+    }
+    tracks
 }
 
 /// Load bundled `.lptraj` bytes for any of the 8 published-literature presets.
@@ -2099,6 +3429,154 @@ mod tests {
             let snap = archive.interpolate_step(comp.max_steps() / 2);
             assert_eq!(snap.atomic_numbers.len(), comp.doc.atom_count);
         }
+    }
+
+    #[test]
+    fn observatory_wigner_seitz_cna_phase_metrology_rdf_and_hermite_mic_verified() {
+        // 1. 3x3x3 FCC Cu supercell (108 atoms, a = 3.615 A): verify CNA classifies every site as FCC
+        //    and g(r) first shell peak hits ~2.556 A (a / sqrt(2)).
+        let a_cu = 3.615_f32;
+        let fcc_basis = [
+            [0.0_f32, 0.0, 0.0],
+            [0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 0.5, 0.0],
+        ];
+        let mut cu_z = Vec::with_capacity(108);
+        let mut cu_pos = Vec::with_capacity(108);
+        for iz in 0..3 {
+            for iy in 0..3 {
+                for ix in 0..3 {
+                    for b in &fcc_basis {
+                        cu_z.push(29);
+                        cu_pos.push([
+                            (ix as f32 + b[0]) * a_cu,
+                            (iy as f32 + b[1]) * a_cu,
+                            (iz as f32 + b[2]) * a_cu,
+                        ]);
+                    }
+                }
+            }
+        }
+        let l_cu = 3.0 * a_cu;
+        let cu_cell_arr = [l_cu, 0.0, 0.0, 0.0, l_cu, 0.0, 0.0, 0.0, l_cu];
+        let cu_cell = lupine_atomistic::PeriodicCell::from_row_major_f32(&cu_cell_arr, 0b111);
+        let phases_fcc = classify_crystal_phases(&cu_cell, &cu_pos);
+        assert!(phases_fcc.iter().all(|&p| p == CrystalPhase::Fcc));
+
+        let rdf = compute_rdf_curve(&cu_cell, &cu_z, &cu_pos, 5.5, 64);
+        assert!((rdf.first_peak_r_a - 2.556).abs() < 0.14);
+
+        // 2. 3x3x3 BCC Fe supercell (54 atoms, a = 2.866 A): create <110> split dumbbell at site 0
+        //    by moving site 1 near site 0 -> 1 vacancy (at site 1) + 2 interstitials (at site 0).
+        let a_fe = 2.866_f32;
+        let bcc_basis = [[0.0_f32, 0.0, 0.0], [0.5, 0.5, 0.5]];
+        let mut fe_z = Vec::with_capacity(54);
+        let mut fe_ref = Vec::with_capacity(54);
+        for iz in 0..3 {
+            for iy in 0..3 {
+                for ix in 0..3 {
+                    for b in &bcc_basis {
+                        fe_z.push(26);
+                        fe_ref.push([
+                            (ix as f32 + b[0]) * a_fe,
+                            (iy as f32 + b[1]) * a_fe,
+                            (iz as f32 + b[2]) * a_fe,
+                        ]);
+                    }
+                }
+            }
+        }
+        let l_fe = 3.0 * a_fe;
+        let fe_cell_arr = [l_fe, 0.0, 0.0, 0.0, l_fe, 0.0, 0.0, 0.0, l_fe];
+        let fe_cell = lupine_atomistic::PeriodicCell::from_row_major_f32(&fe_cell_arr, 0b111);
+        let phases_bcc = classify_crystal_phases(&fe_cell, &fe_ref);
+        assert!(phases_bcc.iter().all(|&p| p == CrystalPhase::Bcc));
+
+        let mut fe_cur = fe_ref.clone();
+        fe_cur[0] = [-0.35, -0.35, 0.0];
+        fe_cur[1] = [0.35, 0.35, 0.0];
+        let ws = analyze_wigner_seitz(&fe_cell, &fe_z, &fe_ref, &fe_cell, &fe_cur);
+        assert_eq!(ws.vacancies.len(), 1);
+        assert_eq!(ws.vacancies[0].site_index, 1);
+        assert_eq!(ws.interstitial_atoms, vec![0, 1]);
+
+        // 3. 2/3/4-atom triclinic MIC metrology across periodic boundary
+        let skew_cell = lupine_atomistic::PeriodicCell::from_row_major_f32(
+            &[10.0, 0.0, 0.0, 3.0, 9.5, 0.0, 0.0, 0.0, 10.0],
+            0b111,
+        );
+        let metro_pts = [
+            [0.2_f32, 0.5, 5.0],
+            [9.7, 0.5, 5.0], // MIC distance to atom 0 across x-PBC is 0.5 A!
+            [0.2, 2.0, 5.0], // 90 deg angle 1-0-2
+            [0.2, 2.0, 6.5], // 90 deg dihedral
+        ];
+        let pair_m = measure_pair_mic(&skew_cell, &metro_pts, 0, 1).expect("pair");
+        assert_ne!(pair_m.image_shift, [0, 0, 0]);
+        assert!((pair_m.distance_a - 0.5).abs() < 1e-5);
+        let ang_m = measure_angle_mic(&skew_cell, &metro_pts, 1, 0, 2).expect("angle");
+        assert!((ang_m.angle_deg - 90.0).abs() < 1e-4);
+        let dih_m = measure_dihedral_mic(&skew_cell, &metro_pts, 1, 0, 2, 3).expect("dihedral");
+        assert!((dih_m.dihedral_deg.abs() - 90.0).abs() < 1e-4);
+
+        let calm_weights = vec![2.4_f32; 4];
+        let iso_mesh = extract_observatory_isosurface_mesh(
+            IsosurfaceMode::CalmEnvelope,
+            1.1,
+            None,
+            &skew_cell,
+            &[3, 15, 16, 17],
+            &metro_pts,
+            &calm_weights,
+            &[],
+            [12, 12, 12],
+        );
+        assert!(!iso_mesh.triangles.is_empty());
+
+        // 4. Hermite MIC fractional-step unwrapping across periodic boundary (x: 9.8 -> 0.2 in L = 10.0)
+        let sha = "10e054f19a025e70cc3a716900112233445566778899aabbccddeeff00112233";
+        let c10 = [10.0_f32, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0];
+        let f0 = RawTrajectoryFrame::new(
+            0,
+            0.0,
+            vec![3, 17],
+            c10,
+            vec![[9.8, 5.0, 5.0], [4.0, 4.0, 4.0]],
+        );
+        let f1 = RawTrajectoryFrame::new(
+            10,
+            10.0,
+            vec![3, 17],
+            c10,
+            vec![[0.2, 5.0, 5.0], [4.0, 4.0, 4.0]],
+        );
+        let lpt2 = encode_lpt2_frames(&[f0.clone(), f1.clone()], &[f0, f1], sha, 0b111, 1)
+            .expect("encode wrapped LPT2");
+        let arch = LptrajArchive::from_bytes(&lpt2).expect("decode wrapped LPT2");
+        let mid = arch.interpolate_step_f64(5.0);
+        // Wrapped midpoint between 9.8 and 10.2 is 10.0 -> wraps cleanly near 0.0 / 10.0 (never 5.0!)
+        assert!(
+            mid.active_pos[0][0] < 0.05 || mid.active_pos[0][0] > 9.95,
+            "MIC Hermite must cross boundary at x~0, got {}",
+            mid.active_pos[0][0]
+        );
+
+        // 5. Colormaps, supercell expansion & [hkl] Miller normals
+        for cm in ColormapMode::ALL {
+            let col = map_observatory_colormap(cm, 1.4, 0.0, 3.0, rgb(0x336699));
+            assert!(col.r.is_finite() && col.g.is_finite() && col.b.is_finite());
+        }
+        let exp2 =
+            expand_periodic_supercell(SupercellMode::Super2x2x2, &cu_cell_arr, 0b111, &cu_pos);
+        assert_eq!(exp2.replicated_atoms.len(), cu_pos.len() * 7);
+        let ghost =
+            expand_periodic_supercell(SupercellMode::GhostShell, &cu_cell_arr, 0b111, &cu_pos);
+        assert!(!ghost.ghost_images.is_empty());
+        let n111 = ClipHklMode::H111
+            .world_normal(Some(&cu_cell_arr))
+            .expect("(111) normal");
+        assert!((n111[0] - (1.0_f32 / 3.0_f32.sqrt())).abs() < 1e-4);
     }
 
     impl SymmetryBound {

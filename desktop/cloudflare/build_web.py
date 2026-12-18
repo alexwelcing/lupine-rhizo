@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Lupine Desktop 0.9.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2 + LPT2 BYOE)."""
+"""Build Lupine Desktop 1.0.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2 + LPT2 BYOE)."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lupine Desktop 0.9.0 · Pure-Rust Lab BYOE, 4-Tier Paired-DFT &amp; PTX Proof Loop</title>
+<title>Lupine Desktop 1.0.0 · Pure-Rust Lab BYOE, 4-Tier Paired-DFT &amp; PTX Proof Loop</title>
 <link rel="icon" type="image/svg+xml" href="./lupine.svg">
 <style>
   html, body {
@@ -52,7 +52,7 @@ INDEX_HTML = """<!doctype html>
 <body>
 <div id="app"></div>
 <div id="boot-banner">
-  <strong>Lupine Desktop 0.9.0</strong>
+  <strong>Lupine Desktop 1.0.0</strong>
   <span id="boot-detail">Initializing Native Shell WebAssembly &amp; Lupi 3D Impostor engine…</span>
 </div>
 <script type="module">
