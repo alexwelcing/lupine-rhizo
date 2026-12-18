@@ -6,19 +6,24 @@
 //! epistemic factorial, and 12-kernel `TensorLean` (`arXiv:2612.05654v1`) NVIDIA
 //! Hopper `sm_90` PTX verification, `int64` edge-stride audit, pure-Rust BYOE
 //! trajectory/deck lab workbench, and `lupi.live` 3D atomistic trajectory stage
-//! (`Lupine Desktop 0.8.0`, `dev.lupine.simulator-comparison/v1`).
+//! (`Lupine Desktop 0.9.0`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
     record::{self, MAX_BYTES},
 };
 use lupine_engines::LammpsInstrumentedOutput;
+pub use lupine_protocol::{
+    ActiveArmProvenance, OodSourceKind, PtxAttestationKind, SIMULATOR_COMPARISON_SCHEMA,
+    SimulatorArm, SimulatorComparisonDoc, SimulatorFrame, SimulatorIntervention, SimulatorSummary,
+    assert_no_raw_coordinates, is_lower_hex64, is_simulator_comparison_json,
+    parse_and_validate_simulator_comparison_json, validate_simulator_comparison_doc,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
-pub const SIMULATOR_COMPARISON_SCHEMA: &str = "dev.lupine.simulator-comparison/v1";
 pub const SIMULATOR_DURABLE_TASK_ID: &str = "simulator-comparison-audit@v1";
 pub const SIMULATOR_DURABLE_ENTRYPOINT: &str = "lupine.simulator.side_by_side_comparison_v1";
 pub const SIMULATOR_MAX_BYTES: usize = 1_048_576;
@@ -334,7 +339,74 @@ pub struct PtxKernelCertificate {
     pub sm90_ptx_sha256: String,
     pub sm90_hash10: String,
     #[serde(default)]
+    pub sm80_ptx_sha256: Option<String>,
+    #[serde(default)]
+    pub runtime_worker_ptx_sha256: Option<String>,
+    #[serde(default)]
     pub verified_theorems: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimePtxAttestation {
+    VerifiedTensorLean {
+        kernel_id: String,
+        sm90_hash10: String,
+        phase_stage: String,
+        theorem_count: usize,
+    },
+    UnattestedLegacyOrDriverCubin,
+}
+
+/// Fail-closed runtime `ptx_sha256` attestation against `exports/ptx-kernel-certificates.v1.json`.
+///
+/// - Matches `ptx_sha256` against `sm90_ptx_sha256`, `sm80_ptx_sha256`, or `runtime_worker_ptx_sha256`.
+/// - If matched and `verdict == "REFUTED_COUNTEREXAMPLE"`, rejects fail-closed with `Err`.
+/// - If matched and `verdict == "VERIFIED_PTX"`, returns `Ok(RuntimePtxAttestation::VerifiedTensorLean { .. })`.
+/// - If unmatched:
+///   - Rejects fail-closed when `claimed_kind == Some(PtxAttestationKind::VerifiedTensorleanPtx)`.
+///   - Otherwise returns `Ok(RuntimePtxAttestation::UnattestedLegacyOrDriverCubin)` so legacy/driver-cubin
+///     bundles replay cleanly while displaying honest unattested provenance.
+pub fn attest_runtime_ptx_digest(
+    ptx_sha256: &str,
+    claimed_kind: Option<PtxAttestationKind>,
+) -> Result<RuntimePtxAttestation, String> {
+    let digest = ptx_sha256.trim();
+    if !is_lower_hex64(digest) {
+        return Err(format!(
+            "Runtime PTX SHA-256 digest '{digest}' must be 64-character lowercase hex."
+        ));
+    }
+    let manifest = bundled_ptx_certificate_manifest()?;
+    let matched = manifest.kernels.iter().find(|k| {
+        k.sm90_ptx_sha256 == digest
+            || k.sm80_ptx_sha256.as_deref() == Some(digest)
+            || k.runtime_worker_ptx_sha256.as_deref() == Some(digest)
+    });
+    match matched {
+        Some(k) if k.verdict == "REFUTED_COUNTEREXAMPLE" => Err(format!(
+            "Refuted counterexample PTX kernel digest '{digest}' ({}) rejected fail-closed.",
+            k.kernel_id
+        )),
+        Some(k) if k.verdict == "VERIFIED_PTX" => Ok(RuntimePtxAttestation::VerifiedTensorLean {
+            kernel_id: k.kernel_id.clone(),
+            sm90_hash10: k.sm90_hash10.clone(),
+            phase_stage: k.phase_stage.clone(),
+            theorem_count: k.verified_theorems.len(),
+        }),
+        Some(k) => Err(format!(
+            "Unknown PTX certificate verdict '{}' for kernel '{}' ({digest}) rejected fail-closed.",
+            k.verdict, k.kernel_id
+        )),
+        None => {
+            if claimed_kind == Some(PtxAttestationKind::VerifiedTensorleanPtx) {
+                Err(format!(
+                    "Claimed verified_tensorlean_ptx digest '{digest}' is not in exports/ptx-kernel-certificates.v1.json."
+                ))
+            } else {
+                Ok(RuntimePtxAttestation::UnattestedLegacyOrDriverCubin)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -413,9 +485,15 @@ pub fn bundled_ptx_certificate_manifest() -> Result<PtxCertificateManifest, Stri
             || k.sm90_hash10.len() != 10
             || !k.sm90_ptx_sha256.starts_with(&k.sm90_hash10)
             || k.verified_theorems.is_empty()
+            || k.sm80_ptx_sha256
+                .as_deref()
+                .is_some_and(|d| !is_lower_hex64(d))
+            || k.runtime_worker_ptx_sha256
+                .as_deref()
+                .is_some_and(|d| !is_lower_hex64(d))
         {
             return Err(format!(
-                "PTX kernel certificate '{}' has invalid sm_90 SHA-256 or empty theorem list.",
+                "PTX kernel certificate '{}' has invalid SHA-256 digest or empty theorem list.",
                 k.kernel_id
             ));
         }
@@ -592,26 +670,6 @@ impl LiteraturePreset {
 
 const BAR_TO_GPA: f64 = 0.0001;
 
-const FORBIDDEN_RAW_COORDINATE_KEYS: &[&str] = &[
-    "positions",
-    "coords",
-    "coordinates",
-    "coordinates_xyz",
-    "xyz",
-    "atomic_positions",
-    "cartesian",
-    "frac_coords",
-    "fractional_coordinates",
-    "lattice",
-    "cell",
-    "cell_vectors",
-    "species",
-    "atomic_numbers",
-    "trajectory",
-    "poscar",
-    "cif",
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SimulatorSourceKind {
     BundledPreset(LiteraturePreset),
@@ -687,105 +745,6 @@ impl SimulatorTraceMetric {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SimulatorFrame {
-    pub step: usize,
-    pub sim_time_fs: f64,
-    pub total_energy_ev: f64,
-    pub delta_e_fp64_mev: f64,
-    pub delta_e_fp32_mev: f64,
-    pub t4_erasure_mev: f64,
-    pub f_max_ev_per_a: f64,
-    pub f_rms_ev_per_a: f64,
-    pub work_defect_mev: f64,
-    pub symplectic_drift_mev_per_atom: f64,
-    pub r_min_a: f64,
-    pub born_min_eigen_gpa: f64,
-    pub ood_score: f64,
-    pub structure_commitment_sha256: String,
-    #[serde(default)]
-    pub flags: Vec<String>,
-    pub action: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SimulatorIntervention {
-    pub step: usize,
-    pub kind: String,
-    pub taxonomy: String,
-    pub trigger_summary: String,
-    pub action_taken: String,
-    pub metric_before: f64,
-    pub metric_after: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SimulatorArm {
-    pub mode: String,
-    pub precision_policy: String,
-    pub converged_or_stable: bool,
-    pub termination_reason: String,
-    pub steps_executed: usize,
-    pub wall_ms: f64,
-    pub final_primary_metric: f64,
-    pub peak_t4_step_erasure_mev: f64,
-    pub t4_erased_step_count: usize,
-    pub cumulative_work_defect_mev: f64,
-    pub min_pair_distance_a: f64,
-    pub born_min_eigen_gpa: f64,
-    pub final_structure_commitment_sha256: String,
-    pub frames: Vec<SimulatorFrame>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub interventions: Vec<SimulatorIntervention>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SimulatorSummary {
-    pub primary_improvement_ratio: f64,
-    pub primary_delta: f64,
-    pub steps_saved: usize,
-    pub interventions_count: usize,
-    pub harmful_interventions: usize,
-    pub t4_erasures_prevented: usize,
-    pub work_defect_reduction_ratio: f64,
-    pub headline: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SimulatorComparisonDoc {
-    pub schema: String,
-    pub comparison_id: String,
-    pub simulator: String,
-    pub simulator_version: String,
-    pub problem_profile: String,
-    pub problem_title: String,
-    pub system_formula: String,
-    pub atom_count: usize,
-    pub model_label: String,
-    pub second_opinion_label: String,
-    pub hardware_label: String,
-    pub raw_coordinates_retained_on_site: bool,
-    pub initial_structure_commitment_sha256: String,
-    pub primary_metric_key: String,
-    pub primary_metric_label: String,
-    pub primary_metric_unit: String,
-    pub target_threshold: f64,
-    pub lower_is_better: bool,
-    pub passive_run: SimulatorArm,
-    pub active_run: SimulatorArm,
-    pub summary: SimulatorSummary,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub category: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paper_citation: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paper_doi_or_arxiv: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scientific_summary: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatorComparison {
     pub source_kind: SimulatorSourceKind,
@@ -793,107 +752,7 @@ pub struct SimulatorComparison {
     pub raw_json: Vec<u8>,
     pub file_sha256: String,
     pub cloud_run_id: Option<String>,
-}
-
-fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-pub fn assert_no_raw_coordinates(val: &Value, path: &str) -> Result<(), String> {
-    match val {
-        Value::Object(map) => {
-            for (k, v) in map {
-                let lower = k.trim().to_ascii_lowercase();
-                if FORBIDDEN_RAW_COORDINATE_KEYS.contains(&lower.as_str()) {
-                    return Err(format!(
-                        "Prohibited raw coordinate key '{k}' at {path}.{k} (coordinates must remain on site)."
-                    ));
-                }
-                assert_no_raw_coordinates(v, &format!("{path}.{k}"))?;
-            }
-        }
-        Value::Array(arr) => {
-            if !arr.is_empty()
-                && arr.iter().all(|item| {
-                    item.as_array().is_some_and(|xyz| {
-                        xyz.len() == 3 && xyz.iter().all(|c| c.as_f64().is_some_and(f64::is_finite))
-                    })
-                })
-            {
-                return Err(format!(
-                    "Prohibited 3D coordinate array detected at {path}."
-                ));
-            }
-            for (i, v) in arr.iter().enumerate() {
-                assert_no_raw_coordinates(v, &format!("{path}[{i}]"))?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-pub fn is_simulator_comparison_json(bytes: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Probe {
-        schema: Option<String>,
-    }
-    serde_json::from_slice::<Probe>(bytes)
-        .ok()
-        .and_then(|p| p.schema)
-        .is_some_and(|s| s == SIMULATOR_COMPARISON_SCHEMA)
-}
-
-fn validate_arm(
-    arm: &SimulatorArm,
-    expected_mode: &str,
-    expected_init_sha: &str,
-) -> Result<(), String> {
-    if arm.mode != expected_mode {
-        return Err(format!(
-            "Expected simulator arm mode '{expected_mode}', found '{}'.",
-            arm.mode
-        ));
-    }
-    if arm.frames.len() < 2 {
-        return Err(format!(
-            "Simulator '{expected_mode}' trajectory must contain at least 2 frames."
-        ));
-    }
-    if !arm.final_primary_metric.is_finite()
-        || !arm.peak_t4_step_erasure_mev.is_finite()
-        || arm.peak_t4_step_erasure_mev < 0.0
-        || !arm.cumulative_work_defect_mev.is_finite()
-        || arm.cumulative_work_defect_mev < 0.0
-        || !arm.min_pair_distance_a.is_finite()
-        || arm.min_pair_distance_a <= 0.0
-        || !is_lower_hex64(&arm.final_structure_commitment_sha256)
-    {
-        return Err(format!(
-            "Simulator '{expected_mode}' header contains non-finite or malformed summary values."
-        ));
-    }
-    for (idx, f) in arm.frames.iter().enumerate() {
-        if !f.total_energy_ev.is_finite()
-            || !f.t4_erasure_mev.is_finite()
-            || f.t4_erasure_mev < 0.0
-            || !f.f_max_ev_per_a.is_finite()
-            || f.f_max_ev_per_a < 0.0
-            || !f.r_min_a.is_finite()
-            || f.r_min_a <= 0.0
-            || !is_lower_hex64(&f.structure_commitment_sha256)
-        {
-            return Err(format!(
-                "Simulator '{expected_mode}' frame {idx} failed physical sanity or SHA-256 checks."
-            ));
-        }
-        if idx == 0 && f.structure_commitment_sha256 != expected_init_sha {
-            return Err(format!(
-                "Initial frame SHA-256 commitment in '{expected_mode}' disagrees with initial_structure_commitment_sha256."
-            ));
-        }
-    }
-    Ok(())
+    pub runtime_ptx_attestation: Option<RuntimePtxAttestation>,
 }
 
 impl SimulatorComparison {
@@ -907,49 +766,19 @@ impl SimulatorComparison {
                 "Simulator comparison document must be non-empty and at most 2 MiB.".into(),
             );
         }
-        let raw_val: Value = serde_json::from_slice(bytes)
-            .map_err(|e| format!("Invalid simulator comparison JSON: {e}"))?;
-        assert_no_raw_coordinates(&raw_val, "$")?;
-        let doc: SimulatorComparisonDoc = serde_json::from_value(raw_val)
-            .map_err(|e| format!("Malformed simulator comparison schema: {e}"))?;
-
-        if doc.schema != SIMULATOR_COMPARISON_SCHEMA {
-            return Err(format!(
-                "Unsupported simulator comparison schema '{}'.",
-                doc.schema
-            ));
-        }
-        if !doc.raw_coordinates_retained_on_site {
-            return Err(
-                "Simulator comparison must certify raw_coordinates_retained_on_site = true.".into(),
-            );
-        }
-        if doc.comparison_id.trim().is_empty()
-            || doc.simulator.trim().is_empty()
-            || doc.atom_count == 0
-            || !is_lower_hex64(&doc.initial_structure_commitment_sha256)
+        let doc = parse_and_validate_simulator_comparison_json(bytes)?;
+        if doc.ptx_attestation_kind == Some(PtxAttestationKind::VerifiedTensorleanPtx)
+            && doc.executed_ptx_sha256.is_none()
         {
             return Err(
-                "Simulator comparison metadata or initial SHA-256 commitment is invalid.".into(),
+                "Simulator comparison claims verified_tensorlean_ptx without executed_ptx_sha256."
+                    .into(),
             );
         }
-        validate_arm(
-            &doc.passive_run,
-            "passive",
-            &doc.initial_structure_commitment_sha256,
-        )?;
-        validate_arm(
-            &doc.active_run,
-            "active",
-            &doc.initial_structure_commitment_sha256,
-        )?;
-
-        if !doc.summary.primary_improvement_ratio.is_finite()
-            || doc.summary.primary_improvement_ratio <= 0.0
-            || doc.summary.interventions_count != doc.active_run.interventions.len()
-        {
-            return Err("Simulator comparison summary disagrees with active interventions.".into());
-        }
+        let runtime_ptx_attestation = match doc.executed_ptx_sha256.as_deref() {
+            Some(digest) => Some(attest_runtime_ptx_digest(digest, doc.ptx_attestation_kind)?),
+            None => None,
+        };
 
         let canonical = record::serialize(&doc)?;
         let file_sha256 = format!("{:x}", Sha256::digest(bytes));
@@ -959,7 +788,58 @@ impl SimulatorComparison {
             raw_json: canonical,
             file_sha256,
             cloud_run_id,
+            runtime_ptx_attestation,
         })
+    }
+
+    pub fn active_arm_provenance_badge(&self) -> Option<(&'static str, bool)> {
+        self.doc.active_arm_provenance.map(|p| match p {
+            ActiveArmProvenance::CounterfactualKinematicProjection => {
+                ("ACTIVE ARM: COUNTERFACTUAL KINEMATIC PROJECTION", false)
+            }
+            ActiveArmProvenance::LiveCoupledSimulator => {
+                ("ACTIVE ARM: LIVE COUPLED SIMULATOR", true)
+            }
+            ActiveArmProvenance::ReEvaluatedFp64Potential => {
+                ("ACTIVE ARM: RE-EVALUATED FP64 POTENTIAL", true)
+            }
+            ActiveArmProvenance::NonePassiveAuditOnly => ("ACTIVE ARM: PASSIVE AUDIT ONLY", false),
+        })
+    }
+
+    pub fn ood_source_badge(&self) -> Option<(&'static str, bool)> {
+        self.doc.ood_source.map(|o| match o {
+            OodSourceKind::CorderoZblContactProxy => {
+                ("OOD SIGNAL: CORDERO/ZBL CONTACT PROXY", false)
+            }
+            OodSourceKind::PrewhitenedCalmSidecar => ("OOD SIGNAL: PREWHITENED CALM SIDECAR", true),
+            OodSourceKind::NativeGraceCalm => ("OOD SIGNAL: NATIVE GRACE CALM", true),
+        })
+    }
+
+    pub fn runtime_ptx_badge(&self) -> Option<(String, bool)> {
+        match &self.runtime_ptx_attestation {
+            Some(RuntimePtxAttestation::VerifiedTensorLean {
+                kernel_id,
+                sm90_hash10,
+                ..
+            }) => Some((
+                format!("LIVE TENSORLEAN PTX ATTESTED ({kernel_id}@sm90_{sm90_hash10})"),
+                true,
+            )),
+            Some(RuntimePtxAttestation::UnattestedLegacyOrDriverCubin) => {
+                Some(("UNATTESTED LEGACY / DRIVER CUBIN".to_owned(), false))
+            }
+            None => match self.doc.ptx_attestation_kind {
+                Some(PtxAttestationKind::UnverifiedDriverCubin) => {
+                    Some(("UNATTESTED LEGACY / DRIVER CUBIN".to_owned(), false))
+                }
+                Some(PtxAttestationKind::CpuIeee754Fp64) => {
+                    Some(("KERNEL: CPU IEEE-754 FP64".to_owned(), true))
+                }
+                _ => None,
+            },
+        }
     }
 
     pub fn bundled_preset(preset: LiteraturePreset) -> Result<Self, String> {
@@ -1123,12 +1003,12 @@ impl SimulatorComparison {
                         "FP64 tree barrier ≤ 10⁻⁵ meV @ 10⁵ atoms (1,000× inside 0.01 meV gate)",
                     ),
                     mk_badge(
-                        "cubic_spline_conservative_force_fp64",
-                        "C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 curl work drift)",
+                        "shared_tree_reduce_barsync_fp64",
+                        "CTA bar.sync 0 shared-memory FP64 block tree reduction (≤ 10⁻¹² eV, TrackedSharedDRF)",
                     ),
                     mk_badge(
-                        "calm_prewhitened_refusal_fp64",
-                        "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                        "worker_mlip_refusal_audit_v2_fp64",
+                        "Runtime worker sm_80 FP64 supercell barrier + CALM κ=4×10⁸ @!-predicated 0-write refuse",
                     ),
                 ],
                 vec![
@@ -1142,19 +1022,45 @@ impl SimulatorComparison {
                     ),
                 ],
             ),
-            "relaxation" | "elastic_strain" => (
+            "elastic_strain" => (
                 vec![
+                    mk_badge(
+                        "voigt_finite_strain_fp64",
+                        "Centered FP64 Voigt second-difference ≤ 10⁻⁶ GPa (50,000× inside 0.05 GPa gate)",
+                    ),
+                    mk_badge(
+                        "theta_born_elastic_vector_gate_fp64",
+                        "265-insn Theta-3B 8→4→3 Born-cone vector gate + @!-predicated 0-write refuse",
+                    ),
+                    mk_badge(
+                        "worker_error_geometry_audit_v2_fp64",
+                        "Runtime worker sm_80 64-bit Voigt + Mouhat–Coudert Born cone @!-predicated refuse",
+                    ),
+                ],
+                vec![
+                    format!(
+                        "Refuted {} (in-kernel FP32 15.26 GPa finite-strain curvature erasure)",
+                        find_tag("voigt_finite_strain_buggy_fp32").0
+                    ),
+                    format!(
+                        "Refuted {} (one-pass TF32 1.95×10⁻³ eV/Å FIRE2 stall & 0.203 eV/Å² ΔH)",
+                        find_tag("tf32_onepass_trunc_buggy_fp32").0
+                    ),
+                ],
+            ),
+            "relaxation" => (
+                vec![
+                    mk_badge(
+                        "tensorcore_bf16_multisplit_m16n8k16_fp32",
+                        "Hardware Tensor-Core mma.sync.m16n8k16 2-split BF16→FP32 (≤ 3.74×10⁻⁴ FDA(25))",
+                    ),
+                    mk_badge(
+                        "csr_neighbor_gather_loop_int64_fp64",
+                        "Variable-degree backward-branch CSR neighbor gather loop (uint64 offsets, LoopDrf)",
+                    ),
                     mk_badge(
                         "tf32x3_multisplit_force_dot4_fp32",
                         "TF32x3 multi-split ≤ 3.0×10⁻⁶ eV/Å (1,032.9× FD Hessian gain)",
-                    ),
-                    mk_badge(
-                        "jet_hermite_receiver_gather_fp64",
-                        "int64 receiver-sorted Hermite gather (N·S < 2⁶², 0 atomicAdd)",
-                    ),
-                    mk_badge(
-                        "calm_prewhitened_refusal_fp64",
-                        "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
                     ),
                 ],
                 vec![
@@ -1785,6 +1691,7 @@ fn decode_live_lammps_arm(
         prev_pe = Some(pe);
         prev_etot = Some(e_ham);
 
+        let virial_margin = (born * 1e4).round() / 1e4;
         frames.push(SimulatorFrame {
             step,
             sim_time_fs: round6(r[1] * 1000.0),
@@ -1797,11 +1704,12 @@ fn decode_live_lammps_arm(
             work_defect_mev: round6(defect),
             symplectic_drift_mev_per_atom: round6(drift),
             r_min_a: round6(rmin),
-            born_min_eigen_gpa: (born * 1e4).round() / 1e4,
+            born_min_eigen_gpa: virial_margin,
             ood_score: round6(ood),
             structure_commitment_sha256: commit,
             flags,
             action,
+            virial_stress_margin_gpa: Some(virial_margin),
         });
     }
 
@@ -1933,6 +1841,10 @@ pub fn run_live_local_lammps_preset_with_lptraj(
         "lower_is_better": true,
         "passive_run": passive,
         "active_run": active,
+        "active_arm_provenance": "live_coupled_simulator",
+        "ood_source": "cordero_zbl_contact_proxy",
+        "virial_stress_margin_gpa": active.born_min_eigen_gpa,
+        "ptx_attestation_kind": "cpu_ieee754_fp64",
         "summary": {
             "primary_improvement_ratio": (ratio * 10_000.0).round() / 10_000.0,
             "primary_delta": round8(passive.final_primary_metric - active.final_primary_metric),
@@ -2155,6 +2067,10 @@ pub fn run_live_local_custom_lammps_deck(
         "lower_is_better": true,
         "passive_run": passive,
         "active_run": active,
+        "active_arm_provenance": "live_coupled_simulator",
+        "ood_source": "cordero_zbl_contact_proxy",
+        "virial_stress_margin_gpa": active.born_min_eigen_gpa,
+        "ptx_attestation_kind": "cpu_ieee754_fp64",
         "summary": {
             "primary_improvement_ratio": (ratio * 10_000.0).round() / 10_000.0,
             "primary_delta": round8(passive.final_primary_metric - active.final_primary_metric),
@@ -2243,24 +2159,118 @@ mod tests {
     }
 
     #[test]
-    fn bundled_ptx_certificates_validate_all_12_sm90_kernels_and_profile_audits() {
-        let manifest = bundled_ptx_certificate_manifest().expect("valid 12-kernel PTX manifest");
+    fn bundled_ptx_certificates_validate_all_30_kernels_and_profile_audits() {
+        let manifest = bundled_ptx_certificate_manifest().expect("valid 30-kernel PTX manifest");
         assert_eq!(manifest.schema, PTX_CERTIFICATES_SCHEMA);
-        assert_eq!(manifest.verifier.total_kernel_count, 12);
-        assert_eq!(manifest.verifier.verified_kernel_count, 6);
-        assert_eq!(manifest.verifier.refuted_counterexample_count, 6);
+        assert_eq!(manifest.verifier.total_kernel_count, 30);
+        assert_eq!(manifest.verifier.verified_kernel_count, 20);
+        assert_eq!(manifest.verifier.refuted_counterexample_count, 10);
         assert!(manifest.verifier.zero_sorry);
         assert_eq!(manifest.foundation_int32_stride_thresholds.len(), 4);
 
         for preset in LiteraturePreset::ALL {
             let comp = SimulatorComparison::bundled_preset(preset).expect("valid preset");
             let audit = comp.ptx_proof_audit();
-            assert_eq!(audit.total_kernels, 12);
-            assert_eq!(audit.verified_count, 6);
-            assert_eq!(audit.refuted_count, 6);
+            assert_eq!(audit.total_kernels, 30);
+            assert_eq!(audit.verified_count, 20);
+            assert_eq!(audit.refuted_count, 10);
             assert_eq!(audit.active_verified_badges.len(), 3);
             assert_eq!(audit.prevented_refuted_hazards.len(), 2);
             assert!(!audit.int64_stride_status.is_empty());
         }
+
+        // Verify all 3 runtime worker sm_80 PTX digests attest as VerifiedTensorLean
+        for (digest, expected_id) in [
+            (
+                "45494488f63895fabfc76b2f0d62f9a3bba41a85fe97120d7d4bce8b7ef8b867",
+                "worker_halide_rounding_audit_v2_fp64",
+            ),
+            (
+                "774eb9e356e35436aea4f2ad7c888b0f4c3b08dd172ea66ccc98d0d1c08e8bdb",
+                "worker_mlip_refusal_audit_v2_fp64",
+            ),
+            (
+                "43febe2201e609fec2c3e44787ac0d0692a6bf38729afc83e93b1fa900f93b4f",
+                "worker_error_geometry_audit_v2_fp64",
+            ),
+        ] {
+            let att =
+                attest_runtime_ptx_digest(digest, Some(PtxAttestationKind::VerifiedTensorleanPtx))
+                    .expect("worker sm_80 PTX digest must attest");
+            assert!(matches!(
+                att,
+                RuntimePtxAttestation::VerifiedTensorLean { ref kernel_id, .. }
+                if kernel_id == expected_id
+            ));
+        }
+
+        // Verify newly refuted Voigt finite-strain FP32 digest fails closed
+        assert!(
+            attest_runtime_ptx_digest(
+                "6665bd393df231abad34c79301490c0e9880a886257762119b3e099c4e3dac70",
+                None
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_ptx_attestation_accepts_verified_sm90_sm80_and_rejects_refuted_or_forged() {
+        // VERIFIED_PTX sm_90 and sm_80 digests for mlip_supercell_tree_readout_fp64
+        let sm90_ok = "f194ae8e881c5a944d61a2369b9467b92f74293a7e0e83571a9284efac660a0b";
+        let sm80_ok = "19a4a94e0c37e0159bbc5a58d25075ac74bc03f4ba28ad1b377ee1d08478386b";
+        for d in [sm90_ok, sm80_ok] {
+            let att = attest_runtime_ptx_digest(d, Some(PtxAttestationKind::VerifiedTensorleanPtx))
+                .expect("verified digest must pass");
+            assert!(matches!(
+                att,
+                RuntimePtxAttestation::VerifiedTensorLean { ref kernel_id, .. }
+                if kernel_id == "mlip_supercell_tree_readout_fp64"
+            ));
+        }
+
+        // REFUTED_COUNTEREXAMPLE digest must fail-closed even when claimed_kind is None
+        let refuted_sm90 = "1e29247ffb58d1fd9e474db3df3e2882ebd691af9f8f43b9b977bc071203600f";
+        let err = attest_runtime_ptx_digest(refuted_sm90, None)
+            .expect_err("refuted counterexample digest must fail closed");
+        assert!(err.contains("Refuted counterexample PTX kernel digest"));
+
+        // Unmatched digest with VerifiedTensorleanPtx claim must fail-closed
+        let forged = "deadbeef".repeat(8);
+        let err_forged =
+            attest_runtime_ptx_digest(&forged, Some(PtxAttestationKind::VerifiedTensorleanPtx))
+                .expect_err("forged verified_tensorlean_ptx digest must fail closed");
+        assert!(err_forged.contains("not in exports/ptx-kernel-certificates.v1.json"));
+
+        // Unmatched digest with None / UnverifiedDriverCubin returns honest UnattestedLegacyOrDriverCubin
+        let legacy = attest_runtime_ptx_digest(&forged, None).expect("legacy cubin allowed");
+        assert_eq!(legacy, RuntimePtxAttestation::UnattestedLegacyOrDriverCubin);
+
+        // Full SimulatorComparison::from_json_bytes rejects forged verified_tensorlean_ptx
+        let mut val: Value = serde_json::from_slice(BUNDLED_TORCHSIM_A100_JSON).unwrap();
+        val["ptx_attestation_kind"] = json!("verified_tensorlean_ptx");
+        val["executed_ptx_sha256"] = json!(forged);
+        let bad_bytes = serde_json::to_vec(&val).unwrap();
+        assert!(
+            SimulatorComparison::from_json_bytes(
+                &bad_bytes,
+                SimulatorSourceKind::ImportedFile,
+                None
+            )
+            .is_err()
+        );
+
+        // Claiming verified_tensorlean_ptx without executed_ptx_sha256 also fails closed
+        let mut val_missing: Value = serde_json::from_slice(BUNDLED_TORCHSIM_A100_JSON).unwrap();
+        val_missing["ptx_attestation_kind"] = json!("verified_tensorlean_ptx");
+        let missing_bytes = serde_json::to_vec(&val_missing).unwrap();
+        assert!(
+            SimulatorComparison::from_json_bytes(
+                &missing_bytes,
+                SimulatorSourceKind::ImportedFile,
+                None
+            )
+            .is_err()
+        );
     }
 }

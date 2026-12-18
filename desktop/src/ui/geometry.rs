@@ -1,19 +1,24 @@
-//! Partner-Lab-First Elastic Error Geometry Workbench (`Lupine Desktop 0.3.1`).
+#![forbid(unsafe_code)]
+//! Partner-Lab-First Elastic Error Geometry Workbench (`Lupine Desktop 0.9.0`).
 //!
 //! Empowers molecular simulation & atomistic ML laboratories to:
-//! 1. Bring their own multi-model cubic elasticity CSV (`8`–`17` columns, or
-//!    start from the 12-cell lab fine-tuning example / 165-cell 15-metal benchmark),
-//! 2. Separate mechanical Born instability (`K, C′, C₄₄ ≤ 0`) and 32-bit
-//!    finite-strain rounding noise (`4ε / V₀δ²`) from true model/functional error,
-//! 3. Translate Ribbon vs. Consensus Decoupling into concrete simulation actions
-//!    (functional recalibration vs. checkpoint selection vs. multi-strain training),
-//! 4. Save offline-verifiable `.lupine.json` reports or dispatch their dataset
-//!    directly to `.rn.f64` Cloud CUDA PTX GPUs with bit-exact client verification.
+//! 1. Bring their own multi-model cubic (`8`–`17` columns) or general $6\times 6$
+//!    Kelvin anisotropic (`hcp`, `tetragonal`, `orthorhombic`, `trigonal`,
+//!    `monoclinic`, `triclinic`) elasticity CSV, or explore the 165-cell 15-metal
+//!    benchmark across 4 paired first-principles / experimental anchors,
+//! 2. Separate Mouhat–Coudert / Born mechanical instability ($\min_m \lambda_m(K) \le 0$)
+//!    and 32-bit finite-strain rounding noise (`4ε / V₀δ²`) from true model/functional error,
+//! 3. Attribute residuals across the 4-Tier Paired-DFT epistemic ladder (`T4` FP32 ->
+//!    `T2` MLIP vs matched DFT -> `T1` PAW-PBE vs PAW-r²SCAN -> 0 K r²SCAN vs 300 K Exp +
+//!    Elk FP-LAPW All-Electron cross-check),
+//! 4. Save offline-verifiable `.lupine.json` reports or dispatch datasets to `.rn.f64`
+//!    Cloud CUDA PTX GPUs with bit-exact client verification.
 
 use super::*;
 use crate::geometry::{
-    CurvaturePrecision, ElementGeometryRow, EvaluatedCell, GEOM_OFFSETS_EV, GeometryCohort,
-    GeometryGauge, GeometrySourceKind, STRAIN_DELTAS,
+    CurvaturePrecision, ElementGeometryRow, EvaluatedCell, FourTierDftDecomposition,
+    GEOM_OFFSETS_EV, GeometryCohort, GeometryGauge, GeometryReferenceAnchor, GeometrySourceKind,
+    STRAIN_DELTAS,
 };
 
 fn fmt_signed(v: f64, decimals: usize) -> String {
@@ -83,9 +88,14 @@ fn lab_workflow_guide(desk: Desk, narrow: bool) -> AnyElement {
             return None;
         }
         let template_label = if cfg!(target_arch = "wasm32") {
-            "Copy CSV template"
+            "Copy cubic CSV template"
         } else {
-            "Save CSV template"
+            "Save cubic CSV template"
+        };
+        let kelvin_label = if cfg!(target_arch = "wasm32") {
+            "Download 6×6 Kelvin CSV template"
+        } else {
+            "Save 6×6 Kelvin CSV template"
         };
         Some(
             surface()
@@ -101,9 +111,12 @@ fn lab_workflow_guide(desk: Desk, narrow: bool) -> AnyElement {
                             row()
                                 .gap(px(10.0))
                                 .flex_wrap()
-                                .child(caption("PARTNER LAB WORKFLOW   ·   HOW TO USE THIS BENCH", TEAL))
+                                .child(caption(
+                                    "PARTNER LAB WORKFLOW   ·   CUBIC & 6×6 KELVIN ANISOTROPIC",
+                                    TEAL,
+                                ))
                                 .child(body(
-                                    "Diagnose why candidate MLIPs disagree before committing MD or active-learning compute.",
+                                    "Diagnose why candidate MLIPs disagree across cubic and non-cubic crystals before committing MD or active-learning compute.",
                                     13.5,
                                     MUTED,
                                 )),
@@ -111,11 +124,18 @@ fn lab_workflow_guide(desk: Desk, narrow: bool) -> AnyElement {
                         .child(
                             row()
                                 .gap(px(8.0))
+                                .flex_wrap()
                                 .child(action(
                                     template_label,
                                     false,
                                     Some(Glyph::Save),
                                     move || desk.save_geometry_template(),
+                                ))
+                                .child(action(
+                                    kelvin_label,
+                                    false,
+                                    Some(Glyph::Save),
+                                    move || desk.save_kelvin_template(),
                                 ))
                                 .child(symbol("Hide workflow guide", Glyph::Close, move || {
                                     desk.geometry_guide_open.set(false)
@@ -128,18 +148,18 @@ fn lab_workflow_guide(desk: Desk, narrow: bool) -> AnyElement {
                         .when(!narrow, |v| v.flex_row().items_stretch())
                         .child(guide_step(
                             "1",
-                            "Load your lab's C₁₁, C₁₂, C₄₄ table",
-                            "Save the CSV template, fill your models' cubic stiffnesses in GPa against DFT or experiment, and click 'Open CSV, study or run' — or click 'Try lab fine-tuning example' below.",
+                            "Load cubic or 6×6 Kelvin stiffness CSVs",
+                            "Import cubic (C₁₁, C₁₂, C₄₄) or non-cubic (hcp, tetragonal, orthorhombic, monoclinic, triclinic C₁₁..C₆₆) stiffnesses in GPa — or load the bundled Ti / ZrO₂ / LiFePO₄ 6×6 example below.",
                         ))
                         .child(guide_step(
                             "2",
-                            "Screen Born stability & 32-bit strain noise",
-                            "Refused checkpoints (K, C′ or C₄₄ ≤ 0) risk lattice collapse in MD. Toggle '32-bit round-first' and adjust Strain δ to check whether float32 energy readout corrupts your curvature fit.",
+                            "Screen Mouhat–Coudert Born stability & T4 noise",
+                            "Refused checkpoints (min λ_m(K₆ₓ₆) ≤ 0) risk lattice collapse in MD. Toggle '32-bit round-first' and adjust Strain δ to check float32 second-difference corruption.",
                         ))
                         .child(guide_step(
                             "3",
-                            "Act on Consensus vs. Decoupled Ribbons",
-                            "Upper-right circles (Consensus ribbon) point to shared DFT functional bias. Lower-right diamonds (Decoupled ribbon) mean models flip sign along one mode — don't ensemble-average blindly.",
+                            "Switch 4-Tier Paired-DFT baselines & ribbons",
+                            "On the 15-metal benchmark, switch live between 300 K ultrasonic experiment, 0 K GPAW PAW-PBE, 0 K GPAW PAW-r²SCAN, and 0 K Elk FP-LAPW all-electron anchors.",
                         )),
                 ),
         )
@@ -232,6 +252,7 @@ fn factorial_header_readout(desk: Desk) -> View {
 fn decoupling_card(desk: Desk) -> View {
     let cohort = move || desk.geometry_study.with(|g| g.settings.cohort);
     let precision = move || desk.geometry_study.with(|g| g.settings.precision);
+    let anchor = move || desk.geometry_study.with(|g| g.settings.reference_anchor);
 
     view()
         .bg(NIGHT)
@@ -240,6 +261,35 @@ fn decoupling_card(desk: Desk) -> View {
         .pb(px(16.0))
         .px(px(21.0))
         .gap(px(12.0))
+        .child(dynamic(move || {
+            let is_165 = desk.geometry_study.with(|g| g.is_bundled_165());
+            if !is_165 {
+                return None;
+            }
+            Some(
+                row()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .flex_wrap()
+                    .child(caption(
+                        "4-TIER FIRST-PRINCIPLES & EXPERIMENTAL REFERENCE ANCHOR",
+                        AQUA,
+                    ))
+                    .child(
+                        row()
+                            .gap(px(4.0))
+                            .flex_wrap()
+                            .children(GeometryReferenceAnchor::ALL.map(move |a| {
+                                switch(
+                                    a.label(),
+                                    move || anchor() == a,
+                                    move || desk.configure_geometry(|s| s.reference_anchor = a),
+                                    true,
+                                )
+                            })),
+                    ),
+            )
+        }))
         .child(dynamic(move || {
             let is_165 = desk.geometry_study.with(|g| g.is_bundled_165());
             Some(
@@ -334,7 +384,13 @@ fn decoupling_card(desk: Desk) -> View {
                 .gap(px(10.0))
                 .flex_wrap()
                 .child(dynamic(move || {
-                    let kind = desk.geometry_study.with(|g| g.source_kind);
+                    let (kind, has_cr, is_aniso) = desk.geometry_study.with(|g| {
+                        (
+                            g.source_kind,
+                            g.index_of_element("Cr").is_some(),
+                            g.has_anisotropic_kelvin(),
+                        )
+                    });
                     match kind {
                         GeometrySourceKind::BundledBenchmark165 => Some(
                             row()
@@ -354,36 +410,41 @@ fn decoupling_card(desk: Desk) -> View {
                                     .rounded(px(6.0))
                                     .bg(rgb(0x214a50))
                                     .hover(|s| s.bg(rgb(0x335b5e)))
-                                    .child(strong(
-                                        "Inspect Au consensus",
-                                        13.0,
-                                        AQUA,
-                                    )),
+                                    .child(strong("Inspect Au consensus", 13.0, AQUA)),
                                 )
                                 .child(
-                                    press(
-                                        "Inspect V decoupled ribbon & Born refusals",
-                                        move || {
-                                            if let Some(i) = desk
-                                                .geometry_study
-                                                .with_untracked(|g| g.index_of_element("V"))
-                                            {
-                                                desk.selected_element.set(i);
-                                            }
-                                        },
-                                    )
+                                    press("Inspect V decoupled ribbon & Born refusals", move || {
+                                        if let Some(i) = desk
+                                            .geometry_study
+                                            .with_untracked(|g| g.index_of_element("V"))
+                                        {
+                                            desk.selected_element.set(i);
+                                        }
+                                    })
                                     .min_h(px(28.0))
                                     .px(px(9.0))
                                     .rounded(px(6.0))
                                     .bg(rgb(0x214a50))
                                     .hover(|s| s.bg(rgb(0x335b5e)))
                                     .child(strong("Inspect V decoupling", 13.0, APRICOT))
-                                    .child(glyph(
-                                        Glyph::Next,
-                                        APRICOT,
-                                        14.0,
-                                    )),
-                                ),
+                                    .child(glyph(Glyph::Next, APRICOT, 14.0)),
+                                )
+                                .child(has_cr.then(|| {
+                                    press("Inspect Cr AFM-B2 spin jump", move || {
+                                        if let Some(i) = desk
+                                            .geometry_study
+                                            .with_untracked(|g| g.index_of_element("Cr"))
+                                        {
+                                            desk.selected_element.set(i);
+                                        }
+                                    })
+                                    .min_h(px(28.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .bg(rgb(0x214a50))
+                                    .hover(|s| s.bg(rgb(0x335b5e)))
+                                    .child(strong("Cr AFM-B2 spin", 13.0, LIME))
+                                })),
                         ),
                         GeometrySourceKind::LabExample12 => Some(
                             row()
@@ -403,11 +464,7 @@ fn decoupling_card(desk: Desk) -> View {
                                     .rounded(px(6.0))
                                     .bg(rgb(0x214a50))
                                     .hover(|s| s.bg(rgb(0x335b5e)))
-                                    .child(strong(
-                                        "LiCl consensus",
-                                        13.0,
-                                        AQUA,
-                                    )),
+                                    .child(strong("LiCl consensus", 13.0, AQUA)),
                                 )
                                 .child(
                                     press("Inspect VCrTi Born refusal & decoupling", move || {
@@ -424,15 +481,15 @@ fn decoupling_card(desk: Desk) -> View {
                                     .bg(rgb(0x214a50))
                                     .hover(|s| s.bg(rgb(0x335b5e)))
                                     .child(strong("VCrTi Born refusal", 13.0, APRICOT))
-                                    .child(glyph(
-                                        Glyph::Next,
-                                        APRICOT,
-                                        14.0,
-                                    )),
+                                    .child(glyph(Glyph::Next, APRICOT, 14.0)),
                                 ),
                         ),
                         GeometrySourceKind::CustomLabCsv => Some(row().child(body(
-                            "Click any material or use ← / → to read its lab diagnosis.",
+                            if is_aniso {
+                                "6×6 Kelvin anisotropic mode active · click any crystal or use ← / → to inspect its 6 Kelvin eigenvalues."
+                            } else {
+                                "Click any material or use ← / → to read its lab diagnosis."
+                            },
                             13.0,
                             FAINT,
                         ))),
@@ -455,6 +512,155 @@ fn decoupling_card(desk: Desk) -> View {
                     ),
                 ),
         )
+}
+
+fn dft_tier_pill(tier: &'static str, title: &'static str, val: String, accent: Rgba) -> View {
+    view()
+        .flex_1()
+        .min_w(px(175.0))
+        .bg(PAPER)
+        .rounded(px(10.0))
+        .p(px(11.0))
+        .gap(px(3.0))
+        .child(caption(tier, accent))
+        .child(strong(val, 16.5, INK).tabular_nums())
+        .child(body(title, 12.0, MUTED))
+}
+
+fn four_tier_dft_card(desk: Desk) -> AnyElement {
+    dynamic(move || {
+        let row_sel = selected_row(desk);
+        let dft: FourTierDftDecomposition = row_sel.four_tier_dft?;
+        let anchor_label = desk
+            .geometry_study
+            .with(|g| g.settings.reference_anchor.label());
+        let ae_summary = match (
+            dft.ae_fplapw_minus_paw_cprime_gpa,
+            dft.ae_fplapw_minus_paw_c44_gpa,
+        ) {
+            (Some(dcp), Some(dc44)) => format!(
+                "Elk FP-LAPW AE − GPAW PAW: ΔC′ = {} GPa, ΔC₄₄ = {} GPa (all-electron verified)",
+                fmt_signed(dcp, 2),
+                fmt_signed(dc44, 2)
+            ),
+            _ => "All-electron Elk FP-LAPW subset covers {Al, Cu, Au, V, Mo}; GPAW PAW-PBE & PAW-r²SCAN cover all 15 metals."
+                .to_owned(),
+        };
+        let kgrid_txt = format!(
+            "{}×{}×{} Monkhorst–Pack · {} · |m| = {:.2} μ_B (PBE {:.2}, r²SCAN {:.2})",
+            dft.kgrid[0],
+            dft.kgrid[1],
+            dft.kgrid[2],
+            dft.spin_protocol,
+            dft.converged_magmom_mu_b,
+            dft.pbe_magmom_mu_b,
+            dft.r2scan_magmom_mu_b
+        );
+
+        Some(
+            surface()
+                .p(px(18.0))
+                .gap(px(11.0))
+                .selectable(true)
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(caption(
+                            format!(
+                                "4-TIER FIRST-PRINCIPLES DFT ANCHOR & EPISTEMIC ATTRIBUTION   ·   {}",
+                                dft.element
+                            ),
+                            TEAL,
+                        ))
+                        .child(strong(format!("Active baseline: {anchor_label}"), 12.5, MUTED)),
+                )
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(10.0))
+                        .items_stretch()
+                        .child(dft_tier_pill(
+                            "TIER T4 · FP32 STRAIN NOISE",
+                            "Finite-strain 4ε/(V₀δ²) ceiling",
+                            format!("{:.2} GPa", dft.t4_fp32_error_gpa),
+                            RUST,
+                        ))
+                        .child(dft_tier_pill(
+                            "TIER T2 · MLIP VS MATCHED DFT",
+                            "Mean |C_MLIP − C_DFT(functional)|",
+                            format!("{:.2} GPa", dft.mlip_vs_matched_dft_gpa),
+                            TEAL,
+                        ))
+                        .child(dft_tier_pill(
+                            "TIER T1 · XC SHIFT (PBE → r²SCAN)",
+                            "0 K GPAW PAW ΔC mean shift",
+                            format!("{} GPa", fmt_signed(dft.dft_xc_shift_pbe_to_r2scan_gpa, 2)),
+                            INK,
+                        ))
+                        .child(dft_tier_pill(
+                            "0 K r²SCAN → 300 K ULTRASONIC",
+                            "Thermal / anharmonic + ZPE offset",
+                            format!("{} GPa", fmt_signed(dft.dft_r2scan_to_exp_offset_gpa, 2)),
+                            MUTED,
+                        )),
+                )
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(10.0))
+                        .child(
+                            body(
+                                format!(
+                                    "0 K PAW-PBE C=({:.1}, {:.1}, {:.1}) C′={:.1} GPa   ·   0 K PAW-r²SCAN C=({:.1}, {:.1}, {:.1}) C′={:.1} GPa   ·   300 K Exp C′={:.1} GPa",
+                                    dft.pbe_c11_gpa,
+                                    dft.pbe_c12_gpa,
+                                    dft.pbe_c44_gpa,
+                                    dft.pbe_cprime_gpa,
+                                    dft.r2scan_c11_gpa,
+                                    dft.r2scan_c12_gpa,
+                                    dft.r2scan_c44_gpa,
+                                    dft.r2scan_cprime_gpa,
+                                    dft.exp_cprime_gpa
+                                ),
+                                12.5,
+                                INK,
+                            )
+                            .tabular_nums(),
+                        ),
+                )
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(body(kgrid_txt, 12.5, MUTED).tabular_nums())
+                        .child(strong(ae_summary, 12.5, TEAL).tabular_nums()),
+                )
+                .child(dft.spin_jump_note.map(|note| {
+                    view()
+                        .bg(PEACH)
+                        .rounded(px(9.0))
+                        .px(px(11.0))
+                        .py(px(8.0))
+                        .child(strong(format!("Spin-state bifurcation: {note}"), 12.5, RUST))
+                }))
+                .child(dft.coarse_kgrid_note.map(|note| {
+                    view()
+                        .bg(WASH)
+                        .rounded(px(9.0))
+                        .px(px(11.0))
+                        .py(px(8.0))
+                        .child(strong(
+                            format!("Fermi-surface / Kohn k-mesh resolution: {note}"),
+                            12.5,
+                            TEAL,
+                        ))
+                })),
+        )
+    })
 }
 
 fn stepper(
@@ -615,6 +821,79 @@ fn kv_line(label: impl IntoReactive<SharedString>, value: impl IntoReactive<Shar
         .child(strong(value, 13.5, INK).tabular_nums())
 }
 
+fn kelvin_spectrum_stage(eigs: [f64; 6], structure: &str, active_components: usize) -> View {
+    let min_eig = eigs[5];
+    let stable = min_eig > 0.0;
+    let max_abs = eigs.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
+
+    view()
+        .bg(NIGHT)
+        .rounded(px(17.0))
+        .p(px(16.0))
+        .gap(px(9.0))
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(caption(
+                    format!(
+                        "6×6 KELVIN ROTATION-INVARIANT SPECTRUM · {}",
+                        structure.to_uppercase()
+                    ),
+                    if stable { AQUA } else { APRICOT },
+                ))
+                .child(
+                    body(
+                        format!("{active_components} independent Voigt components"),
+                        12.0,
+                        FAINT,
+                    )
+                    .tabular_nums(),
+                ),
+        )
+        .child(body(
+            "K_ij = w_i w_j C_ij  with  w = [1, 1, 1, √2, √2, √2]  ·  Mouhat–Coudert Born stability: min_m λ_m(K) > 0",
+            11.8,
+            FAINT,
+        ))
+        .children(eigs.into_iter().enumerate().map(|(idx, val)| {
+            let frac = ((val.abs() / max_abs) as f32).clamp(0.04, 1.0);
+            let pos = val > 0.0;
+            row()
+                .gap(px(8.0))
+                .child(
+                    strong(format!("λ_{}", idx + 1), 12.0, FAINT)
+                        .w(px(26.0))
+                        .tabular_nums(),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .h(px(10.0))
+                        .rounded(px(5.0))
+                        .bg(rgb(0x173f44))
+                        .overflow_hidden()
+                        .child(
+                            view()
+                                .h_full()
+                                .w(relative(frac))
+                                .bg(if pos { AQUA } else { APRICOT }),
+                        ),
+                )
+                .child(
+                    strong(
+                        format!("{} GPa", fmt_num(val, 1)),
+                        12.0,
+                        if pos { ON_NIGHT } else { APRICOT },
+                    )
+                    .w(px(84.0))
+                    .text_right()
+                    .tabular_nums(),
+                )
+        }))
+}
+
 fn model_cell_row(cell: EvaluatedCell) -> View {
     let stable = cell.tier1_born_stable && cell.voigt_born_stable;
     let status_text = if stable {
@@ -627,11 +906,19 @@ fn model_cell_row(cell: EvaluatedCell) -> View {
     } else {
         format!("{} ({})", cell.raw.architecture, cell.raw.functional)
     };
-    let tensor_line = format!(
-        "C=({:.0}, {:.0}, {:.0}) GPa  ·  min eig {:.1}",
-        cell.eval_c11_gpa, cell.eval_c12_gpa, cell.eval_c44_gpa, cell.born_min_eigen_gpa
-    )
-    .replace('-', "−");
+    let tensor_line = if cell.kelvin_eigenvalues_gpa.is_some() {
+        format!(
+            "C₁₁,₁₂,₄₄=({:.0}, {:.0}, {:.0})  ·  Kelvin min λ {:.1} GPa",
+            cell.eval_c11_gpa, cell.eval_c12_gpa, cell.eval_c44_gpa, cell.born_min_eigen_gpa
+        )
+        .replace('-', "−")
+    } else {
+        format!(
+            "C=({:.0}, {:.0}, {:.0}) GPa  ·  min eig {:.1}",
+            cell.eval_c11_gpa, cell.eval_c12_gpa, cell.eval_c44_gpa, cell.born_min_eigen_gpa
+        )
+        .replace('-', "−")
+    };
 
     row()
         .justify_between()
@@ -677,14 +964,14 @@ fn inspector(desk: Desk) -> View {
                             row()
                                 .gap(px(4.0))
                                 .child(
-                                    symbol("Previous cubic phase", Glyph::Back, move || {
+                                    symbol("Previous crystal phase", Glyph::Back, move || {
                                         desk.step_element(-1)
                                     })
                                     .border_1()
                                     .border_color(BORDER),
                                 )
                                 .child(
-                                    symbol("Next cubic phase", Glyph::Forward, move || {
+                                    symbol("Next crystal phase", Glyph::Forward, move || {
                                         desk.step_element(1)
                                     })
                                     .border_1()
@@ -706,7 +993,17 @@ fn inspector(desk: Desk) -> View {
                     TEAL,
                 )),
         )
-        .child(molecule::geometry_shear_stage(desk, desk.molecule_ui))
+        .child(dynamic(move || {
+            let r = selected_row(desk);
+            if let Some(eigs) = r.kelvin_ref_eigenvalues_gpa {
+                Some(
+                    kelvin_spectrum_stage(eigs, &r.structure, r.active_component_count)
+                        .into_element(),
+                )
+            } else {
+                Some(molecule::geometry_shear_stage(desk, desk.molecule_ui).into_element())
+            }
+        }))
         .child(dynamic(move || {
             let r = selected_row(desk);
             let has_refusal = r.born_refused_models > 0;
@@ -738,20 +1035,36 @@ fn inspector(desk: Desk) -> View {
             view()
                 .gap(px(6.0))
                 .child(caption("REFERENCE STIFFNESS   /   GPa", MUTED))
-                .child(kv_line("Voigt (C₁₁, C₁₂, C₄₄)", move || {
-                    let r = selected_row(desk);
-                    format!(
-                        "{:.1},  {:.1},  {:.1}",
-                        r.ref_c11_gpa, r.ref_c12_gpa, r.ref_c44_gpa
-                    )
-                }))
-                .child(kv_line("Born eigen (K, C′, C₄₄)", move || {
-                    let r = selected_row(desk);
-                    format!(
-                        "{:.1},  {:.1},  {:.1}",
-                        r.ref_k_gpa, r.ref_cprime_gpa, r.ref_c44_gpa
-                    )
-                })),
+                .child(kv_line(
+                    "Primary Voigt (C₁₁, C₁₂, C₄₄)",
+                    move || {
+                        let r = selected_row(desk);
+                        format!(
+                            "{:.1},  {:.1},  {:.1}",
+                            r.ref_c11_gpa, r.ref_c12_gpa, r.ref_c44_gpa
+                        )
+                    },
+                ))
+                .child(kv_line(
+                    move || {
+                        if selected_row(desk).kelvin_ref_eigenvalues_gpa.is_some() {
+                            "Kelvin min / max λ (GPa)".to_owned()
+                        } else {
+                            "Born eigen (K, C′, C₄₄)".to_owned()
+                        }
+                    },
+                    move || {
+                        let r = selected_row(desk);
+                        if let Some(ke) = r.kelvin_ref_eigenvalues_gpa {
+                            format!("{:.1}  ..  {:.1}", ke[5], ke[0])
+                        } else {
+                            format!(
+                                "{:.1},  {:.1},  {:.1}",
+                                r.ref_k_gpa, r.ref_cprime_gpa, r.ref_c44_gpa
+                            )
+                        }
+                    },
+                )),
         )
         .child(line())
         .child(
@@ -761,9 +1074,15 @@ fn inspector(desk: Desk) -> View {
                 .child(kv_line("Rank-1 ribbon share  λ₁/Tr(M)", move || {
                     fmt_num(selected_row(desk).rank1_share, 3)
                 }))
-                .child(kv_line("Effective dimensions  PR ∈ [1, 3]", move || {
-                    fmt_num(selected_row(desk).participation_ratio, 3)
-                }))
+                .child(kv_line(
+                    move || {
+                        format!(
+                            "Effective dimensions  PR ∈ [1, {}]",
+                            selected_row(desk).active_component_count
+                        )
+                    },
+                    move || fmt_num(selected_row(desk).participation_ratio, 3),
+                ))
                 .child(kv_line("Mean signed pairwise cosine", move || {
                     fmt_signed(selected_row(desk).mean_pairwise_cosine, 3)
                 }))
@@ -798,6 +1117,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
     let left_col = view()
         .gap(px(13.0))
         .child(decoupling_card(desk))
+        .child(four_tier_dft_card(desk))
         .child(controls(desk));
 
     view()
@@ -810,32 +1130,42 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     title(
                         move || {
                             desk.geometry_study.with(|g| match g.source_kind {
-                                GeometrySourceKind::BundledBenchmark165 => {
-                                    "Elastic error geometry"
-                                }
+                                GeometrySourceKind::BundledBenchmark165 => "Elastic error geometry",
                                 GeometrySourceKind::LabExample12 => {
                                     "Lab fine-tuning example (3 phases × 4 MLIPs)"
                                 }
                                 GeometrySourceKind::CustomLabCsv => {
-                                    "Your lab's elastic error geometry"
+                                    if g.has_anisotropic_kelvin() {
+                                        "6×6 Kelvin anisotropic crystal error geometry"
+                                    } else {
+                                        "Your lab's elastic error geometry"
+                                    }
                                 }
                             })
                         },
                         move || {
                             desk.geometry_study.with(|g| match g.source_kind {
-                                GeometrySourceKind::BundledBenchmark165 => {
-                                    "Ribbon confinement versus sign consensus across 15 cubic metals and 11 foundation MLIPs."
-                                        .to_owned()
-                                }
+                                GeometrySourceKind::BundledBenchmark165 => format!(
+                                    "Ribbon confinement versus sign consensus across {} cubic metals × 11 foundation MLIPs ({}).",
+                                    g.elements.len(),
+                                    g.settings.reference_anchor.label()
+                                ),
                                 GeometrySourceKind::LabExample12 => {
                                     "Compare consensus bias (LiCl), Born refusal & sign decoupling (VCrTi), and multi-axis error (CuAu)."
                                         .to_owned()
                                 }
-                                GeometrySourceKind::CustomLabCsv => format!(
-                                    "Evaluating {} imported predictions across {} cubic phases (Save study embeds your CSV).",
-                                    g.total_cells,
-                                    g.elements.len()
-                                ),
+                                GeometrySourceKind::CustomLabCsv => {
+                                    let kind = if g.has_anisotropic_kelvin() {
+                                        "6×6 Kelvin anisotropic"
+                                    } else {
+                                        "cubic"
+                                    };
+                                    format!(
+                                        "Evaluating {} imported predictions across {} {kind} phases (Save study embeds your CSV).",
+                                        g.total_cells,
+                                        g.elements.len()
+                                    )
+                                }
                             })
                         },
                     )
@@ -865,11 +1195,11 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     move || {
                         desk.geometry_study.with(|g| match g.source_kind {
                             GeometrySourceKind::BundledBenchmark165 => {
-                                "15 cubic metals × 11 foundation MLIPs (165 cells)   ·   BornConeFiniteStrain.lean   ·   CC BY 4.0"
+                                "15 cubic metals × 11 foundation MLIPs (4-tier DFT anchor)   ·   BornConeFiniteStrain.lean   ·   CC BY 4.0"
                                     .to_owned()
                             }
                             GeometrySourceKind::LabExample12 => {
-                                "Partner-lab fine-tuning example (12 cells)   ·   Replace with your own CSV via 'Open CSV, study or run'"
+                                "Partner-lab fine-tuning example (12 cells)   ·   Replace with your own CSV via 'Open trajectory, deck or run'"
                                     .to_owned()
                             }
                             GeometrySourceKind::CustomLabCsv => format!(
@@ -901,6 +1231,13 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                                 })
                             }),
                         )
+                        .child(link(
+                            "Load 6×6 non-cubic crystal example (Ti / ZrO₂ / LiFePO₄)",
+                            move || desk.load_kelvin_6x6_example(),
+                        ))
+                        .child(link("3-domain ambiguity & Lean receipts", move || {
+                            desk.go(Page::Ambiguity)
+                        }))
                         .child(action(
                             "Verify geometry",
                             false,

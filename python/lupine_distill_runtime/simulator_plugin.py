@@ -3389,11 +3389,12 @@ def push_simulator_comparison_to_cloudflare(
                 compute_cap = None
             if compute_cap is None:
                 compute_cap = "sm_80"
+        raw_executed_ptx = comparison.get("executed_ptx_sha256")
         ptx_digest = (
-            hashlib.sha256(
-                f"ptx-kernel-commitment:{comparison['simulator_version']}|{comparison['model_label']}|{hw_label}".encode()
-            ).hexdigest()
-            if cuda_used
+            raw_executed_ptx
+            if isinstance(raw_executed_ptx, str)
+            and len(raw_executed_ptx) == 64
+            and all(ch in "0123456789abcdef" for ch in raw_executed_ptx)
             else None
         )
         dev_obj = {

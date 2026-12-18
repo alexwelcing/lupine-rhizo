@@ -1,5 +1,6 @@
 //! Lupine's native desktop surface.
 
+pub mod ambiguity;
 pub mod byo;
 pub mod cli;
 pub mod cloud;

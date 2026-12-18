@@ -23,6 +23,7 @@ import LupineEvidence.Demo.Ni_EAM
 import LupineEvidence.Shapes.Certificates
 import LupineEvidence.Shapes.BornConeFiniteStrain
 import LupineEvidence.Shapes.OpenWeightsEpistemic
+import LupineEvidence.Shapes.LptrajQuantizationEnvelope
 import LupineEvidence.Discovery.Certificates_LiS_Demo
 import LupineEvidence.Discovery.Certificates_LiS_V2
 import LupineEvidence.Discovery.Certificates_OpenWeights_4Arch

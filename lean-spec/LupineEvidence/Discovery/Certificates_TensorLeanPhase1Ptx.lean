@@ -1,20 +1,25 @@
 /- AUTHORED from exports/ptx-kernel-certificates.v1.json
-   (sha256 b0258c30d5e4b7532e38471d0645045688071c32b76d3f041674c916c44ab760,
-   12 sm_90 PTX kernels: 6 VERIFIED_PTX + 6 REFUTED_COUNTEREXAMPLE),
+   (sha256 9672a576c87230b5517bcc29cc079eaf6387e6c55beeb9c168c78914f0c44bc1,
+   30 TensorLean PTX kernels: 20 VERIFIED_PTX + 10 REFUTED_COUNTEREXAMPLE
+   across 8 spec/lowered module pairs and 44,256 proof lines),
+   data/ptx/phase2_loop_mma_worker/summary.json,
    desktop/research/tensorlean_phase1_ptx_t4_audit.json
    (sha256 293073eba37a489b56f8e2ad92aa036699e7bcb9cc1c4a1831d70f7b3f645609),
    and desktop/research/tensorlean_phase1b_phase2_ptx_audit.json
    (sha256 bef1d09435280e76977b10c6ca6b43ac8309816865b25b7db3f900d3c058aac4,
    NVIDIA A100 CUDA 13.0 nvcc -O3 -arch=sm_90 --fmad=false --ptx,
    10,000 randomized frames per kernel family, 2026-12-17/18).
-   Bridges machine-checked TensorLean (arXiv:2612.05654v1) sm_90 PTX kernel
+   Bridges machine-checked TensorLean (arXiv:2612.05654v1) sm_80/sm_90 PTX kernel
    proofs (0 sorry, 0 Smt.trust, 0 native_decide) and counterexample disproofs
-   across Phase 1, Phase 1b, and Phase 2 into
-   `LupineEvidence.Shapes.OpenWeightsEpistemic` (`0 sorry`). -/
+   across Phase 1, Phase 1b, Phase 2 (CSR loops, CTA bar.sync, hardware mma.sync
+   Tensor-Core, Born-vector gate), and runtime worker PTX attestation into
+   `LupineEvidence.Shapes.OpenWeightsEpistemic` and
+   `LupineEvidence.Shapes.LptrajQuantizationEnvelope` (`0 sorry`). -/
 
 import LupineEvidence.Shapes.Certificates
 import LupineEvidence.Shapes.BornConeFiniteStrain
 import LupineEvidence.Shapes.OpenWeightsEpistemic
+import LupineEvidence.Shapes.LptrajQuantizationEnvelope
 
 namespace Lupine.Discovery.TensorLeanPhase1Ptx
 open Lupine.Shapes
@@ -281,5 +286,87 @@ theorem jet_hermite_int64_ptx_determinism_and_foundation_int32_wraparound_thresh
       0 < int32SignedElemOffset 83886 25600 ∧
       int32SignedElemOffset 83887 25600 < 0 := by
   decide
+
+/-! ## 7. TMS 2027 Centered `FP64` Voigt Finite-Strain (`sm90_8952076fc7`) & 265-Insn
+    `Theta-3B` Born-Cone Vector Gate (`sm90_890e9148e1`) vs. `FP32` Curvature Erasure
+    (`sm90_6665bd393d`) -/
+
+/-- Centered finite-strain second-difference Voigt stiffness & Mouhat–Coudert Born-cone
+    vector gate certificate (`GPa` tolerances scaled in `uGPa = 10^-6 GPa`):
+      - `voigt_finite_strain_fp64` (`sm90_8952076fc7`) and `theta_born_elastic_vector_gate_fp64`
+        (`sm90_890e9148e1`, `265` PTX instructions with `@!`-predicated 0-write refusal) prove
+        `atol = 1 uGPa` (`10^-6 GPa`), providing a `50,000x` formal safety margin inside the
+        `0.05 GPa` (`50,000 uGPa`) elasticity gate.
+      - `voigt_finite_strain_buggy_fp32` (`sm90_6665bd393d`) formal counterexample witness incurs
+        `15,258,789 uGPa` (`15.258789 GPa > 305x` over the `0.05 GPa` gate), and 4-atom BCC `W`
+        at `δ = 0.003` incurs `> 570,000 uGPa` (`> 0.57 GPa`) `T4` corruption. -/
+theorem voigt_fp64_and_theta_born_vector_ptx_meet_0p05gpa_gate_vs_fp32_erasure :
+    let proved_fp64_tol_ugpa : Int := 1
+    let elastic_gate_ugpa : Int := 50000
+    let fp32_witness_err_ugpa : Int := 15258789
+    let bcc_w_delta3e3_err_ugpa : Int := 570000
+    let theta_born_ptx_insns : Int := 265
+    proved_fp64_tol_ugpa * 50000 ≤ elastic_gate_ugpa ∧
+      elastic_gate_ugpa * 305 < fp32_witness_err_ugpa ∧
+      elastic_gate_ugpa * 11 < bcc_w_delta3e3_err_ugpa ∧
+      (260 : Int) < theta_born_ptx_insns := by
+  decide
+
+/-! ## 8. Phase 2 Backward-Branch CSR Loop (`sm90_5d500bec62`), CTA `bar.sync` Shared-Memory
+    Tree Reduction (`sm90_90482581e9`), & Hardware Tensor-Core `mma.sync` 2-Split GEMM
+    (`sm90_18482078ed`) -/
+
+/-- Phase 2 non-unrolled loop, CTA barrier, and warp-collective Tensor-Core PTX certificate:
+      - `csr_neighbor_gather_loop_int64_fp64` (`sm90_5d500bec62`): variable-degree backward-branch
+        CSR loop (`uint64` start offsets, `deg <= 128`) proved via `LoopDrf` to `10^-10 eV`
+        (`100 peV`, `100,000x` inside `0.01 meV = 10,000,000 peV`).
+      - `shared_tree_reduce_barsync_fp64` (`sm90_90482581e9`): 64-thread CTA `st.shared.f64` /
+        `bar.sync 0` / `ld.shared.f64` 4-way block tree reduction proved via `TrackedSharedDRF`
+        to `10^-12 eV` (`1 peV`, `10,000,000x` inside `0.01 meV`).
+      - `tensorcore_bf16_multisplit_m16n8k16_fp32` (`sm90_18482078ed`): two chained warp-collective
+        `mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32` instructions proved under
+        `TensorCoreModel` (`FDA(F = 25)`) within dyadic bound `785 / 2^21 <= 4 / 10,000`
+        (`785 * 10,000 = 7,850,000 <= 4 * 2,097,152 = 8,388,608`). -/
+theorem phase2_csr_loop_barsync_and_mma_tensorcore_ptx_certificates :
+    let csr_loop_tol_pev : Int := 100
+    let barsync_tree_tol_pev : Int := 1
+    let phase1_gate_pev : Int := 10000000
+    let mma_dyadic_num : Int := 785
+    let mma_dyadic_den_2pow21 : Int := 2097152
+    csr_loop_tol_pev * 100000 ≤ phase1_gate_pev ∧
+      barsync_tree_tol_pev * 10000000 ≤ phase1_gate_pev ∧
+      mma_dyadic_num * 10000 ≤ 4 * mma_dyadic_den_2pow21 := by
+  decide
+
+/-! ## 9. Runtime `durable_session_worker` `sm_80` PTX Inventory (`20 VERIFIED_PTX` +
+    `10 REFUTED_COUNTEREXAMPLE`) & End-to-End `LPT2` Refusal Composition -/
+
+/-- Complete `30`-kernel `exports/ptx-kernel-certificates.v1.json` inventory (`20 VERIFIED_PTX` +
+    `10 REFUTED_COUNTEREXAMPLE`, `0 sorry`, `0 Smt.trust`, `0 native_decide`) paired with
+    end-to-end runtime worker `sm_80` zero-mutation (`worker_halide_rounding_audit_v2_fp64`
+    `sm80_45494488f6`, `worker_mlip_refusal_audit_v2_fp64` `sm80_774eb9e356`,
+    `worker_error_geometry_audit_v2_fp64` `sm80_43febe2201`) and `LPT2` outward `u16` `CALM γ`
+    refusal preservation (`quantized_calm_refuses_if_exact_refuses`):
+    whenever a runtime frame exceeds the `CALM γ` halt threshold `haltMicro <= 65,535,000`
+    (`τ <= 65.535`), both the `sm_80` `@!`-predicated PTX worker leaves persistent output state
+    untouched AND the `LPT2` outward-quantized archive preserves `calmHaltRefused`. -/
+theorem runtime_worker_sm80_inventory_and_lpt2_end_to_end_refusal_soundness
+    (stateD2Pre stateAccPre gammaMicro cautionMicro haltMicro : Int)
+    (hHaltCap : haltMicro ≤ 65535000)
+    (hRefuse : haltMicro < gammaMicro) :
+    let verified_ptx_kernels : Int := 20
+    let refuted_ptx_kernels : Int := 10
+    let total_ptx_kernels : Int := 30
+    verified_ptx_kernels + refuted_ptx_kernels = total_ptx_kernels ∧
+      calmRefusalStateStep stateD2Pre stateAccPre gammaMicro haltMicro =
+        (stateD2Pre, stateAccPre) ∧
+      calmHaltRefused
+        { gammaScaled := dequantizeCalmMicro (quantizeCalmMilliU16 gammaMicro)
+        , cautionLimit := cautionMicro
+        , haltLimit := haltMicro } := by
+  refine ⟨by decide, ?_, ?_⟩
+  · exact ptx_refusal_zero_mutation_frame stateD2Pre stateAccPre gammaMicro haltMicro hRefuse
+  · exact quantized_calm_refuses_if_exact_refuses gammaMicro cautionMicro haltMicro hHaltCap
+      (by unfold calmHaltRefused; dsimp; omega)
 
 end Lupine.Discovery.TensorLeanPhase1Ptx

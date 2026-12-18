@@ -1,0 +1,11 @@
+[package]
+name = "lupine-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Canonical pure-Rust protocol crate for Lupine structure commitments, LPT1/LPT2 binary trajectories, coordinate-leak guards, simulator comparison schemas, and IEEE-754 durable task kernels"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

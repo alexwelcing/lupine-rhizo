@@ -11,6 +11,7 @@ use crate::{
         DurableAttemptEntry, DurableTaskKind, PartPayloadDetail, RefusedSubmission,
         VerifiedDurableRun, VerifiedPartReplay,
     },
+    simulator::RuntimePtxAttestation,
 };
 
 fn pill(label: String, good: bool) -> View {
@@ -175,6 +176,20 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         }
     };
 
+    let attested_kernel = run.parts.iter().find_map(|p| match &p.ptx_attestation {
+        Some(RuntimePtxAttestation::VerifiedTensorLean { kernel_id, .. }) => {
+            Some(kernel_id.as_str())
+        }
+        _ => None,
+    });
+    let (ptx_badge_txt, ptx_badge_col) = if let Some(kid) = attested_kernel {
+        (format!("LIVE TENSORLEAN PTX ATTESTED ({kid})"), LIME)
+    } else if run.cuda_verified_parts_count > 0 {
+        ("LEGACY / UNATTESTED CUDA PTX".to_owned(), APRICOT)
+    } else {
+        ("CPU IEEE-754 FP64".to_owned(), AQUA)
+    };
+
     view()
         .bg(NIGHT)
         .rounded(px(16.0))
@@ -187,7 +202,21 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                 .flex_wrap()
                 .gap(px(12.0))
                 .child(caption(banner_caption, LIME))
-                .child(strong(status_label, 13.0, if ok { AQUA } else { APRICOT })),
+                .child(
+                    row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            view()
+                                .bg(rgb(0x163d42))
+                                .rounded(px(99.0))
+                                .px(px(10.0))
+                                .py(px(3.0))
+                                .child(caption(ptx_badge_txt.clone(), ptx_badge_col)),
+                        )
+                        .child(strong(status_label, 13.0, if ok { AQUA } else { APRICOT })),
+                ),
         )
         .child(
             view()
@@ -232,12 +261,20 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                     view()
                         .flex_1()
                         .gap(px(4.0))
-                        .child(caption("DEVICE PROVENANCE", FAINT))
+                        .child(caption("DEVICE & PTX ATTESTATION", FAINT))
                         .child(strong(
-                            if run.cuda_verified_parts_count > 0 {
-                                format!("{} GPU PTX parts verified", run.cuda_verified_parts_count)
+                            if run.attested_ptx_parts_count > 0 {
+                                format!(
+                                    "{}/{} TensorLean PTX parts attested",
+                                    run.attested_ptx_parts_count, run.cuda_verified_parts_count
+                                )
+                            } else if run.cuda_verified_parts_count > 0 {
+                                format!(
+                                    "{} legacy / unattested CUDA PTX parts",
+                                    run.cuda_verified_parts_count
+                                )
                             } else {
-                                "CPU IEEE-754 verified".to_owned()
+                                "CPU IEEE-754 FP64 verified".to_owned()
                             },
                             20.0,
                             ON_NIGHT,
@@ -376,6 +413,18 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
         Some(_) => "CPU IEEE-754 binary64 / binary32".to_owned(),
         None => "Uncommitted · awaiting operator replacement".to_owned(),
     };
+    let ptx_attestation_line = match &part.ptx_attestation {
+        Some(RuntimePtxAttestation::VerifiedTensorLean {
+            kernel_id,
+            sm90_hash10,
+            ..
+        }) => format!("LIVE TENSORLEAN PTX ATTESTED ({kernel_id}@sm90_{sm90_hash10})"),
+        Some(RuntimePtxAttestation::UnattestedLegacyOrDriverCubin) => {
+            "LEGACY / UNATTESTED CUDA PTX".to_owned()
+        }
+        None if part.accepted_device.is_some() => "CPU IEEE-754 FP64".to_owned(),
+        None => "Uncommitted".to_owned(),
+    };
     let download_label: &'static str = match part.part_id.as_str() {
         "A" => "Download A.bin",
         "B" => "Download B.bin",
@@ -423,6 +472,11 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             true,
         ))
         .child(kv_row("Verified device", device_line, false))
+        .child(kv_row(
+            "Runtime PTX attestation",
+            ptx_attestation_line,
+            true,
+        ))
         .child(
             row().pt(px(4.0)).justify_end().child(
                 action(download_label, false, Some(Glyph::Save), move || {
@@ -620,7 +674,10 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     false,
                     Some(Glyph::Save),
                     move || desk.copy_gpu_worker_command(),
-                )),
+                ))
+                .child(link("3-domain ambiguity & Lean receipts", move || {
+                    desk.go(Page::Ambiguity)
+                })),
         );
 
     let identity_card = surface()

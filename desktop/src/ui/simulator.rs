@@ -1,5 +1,5 @@
 //! Pure-Rust Bring-Your-Own-Experiment Lab Workbench, Universal `lupinectl` Simulator Guard,
-//! Side-by-Side Comparison Bench, & `lupi.live` 3D Stage (`Lupine Desktop 0.8.0`).
+//! Side-by-Side Comparison Bench, & `lupi.live` 3D Stage (`Lupine Desktop v0.9.0`).
 //!
 //! Empowers materials simulation laboratories to drop/open their own native trajectories
 //! and crystal structures (`.extxyz`, `.xyz`, `.lammpstrj`, `.dump`, VASP `OUTCAR`/`POSCAR`,
@@ -758,6 +758,44 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
         "FAIL-CLOSED FLAGGED"
     };
 
+    let arm_prov = comp.active_arm_provenance_badge();
+    let ood_prov = comp.ood_source_badge();
+    let ptx_prov = comp.runtime_ptx_badge();
+    let virial_top = comp.doc.virial_stress_margin_gpa;
+    let has_prov_badges =
+        arm_prov.is_some() || ood_prov.is_some() || ptx_prov.is_some() || virial_top.is_some();
+    let prov_strip = has_prov_badges.then(|| {
+        let mut strip = row().flex_wrap().items_center().gap(px(8.0));
+        let mk_chip = |txt: String, verified: bool| {
+            view()
+                .bg(if verified {
+                    rgb(0x16494e)
+                } else {
+                    rgb(0x3a2e1f)
+                })
+                .rounded(px(99.0))
+                .px(px(10.0))
+                .py(px(3.5))
+                .child(caption(txt, if verified { LIME } else { APRICOT }))
+        };
+        if let Some((lbl, ok)) = arm_prov {
+            strip = strip.child(mk_chip(lbl.to_owned(), ok));
+        }
+        if let Some((lbl, ok)) = ood_prov {
+            strip = strip.child(mk_chip(lbl.to_owned(), ok));
+        }
+        if let Some((lbl, ok)) = ptx_prov {
+            strip = strip.child(mk_chip(lbl, ok));
+        }
+        if let Some(vm) = virial_top {
+            strip = strip.child(mk_chip(
+                format!("VIRIAL STRESS MARGIN: {vm:.1} GPa"),
+                vm > 0.0,
+            ));
+        }
+        strip
+    });
+
     view()
         .bg(NIGHT)
         .rounded(px(17.0))
@@ -802,6 +840,7 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                         )),
                 ),
         )
+        .child(prov_strip)
         .child(
             view()
                 .gap(px(12.0))
@@ -1065,8 +1104,33 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
             format!("{:.1} GPa", pf.born_min_eigen_gpa),
             format!("{:.1} GPa", af.born_min_eigen_gpa),
         ))
+        .when_some(
+            pf.virial_stress_margin_gpa
+                .or(af.virial_stress_margin_gpa)
+                .or(comp.doc.virial_stress_margin_gpa),
+            |v, fallback_v| {
+                let pv = pf.virial_stress_margin_gpa.unwrap_or(fallback_v);
+                let av = af.virial_stress_margin_gpa.unwrap_or(fallback_v);
+                v.child(kv_pair(
+                    "Virial stress margin",
+                    format!("{pv:.1} GPa"),
+                    format!("{av:.1} GPa"),
+                ))
+            },
+        )
         .child(kv_pair(
-            "OOD / 2nd-opinion score",
+            match comp.doc.ood_source {
+                Some(crate::simulator::OodSourceKind::CorderoZblContactProxy) => {
+                    "OOD (Cordero/ZBL contact proxy)"
+                }
+                Some(crate::simulator::OodSourceKind::PrewhitenedCalmSidecar) => {
+                    "OOD (Prewhitened CALM sidecar γ)"
+                }
+                Some(crate::simulator::OodSourceKind::NativeGraceCalm) => {
+                    "OOD (Native GRACE CALM γ)"
+                }
+                None => "OOD / 2nd-opinion score",
+            },
             format!("{:.3}", pf.ood_score),
             format!("{:.3}", af.ood_score),
         ))

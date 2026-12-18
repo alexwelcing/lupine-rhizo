@@ -311,13 +311,13 @@ enum Commands {
         /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
         #[arg(long, allow_hyphen_values = true)]
         lammps_args: Option<String>,
-        /// Optional local `0600` path for binary `LPT1` `.lptraj` on-site 3D trajectory output (zero cloud upload).
+        /// Optional local `0600` path for binary `LPT2` `.lptraj` on-site 3D trajectory output (zero cloud upload).
         #[arg(long)]
         on_site_traj: Option<PathBuf>,
-        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT1` streaming.
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT2` streaming.
         #[arg(long)]
         on_site_ws: Option<String>,
-        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
         #[arg(long, default_value_t = false)]
         on_site_ws_once: bool,
     },
@@ -361,17 +361,38 @@ enum Commands {
         /// Optional whitespace-separated extra LAMMPS CLI arguments (e.g. `"-var model /path/to/kokkos.npz"`).
         #[arg(long, allow_hyphen_values = true)]
         lammps_args: Option<String>,
-        /// Optional local `0600` path for binary `LPT1` `.lptraj` on-site 3D trajectory output (zero cloud upload).
+        /// Optional local `0600` path for binary `LPT2` `.lptraj` on-site 3D trajectory output (zero cloud upload).
         #[arg(long)]
         on_site_traj: Option<PathBuf>,
-        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT1` streaming.
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) RFC-6455 WebSocket address for capability-gated `LPT2` streaming.
         #[arg(long)]
         on_site_ws: Option<String>,
-        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
         #[arg(long, default_value_t = false)]
         on_site_ws_once: bool,
     },
-    /// Qualify any offline trajectory (`.extxyz`/`.xyz`, `.lammpstrj`/`.dump` + optional `log.lammps`, or VASP `OUTCAR`/`POSCAR`/`CONTCAR`/`XDATCAR`) into a privacy-preserving `dev.lupine.simulator-comparison/v1` receipt and optional `LPT1` `.lptraj`.
+    /// Fit a pure-Rust FP64 prewhitened Cholesky `.calm.json` (`dev.lupine.calm-calibration/v1`) OOD sidecar from reference equilibrium/DFT frames.
+    FitCalm {
+        /// Path to reference equilibrium/DFT structure or trajectory file (`.extxyz`, `.xyz`, `.lammpstrj`, VASP `OUTCAR`/`POSCAR`/`XDATCAR`).
+        #[arg(long)]
+        input: PathBuf,
+        /// Optional LAMMPS `log.lammps` file for `type -> Z` species resolution when fitting from `.lammpstrj`.
+        #[arg(long)]
+        thermo: Option<PathBuf>,
+        /// Output `0600` UTF-8 JSON path for the fitted `.calm.json` sidecar model.
+        #[arg(long)]
+        output: PathBuf,
+        /// Radial neighbor cutoff radius in Å (`> 0.8`).
+        #[arg(long, default_value_t = 5.0)]
+        rcut_a: f64,
+        /// Number of radial Gaussian shell basis functions (`1..=256`).
+        #[arg(long, default_value_t = 8)]
+        n_basis: usize,
+        /// SPD covariance ridge regularization parameter (`> 0.0`).
+        #[arg(long, default_value_t = 1e-6)]
+        alpha_ridge: f64,
+    },
+    /// Qualify any offline trajectory (`.extxyz`/`.xyz`, `.lammpstrj`/`.dump` + optional `log.lammps`, or VASP `OUTCAR`/`POSCAR`/`CONTCAR`/`XDATCAR`) into a privacy-preserving `dev.lupine.simulator-comparison/v1` receipt and optional `LPT2` `.lptraj`.
     Qualify {
         #[command(flatten)]
         auth: AuthArgs,
@@ -381,6 +402,9 @@ enum Commands {
         /// Optional LAMMPS `log.lammps` thermo file to merge `PotEng`/`TotEng`, pressure tensor, and `CALM γ`.
         #[arg(long)]
         thermo: Option<PathBuf>,
+        /// Optional `.calm.json` (`dev.lupine.calm-calibration/v1`) prewhitened Cholesky FP64 OOD sidecar model.
+        #[arg(long)]
+        calm_model: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = byo_trajectory::ByoProblemProfile::Auto)]
         profile: byo_trajectory::ByoProblemProfile,
         /// Optional simulator label override (e.g. `vasp`, `cp2k`, `quantum-espresso`, `torchsim`, `mace`, `grace`).
@@ -401,20 +425,20 @@ enum Commands {
         /// Optional output path for `dev.lupine.simulator-comparison/v1` JSON receipt.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Optional local `0600` path for binary `LPT1` `.lptraj` on-site 3D trajectory output.
+        /// Optional local `0600` path for binary `LPT2` `.lptraj` on-site 3D trajectory output.
         #[arg(long)]
         on_site_traj: Option<PathBuf>,
-        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for `LPT1` streaming.
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for `LPT2` streaming.
         #[arg(long)]
         on_site_ws: Option<String>,
-        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
         #[arg(long, default_value_t = false)]
         on_site_ws_once: bool,
         /// Optional durable Cloudflare `run_id` to register, claim, and commit (`simulator-comparison-audit@v1`).
         #[arg(long)]
         push_run_id: Option<String>,
     },
-    /// Live pure-Rust sidecar tailing a growing `.extxyz`/`.xyz`/`.lammpstrj`/VASP trajectory file with partial-frame protection and live `LPT1` streaming.
+    /// Live pure-Rust `O(N)`/frame sidecar tailing a growing `.extxyz`/`.xyz`/`.lammpstrj`/VASP trajectory file with partial-frame protection and live `LPT2` streaming.
     Watch {
         #[command(flatten)]
         auth: AuthArgs,
@@ -424,6 +448,9 @@ enum Commands {
         /// Optional LAMMPS `log.lammps` thermo file to merge dynamically as steps flush.
         #[arg(long)]
         thermo: Option<PathBuf>,
+        /// Optional `.calm.json` (`dev.lupine.calm-calibration/v1`) prewhitened Cholesky FP64 OOD sidecar model.
+        #[arg(long)]
+        calm_model: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = byo_trajectory::ByoProblemProfile::Auto)]
         profile: byo_trajectory::ByoProblemProfile,
         /// Optional simulator label override.
@@ -456,13 +483,13 @@ enum Commands {
         /// Optional output path for final `dev.lupine.simulator-comparison/v1` JSON receipt.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Optional local `0600` path updated atomically with live binary `LPT1` `.lptraj` frames.
+        /// Optional local `0600` path updated atomically with live binary `LPT2` `.lptraj` frames.
         #[arg(long)]
         on_site_traj: Option<PathBuf>,
-        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for live `LPT1` streaming.
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for live `LPT2` streaming.
         #[arg(long)]
         on_site_ws: Option<String>,
-        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
         #[arg(long, default_value_t = false)]
         on_site_ws_once: bool,
         /// Optional durable Cloudflare `run_id` (or base prefix with `--stream-live`).
@@ -475,7 +502,7 @@ enum Commands {
         #[arg(long, default_value_t = 5)]
         stream_every_steps: usize,
     },
-    /// Active fail-closed pure-Rust child-process supervisor for any simulator executable (`-- <COMMAND> [ARGS...]`).
+    /// Active fail-closed pure-Rust `O(N)`/frame child-process supervisor for any simulator executable (`-- <COMMAND> [ARGS...]`).
     Exec {
         #[command(flatten)]
         auth: AuthArgs,
@@ -485,6 +512,9 @@ enum Commands {
         /// Optional LAMMPS `log.lammps` thermo file to merge dynamically during supervision.
         #[arg(long)]
         thermo: Option<PathBuf>,
+        /// Optional `.calm.json` (`dev.lupine.calm-calibration/v1`) prewhitened Cholesky FP64 OOD sidecar model.
+        #[arg(long)]
+        calm_model: Option<PathBuf>,
         #[arg(long, value_enum, default_value_t = byo_trajectory::ByoProblemProfile::Auto)]
         profile: byo_trajectory::ByoProblemProfile,
         /// Optional simulator label override.
@@ -514,13 +544,13 @@ enum Commands {
         /// Optional output path for final `dev.lupine.simulator-comparison/v1` JSON receipt.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Optional local `0600` path updated atomically with live binary `LPT1` `.lptraj` frames.
+        /// Optional local `0600` path updated atomically with live binary `LPT2` `.lptraj` frames.
         #[arg(long)]
         on_site_traj: Option<PathBuf>,
-        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for live `LPT1` streaming.
+        /// Optional loopback-only (`127.0.0.1:PORT` or `[::1]:PORT`) WebSocket address for live `LPT2` streaming.
         #[arg(long)]
         on_site_ws: Option<String>,
-        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT1` binary frame before exiting.
+        /// Wait for one authenticated loopback WebSocket client to receive the final `LPT2` binary frame before exiting.
         #[arg(long, default_value_t = false)]
         on_site_ws_once: bool,
         /// Optional durable Cloudflare `run_id` (or base prefix with `--stream-live`).
@@ -1876,10 +1906,29 @@ async fn run_async(cli: Cli) -> Result<()> {
                 ws.shutdown();
             }
         }
+        Commands::FitCalm {
+            input,
+            thermo,
+            output,
+            rcut_a,
+            n_basis,
+            alpha_ridge,
+        } => {
+            let receipt = fit_and_write_calm_sidecar(
+                &input,
+                thermo.as_deref(),
+                &output,
+                rcut_a,
+                n_basis,
+                alpha_ridge,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+        }
         Commands::Qualify {
             auth,
             input,
             thermo,
+            calm_model,
             profile,
             simulator_label,
             model_label,
@@ -1892,6 +1941,10 @@ async fn run_async(cli: Cli) -> Result<()> {
             on_site_ws_once,
             push_run_id,
         } => {
+            let calm_sidecar = calm_model
+                .as_deref()
+                .map(byo_trajectory::load_calm_sidecar_file)
+                .transpose()?;
             let mut ws_server = match on_site_ws.as_deref() {
                 Some(addr) => {
                     let srv = lammps_plugin::OnSiteLoopbackWsServer::bind(addr, None)?;
@@ -1908,6 +1961,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                 comparison_id,
                 calm_gamma_limit,
                 min_distance_a,
+                calm_sidecar,
                 wall_ms: 0.0,
                 is_final: true,
                 actively_halted_child: false,
@@ -1919,12 +1973,12 @@ async fn run_async(cli: Cli) -> Result<()> {
                 capture_on_site,
             )?;
             byo_trajectory::assert_valid_simulator_comparison_doc(&qualified.comparison_doc)?;
-            if let Some(lpt1_bytes) = qualified.lpt1_bytes {
+            if let Some(lptraj_bytes) = qualified.lptraj_bytes {
                 if let Some(ref traj_path) = on_site_traj {
-                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lptraj_bytes)?;
                 }
                 if let Some(ref ws) = ws_server {
-                    ws.publish(lpt1_bytes, true);
+                    ws.publish(lptraj_bytes, true);
                 }
             }
             let pretty = serde_json::to_string_pretty(&qualified.comparison_doc)?;
@@ -1936,7 +1990,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                     &auth,
                     run_id,
                     qualified.comparison_doc.clone(),
-                    "lupine-rust-byo-qualify-v0.7.0",
+                    "lupine-rust-byo-qualify-v0.9.0",
                 )
                 .await?;
                 println!(
@@ -1964,6 +2018,7 @@ async fn run_async(cli: Cli) -> Result<()> {
             auth,
             input,
             thermo,
+            calm_model,
             profile,
             simulator_label,
             model_label,
@@ -1985,6 +2040,11 @@ async fn run_async(cli: Cli) -> Result<()> {
             if max_frames == Some(0) {
                 bail!("--max-frames must be >= 1 when specified");
             }
+            let calm_sidecar = calm_model
+                .as_deref()
+                .map(byo_trajectory::load_calm_sidecar_file)
+                .transpose()?;
+            let has_calm_sidecar = calm_sidecar.is_some();
             let mut ws_server = match on_site_ws.as_deref() {
                 Some(addr) => {
                     let srv = lammps_plugin::OnSiteLoopbackWsServer::bind(addr, None)?;
@@ -2002,55 +2062,56 @@ async fn run_async(cli: Cli) -> Result<()> {
 
             let t0 = std::time::Instant::now();
             let mut last_byte_activity = std::time::Instant::now();
+            let filename = input
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("trajectory")
+                .to_owned();
             let mut reader =
-                byo_trajectory::IncrementalTrajectoryReader::new(input.clone(), thermo.clone());
+                lupine_atomistic::IncrementalTrajectoryReader::new(input.clone(), thermo.clone());
+            let mut qualifier =
+                lupine_atomistic::IncrementalQualifier::new(lupine_atomistic::QualifierConfig {
+                    filename,
+                    format: lupine_atomistic::AtomisticFormat::ExtendedXyz,
+                    profile: profile.to_problem_profile(),
+                    simulator_label,
+                    model_label,
+                    comparison_id,
+                    calm_gamma_limit,
+                    min_distance_a,
+                    neighbor_cutoff_a: 5.0,
+                    calm_sidecar,
+                    capture_on_site_frames: capture_on_site,
+                    actively_halted_child: false,
+                });
             let mut halt_written = false;
             let mut live_receipts: Vec<Value> = Vec::new();
             let mut pushed_init = false;
+            let mut latest_step_no = 1_usize;
             let stride = stream_every_steps.max(1);
 
             loop {
-                let (new_bytes, added) = reader.poll(true)?;
+                let (new_bytes, new_frames) = reader.poll_file(true).map_err(|e| anyhow!("{e}"))?;
                 if new_bytes {
                     last_byte_activity = std::time::Instant::now();
                 }
+                if let Some(fmt) = reader.format() {
+                    qualifier.set_format(fmt);
+                }
 
-                if added > 0 && !reader.frames().is_empty() {
-                    let fmt = reader
-                        .format()
-                        .unwrap_or(byo_trajectory::TrajectoryFormat::ExtXyz);
-                    let take_n =
-                        max_frames.map_or(reader.frames().len(), |m| reader.frames().len().min(m));
-                    let frame_slice = &reader.frames()[..take_n];
-                    let live_cfg = byo_trajectory::ByoQualifyConfig {
-                        profile,
-                        simulator_label: simulator_label.clone(),
-                        model_label: model_label.clone(),
-                        comparison_id: comparison_id.clone(),
-                        calm_gamma_limit,
-                        min_distance_a,
-                        wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                        is_final: false,
-                        actively_halted_child: false,
-                    };
-                    let snap = byo_trajectory::qualify_parsed_frames(
-                        frame_slice,
-                        fmt,
-                        &input,
-                        &live_cfg,
-                        capture_on_site,
-                    )?;
-                    if let Some(lpt1_bytes) = snap.lpt1_bytes {
-                        if let Some(ref traj_path) = on_site_traj {
-                            lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
-                        }
-                        if let Some(ref ws) = ws_server {
-                            ws.publish(lpt1_bytes, false);
-                        }
+                let mut pushed_this_tick = 0_usize;
+                let mut just_breached = false;
+                for mut frame in new_frames {
+                    if max_frames.is_some_and(|m| qualifier.frame_count() >= m) {
+                        break;
                     }
-
-                    let mut just_breached = false;
-                    if let Some(ref breach) = snap.first_breach {
+                    if has_calm_sidecar {
+                        frame.explicit_calm_gamma = None;
+                    }
+                    let audit = qualifier.push_frame(frame).map_err(|e| anyhow!("{e}"))?;
+                    pushed_this_tick += 1;
+                    latest_step_no = (audit.step as usize).max(1);
+                    if let Some(ref breach) = audit.newly_triggered_breach {
                         if !halt_written {
                             halt_written = true;
                             just_breached = true;
@@ -2059,17 +2120,36 @@ async fn run_async(cli: Cli) -> Result<()> {
                             }
                         }
                     }
+                    if halt_written && halt_file.is_some() {
+                        break;
+                    }
+                }
 
-                    if stream_live {
-                        if let Some(ref base_rid) = push_run_id {
-                            if !pushed_init
-                                || just_breached
-                                || frame_slice.len().is_multiple_of(stride)
-                            {
-                                let step_no = frame_slice
-                                    .last()
-                                    .map_or(frame_slice.len(), |f| f.step)
-                                    .max(1);
+                if pushed_this_tick > 0 {
+                    let need_cloud_snap = stream_live
+                        && push_run_id.is_some()
+                        && (!pushed_init
+                            || just_breached
+                            || qualifier.frame_count().is_multiple_of(stride));
+                    if capture_on_site || need_cloud_snap {
+                        let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                        let snap_report = qualifier
+                            .build_report(false, wall_ms)
+                            .map_err(|e| anyhow!("{e}"))?;
+                        let snap = byo_trajectory::finalize_qualification_report(
+                            snap_report,
+                            capture_on_site,
+                        )?;
+                        if let Some(lptraj_bytes) = snap.lptraj_bytes {
+                            if let Some(ref traj_path) = on_site_traj {
+                                lammps_plugin::write_lptraj_atomic_0600(traj_path, &lptraj_bytes)?;
+                            }
+                            if let Some(ref ws) = ws_server {
+                                ws.publish(lptraj_bytes, false);
+                            }
+                        }
+                        if need_cloud_snap {
+                            if let Some(ref base_rid) = push_run_id {
                                 let suffix = if just_breached {
                                     "-iv"
                                 } else if !pushed_init {
@@ -2078,13 +2158,13 @@ async fn run_async(cli: Cli) -> Result<()> {
                                     ""
                                 };
                                 pushed_init = true;
-                                let rid = format!("{base_rid}-s{step_no:04}{suffix}");
+                                let rid = format!("{base_rid}-s{latest_step_no:04}{suffix}");
                                 let rcpt = push_simulator_comparison_bundle(
                                     &client,
                                     &auth,
                                     rid,
                                     snap.comparison_doc,
-                                    "lupine-rust-byo-watch-stream-v0.7.0",
+                                    "lupine-rust-byo-watch-stream-v0.9.0",
                                 )
                                 .await?;
                                 live_receipts.push(rcpt);
@@ -2093,17 +2173,17 @@ async fn run_async(cli: Cli) -> Result<()> {
                     }
 
                     if (halt_written && halt_file.is_some())
-                        || max_frames.is_some_and(|m| reader.frames().len() >= m)
+                        || max_frames.is_some_and(|m| qualifier.frame_count() >= m)
                     {
                         break;
                     }
                 }
 
                 let idle_ms = last_byte_activity.elapsed().as_millis() as u64;
-                if !reader.frames().is_empty() && idle_ms >= idle_timeout_ms {
+                if qualifier.frame_count() > 0 && idle_ms >= idle_timeout_ms {
                     break;
                 }
-                if reader.frames().is_empty() && idle_ms >= idle_timeout_ms.max(1000) {
+                if qualifier.frame_count() == 0 && idle_ms >= idle_timeout_ms.max(1000) {
                     bail!(
                         "watch timed out after {} ms waiting for first complete frame in '{}'",
                         idle_timeout_ms,
@@ -2114,36 +2194,48 @@ async fn run_async(cli: Cli) -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(poll_ms.max(10))).await;
             }
 
-            let fmt = reader
-                .format()
-                .unwrap_or(byo_trajectory::TrajectoryFormat::ExtXyz);
-            let take_n = max_frames.map_or(reader.frames().len(), |m| reader.frames().len().min(m));
-            let final_slice = &reader.frames()[..take_n];
-            let final_cfg = byo_trajectory::ByoQualifyConfig {
-                profile,
-                simulator_label,
-                model_label,
-                comparison_id,
-                calm_gamma_limit,
-                min_distance_a,
-                wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                is_final: true,
-                actively_halted_child: false,
-            };
-            let final_out = byo_trajectory::qualify_parsed_frames(
-                final_slice,
-                fmt,
-                &input,
-                &final_cfg,
-                capture_on_site,
-            )?;
+            if !(halt_written && halt_file.is_some())
+                && max_frames.is_none_or(|m| qualifier.frame_count() < m)
+            {
+                let (_, eof_frames) = reader.poll_file(false).map_err(|e| anyhow!("{e}"))?;
+                if let Some(fmt) = reader.format() {
+                    qualifier.set_format(fmt);
+                }
+                for mut frame in eof_frames {
+                    if max_frames.is_some_and(|m| qualifier.frame_count() >= m) {
+                        break;
+                    }
+                    if has_calm_sidecar {
+                        frame.explicit_calm_gamma = None;
+                    }
+                    let audit = qualifier.push_frame(frame).map_err(|e| anyhow!("{e}"))?;
+                    latest_step_no = (audit.step as usize).max(1);
+                    if let Some(ref breach) = audit.newly_triggered_breach {
+                        if !halt_written {
+                            halt_written = true;
+                            if let Some(ref hpath) = halt_file {
+                                byo_trajectory::write_halt_receipt_atomic(hpath, breach, &input)?;
+                            }
+                        }
+                    }
+                    if halt_written && halt_file.is_some() {
+                        break;
+                    }
+                }
+            }
+
+            let final_report = qualifier
+                .build_report(true, t0.elapsed().as_secs_f64() * 1000.0)
+                .map_err(|e| anyhow!("{e}"))?;
+            let final_out =
+                byo_trajectory::finalize_qualification_report(final_report, capture_on_site)?;
             byo_trajectory::assert_valid_simulator_comparison_doc(&final_out.comparison_doc)?;
-            if let Some(lpt1_bytes) = final_out.lpt1_bytes {
+            if let Some(lptraj_bytes) = final_out.lptraj_bytes {
                 if let Some(ref traj_path) = on_site_traj {
-                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lptraj_bytes)?;
                 }
                 if let Some(ref ws) = ws_server {
-                    ws.publish(lpt1_bytes, true);
+                    ws.publish(lptraj_bytes, true);
                 }
             }
             let pretty = serde_json::to_string_pretty(&final_out.comparison_doc)?;
@@ -2151,17 +2243,13 @@ async fn run_async(cli: Cli) -> Result<()> {
 
             if let Some(base_rid) = push_run_id {
                 if stream_live {
-                    let final_step = final_slice
-                        .last()
-                        .map_or(final_slice.len(), |f| f.step)
-                        .max(1);
-                    let rid = format!("{base_rid}-s{final_step:04}-final");
+                    let rid = format!("{base_rid}-s{latest_step_no:04}-final");
                     let rcpt = push_simulator_comparison_bundle(
                         &client,
                         &auth,
                         rid,
                         final_out.comparison_doc.clone(),
-                        "lupine-rust-byo-watch-stream-v0.7.0",
+                        "lupine-rust-byo-watch-stream-v0.9.0",
                     )
                     .await?;
                     live_receipts.push(rcpt);
@@ -2180,7 +2268,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                         &auth,
                         base_rid,
                         final_out.comparison_doc.clone(),
-                        "lupine-rust-byo-watch-v0.7.0",
+                        "lupine-rust-byo-watch-v0.9.0",
                     )
                     .await?;
                     println!(
@@ -2209,6 +2297,7 @@ async fn run_async(cli: Cli) -> Result<()> {
             auth,
             watch,
             thermo,
+            calm_model,
             profile,
             simulator_label,
             model_label,
@@ -2230,6 +2319,11 @@ async fn run_async(cli: Cli) -> Result<()> {
             if command.is_empty() {
                 bail!("lupinectl exec requires a child command after `--`");
             }
+            let calm_sidecar = calm_model
+                .as_deref()
+                .map(byo_trajectory::load_calm_sidecar_file)
+                .transpose()?;
+            let has_calm_sidecar = calm_sidecar.is_some();
             let mut ws_server = match on_site_ws.as_deref() {
                 Some(addr) => {
                     let srv = lammps_plugin::OnSiteLoopbackWsServer::bind(addr, None)?;
@@ -2258,51 +2352,52 @@ async fn run_async(cli: Cli) -> Result<()> {
                 .spawn()
                 .with_context(|| format!("failed spawning child command '{}'", command[0]))?;
 
+            let filename = watch
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("trajectory")
+                .to_owned();
             let mut reader =
-                byo_trajectory::IncrementalTrajectoryReader::new(watch.clone(), thermo.clone());
+                lupine_atomistic::IncrementalTrajectoryReader::new(watch.clone(), thermo.clone());
+            let mut qualifier =
+                lupine_atomistic::IncrementalQualifier::new(lupine_atomistic::QualifierConfig {
+                    filename,
+                    format: lupine_atomistic::AtomisticFormat::ExtendedXyz,
+                    profile: profile.to_problem_profile(),
+                    simulator_label,
+                    model_label,
+                    comparison_id,
+                    calm_gamma_limit,
+                    min_distance_a,
+                    neighbor_cutoff_a: 5.0,
+                    calm_sidecar,
+                    capture_on_site_frames: capture_on_site,
+                    actively_halted_child: !no_kill_on_breach,
+                });
             let mut breach_handled = false;
             let mut actively_killed = false;
             let mut child_exit_status: Option<std::process::ExitStatus> = None;
             let mut live_receipts: Vec<Value> = Vec::new();
             let mut pushed_init = false;
+            let mut latest_step_no = 1_usize;
             let stride = stream_every_steps.max(1);
 
             loop {
-                let (_, added) = reader.poll(true)?;
-                if added > 0 && !reader.frames().is_empty() {
-                    let fmt = reader
-                        .format()
-                        .unwrap_or(byo_trajectory::TrajectoryFormat::ExtXyz);
-                    let frame_slice = reader.frames();
-                    let live_cfg = byo_trajectory::ByoQualifyConfig {
-                        profile,
-                        simulator_label: simulator_label.clone(),
-                        model_label: model_label.clone(),
-                        comparison_id: comparison_id.clone(),
-                        calm_gamma_limit,
-                        min_distance_a,
-                        wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                        is_final: false,
-                        actively_halted_child: false,
-                    };
-                    let snap = byo_trajectory::qualify_parsed_frames(
-                        frame_slice,
-                        fmt,
-                        &watch,
-                        &live_cfg,
-                        capture_on_site,
-                    )?;
-                    if let Some(lpt1_bytes) = snap.lpt1_bytes {
-                        if let Some(ref traj_path) = on_site_traj {
-                            lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
-                        }
-                        if let Some(ref ws) = ws_server {
-                            ws.publish(lpt1_bytes, false);
-                        }
-                    }
+                let (_, new_frames) = reader.poll_file(true).map_err(|e| anyhow!("{e}"))?;
+                if let Some(fmt) = reader.format() {
+                    qualifier.set_format(fmt);
+                }
 
-                    let mut just_breached = false;
-                    if let Some(ref breach) = snap.first_breach {
+                let mut pushed_this_tick = 0_usize;
+                let mut just_breached = false;
+                for mut frame in new_frames {
+                    if has_calm_sidecar {
+                        frame.explicit_calm_gamma = None;
+                    }
+                    let audit = qualifier.push_frame(frame).map_err(|e| anyhow!("{e}"))?;
+                    pushed_this_tick += 1;
+                    latest_step_no = (audit.step as usize).max(1);
+                    if let Some(ref breach) = audit.newly_triggered_breach {
                         if !breach_handled {
                             breach_handled = true;
                             just_breached = true;
@@ -2312,20 +2407,37 @@ async fn run_async(cli: Cli) -> Result<()> {
                             if !no_kill_on_breach {
                                 graceful_terminate_child_process(&mut child);
                                 actively_killed = true;
+                                break;
                             }
                         }
                     }
+                }
 
-                    if stream_live {
-                        if let Some(ref base_rid) = push_run_id {
-                            if !pushed_init
-                                || just_breached
-                                || frame_slice.len().is_multiple_of(stride)
-                            {
-                                let step_no = frame_slice
-                                    .last()
-                                    .map_or(frame_slice.len(), |f| f.step)
-                                    .max(1);
+                if pushed_this_tick > 0 {
+                    let need_cloud_snap = stream_live
+                        && push_run_id.is_some()
+                        && (!pushed_init
+                            || just_breached
+                            || qualifier.frame_count().is_multiple_of(stride));
+                    if capture_on_site || need_cloud_snap {
+                        let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                        let snap_report = qualifier
+                            .build_report(false, wall_ms)
+                            .map_err(|e| anyhow!("{e}"))?;
+                        let snap = byo_trajectory::finalize_qualification_report(
+                            snap_report,
+                            capture_on_site,
+                        )?;
+                        if let Some(lptraj_bytes) = snap.lptraj_bytes {
+                            if let Some(ref traj_path) = on_site_traj {
+                                lammps_plugin::write_lptraj_atomic_0600(traj_path, &lptraj_bytes)?;
+                            }
+                            if let Some(ref ws) = ws_server {
+                                ws.publish(lptraj_bytes, false);
+                            }
+                        }
+                        if need_cloud_snap {
+                            if let Some(ref base_rid) = push_run_id {
                                 let suffix = if just_breached {
                                     "-iv"
                                 } else if !pushed_init {
@@ -2334,13 +2446,13 @@ async fn run_async(cli: Cli) -> Result<()> {
                                     ""
                                 };
                                 pushed_init = true;
-                                let rid = format!("{base_rid}-s{step_no:04}{suffix}");
+                                let rid = format!("{base_rid}-s{latest_step_no:04}{suffix}");
                                 let rcpt = push_simulator_comparison_bundle(
                                     &client,
                                     &auth,
                                     rid,
                                     snap.comparison_doc,
-                                    "lupine-rust-byo-exec-stream-v0.7.0",
+                                    "lupine-rust-byo-exec-stream-v0.9.0",
                                 )
                                 .await?;
                                 live_receipts.push(rcpt);
@@ -2361,11 +2473,31 @@ async fn run_async(cli: Cli) -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(poll_ms.max(10))).await;
             }
 
-            // Harvest any final complete frames flushed before child termination (keep strict_newline
-            // if child was actively killed mid-flush so truncated lines are discarded; allow EOF
-            // without trailing newline if child exited normally).
-            let _ = reader.poll(actively_killed)?;
-            if reader.frames().is_empty() {
+            // Harvest any final complete frames flushed before normal child exit (when actively killed
+            // on breach, discard any mid-flush or post-breach trailing bytes).
+            if !actively_killed {
+                let (_, trailing_frames) = reader.poll_file(false).map_err(|e| anyhow!("{e}"))?;
+                if let Some(fmt) = reader.format() {
+                    qualifier.set_format(fmt);
+                }
+                for mut frame in trailing_frames {
+                    if has_calm_sidecar {
+                        frame.explicit_calm_gamma = None;
+                    }
+                    let audit = qualifier.push_frame(frame).map_err(|e| anyhow!("{e}"))?;
+                    latest_step_no = (audit.step as usize).max(1);
+                    if let Some(ref breach) = audit.newly_triggered_breach {
+                        if !breach_handled {
+                            breach_handled = true;
+                            if let Some(ref hpath) = halt_file {
+                                byo_trajectory::write_halt_receipt_atomic(hpath, breach, &watch)?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if qualifier.frame_count() == 0 {
                 let log_tail = exec_scratch.read_tail(2048);
                 let status_desc = child_exit_status
                     .map(|s| s.to_string())
@@ -2382,43 +2514,19 @@ async fn run_async(cli: Cli) -> Result<()> {
                 );
             }
 
-            let fmt = reader
-                .format()
-                .unwrap_or(byo_trajectory::TrajectoryFormat::ExtXyz);
-            let final_slice = reader.frames();
-            let final_cfg = byo_trajectory::ByoQualifyConfig {
-                profile,
-                simulator_label,
-                model_label,
-                comparison_id,
-                calm_gamma_limit,
-                min_distance_a,
-                wall_ms: t0.elapsed().as_secs_f64() * 1000.0,
-                is_final: true,
-                actively_halted_child: actively_killed,
-            };
-            let final_out = byo_trajectory::qualify_parsed_frames(
-                final_slice,
-                fmt,
-                &watch,
-                &final_cfg,
-                capture_on_site,
-            )?;
-            if let Some(ref breach) = final_out.first_breach {
-                if !breach_handled {
-                    if let Some(ref hpath) = halt_file {
-                        byo_trajectory::write_halt_receipt_atomic(hpath, breach, &watch)?;
-                    }
-                }
-            }
+            let final_report = qualifier
+                .build_report(true, t0.elapsed().as_secs_f64() * 1000.0)
+                .map_err(|e| anyhow!("{e}"))?;
+            let final_out =
+                byo_trajectory::finalize_qualification_report(final_report, capture_on_site)?;
             byo_trajectory::assert_valid_simulator_comparison_doc(&final_out.comparison_doc)?;
 
-            if let Some(lpt1_bytes) = final_out.lpt1_bytes {
+            if let Some(lptraj_bytes) = final_out.lptraj_bytes {
                 if let Some(ref traj_path) = on_site_traj {
-                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lpt1_bytes)?;
+                    lammps_plugin::write_lptraj_atomic_0600(traj_path, &lptraj_bytes)?;
                 }
                 if let Some(ref ws) = ws_server {
-                    ws.publish(lpt1_bytes, true);
+                    ws.publish(lptraj_bytes, true);
                 }
             }
             let pretty = serde_json::to_string_pretty(&final_out.comparison_doc)?;
@@ -2426,17 +2534,13 @@ async fn run_async(cli: Cli) -> Result<()> {
 
             if let Some(base_rid) = push_run_id {
                 if stream_live {
-                    let final_step = final_slice
-                        .last()
-                        .map_or(final_slice.len(), |f| f.step)
-                        .max(1);
-                    let rid = format!("{base_rid}-s{final_step:04}-final");
+                    let rid = format!("{base_rid}-s{latest_step_no:04}-final");
                     let rcpt = push_simulator_comparison_bundle(
                         &client,
                         &auth,
                         rid,
                         final_out.comparison_doc.clone(),
-                        "lupine-rust-byo-exec-stream-v0.7.0",
+                        "lupine-rust-byo-exec-stream-v0.9.0",
                     )
                     .await?;
                     live_receipts.push(rcpt);
@@ -2455,7 +2559,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                         &auth,
                         base_rid,
                         final_out.comparison_doc.clone(),
-                        "lupine-rust-byo-exec-v0.7.0",
+                        "lupine-rust-byo-exec-v0.9.0",
                     )
                     .await?;
                     println!(
@@ -2511,6 +2615,29 @@ impl Drop for ExecLogScratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+fn fit_and_write_calm_sidecar(
+    input: &Path,
+    thermo: Option<&Path>,
+    output: &Path,
+    rcut_a: f64,
+    n_basis: usize,
+    alpha_ridge: f64,
+) -> Result<Value> {
+    let (model, n_frames, _fmt) =
+        byo_trajectory::fit_calm_sidecar_file(input, thermo, rcut_a, n_basis, alpha_ridge)?;
+    let mut pretty = model.to_json_pretty().map_err(|e| anyhow!("{e}"))?;
+    pretty.push('\n');
+    byo_trajectory::write_utf8_atomic_0600(output, &pretty)?;
+    Ok(json!({
+        "schema": model.schema,
+        "output": output.display().to_string(),
+        "n_frames": n_frames,
+        "n_basis": n_basis,
+        "rcut_a": model.rcut_a,
+        "tau_shifted": model.tau_shifted,
+    }))
 }
 
 fn write_pretty_json_output(out_path: Option<&Path>, pretty: &str) -> Result<()> {
@@ -3063,8 +3190,10 @@ mod tests {
         assert_eq!(doc["passive_run"]["frames"].as_array().unwrap().len(), 3);
 
         let lpt_bytes = fs::read(&out_lptraj).unwrap();
-        assert_eq!(&lpt_bytes[0..4], b"LPT1");
+        assert_eq!(&lpt_bytes[0..4], b"LPT2");
         assert!(lpt_bytes.len().is_multiple_of(4));
+        let arch = lupine_protocol::UnifiedLptrajArchive::from_bytes(&lpt_bytes).unwrap();
+        assert_eq!(arch.header.n_passive_frames, 3);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -3173,10 +3302,12 @@ mod tests {
         );
         assert!(doc["summary"]["interventions_count"].as_u64().unwrap() >= 2);
 
-        // Verify 0600 LPT1 .lptraj binary file
+        // Verify 0600 LPT2 .lptraj binary file
         let lpt_bytes = fs::read(&out_lptraj).unwrap();
-        assert_eq!(&lpt_bytes[0..4], b"LPT1");
+        assert_eq!(&lpt_bytes[0..4], b"LPT2");
         assert!(lpt_bytes.len().is_multiple_of(4));
+        let arch = lupine_protocol::UnifiedLptrajArchive::from_bytes(&lpt_bytes).unwrap();
+        assert_eq!(arch.header.n_passive_frames, 3);
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&out_lptraj).unwrap().permissions().mode() & 0o777;
@@ -3199,5 +3330,221 @@ mod tests {
         ])
         .unwrap();
         assert!(rt.block_on(run_async(crash_cli)).is_err());
+    }
+
+    #[test]
+    fn fit_calm_subcommand_and_calm_model_qualify_watch_and_lpt2_high_step_roundtrip() {
+        use std::fmt::Write as _;
+
+        let scratch = TestScratchDir::new("lupinectl-calm-e2e");
+        let ref_traj = scratch.path.join("cu32_ref_eq.extxyz");
+        let calm_json = scratch.path.join("cu32.calm.json");
+        let eval_traj = scratch.path.join("cu32_eval_high_step.extxyz");
+        let qual_json = scratch.path.join("qual_calm.lupine.json");
+        let qual_lptraj = scratch.path.join("qual_calm.lptraj");
+        let watch_json = scratch.path.join("watch_calm.lupine.json");
+        let watch_lptraj = scratch.path.join("watch_calm.lptraj");
+
+        // Build 12 equilibrium thermal 32-atom FCC Cu frames (`a = 3.615 A`, `L = 7.23 A`)
+        let a = 3.615_f64;
+        let l = 2.0 * a;
+        let basis = [
+            [0.0_f64, 0.0, 0.0],
+            [0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 0.5, 0.0],
+        ];
+        let mut ideal_pos = Vec::with_capacity(32);
+        for ix in 0..2 {
+            for iy in 0..2 {
+                for iz in 0..2 {
+                    for b in &basis {
+                        ideal_pos.push([
+                            (ix as f64 + b[0]) * a,
+                            (iy as f64 + b[1]) * a,
+                            (iz as f64 + b[2]) * a,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut rand_signed = || -> f64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let u = ((seed >> 11) as f64) / ((1_u64 << 53) as f64);
+            2.0 * u - 1.0
+        };
+
+        let mut ref_buf = String::new();
+        for step in 0..12_u64 {
+            let _ = writeln!(ref_buf, "32");
+            let _ = writeln!(
+                ref_buf,
+                "Lattice=\"{l} 0.0 0.0 0.0 {l} 0.0 0.0 0.0 {l}\" Properties=species:S:1:pos:R:3 step={step} energy={:.6} pbc=\"T T T\"",
+                -112.0 + 0.002 * (step as f64)
+            );
+            for p in &ideal_pos {
+                let _ = writeln!(
+                    ref_buf,
+                    "Cu {:.6} {:.6} {:.6}",
+                    p[0] + 0.02 * rand_signed(),
+                    p[1] + 0.02 * rand_signed(),
+                    p[2] + 0.02 * rand_signed()
+                );
+            }
+        }
+        fs::write(&ref_traj, &ref_buf).unwrap();
+
+        // 1. Verify `lupinectl fit-calm` CLI parsing, fitting, atomic 0600 `.calm.json` write, and receipt schema
+        let fit_cli = Cli::try_parse_from([
+            "lupinectl",
+            "fit-calm",
+            "--input",
+            ref_traj.to_str().unwrap(),
+            "--output",
+            calm_json.to_str().unwrap(),
+            "--rcut-a",
+            "3.5",
+            "--n-basis",
+            "8",
+            "--alpha-ridge",
+            "1e-4",
+        ])
+        .expect("fit-calm CLI must parse cleanly");
+        match &fit_cli.command {
+            Commands::FitCalm {
+                rcut_a,
+                n_basis,
+                alpha_ridge,
+                ..
+            } => {
+                assert!((*rcut_a - 3.5).abs() < 1e-12);
+                assert_eq!(*n_basis, 8);
+                assert!((*alpha_ridge - 1e-4).abs() < 1e-16);
+            }
+            other => panic!("expected FitCalm, got {other:?}"),
+        }
+
+        let fit_rcpt = fit_and_write_calm_sidecar(&ref_traj, None, &calm_json, 3.5, 8, 1e-4)
+            .expect("fit_and_write_calm_sidecar must succeed");
+        assert_eq!(fit_rcpt["schema"], "dev.lupine.calm-calibration/v1");
+        assert_eq!(fit_rcpt["n_frames"], 12);
+        assert_eq!(fit_rcpt["n_basis"], 8);
+        assert!((fit_rcpt["rcut_a"].as_f64().unwrap() - 3.5).abs() < 1e-12);
+        assert!(fit_rcpt["tau_shifted"].as_f64().unwrap() >= 1.0);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&calm_json).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, ".calm.json sidecar must be 0600");
+        }
+        let reloaded = byo_trajectory::load_calm_sidecar_file(&calm_json).unwrap();
+        assert_eq!(reloaded.schema, "dev.lupine.calm-calibration/v1");
+
+        // 2. Build evaluation trajectory with steps > 65,535 (`70_000`, `80_000`, `90_000`),
+        // where step `90_000` introduces a rattled OOD interstitial defect (`r_min` still >= 1.45 A
+        // so ONLY the prewhitened Cholesky `.calm.json` sidecar detects the OOD excursion!).
+        let mut eval_buf = String::new();
+        for (idx, &step_no) in [70_000_u64, 80_000, 90_000].iter().enumerate() {
+            let _ = writeln!(eval_buf, "32");
+            let _ = writeln!(
+                eval_buf,
+                "Lattice=\"{l} 0.0 0.0 0.0 {l} 0.0 0.0 0.0 {l}\" Properties=species:S:1:pos:R:3 step={step_no} time_fs={:.1} energy={:.6} pbc=\"T T T\"",
+                step_no as f64,
+                -112.0 + (idx as f64) * 1.25
+            );
+            for (atom_i, p) in ideal_pos.iter().enumerate() {
+                let (dx, dy) = if idx == 2 && atom_i == 0 {
+                    (0.92, 0.84)
+                } else {
+                    (0.015 * rand_signed(), 0.015 * rand_signed())
+                };
+                let _ = writeln!(
+                    eval_buf,
+                    "Cu {:.6} {:.6} {:.6}",
+                    p[0] + dx,
+                    p[1] + dy,
+                    p[2] + 0.015 * rand_signed()
+                );
+            }
+        }
+        fs::write(&eval_traj, &eval_buf).unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // 3. `lupinectl qualify --calm-model` sets `ood_source = "prewhitened_calm_sidecar"` and encodes u64 LPT2 steps
+        let qual_cli = Cli::try_parse_from([
+            "lupinectl",
+            "qualify",
+            "--input",
+            eval_traj.to_str().unwrap(),
+            "--calm-model",
+            calm_json.to_str().unwrap(),
+            "--min-distance-a",
+            "1.00",
+            "--output",
+            qual_json.to_str().unwrap(),
+            "--on-site-traj",
+            qual_lptraj.to_str().unwrap(),
+        ])
+        .unwrap();
+        rt.block_on(run_async(qual_cli)).unwrap();
+
+        let qdoc: Value = serde_json::from_slice(&fs::read(&qual_json).unwrap()).unwrap();
+        byo_trajectory::assert_valid_simulator_comparison_doc(&qdoc).unwrap();
+        assert_eq!(qdoc["ood_source"], "prewhitened_calm_sidecar");
+        assert_eq!(
+            qdoc["active_run"]["termination_reason"],
+            "active_guard_halted_on_calm_ood_boundary"
+        );
+        let p_frames = qdoc["passive_run"]["frames"].as_array().unwrap();
+        assert_eq!(p_frames[0]["step"], 70_000);
+        assert_eq!(p_frames[2]["step"], 90_000);
+        assert!(p_frames[0]["ood_score"].as_f64().unwrap() < 1.25);
+        assert!(p_frames[2]["ood_score"].as_f64().unwrap() >= 2.5);
+
+        let qlpt = fs::read(&qual_lptraj).unwrap();
+        assert_eq!(&qlpt[0..4], b"LPT2");
+        let qarch = lupine_protocol::UnifiedLptrajArchive::from_bytes(&qlpt).unwrap();
+        assert_eq!(qarch.passive_frames[0].step, 70_000);
+        assert_eq!(qarch.passive_frames[2].step, 90_000);
+
+        // 4. `lupinectl watch --calm-model` tails incremental frames in O(F*N) without re-qualifying
+        let watch_cli = Cli::try_parse_from([
+            "lupinectl",
+            "watch",
+            "--input",
+            ref_traj.to_str().unwrap(),
+            "--calm-model",
+            calm_json.to_str().unwrap(),
+            "--poll-ms",
+            "15",
+            "--idle-timeout-ms",
+            "120",
+            "--max-frames",
+            "12",
+            "--output",
+            watch_json.to_str().unwrap(),
+            "--on-site-traj",
+            watch_lptraj.to_str().unwrap(),
+        ])
+        .unwrap();
+        rt.block_on(run_async(watch_cli)).unwrap();
+
+        let wdoc: Value = serde_json::from_slice(&fs::read(&watch_json).unwrap()).unwrap();
+        byo_trajectory::assert_valid_simulator_comparison_doc(&wdoc).unwrap();
+        assert_eq!(wdoc["ood_source"], "prewhitened_calm_sidecar");
+        assert_eq!(wdoc["passive_run"]["frames"].as_array().unwrap().len(), 12);
+        let wlpt = fs::read(&watch_lptraj).unwrap();
+        assert_eq!(&wlpt[0..4], b"LPT2");
+        let warch = lupine_protocol::UnifiedLptrajArchive::from_bytes(&wlpt).unwrap();
+        assert_eq!(warch.header.n_passive_frames, 12);
     }
 }

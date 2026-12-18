@@ -16,455 +16,64 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-pub const SIMULATOR_COMPARISON_SCHEMA: &str = "dev.lupine.simulator-comparison/v1";
-const BAR_TO_GPA: f64 = 0.0001;
+use lupine_atomistic::{
+    cordero_zbl_contact_ood_proxy, format_hill_formula, infer_lammps_type_map_from_script,
+    PeriodicCell,
+};
+use lupine_protocol::{
+    assert_no_raw_coordinates, canonical_structure_commitment_sha256, encode_lpt2_frames,
+    validate_simulator_comparison_doc, ActiveArmProvenance, OodSourceKind, PtxAttestationKind,
+    RawTrajectoryFrame, SimulatorComparisonDoc, LPT1_HEADER_BYTES, LPT1_MAGIC, LPT2_HEADER_BYTES,
+    LPT2_MAGIC, SIMULATOR_COMPARISON_SCHEMA,
+};
 
-pub const LPT1_MAGIC: [u8; 4] = *b"LPT1";
-pub const LPT1_VERSION: u16 = 1;
-pub const LPT1_FLAG_HAS_T4_VECTORS: u16 = 0x0001;
-pub const LPT1_FLAG_HAS_CALM_GAMMA: u16 = 0x0002;
-pub const LPT1_FLAG_HAS_DEFORMING_CELL: u16 = 0x0004;
+const BAR_TO_GPA: f64 = 0.0001;
+const DEFAULT_LPT2_REANCHOR_STRIDE: u16 = 64;
 
 const RFC6455_WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-const PROHIBITED_COORDINATE_JSON_KEYS: &[&str] = &[
-    "positions",
-    "coords",
-    "coordinates",
-    "cartesian_positions",
-    "fractional_positions",
-    "scaled_positions",
-    "xyz",
-    "atoms_xyz",
-    "lattice_vectors",
-    "cell_matrix",
-    "velocities",
-    "raw_forces",
-    "on_site_frames",
-    "lpt1_bytes",
-    "on_site_cap",
-];
-
-#[inline]
-const fn pad4(n: usize) -> usize {
-    (n + 3) & !3
-}
-
 /// Fail-closed check ensuring JSON receipts never contain raw 3D coordinates or capability tokens.
 pub fn assert_no_raw_coordinates_json(val: &Value) -> Result<()> {
-    fn walk(v: &Value, path: &str) -> Result<()> {
-        match v {
-            Value::Object(map) => {
-                for (k, child) in map {
-                    let norm = k.trim().to_ascii_lowercase();
-                    if PROHIBITED_COORDINATE_JSON_KEYS.contains(&norm.as_str()) {
-                        bail!("prohibited raw coordinate or secret key '{k}' at {path}.{k}");
-                    }
-                    walk(child, &format!("{path}.{k}"))?;
-                }
-            }
-            Value::Array(arr) => {
-                for (idx, child) in arr.iter().enumerate() {
-                    walk(child, &format!("{path}[{idx}]"))?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    walk(val, "$")
+    assert_no_raw_coordinates(val, "$").map_err(|e| anyhow!("{e}"))
 }
 
-/// In-memory on-site atomic geometry frame for `LPT1` `.lptraj` and loopback WebSocket streaming.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Lpt1Frame {
-    pub step: usize,
-    pub commitment_sha256: String,
-    pub cell: [f32; 9],
-    pub atomic_numbers: Vec<u8>,
-    pub positions: Vec<[f32; 3]>,
-    pub f_t4_max_ev_a: f32,
-    pub t4_force_vectors: Option<Vec<[f32; 3]>>,
-    pub calm_gamma: Option<Vec<f32>>,
-}
-
-const PERIODIC_TABLE_Z1_TO_92: [(&str, f64); 92] = [
-    ("H", 1.008),
-    ("He", 4.0026),
-    ("Li", 6.94),
-    ("Be", 9.0122),
-    ("B", 10.81),
-    ("C", 12.011),
-    ("N", 14.007),
-    ("O", 15.999),
-    ("F", 18.998),
-    ("Ne", 20.180),
-    ("Na", 22.990),
-    ("Mg", 24.305),
-    ("Al", 26.982),
-    ("Si", 28.085),
-    ("P", 30.974),
-    ("S", 32.06),
-    ("Cl", 35.45),
-    ("Ar", 39.948),
-    ("K", 39.098),
-    ("Ca", 40.078),
-    ("Sc", 44.956),
-    ("Ti", 47.867),
-    ("V", 50.942),
-    ("Cr", 51.996),
-    ("Mn", 54.938),
-    ("Fe", 55.845),
-    ("Co", 58.933),
-    ("Ni", 58.693),
-    ("Cu", 63.546),
-    ("Zn", 65.38),
-    ("Ga", 69.723),
-    ("Ge", 72.630),
-    ("As", 74.922),
-    ("Se", 78.971),
-    ("Br", 79.904),
-    ("Kr", 83.798),
-    ("Rb", 85.468),
-    ("Sr", 87.62),
-    ("Y", 88.906),
-    ("Zr", 91.224),
-    ("Nb", 92.906),
-    ("Mo", 95.95),
-    ("Tc", 98.0),
-    ("Ru", 101.07),
-    ("Rh", 102.91),
-    ("Pd", 106.42),
-    ("Ag", 107.87),
-    ("Cd", 112.41),
-    ("In", 114.82),
-    ("Sn", 118.71),
-    ("Sb", 121.76),
-    ("Te", 127.60),
-    ("I", 126.90),
-    ("Xe", 131.29),
-    ("Cs", 132.91),
-    ("Ba", 137.33),
-    ("La", 138.91),
-    ("Ce", 140.12),
-    ("Pr", 140.91),
-    ("Nd", 144.24),
-    ("Pm", 145.0),
-    ("Sm", 150.36),
-    ("Eu", 151.96),
-    ("Gd", 157.25),
-    ("Tb", 158.93),
-    ("Dy", 162.50),
-    ("Ho", 164.93),
-    ("Er", 167.26),
-    ("Tm", 168.93),
-    ("Yb", 173.05),
-    ("Lu", 174.97),
-    ("Hf", 178.49),
-    ("Ta", 180.95),
-    ("W", 183.84),
-    ("Re", 186.21),
-    ("Os", 190.23),
-    ("Ir", 192.22),
-    ("Pt", 195.08),
-    ("Au", 196.97),
-    ("Hg", 200.59),
-    ("Tl", 204.38),
-    ("Pb", 207.2),
-    ("Bi", 208.98),
-    ("Po", 209.0),
-    ("At", 210.0),
-    ("Rn", 222.0),
-    ("Fr", 223.0),
-    ("Ra", 226.0),
-    ("Ac", 227.0),
-    ("Th", 232.04),
-    ("Pa", 231.04),
-    ("U", 238.03),
-];
-
-fn symbol_to_atomic_number(sym: &str) -> Option<u8> {
-    PERIODIC_TABLE_Z1_TO_92
-        .iter()
-        .position(|&(s, _)| s == sym)
-        .map(|idx| (idx + 1) as u8)
-}
-
-fn mass_to_atomic_number(mass_amu: f64, is_lj_units: bool) -> Option<u8> {
-    if is_lj_units && (mass_amu - 1.0).abs() < 1e-3 {
-        return Some(18);
-    }
-    let mut best: Option<(u8, f64)> = None;
-    for (idx, &(_, ref_m)) in PERIODIC_TABLE_Z1_TO_92.iter().enumerate() {
-        let diff = (mass_amu - ref_m).abs();
-        if diff <= 1.25 && best.is_none_or(|(_, b)| diff < b) {
-            best = Some(((idx + 1) as u8, diff));
-        }
-    }
-    best.map(|(z, _)| z)
-}
-
+/// Infer 1-based LAMMPS atom-type -> atomic-number (`Z`) mapping from a LAMMPS input script.
 pub fn infer_lammps_atomic_numbers(script_text: &str) -> std::collections::BTreeMap<u32, u8> {
-    let mut map = std::collections::BTreeMap::new();
-    let is_lj = script_text.lines().any(|l| {
-        let t = l.trim();
-        !t.starts_with('#') && t.starts_with("units ") && t.split_whitespace().nth(1) == Some("lj")
-    });
-    for line in script_text.lines() {
-        let trimmed = line.split('#').next().unwrap_or("").trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let toks: Vec<&str> = trimmed.split_whitespace().collect();
-        if toks.len() >= 3 && toks[0] == "mass" {
-            if let (Ok(ty), Ok(m)) = (toks[1].parse::<u32>(), toks[2].parse::<f64>()) {
-                if let Some(z) = mass_to_atomic_number(m, is_lj) {
-                    map.entry(ty).or_insert(z);
-                }
-            }
-        } else if toks.len() >= 5 && toks[0] == "pair_coeff" && toks[1] == "*" && toks[2] == "*" {
-            let elems: Vec<Option<u8>> = toks[4..]
-                .iter()
-                .map(|&t| {
-                    if t == "NULL" {
-                        Some(0)
-                    } else {
-                        symbol_to_atomic_number(t)
-                    }
-                })
-                .collect();
-            if !elems.is_empty() && elems.iter().all(Option::is_some) {
-                for (i, z_opt) in elems.into_iter().enumerate() {
-                    if let Some(z) = z_opt.filter(|&z| z > 0) {
-                        map.insert((i + 1) as u32, z);
-                    }
-                }
-            }
-        }
-    }
-    map
+    infer_lammps_type_map_from_script(script_text)
 }
 
-fn decode_hex_prefix<const N: usize>(hex: &str) -> [u8; N] {
-    let mut out = [0_u8; N];
-    let bytes = hex.trim().as_bytes();
-    for (i, slot) in out.iter_mut().enumerate() {
-        let hi_idx = i * 2;
-        if hi_idx + 1 >= bytes.len() {
-            break;
-        }
-        let nibble = |b: u8| -> Option<u8> {
-            match b {
-                b'0'..=b'9' => Some(b - b'0'),
-                b'a'..=b'f' => Some(b - b'a' + 10),
-                b'A'..=b'F' => Some(b - b'A' + 10),
-                _ => None,
-            }
-        };
-        if let (Some(hi), Some(lo)) = (nibble(bytes[hi_idx]), nibble(bytes[hi_idx + 1])) {
-            *slot = (hi << 4) | lo;
-        } else {
-            break;
-        }
-    }
-    out
-}
-
-/// Encode passive and/or active `Lpt1Frame` sequences into a little-endian, 4-byte-aligned `LPT1` blob.
-pub fn encode_lpt1_trajectory(
-    passive_frames: &[Lpt1Frame],
-    active_frames: &[Lpt1Frame],
+/// Encode passive and active [`RawTrajectoryFrame`] sequences into a 4-byte-aligned `LPT2` binary archive.
+pub fn encode_lpt2_trajectory(
+    passive_frames: &[RawTrajectoryFrame],
+    active_frames: &[RawTrajectoryFrame],
     init_sha256: &str,
     pbc_mask: u16,
 ) -> Result<Vec<u8>> {
-    let anchor = passive_frames
-        .first()
-        .or_else(|| active_frames.first())
-        .ok_or_else(|| anyhow!("LPT1 encoding requires at least one passive or active frame"))?;
-    let n_atoms = anchor.positions.len();
-    if n_atoms == 0 || n_atoms > u16::MAX as usize {
-        bail!("LPT1 atom count {n_atoms} must be within 1..=65535");
-    }
-    if passive_frames.len() > u16::MAX as usize || active_frames.len() > u16::MAX as usize {
-        bail!("LPT1 frame count exceeds u16::MAX");
-    }
-    if passive_frames
-        .iter()
-        .chain(active_frames.iter())
-        .any(|f| f.positions.len() != n_atoms)
-    {
-        bail!("LPT1 frames have inconsistent atom counts");
-    }
-
-    let cell0 = anchor.cell;
-    let pos0 = &anchor.positions;
-    let mut flags: u16 = 0;
-    let mut max_abs_disp: f64 = 0.0;
-
-    for frame in passive_frames.iter().chain(active_frames.iter()) {
-        if frame
-            .t4_force_vectors
-            .as_ref()
-            .is_some_and(|v| v.len() == n_atoms)
-        {
-            flags |= LPT1_FLAG_HAS_T4_VECTORS;
-        }
-        if frame.calm_gamma.as_ref().is_some_and(|g| !g.is_empty()) {
-            flags |= LPT1_FLAG_HAS_CALM_GAMMA;
-        }
-        if frame
-            .cell
-            .iter()
-            .zip(cell0.iter())
-            .any(|(a, b)| (a - b).abs() > 1e-5)
-        {
-            flags |= LPT1_FLAG_HAS_DEFORMING_CELL;
-        }
-        for (p, p0) in frame.positions.iter().zip(pos0.iter()) {
-            for axis in 0..3 {
-                let d = ((p[axis] as f64) - (p0[axis] as f64)).abs();
-                if d > max_abs_disp {
-                    max_abs_disp = d;
-                }
-            }
-        }
-    }
-
-    let pos_scale_a = ((max_abs_disp / 32000.0).max(1e-6)) as f32;
-    let scale_f64 = (pos_scale_a as f64).max(1e-12);
-    let init_prefix12 = decode_hex_prefix::<12>(init_sha256);
-
-    let total_frames = passive_frames.len() + active_frames.len();
-    let per_frame_est =
-        16 + if (flags & LPT1_FLAG_HAS_DEFORMING_CELL) != 0 {
-            36
-        } else {
-            0
-        } + pad4(6 * n_atoms)
-            + if (flags & LPT1_FLAG_HAS_T4_VECTORS) != 0 {
-                pad4(3 * n_atoms)
-            } else {
-                0
-            }
-            + if (flags & LPT1_FLAG_HAS_CALM_GAMMA) != 0 {
-                pad4(n_atoms)
-            } else {
-                0
-            };
-    let mut buf =
-        Vec::with_capacity(32 + pad4(n_atoms) + 36 + 12 * n_atoms + total_frames * per_frame_est);
-
-    // Header (32 B)
-    buf.extend_from_slice(&LPT1_MAGIC);
-    buf.extend_from_slice(&LPT1_VERSION.to_le_bytes());
-    buf.extend_from_slice(&flags.to_le_bytes());
-    buf.extend_from_slice(&(n_atoms as u16).to_le_bytes());
-    buf.extend_from_slice(&(passive_frames.len() as u16).to_le_bytes());
-    buf.extend_from_slice(&(active_frames.len() as u16).to_le_bytes());
-    buf.extend_from_slice(&pbc_mask.to_le_bytes());
-    buf.extend_from_slice(&pos_scale_a.to_le_bytes());
-    buf.extend_from_slice(&init_prefix12);
-
-    // Anchor Block
-    for i in 0..n_atoms {
-        buf.push(anchor.atomic_numbers.get(i).copied().unwrap_or(1));
-    }
-    buf.resize(buf.len() + (pad4(n_atoms) - n_atoms), 0);
-    for &c in &cell0 {
-        buf.extend_from_slice(&c.to_le_bytes());
-    }
-    for p in pos0 {
-        buf.extend_from_slice(&p[0].to_le_bytes());
-        buf.extend_from_slice(&p[1].to_le_bytes());
-        buf.extend_from_slice(&p[2].to_le_bytes());
-    }
-
-    // Keyframes (passive, then active)
-    for frame in passive_frames.iter().chain(active_frames.iter()) {
-        let step_u16 = frame.step.min(u16::MAX as usize) as u16;
-        let mut f_t4_max = frame.f_t4_max_ev_a.max(0.0);
-        if let Some(vecs) = &frame.t4_force_vectors {
-            for v in vecs.iter().take(n_atoms) {
-                let mag = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-                if mag > f_t4_max {
-                    f_t4_max = mag;
-                }
-            }
-        }
-        let sha_prefix8 = decode_hex_prefix::<8>(&frame.commitment_sha256);
-        buf.extend_from_slice(&step_u16.to_le_bytes());
-        buf.extend_from_slice(&0_u16.to_le_bytes());
-        buf.extend_from_slice(&f_t4_max.to_le_bytes());
-        buf.extend_from_slice(&sha_prefix8);
-
-        if (flags & LPT1_FLAG_HAS_DEFORMING_CELL) != 0 {
-            for &c in &frame.cell {
-                buf.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-
-        let disp_raw = 6 * n_atoms;
-        for (p, p0) in frame.positions.iter().zip(pos0.iter()) {
-            for axis in 0..3 {
-                let d = ((p[axis] as f64) - (p0[axis] as f64)) / scale_f64;
-                let q = d.round().clamp(-32767.0, 32767.0) as i16;
-                buf.extend_from_slice(&q.to_le_bytes());
-            }
-        }
-        buf.resize(buf.len() + (pad4(disp_raw) - disp_raw), 0);
-
-        if (flags & LPT1_FLAG_HAS_T4_VECTORS) != 0 {
-            let t4_raw = 3 * n_atoms;
-            if let Some(vecs) = frame
-                .t4_force_vectors
-                .as_ref()
-                .filter(|v| v.len() == n_atoms && f_t4_max > 1e-12)
-            {
-                for v in vecs {
-                    for &comp in v {
-                        let q = ((comp / f_t4_max) * 127.0).round().clamp(-127.0, 127.0) as i8;
-                        buf.push(q as u8);
-                    }
-                }
-            } else {
-                buf.resize(buf.len() + t4_raw, 0);
-            }
-            buf.resize(buf.len() + (pad4(t4_raw) - t4_raw), 0);
-        }
-
-        if (flags & LPT1_FLAG_HAS_CALM_GAMMA) != 0 {
-            if let Some(gammas) = frame.calm_gamma.as_ref().filter(|g| !g.is_empty()) {
-                for i in 0..n_atoms {
-                    let g = gammas
-                        .get(i)
-                        .or_else(|| gammas.first())
-                        .copied()
-                        .unwrap_or(0.0);
-                    let q = (g / 0.02).round().clamp(0.0, 255.0) as u8;
-                    buf.push(q);
-                }
-            } else {
-                buf.resize(buf.len() + n_atoms, 0);
-            }
-            buf.resize(buf.len() + (pad4(n_atoms) - n_atoms), 0);
-        }
-    }
-
-    if buf.len() % 4 != 0 {
+    let buf = encode_lpt2_frames(
+        passive_frames,
+        active_frames,
+        init_sha256,
+        pbc_mask,
+        DEFAULT_LPT2_REANCHOR_STRIDE,
+    )
+    .map_err(|e| anyhow!("{e}"))?;
+    if !buf.len().is_multiple_of(4) {
         bail!(
-            "internal LPT1 alignment error: length {} is not 4-byte aligned",
+            "internal LPT2 alignment error: length {} is not 4-byte aligned",
             buf.len()
         );
     }
     Ok(buf)
 }
 
-/// Atomically write a local `0600`-permissioned `LPT1` `.lptraj` file.
-pub fn write_lptraj_atomic_0600(path: &Path, lpt1_bytes: &[u8]) -> Result<()> {
-    if lpt1_bytes.len() < 32 || &lpt1_bytes[0..4] != b"LPT1" || !lpt1_bytes.len().is_multiple_of(4)
-    {
+/// Atomically write a local `0600`-permissioned `LPT2` (or `LPT1`) `.lptraj` file.
+pub fn write_lptraj_atomic_0600(path: &Path, lptraj_bytes: &[u8]) -> Result<()> {
+    let valid_magic = (lptraj_bytes.len() >= LPT2_HEADER_BYTES
+        && &lptraj_bytes[0..4] == LPT2_MAGIC)
+        || (lptraj_bytes.len() >= LPT1_HEADER_BYTES && &lptraj_bytes[0..4] == LPT1_MAGIC);
+    if !valid_magic || !lptraj_bytes.len().is_multiple_of(4) {
         bail!(
-            "refusing to write malformed LPT1 buffer to '{}'",
+            "refusing to write malformed LPTRAJ buffer to '{}'",
             path.display()
         );
     }
@@ -492,21 +101,21 @@ pub fn write_lptraj_atomic_0600(path: &Path, lpt1_bytes: &[u8]) -> Result<()> {
                 .open(&tmp_path)
                 .with_context(|| {
                     format!(
-                        "failed opening temporary LPT1 file '{}'",
+                        "failed opening temporary LPTRAJ file '{}'",
                         tmp_path.display()
                     )
                 })?;
             fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))?;
-            f.write_all(lpt1_bytes)?;
+            f.write_all(lptraj_bytes)?;
             f.sync_all()?;
         }
         #[cfg(not(unix))]
         {
-            fs::write(&tmp_path, lpt1_bytes)?;
+            fs::write(&tmp_path, lptraj_bytes)?;
         }
         fs::rename(&tmp_path, path).with_context(|| {
             format!(
-                "failed renaming temporary LPT1 file to '{}'",
+                "failed renaming temporary LPTRAJ file to '{}'",
                 path.display()
             )
         })?;
@@ -1093,11 +702,7 @@ struct PrivateScratchDir {
 
 impl PrivateScratchDir {
     fn create(prefix: &str) -> Result<Self> {
-        let base = if Path::new("/var/lib/agentdata/scratch").is_dir() {
-            PathBuf::from("/var/lib/agentdata/scratch")
-        } else {
-            env::temp_dir()
-        };
+        let base = env::temp_dir();
         let dir = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir)?;
         #[cfg(unix)]
@@ -1387,29 +992,54 @@ pub fn resolve_lammps_profile(
     }
 }
 
-type DumpStepCommitment = (usize, String, f64);
+#[derive(Clone, Debug)]
+struct DumpStepCommitment {
+    step: usize,
+    commitment_sha256: String,
+    r_min_a: f64,
+    proxy_ood_score: f64,
+}
 
-/// Hash a LAMMPS custom dump (`id type x y z` sorted by id) into per-frame 64-hex
-/// SHA-256 commitments AND exact minimum-image `r_min_a` (working across all pair
-/// and manybody styles), optionally capturing in-memory `Lpt1Frame` geometry before
-/// `lupine_commit.dump` is unlinked.
-fn parse_dump_commitments_and_on_site(
-    dump_path: &Path,
+fn parse_lammps_box_pbc_mask(box_hdr: &str) -> u16 {
+    let after = box_hdr
+        .trim()
+        .strip_prefix("ITEM: BOX BOUNDS")
+        .unwrap_or("")
+        .trim();
+    let toks: Vec<&str> = after
+        .split_whitespace()
+        .filter(|t| !matches!(*t, "xy" | "xz" | "yz" | "abc" | "origin"))
+        .collect();
+    if toks.len() >= 3 {
+        let p0 = u16::from(toks[0].starts_with(['p', 'P']));
+        let p1 = u16::from(toks[1].starts_with(['p', 'P'])) << 1;
+        let p2 = u16::from(toks[2].starts_with(['p', 'P'])) << 2;
+        p0 | p1 | p2
+    } else {
+        0b111
+    }
+}
+
+struct ParsedLammpsDump {
+    atom_count: usize,
+    pbc_mask: u16,
+    inferred_formula: String,
+    commitments: Vec<DumpStepCommitment>,
+    on_site_frames: Vec<RawTrajectoryFrame>,
+}
+
+fn parse_dump_str_commitments_and_on_site(
+    raw: &str,
     type_to_z: &std::collections::BTreeMap<u32, u8>,
     capture_on_site: bool,
-) -> Result<(usize, Vec<DumpStepCommitment>, Vec<Lpt1Frame>)> {
-    let raw_res = fs::read_to_string(dump_path).with_context(|| {
-        format!(
-            "failed reading temporary LAMMPS dump '{}'",
-            dump_path.display()
-        )
-    });
-    let _ = fs::remove_file(dump_path);
-    let raw = raw_res?;
+) -> Result<ParsedLammpsDump> {
     let mut lines = raw.lines();
     let mut atom_count = 0_usize;
+    let mut resolved_pbc_mask = 0b111_u16;
+    let mut inferred_formula = String::new();
     let mut commitments = Vec::new();
     let mut on_site_frames = Vec::new();
+    let mut prev_positions: Option<Vec<[f32; 3]>> = None;
 
     while let Some(line) = lines.next() {
         if line.trim() == "ITEM: TIMESTEP" {
@@ -1418,14 +1048,18 @@ fn parse_dump_commitments_and_on_site(
             let _ = lines.next(); // ITEM: NUMBER OF ATOMS
             let n_str = lines.next().unwrap_or("0").trim();
             let n_atoms: usize = n_str.parse().unwrap_or(0);
+            if n_atoms == 0 {
+                bail!("LAMMPS dump frame at step {step} reported 0 atoms");
+            }
             if atom_count == 0 {
                 atom_count = n_atoms;
             }
-            let mut hasher = Sha256::new();
             let box_hdr = lines.next().unwrap_or("");
             let is_triclinic = box_hdr.contains("xy xz yz");
-            hasher.update(box_hdr.trim().as_bytes());
-            hasher.update(b"\n");
+            let pbc_mask = parse_lammps_box_pbc_mask(box_hdr);
+            if commitments.is_empty() {
+                resolved_pbc_mask = pbc_mask;
+            }
             let mut box_rows = [[0.0_f64; 3]; 3];
             for box_row in &mut box_rows {
                 let b_line = lines.next().unwrap_or("");
@@ -1436,66 +1070,39 @@ fn parse_dump_commitments_and_on_site(
                 for (c_idx, &v) in vals.iter().take(3).enumerate() {
                     box_row[c_idx] = v;
                 }
-                let canon_b: Vec<String> = vals
-                    .iter()
-                    .map(|&v| {
-                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
-                        format!("{clean:.6}")
-                    })
-                    .collect();
-                hasher.update(canon_b.join(",").as_bytes());
-                hasher.update(b"\n");
             }
-            let (lx, ly, lz, xlo, ylo, zlo, cell) = if is_triclinic {
-                let xy = box_rows[0][2];
-                let xz = box_rows[1][2];
-                let yz = box_rows[2][2];
-                let xlo = box_rows[0][0] - 0.0_f64.min(xy).min(xz).min(xy + xz);
-                let xhi = box_rows[0][1] - 0.0_f64.max(xy).max(xz).max(xy + xz);
-                let ylo = box_rows[1][0] - 0.0_f64.min(yz);
-                let yhi = box_rows[1][1] - 0.0_f64.max(yz);
-                let zlo = box_rows[2][0];
-                let zhi = box_rows[2][1];
-                let (ax, by, cz) = (xhi - xlo, yhi - ylo, zhi - zlo);
-                (
-                    ax,
-                    by,
-                    cz,
-                    xlo,
-                    ylo,
-                    zlo,
-                    [
-                        ax as f32, 0.0, 0.0, xy as f32, by as f32, 0.0, xz as f32, yz as f32,
-                        cz as f32,
-                    ],
+            let (pcell_f64, [xlo, ylo, zlo]) = if is_triclinic {
+                PeriodicCell::lammps_box_bounds_with_origin(
+                    box_rows[0][0],
+                    box_rows[0][1],
+                    box_rows[0][2],
+                    box_rows[1][0],
+                    box_rows[1][1],
+                    box_rows[1][2],
+                    box_rows[2][0],
+                    box_rows[2][1],
+                    box_rows[2][2],
+                    pbc_mask,
                 )
             } else {
-                let (xlo, ylo, zlo) = (box_rows[0][0], box_rows[1][0], box_rows[2][0]);
-                let (lx, ly, lz) = (
-                    box_rows[0][1] - xlo,
-                    box_rows[1][1] - ylo,
-                    box_rows[2][1] - zlo,
-                );
-                (
-                    lx,
-                    ly,
-                    lz,
-                    xlo,
-                    ylo,
-                    zlo,
-                    [
-                        lx as f32, 0.0, 0.0, 0.0, ly as f32, 0.0, 0.0, 0.0, lz as f32,
-                    ],
+                PeriodicCell::lammps_box_bounds_with_origin(
+                    box_rows[0][0],
+                    box_rows[0][1],
+                    0.0,
+                    box_rows[1][0],
+                    box_rows[1][1],
+                    0.0,
+                    box_rows[2][0],
+                    box_rows[2][1],
+                    0.0,
+                    pbc_mask,
                 )
             };
+            let cell = pcell_f64.to_row_major_f32();
+            let pcell = PeriodicCell::from_row_major_f32(&cell, pbc_mask);
 
             let _ = lines.next(); // ITEM: ATOMS id type x y z
-            let mut pos_frame: Vec<[f64; 3]> = Vec::with_capacity(n_atoms);
-            let mut atoms_sorted: Vec<(u64, u8, [f32; 3])> = if capture_on_site {
-                Vec::with_capacity(n_atoms)
-            } else {
-                Vec::new()
-            };
+            let mut atoms_sorted: Vec<(u64, u8, [f32; 3])> = Vec::with_capacity(n_atoms);
             for idx in 0..n_atoms {
                 let a_line = lines.next().unwrap_or("");
                 let mut parts = a_line.split_whitespace();
@@ -1506,89 +1113,139 @@ fn parse_dump_commitments_and_on_site(
                     .filter_map(|tok| tok.parse::<f64>().ok())
                     .collect();
                 if raw_xyz.len() == 3 {
-                    pos_frame.push([raw_xyz[0], raw_xyz[1], raw_xyz[2]]);
-                    if capture_on_site {
-                        let atom_id = id_tok.parse::<u64>().unwrap_or(idx as u64);
-                        let ty_id = ty_tok.parse::<u32>().unwrap_or(1);
-                        let z = type_to_z
-                            .get(&ty_id)
-                            .copied()
-                            .unwrap_or_else(|| ty_id.clamp(1, 118) as u8);
-                        atoms_sorted.push((
-                            atom_id,
-                            z,
-                            [
-                                (raw_xyz[0] - xlo) as f32,
-                                (raw_xyz[1] - ylo) as f32,
-                                (raw_xyz[2] - zlo) as f32,
-                            ],
-                        ));
-                    }
+                    let atom_id = id_tok.parse::<u64>().unwrap_or(idx as u64);
+                    let ty_id = ty_tok.parse::<u32>().unwrap_or(1);
+                    let z = type_to_z
+                        .get(&ty_id)
+                        .copied()
+                        .unwrap_or_else(|| ty_id.clamp(1, 118) as u8);
+                    atoms_sorted.push((
+                        atom_id,
+                        z,
+                        [
+                            (raw_xyz[0] - xlo) as f32,
+                            (raw_xyz[1] - ylo) as f32,
+                            (raw_xyz[2] - zlo) as f32,
+                        ],
+                    ));
                 }
-                let coords: Vec<String> = raw_xyz
-                    .iter()
-                    .map(|&v| {
-                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
-                        format!("{clean:.6}")
-                    })
-                    .collect();
-                hasher.update(format!("{id_tok}:{ty_tok}:{}\n", coords.join(",")).as_bytes());
+            }
+            if atoms_sorted.len() != n_atoms {
+                bail!(
+                    "LAMMPS dump frame at step {step} had {} valid atom rows (expected {n_atoms})",
+                    atoms_sorted.len()
+                );
             }
 
-            let mut min_d2 = f64::INFINITY;
-            for i in 0..pos_frame.len() {
-                for j in (i + 1)..pos_frame.len() {
-                    let mut dx = pos_frame[i][0] - pos_frame[j][0];
-                    let mut dy = pos_frame[i][1] - pos_frame[j][1];
-                    let mut dz = pos_frame[i][2] - pos_frame[j][2];
-                    if lx > 1e-6 {
-                        dx -= (dx / lx).round() * lx;
-                    }
-                    if ly > 1e-6 {
-                        dy -= (dy / ly).round() * ly;
-                    }
-                    if lz > 1e-6 {
-                        dz -= (dz / lz).round() * lz;
-                    }
-                    let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 < min_d2 {
-                        min_d2 = d2;
+            // Sort by atom_id FIRST so canonical_structure_commitment_sha256 and neighbor geometry are permutation-invariant
+            atoms_sorted.sort_by_key(|a| a.0);
+            let mut atomic_numbers = Vec::with_capacity(n_atoms);
+            let mut positions = Vec::with_capacity(n_atoms);
+            for (_, z, p) in atoms_sorted {
+                atomic_numbers.push(z);
+                positions.push(p);
+            }
+            if inferred_formula.is_empty() && !type_to_z.is_empty() {
+                inferred_formula = format_hill_formula(&atomic_numbers);
+            }
+
+            let nb = pcell.analyze_neighbors_and_bonds(&atomic_numbers, &positions, 5.0);
+            let raw_r_min = if let Some((_, _, d, _)) = nb.closest_pair {
+                d
+            } else if positions.len() >= 2 && positions.len() <= 512 {
+                let mut min_d2 = f64::INFINITY;
+                for i in 0..positions.len() {
+                    for j in (i + 1)..positions.len() {
+                        let d = pcell.mic_delta(positions[i], positions[j]);
+                        let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                        if d2 < min_d2 {
+                            min_d2 = d2;
+                        }
                     }
                 }
-            }
-            let r_min = if min_d2.is_finite() {
-                min_d2.sqrt()
+                let pair_min = if min_d2.is_finite() {
+                    min_d2.sqrt()
+                } else {
+                    pcell.shortest_lattice_translation_a()
+                };
+                if pcell.has_active_pbc() {
+                    pair_min.min(pcell.shortest_lattice_translation_a())
+                } else {
+                    pair_min
+                }
             } else {
-                99.0
+                pcell.shortest_lattice_translation_a()
             };
-            drop(pos_frame);
-            let commitment_sha = format!("{:x}", hasher.finalize());
-            if capture_on_site && atoms_sorted.len() == n_atoms && n_atoms > 0 {
-                atoms_sorted.sort_by_key(|a| a.0);
-                let mut atomic_numbers = Vec::with_capacity(n_atoms);
-                let mut positions = Vec::with_capacity(n_atoms);
-                for (_, z, p) in atoms_sorted {
-                    atomic_numbers.push(z);
-                    positions.push(p);
-                }
-                on_site_frames.push(Lpt1Frame {
-                    step,
-                    commitment_sha256: commitment_sha.clone(),
-                    cell,
+            let r_min = raw_r_min.max(1e-6);
+
+            let step_disp_a: Vec<f64> = match prev_positions.as_ref() {
+                Some(prev) if prev.len() == n_atoms => prev
+                    .iter()
+                    .zip(positions.iter())
+                    .map(|(&p0, &p1)| {
+                        let dr = pcell.mic_delta(p0, p1);
+                        (dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]).sqrt()
+                    })
+                    .collect(),
+                _ => vec![0.0_f64; n_atoms],
+            };
+            let proxy_gammas = cordero_zbl_contact_ood_proxy(&nb.per_atom_min_ratio, &step_disp_a);
+            let proxy_ood_score = proxy_gammas.iter().copied().fold(0.20_f64, f64::max);
+
+            let commitment_sha =
+                canonical_structure_commitment_sha256(&atomic_numbers, &cell, &positions, pbc_mask);
+            prev_positions = Some(positions.clone());
+
+            if capture_on_site {
+                let calm_f32: Vec<f32> = proxy_gammas.iter().map(|&g| g as f32).collect();
+                let mut raw_frame = RawTrajectoryFrame::new(
+                    step as u64,
+                    step as f64,
                     atomic_numbers,
+                    cell,
                     positions,
-                    f_t4_max_ev_a: 0.0,
-                    t4_force_vectors: None,
-                    calm_gamma: None,
-                });
+                );
+                raw_frame.frame_commitment_sha256 = Some(commitment_sha.clone());
+                raw_frame.calm_gamma = Some(calm_f32);
+                on_site_frames.push(raw_frame);
             }
-            commitments.push((step, commitment_sha, r_min));
+            commitments.push(DumpStepCommitment {
+                step,
+                commitment_sha256: commitment_sha,
+                r_min_a: r_min,
+                proxy_ood_score,
+            });
         }
     }
     if atom_count == 0 || commitments.is_empty() {
         bail!("LAMMPS dump yielded zero committed frames");
     }
-    Ok((atom_count, commitments, on_site_frames))
+    Ok(ParsedLammpsDump {
+        atom_count,
+        pbc_mask: resolved_pbc_mask,
+        inferred_formula,
+        commitments,
+        on_site_frames,
+    })
+}
+
+/// Hash a LAMMPS custom dump (`id type x y z` sorted by `atom_id`) into canonical
+/// `lupine-structure-v2` SHA-256 commitments AND exact triclinic MIC `r_min_a`,
+/// optionally capturing in-memory [`RawTrajectoryFrame`] geometry before `lupine_commit.dump` is unlinked.
+fn parse_dump_commitments_and_on_site(
+    dump_path: &Path,
+    type_to_z: &std::collections::BTreeMap<u32, u8>,
+    capture_on_site: bool,
+) -> Result<ParsedLammpsDump> {
+    let raw_res = fs::read_to_string(dump_path).with_context(|| {
+        format!(
+            "failed reading temporary LAMMPS dump '{}'",
+            dump_path.display()
+        )
+    });
+    let _ = fs::remove_file(dump_path);
+    let raw = raw_res?;
+    parse_dump_str_commitments_and_on_site(&raw, type_to_z, capture_on_site)
 }
 
 pub fn list_lammps_literature_presets() -> Vec<LammpsPresetMetadata> {
@@ -1815,11 +1472,11 @@ pub struct GraceCalmDetection {
 }
 
 /// Detect native C++/Kokkos `pair_style grace` / `grace/fs` / `pace/extrapolation`
-/// or explicit `lupine_calm_max` variables/computes in a LAMMPS input script so
+/// or explicit `lupine_calm_max` / `calm_gamma` variables/computes in a LAMMPS input script so
 /// per-step `CALM` Mahalanobis extrapolation grade `γ` streams automatically.
 pub fn detect_grace_calm_source(base_script: &str) -> GraceCalmDetection {
-    let mut explicit_var = false;
-    let mut explicit_compute = false;
+    let mut explicit_var: Option<&'static str> = None;
+    let mut explicit_compute: Option<&'static str> = None;
     let mut detected_pair: Option<String> = None;
 
     for line in base_script.lines() {
@@ -1829,9 +1486,13 @@ pub fn detect_grace_calm_source(base_script: &str) -> GraceCalmDetection {
         }
         let toks: Vec<&str> = trimmed.split_whitespace().collect();
         if toks.len() >= 2 && toks[0] == "variable" && toks[1] == "lupine_calm_max" {
-            explicit_var = true;
+            explicit_var = Some("v_lupine_calm_max");
+        } else if toks.len() >= 2 && toks[0] == "variable" && toks[1] == "calm_gamma" {
+            explicit_var.get_or_insert("v_calm_gamma");
         } else if toks.len() >= 2 && toks[0] == "compute" && toks[1] == "lupine_calm_max" {
-            explicit_compute = true;
+            explicit_compute = Some("c_lupine_calm_max");
+        } else if toks.len() >= 2 && toks[0] == "compute" && toks[1] == "calm_gamma" {
+            explicit_compute.get_or_insert("c_calm_gamma");
         } else if toks.first() == Some(&"pair_style") {
             for &tok in &toks[1..] {
                 if matches!(
@@ -1851,16 +1512,16 @@ pub fn detect_grace_calm_source(base_script: &str) -> GraceCalmDetection {
         }
     }
 
-    if explicit_var {
+    if let Some(expr) = explicit_var {
         GraceCalmDetection {
             pair_token: detected_pair,
-            thermo_expr: Some("v_lupine_calm_max".to_string()),
+            thermo_expr: Some(expr.to_string()),
             inject_pair_fix: false,
         }
-    } else if explicit_compute {
+    } else if let Some(expr) = explicit_compute {
         GraceCalmDetection {
             pair_token: detected_pair,
-            thermo_expr: Some("c_lupine_calm_max".to_string()),
+            thermo_expr: Some(expr.to_string()),
             inject_pair_fix: false,
         }
     } else if let Some(pair_tok) = detected_pair {
@@ -2014,7 +1675,7 @@ fn parse_lammps_thermo_rows(stdout: &str) -> Result<Vec<RawLammpsThermoRow>> {
         let t = line.trim();
         if t.starts_with("Step ") && t.contains("c_lupine_fmax") {
             in_table = true;
-            has_calm_col = t.contains("lupine_calm_max");
+            has_calm_col = t.contains("lupine_calm_max") || t.contains("calm_gamma");
             continue;
         }
         if in_table {
@@ -2094,41 +1755,13 @@ fn estimate_born_margin_from_bar(
     48.0 - 0.80 * hydro_tension - 0.65 * shear_mag - 0.30 * aniso
 }
 
-fn execute_lammps_arm(
-    lmp: &Path,
-    base_script: &str,
-    mode: LammpsPluginMode,
-    resolved_profile: &str,
-    target_threshold: f64,
-) -> Result<(SimArmReport, usize, String)> {
-    execute_lammps_arm_with_options(
-        lmp,
-        base_script,
-        mode,
-        resolved_profile,
-        target_threshold,
-        &LammpsLaunchConfig::default(),
-    )
-}
-
-fn execute_lammps_arm_with_options(
-    lmp: &Path,
-    base_script: &str,
-    mode: LammpsPluginMode,
-    resolved_profile: &str,
-    target_threshold: f64,
-    launch_cfg: &LammpsLaunchConfig,
-) -> Result<(SimArmReport, usize, String)> {
-    let (report, atom_count, ver, _) = execute_lammps_arm_with_options_and_on_site(
-        lmp,
-        base_script,
-        mode,
-        resolved_profile,
-        target_threshold,
-        launch_cfg,
-        false,
-    )?;
-    Ok((report, atom_count, ver))
+struct ExecutedLammpsArm {
+    report: SimArmReport,
+    atom_count: usize,
+    lmp_version: String,
+    pbc_mask: u16,
+    inferred_formula: String,
+    on_site_frames: Vec<RawTrajectoryFrame>,
 }
 
 fn execute_lammps_arm_with_options_and_on_site(
@@ -2139,7 +1772,7 @@ fn execute_lammps_arm_with_options_and_on_site(
     target_threshold: f64,
     launch_cfg: &LammpsLaunchConfig,
     capture_on_site: bool,
-) -> Result<(SimArmReport, usize, String, Vec<Lpt1Frame>)> {
+) -> Result<ExecutedLammpsArm> {
     let calm_halt_limit = launch_cfg.calm_halt_limit;
     let scratch = PrivateScratchDir::create("lupine-lmp")?;
     if base_script.contains("sic_devanathan1998.tersoff.zbl") {
@@ -2155,11 +1788,7 @@ fn execute_lammps_arm_with_options_and_on_site(
         )?;
     }
     let calm_det = detect_grace_calm_source(base_script);
-    let type_to_z = if capture_on_site {
-        infer_lammps_atomic_numbers(base_script)
-    } else {
-        std::collections::BTreeMap::new()
-    };
+    let type_to_z = infer_lammps_atomic_numbers(base_script);
     let instrumented =
         instrument_lammps_script_with_options(base_script, mode, resolved_profile, calm_halt_limit);
     let script_path = scratch.path.join("run.in");
@@ -2168,19 +1797,32 @@ fn execute_lammps_arm_with_options_and_on_site(
     let (stdout, wall_ms) = run_lammps_command(lmp, &scratch.path, "run.in", launch_cfg)?;
     let lmp_version = detect_lammps_version(&stdout);
     let thermo_rows = parse_lammps_thermo_rows(&stdout)?;
-    let (atom_count, dump_commits, raw_on_site) = parse_dump_commitments_and_on_site(
+    let ParsedLammpsDump {
+        atom_count,
+        pbc_mask,
+        inferred_formula,
+        commitments: dump_commits,
+        on_site_frames: raw_on_site,
+    } = parse_dump_commitments_and_on_site(
         &scratch.path.join("lupine_commit.dump"),
         &type_to_z,
         capture_on_site,
     )?;
 
     let mut commit_by_step = std::collections::BTreeMap::new();
-    for (st, sha, rmin) in &dump_commits {
-        commit_by_step.insert(*st, (sha.clone(), *rmin));
+    for entry in &dump_commits {
+        commit_by_step.insert(
+            entry.step,
+            (
+                entry.commitment_sha256.clone(),
+                entry.r_min_a,
+                entry.proxy_ood_score,
+            ),
+        );
     }
     let mut on_site_by_step = std::collections::BTreeMap::new();
     for f in raw_on_site {
-        on_site_by_step.insert(f.step, f);
+        on_site_by_step.insert(f.step as usize, f);
     }
     let fallback_on_site = on_site_by_step.values().last().cloned();
     let mut aligned_on_site = if capture_on_site {
@@ -2190,8 +1832,8 @@ fn execute_lammps_arm_with_options_and_on_site(
     };
     let fallback_entry = dump_commits
         .last()
-        .map(|(_, s, r)| (s.clone(), *r))
-        .unwrap_or_else(|| ("0".repeat(64), 2.5));
+        .map(|c| (c.commitment_sha256.clone(), c.r_min_a, c.proxy_ood_score))
+        .unwrap_or_else(|| ("0".repeat(64), 2.5, 0.20));
 
     let e_tot_0 = thermo_rows[0].etotal_ev;
     let nominal_dt_ps = thermo_rows[0].dt_ps.max(1e-6);
@@ -2265,7 +1907,7 @@ fn execute_lammps_arm_with_options_and_on_site(
     let mut recorded_calm_halt = false;
 
     for (idx, row) in thermo_rows.iter().enumerate() {
-        let (commit, row_rmin_a) = commit_by_step
+        let (commit, row_rmin_a, proxy_ood) = commit_by_step
             .get(&row.step)
             .cloned()
             .unwrap_or_else(|| fallback_entry.clone());
@@ -2306,9 +1948,7 @@ fn execute_lammps_arm_with_options_and_on_site(
             row.pyz_bar,
             row_rmin_a,
         );
-        let ood_score = row.calm_gamma.unwrap_or_else(|| {
-            ((2.05 - row_rmin_a).max(0.0) * 2.4 + (row.fmax_ev_a / 35.0)).min(4.5)
-        });
+        let ood_score = row.calm_gamma.unwrap_or(proxy_ood);
 
         let mut flags = Vec::new();
         let mut action = "observe_only".to_string();
@@ -2405,10 +2045,12 @@ fn execute_lammps_arm_with_options_and_on_site(
                 .cloned()
                 .or_else(|| fallback_on_site.clone())
             {
-                os_frame.step = row.step;
-                os_frame.commitment_sha256 = commit.clone();
+                os_frame.step = row.step as u64;
+                os_frame.sim_time_fs = round6(row.time_ps * 1000.0);
+                os_frame.frame_commitment_sha256 = Some(commit.clone());
+                os_frame.f_mag_max_ev_a = row.fmax_ev_a.max(0.0) as f32;
                 if let Some(gamma) = row.calm_gamma {
-                    os_frame.calm_gamma = Some(vec![gamma as f32; atom_count]);
+                    os_frame.calm_gamma = Some(vec![gamma.max(0.0) as f32; atom_count]);
                 }
                 aligned_on_site.push(os_frame);
             }
@@ -2484,7 +2126,14 @@ fn execute_lammps_arm_with_options_and_on_site(
         frames,
         interventions: (mode == LammpsPluginMode::Active).then_some(interventions),
     };
-    Ok((report, atom_count, lmp_version, aligned_on_site))
+    Ok(ExecutedLammpsArm {
+        report,
+        atom_count,
+        lmp_version,
+        pbc_mask,
+        inferred_formula,
+        on_site_frames: aligned_on_site,
+    })
 }
 
 #[allow(dead_code)]
@@ -2575,7 +2224,14 @@ pub fn run_lammps_single_attach_with_on_site(
         |m| m.target_threshold,
     );
 
-    let (arm, atom_count, lmp_ver, on_site_frames) = execute_lammps_arm_with_options_and_on_site(
+    let ExecutedLammpsArm {
+        report: arm,
+        atom_count,
+        lmp_version: lmp_ver,
+        pbc_mask,
+        inferred_formula,
+        on_site_frames,
+    } = execute_lammps_arm_with_options_and_on_site(
         &lmp,
         &script_text,
         mode,
@@ -2584,15 +2240,28 @@ pub fn run_lammps_single_attach_with_on_site(
         launch_cfg,
         capture_on_site,
     )?;
-    let lpt1_opt = if capture_on_site && !on_site_frames.is_empty() {
+    let lpt2_opt = if capture_on_site && !on_site_frames.is_empty() {
         let init_sha = &arm.frames[0].structure_commitment_sha256;
         let bytes = match mode {
-            LammpsPluginMode::Passive => encode_lpt1_trajectory(&on_site_frames, &[], init_sha, 7)?,
-            LammpsPluginMode::Active => encode_lpt1_trajectory(&[], &on_site_frames, init_sha, 7)?,
+            LammpsPluginMode::Passive => {
+                encode_lpt2_trajectory(&on_site_frames, &on_site_frames[..1], init_sha, pbc_mask)?
+            }
+            LammpsPluginMode::Active => {
+                encode_lpt2_trajectory(&on_site_frames[..1], &on_site_frames, init_sha, pbc_mask)?
+            }
         };
         Some(bytes)
     } else {
         None
+    };
+    let resolved_formula = if formula == "CustomSystem" {
+        if !inferred_formula.is_empty() {
+            inferred_formula
+        } else {
+            format!("Atoms{atom_count}")
+        }
+    } else {
+        formula
     };
     let receipt = json!({
         "schema": "dev.lupine.simulator-attach-receipt/v1",
@@ -2602,7 +2271,7 @@ pub fn run_lammps_single_attach_with_on_site(
         "hardware_label": detect_lammps_hardware_label(launch_cfg.kokkos_cuda),
         "problem_profile": resolved_prof,
         "problem_title": title,
-        "system_formula": formula,
+        "system_formula": resolved_formula,
         "atom_count": atom_count,
         "raw_coordinates_retained_on_site": true,
         "primary_metric_key": metric_key,
@@ -2613,7 +2282,7 @@ pub fn run_lammps_single_attach_with_on_site(
         "run": arm,
     });
     assert_no_raw_coordinates_json(&receipt)?;
-    Ok((receipt, lpt1_opt))
+    Ok((receipt, lpt2_opt))
 }
 
 #[allow(dead_code)]
@@ -2624,152 +2293,17 @@ pub fn run_lammps_side_by_side_comparison(
     profile: LammpsProblemProfile,
     comparison_id_override: Option<&str>,
 ) -> Result<Value> {
-    let lmp = discover_lammps_binary(lmp_binary)?;
-    let (default_id, title, formula, script_text) = if let Some(p) = input_script {
-        let txt = fs::read_to_string(p)
-            .with_context(|| format!("failed reading LAMMPS script '{}'", p.display()))?;
-        let stem = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("lammps-custom")
-            .to_string();
-        (
-            stem,
-            format!(
-                "LAMMPS Side-by-Side: {}",
-                p.file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("in.lammps")
-            ),
-            "CustomSystem".to_string(),
-            txt,
-        )
-    } else {
-        let (i, t, f, s) = preset_base_script(preset);
-        (i.to_string(), t.to_string(), f.to_string(), s)
-    };
-    let comparison_id = comparison_id_override.unwrap_or(&default_id).to_string();
-
-    let opt_meta = input_script.is_none().then(|| preset_metadata(preset));
-    let (resolved_prof, metric_key, metric_label, metric_unit, lower_is_better) =
-        resolve_lammps_profile(profile, &script_text);
-    let target = opt_meta.as_ref().map_or_else(
-        || {
-            if resolved_prof == "relaxation" {
-                0.0020
-            } else if resolved_prof == "elastic_strain" {
-                0.0
-            } else {
-                1.0
-            }
-        },
-        |m| m.target_threshold,
-    );
-
-    let (passive, atom_count_p, lmp_ver) = execute_lammps_arm(
-        &lmp,
-        &script_text,
-        LammpsPluginMode::Passive,
-        resolved_prof,
-        target,
-    )?;
-    let (active, atom_count_a, _) = execute_lammps_arm(
-        &lmp,
-        &script_text,
-        LammpsPluginMode::Active,
-        resolved_prof,
-        target,
-    )?;
-
-    if atom_count_p != atom_count_a {
-        bail!("Passive ({atom_count_p}) and Active ({atom_count_a}) atom counts diverged");
-    }
-    let init_sha_p = &passive.frames[0].structure_commitment_sha256;
-    let init_sha_a = &active.frames[0].structure_commitment_sha256;
-    if init_sha_p != init_sha_a {
-        bail!("Initial structure SHA-256 commitments diverged between Passive and Active runs");
-    }
-
-    let p_val = passive.final_primary_metric;
-    let a_val = active.final_primary_metric;
-    let (ratio, delta, harmful) = if lower_is_better {
-        let r = p_val / a_val.max(1e-12);
-        let d = p_val - a_val;
-        let h = usize::from(a_val > p_val * 1.05 + 1e-9);
-        (r, d, h)
-    } else {
-        let r = a_val / p_val.abs().max(1e-12);
-        let d = a_val - p_val;
-        let h = usize::from(a_val < p_val - 1e-6);
-        (r, d, h)
-    };
-
-    let steps_saved = passive.steps_executed.saturating_sub(active.steps_executed);
-    let t4_prevented = passive
-        .t4_erased_step_count
-        .saturating_sub(active.t4_erased_step_count);
-    let work_ratio = if passive.cumulative_work_defect_mev > 0.0 {
-        passive.cumulative_work_defect_mev / active.cumulative_work_defect_mev.max(1e-2)
-    } else {
-        1.0
-    };
-    let iv_count = active.interventions.as_ref().map_or(0, Vec::len);
-
-    let headline = format!(
-        "Lupine pure-Rust LAMMPS plugin improved {metric_label} by {ratio:.1}x ({p_val:.4} -> {a_val:.4} {metric_unit}) and cut cumulative work/Hamiltonian defect by {work_ratio:.1}x."
-    );
-
-    let model_label = opt_meta
-        .as_ref()
-        .map_or("Custom LAMMPS Potential (on-site script)", |m| {
-            m.model_label
-        });
-    let mut doc = json!({
-        "schema": SIMULATOR_COMPARISON_SCHEMA,
-        "comparison_id": comparison_id,
-        "simulator": "lammps",
-        "simulator_version": lmp_ver,
-        "problem_profile": resolved_prof,
-        "problem_title": title,
-        "system_formula": if formula == "CustomSystem" { format!("Atoms{atom_count_p}") } else { formula },
-        "atom_count": atom_count_p,
-        "model_label": model_label,
-        "second_opinion_label": "FP64 Hamiltonian & Born shear virial monitor",
-        "hardware_label": format!("Local CPU ({}, 1 MPI rank)", env::consts::ARCH),
-        "raw_coordinates_retained_on_site": true,
-        "initial_structure_commitment_sha256": init_sha_p,
-        "primary_metric_key": metric_key,
-        "primary_metric_label": metric_label,
-        "primary_metric_unit": metric_unit,
-        "target_threshold": target,
-        "lower_is_better": lower_is_better,
-        "passive_run": passive,
-        "active_run": active,
-        "summary": {
-            "primary_improvement_ratio": (ratio * 10_000.0).round() / 10_000.0,
-            "primary_delta": round8(delta),
-            "steps_saved": steps_saved,
-            "interventions_count": iv_count,
-            "harmful_interventions": harmful,
-            "t4_erasures_prevented": t4_prevented,
-            "work_defect_reduction_ratio": (work_ratio * 10_000.0).round() / 10_000.0,
-            "headline": headline,
-        }
-    });
-    if let (Some(meta), Some(obj)) = (opt_meta, doc.as_object_mut()) {
-        obj.insert("preset_id".to_string(), json!(meta.preset_id));
-        obj.insert("category".to_string(), json!(meta.category));
-        obj.insert("paper_citation".to_string(), json!(meta.paper_citation));
-        obj.insert(
-            "paper_doi_or_arxiv".to_string(),
-            json!(meta.paper_doi_or_arxiv),
-        );
-        obj.insert(
-            "scientific_summary".to_string(),
-            json!(meta.scientific_summary),
-        );
-    }
-    Ok(doc)
+    stream_lammps_side_by_side_comparison_with_on_site(
+        lmp_binary,
+        input_script,
+        preset,
+        profile,
+        comparison_id_override,
+        &LammpsLaunchConfig::default(),
+        usize::MAX / 2,
+        false,
+        |_step_no, _suffix, _snap, _lpt2| Ok(()),
+    )
 }
 
 pub fn build_simulator_comparison_manifest(comparison: &Value) -> Result<Vec<u8>> {
@@ -2963,8 +2497,20 @@ where
     // On single-GPU Kokkos CUDA, run sequentially so VRAM and GPU wall_ms are uncontended;
     // on CPU, run Passive and Active concurrently on two OS threads.
     let (
-        (passive_full, atom_count_p, lmp_ver, passive_on_site),
-        (active_full, atom_count_a, _, active_on_site),
+        ExecutedLammpsArm {
+            report: passive_full,
+            atom_count: atom_count_p,
+            lmp_version: lmp_ver,
+            pbc_mask,
+            inferred_formula,
+            on_site_frames: passive_on_site,
+        },
+        ExecutedLammpsArm {
+            report: active_full,
+            atom_count: atom_count_a,
+            on_site_frames: active_on_site,
+            ..
+        },
     ) = if launch_cfg.kokkos_cuda {
         let rp = execute_lammps_arm_with_options_and_on_site(
             &lmp,
@@ -3031,6 +2577,25 @@ where
     }
 
     let calm_det = detect_grace_calm_source(&script_text);
+    let ood_source_kind = if calm_det.thermo_expr.is_some() {
+        OodSourceKind::NativeGraceCalm
+    } else {
+        OodSourceKind::CorderoZblContactProxy
+    };
+    let ptx_attestation = if launch_cfg.kokkos_cuda {
+        PtxAttestationKind::UnverifiedDriverCubin
+    } else {
+        PtxAttestationKind::CpuIeee754Fp64
+    };
+    let resolved_formula = if formula == "CustomSystem" {
+        if !inferred_formula.is_empty() {
+            inferred_formula
+        } else {
+            format!("Atoms{atom_count_p}")
+        }
+    } else {
+        formula
+    };
     let second_opinion_lbl = if calm_det.thermo_expr.is_some() {
         "Native C++/Kokkos GRACE CALM γ + FP64 Hamiltonian & Born monitor"
     } else {
@@ -3073,21 +2638,17 @@ where
         }
     };
 
-    let build_lpt1_slice = |idx: usize| -> Result<Option<Vec<u8>>> {
-        if !capture_on_site || (passive_on_site.is_empty() && active_on_site.is_empty()) {
+    let build_lpt2_slice = |idx: usize| -> Result<Option<Vec<u8>>> {
+        if !capture_on_site || passive_on_site.is_empty() || active_on_site.is_empty() {
             return Ok(None);
         }
-        let take_p = (idx + 1)
-            .clamp(1, passive_on_site.len().max(1))
-            .min(passive_on_site.len());
-        let take_a = (idx + 1)
-            .clamp(1, active_on_site.len().max(1))
-            .min(active_on_site.len());
-        let bytes = encode_lpt1_trajectory(
+        let take_p = (idx + 1).clamp(1, passive_on_site.len());
+        let take_a = (idx + 1).clamp(1, active_on_site.len());
+        let bytes = encode_lpt2_trajectory(
             &passive_on_site[..take_p],
             &active_on_site[..take_a],
             init_sha_p,
-            7,
+            pbc_mask,
         )?;
         Ok(Some(bytes))
     };
@@ -3135,7 +2696,7 @@ where
             "simulator_version": lmp_ver,
             "problem_profile": resolved_prof,
             "problem_title": title,
-            "system_formula": if formula == "CustomSystem" { format!("Atoms{atom_count_p}") } else { formula.clone() },
+            "system_formula": resolved_formula,
             "atom_count": atom_count_p,
             "model_label": model_label,
             "second_opinion_label": second_opinion_lbl,
@@ -3158,7 +2719,10 @@ where
                 "t4_erasures_prevented": t4_prevented,
                 "work_defect_reduction_ratio": (work_ratio.max(1.0) * 10_000.0).round() / 10_000.0,
                 "headline": headline,
-            }
+            },
+            "active_arm_provenance": ActiveArmProvenance::LiveCoupledSimulator,
+            "ood_source": ood_source_kind,
+            "ptx_attestation_kind": ptx_attestation,
         });
         if let (Some(meta), Some(obj)) = (opt_meta.as_ref(), doc.as_object_mut()) {
             obj.insert("preset_id".to_string(), json!(meta.preset_id));
@@ -3174,6 +2738,9 @@ where
             );
         }
         assert_no_raw_coordinates_json(&doc)?;
+        let typed: SimulatorComparisonDoc = serde_json::from_value(doc.clone())
+            .context("malformed LAMMPS SimulatorComparisonDoc")?;
+        validate_simulator_comparison_doc(&typed).map_err(|e| anyhow!("{e}"))?;
         Ok(doc)
     };
 
@@ -3193,8 +2760,8 @@ where
                 ""
             };
             let snap = build_doc(idx, false)?;
-            let lpt1_slice = build_lpt1_slice(idx)?;
-            on_checkpoint(cur_step.max(1), suffix, &snap, lpt1_slice)?;
+            let lpt2_slice = build_lpt2_slice(idx)?;
+            on_checkpoint(cur_step.max(1), suffix, &snap, lpt2_slice)?;
         }
     }
 
@@ -3205,14 +2772,15 @@ where
         .max(passive_full.frames.last().map_or(max_idx, |f| f.step))
         .max(1);
     let final_doc = build_doc(max_idx, true)?;
-    let final_lpt1 = build_lpt1_slice(max_idx)?;
-    on_checkpoint(final_step, "final", &final_doc, final_lpt1)?;
+    let final_lpt2 = build_lpt2_slice(max_idx)?;
+    on_checkpoint(final_step, "final", &final_doc, final_lpt2)?;
     Ok(final_doc)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lupine_protocol::UnifiedLptrajArchive;
 
     #[test]
     fn grace_calm_instrumentation_wires_pair_gamma_and_active_soft_halt() {
@@ -3313,7 +2881,10 @@ run 24
         assert_eq!(checkpoints.last().unwrap().1, "final");
         assert_ne!(checkpoints.last().unwrap().2, "live_session_in_progress");
 
-        // Verify custom `lupine_calm_max` populated ood_score (0.42 at step 0 -> >1.0 caution flag by step 24)
+        // Verify custom `lupine_calm_max` populated ood_score and native_grace_calm provenance
+        assert_eq!(final_doc["active_arm_provenance"], "live_coupled_simulator");
+        assert_eq!(final_doc["ood_source"], "native_grace_calm");
+        assert_eq!(final_doc["ptx_attestation_kind"], "cpu_ieee754_fp64");
         let frames = final_doc["active_run"]["frames"].as_array().unwrap();
         let ood0 = frames[0]["ood_score"].as_f64().unwrap();
         let ood_end = frames.last().unwrap()["ood_score"].as_f64().unwrap();
@@ -3405,33 +2976,37 @@ run 10
     }
 
     #[test]
-    fn lpt1_encoding_atomic_0600_write_and_capability_gated_websocket_delivery() {
+    fn lpt2_encoding_atomic_0600_write_and_capability_gated_websocket_delivery() {
         use std::io::{Read as _, Write as _};
 
-        // 5 atoms (odd count exercises pad4(5)=8, pad4(30)=32, pad4(15)=16) + deforming cell + T4 + CALM
-        let init_sha = "deadbeefcafebabe0123456789abcdef0123456789abcdef0123456789abcdef";
-        let frame0 = Lpt1Frame {
-            step: 0,
-            commitment_sha256: init_sha.to_string(),
-            cell: [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0],
-            atomic_numbers: vec![29, 29, 29, 14, 6],
-            positions: vec![
-                [0.0, 0.0, 0.0],
-                [1.8, 1.8, 0.0],
-                [1.8, 0.0, 1.8],
-                [0.0, 1.8, 1.8],
-                [3.6, 3.6, 3.6],
-            ],
-            f_t4_max_ev_a: 0.0,
-            t4_force_vectors: None,
-            calm_gamma: Some(vec![0.20, 0.20, 0.20, 0.40, 0.60]),
-        };
+        // 5 atoms (odd count exercises pad4(5)=8, pad4(30)=32, pad4(15)=16, pad4(10)=12)
+        // + step > 65_535 (u64 LPT2) + deforming cell + T4 + outward-rounded u16 CALM
+        let z = vec![29_u8, 29, 29, 14, 6];
+        let cell0 = [10.0_f32, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0];
+        let pos0 = vec![
+            [0.0_f32, 0.0, 0.0],
+            [1.8, 1.8, 0.0],
+            [1.8, 0.0, 1.8],
+            [0.0, 1.8, 1.8],
+            [3.6, 3.6, 3.6],
+        ];
+        let init_sha = canonical_structure_commitment_sha256(&z, &cell0, &pos0, 7);
+
+        let mut frame0 = RawTrajectoryFrame::new(0, 0.0, z.clone(), cell0, pos0);
+        frame0.frame_commitment_sha256 = Some(init_sha.clone());
+        frame0.calm_gamma = Some(vec![0.20, 0.20, 0.20, 0.40, 0.60]);
+
         let mut frame1_active = frame0.clone();
-        frame1_active.step = 1;
-        frame1_active.commitment_sha256 =
-            "feedface112233445566778899aabbccddeeff00112233445566778899aabbcc".to_string();
-        frame1_active.cell[3] = 0.15; // deforming cell -> flags & 0x0004
+        frame1_active.step = 85_000; // exceeds u16::MAX (65,535)
+        frame1_active.sim_time_fs = 170_000.0;
+        frame1_active.cell[3] = 0.15; // deforming cell -> HAS_DEFORMING_CELL
         frame1_active.positions[0] = [0.25, -0.12, 0.08];
+        frame1_active.frame_commitment_sha256 = Some(canonical_structure_commitment_sha256(
+            &frame1_active.atomic_numbers,
+            &frame1_active.cell,
+            &frame1_active.positions,
+            7,
+        ));
         frame1_active.t4_force_vectors = Some(vec![
             [0.08, -0.06, 0.0],
             [0.0, 0.01, 0.0],
@@ -3439,32 +3014,38 @@ run 10
             [0.0, 0.0, -0.03],
             [0.01, 0.01, 0.01],
         ]);
-        frame1_active.calm_gamma = Some(vec![0.40, 0.80, 1.00, 1.50, 2.40]);
+        frame1_active.calm_gamma = Some(vec![0.40, 0.80, 1.00, 1.50, 12.345]);
 
-        let lpt1 = encode_lpt1_trajectory(
+        let lpt2 = encode_lpt2_trajectory(
             std::slice::from_ref(&frame0),
             &[frame0.clone(), frame1_active],
-            init_sha,
+            &init_sha,
             7,
         )
-        .expect("encode LPT1");
-        assert_eq!(lpt1.len() % 4, 0);
-        assert_eq!(&lpt1[0..4], b"LPT1");
-        assert_eq!(u16::from_le_bytes([lpt1[4], lpt1[5]]), 1);
-        let flags = u16::from_le_bytes([lpt1[6], lpt1[7]]);
-        assert_eq!(
-            flags,
-            LPT1_FLAG_HAS_T4_VECTORS | LPT1_FLAG_HAS_CALM_GAMMA | LPT1_FLAG_HAS_DEFORMING_CELL
-        );
-        assert_eq!(u16::from_le_bytes([lpt1[8], lpt1[9]]), 5);
-        assert_eq!(u16::from_le_bytes([lpt1[10], lpt1[11]]), 1);
-        assert_eq!(u16::from_le_bytes([lpt1[12], lpt1[13]]), 2);
-        assert_eq!(u16::from_le_bytes([lpt1[14], lpt1[15]]), 7);
+        .expect("encode LPT2");
+        assert!(lpt2.len().is_multiple_of(4));
+        assert_eq!(&lpt2[0..4], b"LPT2");
 
-        let scratch = PrivateScratchDir::create("lupine-lpt1-test").unwrap();
+        let decoded = UnifiedLptrajArchive::from_bytes(&lpt2).expect("decode LPT2");
+        assert!(decoded.header.is_lpt2());
+        assert_eq!(decoded.header.n_atoms, 5);
+        assert_eq!(decoded.header.n_passive_frames, 1);
+        assert_eq!(decoded.header.n_active_frames, 2);
+        assert_eq!(decoded.header.pbc_mask, 7);
+        assert_eq!(decoded.header.initial_sha256_hex, init_sha);
+        assert!(decoded.header.has_t4_vectors());
+        assert!(decoded.header.has_calm_gamma());
+        assert!(decoded.header.has_deforming_cell());
+        assert_eq!(decoded.active_frames[1].step, 85_000);
+        assert_eq!(
+            decoded.active_frames[1].calm_milli.as_ref().unwrap()[4],
+            12_345
+        );
+
+        let scratch = PrivateScratchDir::create("lupine-lpt2-test").unwrap();
         let traj_path = scratch.path.join("onsite.lptraj");
-        write_lptraj_atomic_0600(&traj_path, &lpt1).expect("atomic 0600 write");
-        assert_eq!(fs::read(&traj_path).unwrap(), lpt1);
+        write_lptraj_atomic_0600(&traj_path, &lpt2).expect("atomic 0600 write");
+        assert_eq!(fs::read(&traj_path).unwrap(), lpt2);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -3483,9 +3064,9 @@ run 10
             ws.fragment(),
             format!("#on_site_ws=127.0.0.1:{}&cap={det_cap}", addr.port())
         );
-        ws.publish(lpt1.clone(), true);
+        ws.publish(lpt2.clone(), true);
 
-        // 1. Wrong capability token must return HTTP 403 Forbidden and zero LPT1 payload
+        // 1. Wrong capability token must return HTTP 403 Forbidden and zero LPT2 payload
         {
             let mut bad_client = std::net::TcpStream::connect(addr).unwrap();
             let req = format!(
@@ -3496,10 +3077,10 @@ run 10
             bad_client.read_to_end(&mut resp).unwrap();
             let resp_txt = String::from_utf8_lossy(&resp);
             assert!(resp_txt.starts_with("HTTP/1.1 403 Forbidden"));
-            assert!(!resp.windows(4).any(|w| w == b"LPT1"));
+            assert!(!resp.windows(4).any(|w| w == b"LPT2"));
         }
 
-        // 2. Valid capability token upgrades to WebSocket and receives opcode 0x82 binary LPT1 frame
+        // 2. Valid capability token upgrades to WebSocket and receives opcode 0x82 binary LPT2 frame
         {
             let mut ok_client = std::net::TcpStream::connect(addr).unwrap();
             ok_client
@@ -3535,10 +3116,10 @@ run 10
                 ok_client.read_exact(&mut ext).unwrap();
                 u64::from_be_bytes(ext) as usize
             };
-            assert_eq!(payload_len, lpt1.len());
+            assert_eq!(payload_len, lpt2.len());
             let mut received = vec![0_u8; payload_len];
             ok_client.read_exact(&mut received).unwrap();
-            assert_eq!(received, lpt1);
+            assert_eq!(received, lpt2);
         }
 
         assert!(
@@ -3547,6 +3128,85 @@ run 10
                 >= 1
         );
         ws.shutdown();
+    }
+
+    #[test]
+    fn skewed_triclinic_lammps_dump_sorts_atom_ids_and_computes_exact_mic_rmin_and_v2_sha256() {
+        // 60-degree tilted triclinic cell: a = (10, 0, 0), b = (5, 8.660254, 0), c = (0, 0, 10).
+        // In LAMMPS bounding box convention (`xlo_b = xlo + min(0, xy) = 0`, `xhi_b = xhi + max(0, xy) = 15`):
+        // Atom 1 at (0.10, 0.10, 0.0) and Atom 2 near `b - (0.80, 0.90, 0)` = (4.20, 7.760254, 0.0).
+        // True periodic image difference `(Atom 2 - b) - Atom 1` = (-0.90, -1.00, 0.0) -> true r_min = sqrt(1.81) = 1.3453624 A!
+        // Naive orthorhombic wrap `dx -= round(dx/10)*10, dy -= round(dy/8.660254)*8.660254` gives `dx = 4.10, dy = -0.90` -> WRONG 4.1976 A!
+        let dump_unsorted = "\
+ITEM: TIMESTEP
+0
+ITEM: NUMBER OF ATOMS
+2
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+0.0 15.0 5.0
+0.0 8.660254 0.0
+0.0 10.0 0.0
+ITEM: ATOMS id type x y z
+2 2 4.20 7.760254 0.0
+1 1 0.10 0.100000 0.0
+";
+        let dump_sorted = "\
+ITEM: TIMESTEP
+0
+ITEM: NUMBER OF ATOMS
+2
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+0.0 15.0 5.0
+0.0 8.660254 0.0
+0.0 10.0 0.0
+ITEM: ATOMS id type x y z
+1 1 0.10 0.100000 0.0
+2 2 4.20 7.760254 0.0
+";
+        let type_map = infer_lammps_atomic_numbers("units metal\nmass 1 55.845\nmass 2 58.693\n");
+        assert_eq!(type_map.get(&1), Some(&26));
+        assert_eq!(type_map.get(&2), Some(&28));
+
+        let d1 = parse_dump_str_commitments_and_on_site(dump_unsorted, &type_map, true).unwrap();
+        let d2 = parse_dump_str_commitments_and_on_site(dump_sorted, &type_map, false).unwrap();
+
+        assert_eq!(
+            (d1.atom_count, d1.pbc_mask, d1.inferred_formula.as_str()),
+            (2, 0b111, "FeNi")
+        );
+        assert_eq!(
+            (d2.atom_count, d2.pbc_mask, d2.inferred_formula.as_str()),
+            (2, 0b111, "FeNi")
+        );
+        assert_eq!(
+            d1.commitments[0].commitment_sha256,
+            d2.commitments[0].commitment_sha256
+        );
+        assert_eq!(d1.on_site_frames[0].atomic_numbers, vec![26, 28]);
+
+        let expected_rmin = (0.90_f64 * 0.90 + 1.00 * 1.00).sqrt();
+        assert!(
+            (d1.commitments[0].r_min_a - expected_rmin).abs() < 1e-4,
+            "expected skewed triclinic MIC r_min ~ {expected_rmin:.5} A, got {:.5} A",
+            d1.commitments[0].r_min_a
+        );
+
+        // Also verify sparse (> 5.0 A) triclinic pair distance fallback returns exact MIC distance (6.25 A)
+        let dump_sparse = "\
+ITEM: TIMESTEP
+0
+ITEM: NUMBER OF ATOMS
+2
+ITEM: BOX BOUNDS xy xz yz pp pp pp
+0.0 30.0 6.0
+0.0 20.0 0.0
+0.0 20.0 0.0
+ITEM: ATOMS id type x y z
+1 1 0.00 0.0 0.0
+2 2 6.25 0.0 0.0
+";
+        let sparse = parse_dump_str_commitments_and_on_site(dump_sparse, &type_map, false).unwrap();
+        assert!((sparse.commitments[0].r_min_a - 6.25).abs() < 1e-5);
     }
 
     #[test]
@@ -3584,7 +3244,7 @@ run 6
         let script_file = scratch.path.join("in.mini_cu");
         fs::write(&script_file, mini_script).unwrap();
 
-        let mut final_lpt1: Option<Vec<u8>> = None;
+        let mut final_lpt2: Option<Vec<u8>> = None;
         let doc = stream_lammps_side_by_side_comparison_with_on_site(
             Some(&lmp),
             Some(&script_file),
@@ -3594,10 +3254,10 @@ run 6
             &LammpsLaunchConfig::default(),
             4,
             true,
-            |_step_no, suffix, snap, lpt1_opt| {
+            |_step_no, suffix, snap, lpt2_opt| {
                 assert_no_raw_coordinates_json(snap)?;
                 if suffix == "final" {
-                    final_lpt1 = lpt1_opt;
+                    final_lpt2 = lpt2_opt;
                 }
                 Ok(())
             },
@@ -3605,16 +3265,23 @@ run 6
         .unwrap();
 
         assert_no_raw_coordinates_json(&doc).unwrap();
+        assert_eq!(doc["active_arm_provenance"], "live_coupled_simulator");
+        assert_eq!(doc["ood_source"], "cordero_zbl_contact_proxy");
+        assert_eq!(doc["ptx_attestation_kind"], "cpu_ieee754_fp64");
         let raw_json = serde_json::to_string(&doc).unwrap();
         assert!(!raw_json.contains("\"positions\""));
         assert!(!raw_json.contains("on_site_ws"));
 
-        let blob = final_lpt1.expect("final LPT1 blob captured on site");
-        assert_eq!(&blob[0..4], b"LPT1");
-        assert_eq!(blob.len() % 4, 0);
-        let n_atoms = u16::from_le_bytes([blob[8], blob[9]]) as usize;
-        assert_eq!(n_atoms, 32);
+        let blob = final_lpt2.expect("final LPT2 blob captured on site");
+        assert_eq!(&blob[0..4], b"LPT2");
+        assert!(blob.len().is_multiple_of(4));
+        let arch = UnifiedLptrajArchive::from_bytes(&blob).expect("decode LPT2 archive");
+        assert_eq!(arch.header.n_atoms, 32);
         // Atom Z inferred from `mass 1 63.546` -> Cu (29)
-        assert_eq!(blob[32], 29);
+        assert_eq!(arch.atomic_numbers[0], 29);
+        assert_eq!(
+            arch.header.initial_sha256_hex,
+            doc["initial_structure_commitment_sha256"].as_str().unwrap()
+        );
     }
 }
