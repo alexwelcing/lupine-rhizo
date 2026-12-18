@@ -228,14 +228,16 @@ pub enum ByoCliMode {
     WatchGrowing,
     SuperviseExec,
     CompareLammps,
+    ServeIpi,
 }
 
 impl ByoCliMode {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::QualifyFile,
         Self::WatchGrowing,
         Self::SuperviseExec,
         Self::CompareLammps,
+        Self::ServeIpi,
     ];
 
     pub fn label(self) -> &'static str {
@@ -244,6 +246,67 @@ impl ByoCliMode {
             Self::WatchGrowing => "Watch live",
             Self::SuperviseExec => "Supervise exec",
             Self::CompareLammps => "LAMMPS 2-arm",
+            Self::ServeIpi => "In-flight i-PI socket",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IpiClientKind {
+    LammpsFixIpi,
+    Cp2kDriver,
+    QuantumEspressoIpi,
+    VaspAse,
+}
+
+impl IpiClientKind {
+    pub const ALL: [Self; 4] = [
+        Self::LammpsFixIpi,
+        Self::Cp2kDriver,
+        Self::QuantumEspressoIpi,
+        Self::VaspAse,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LammpsFixIpi => "LAMMPS (fix ipi)",
+            Self::Cp2kDriver => "CP2K (&DRIVER)",
+            Self::QuantumEspressoIpi => "Quantum ESPRESSO (ipi)",
+            Self::VaspAse => "VASP / ASE",
+        }
+    }
+
+    pub fn snippet(self) -> &'static str {
+        match self {
+            Self::LammpsFixIpi => {
+                "# In your LAMMPS input deck (UNIX domain socket -> zero network hops):\n\
+                 fix lupine_guard all ipi /tmp/lupine_ipi.sock 31415 unix reset\n\
+                 run 50000\n\
+                 # (Or loopback TCP: fix lupine_guard all ipi 127.0.0.1 31415)"
+            }
+            Self::Cp2kDriver => {
+                "&MOTION\n  \
+                   &MD\n    \
+                     ENSEMBLE NVT\n    \
+                     STEPS 50000\n  \
+                   &END MD\n  \
+                   &DRIVER\n    \
+                     HOST /tmp/lupine_ipi.sock\n    \
+                     PORT 0\n    \
+                     UNIX .TRUE.\n  \
+                   &END DRIVER\n\
+                 &END MOTION"
+            }
+            Self::QuantumEspressoIpi => {
+                "# Launch Quantum ESPRESSO pw.x attached to lupinectl serve-ipi:\n\
+                 mpirun -np 16 pw.x --ipi /tmp/lupine_ipi.sock:UNIX -in scf_md.in\n\
+                 # (Or loopback TCP: mpirun -np 16 pw.x --ipi 127.0.0.1:31415 -in scf_md.in)"
+            }
+            Self::VaspAse => {
+                "# VASP (INCAR: IBRION = 23) or ASE SocketClient -> lupinectl serve-ipi:\n\
+                 from ase.calculators.socketio import SocketClient\n\
+                 SocketClient(unixsocket=\"lupine_ipi.sock\").run(atoms, use_stress=True)"
+            }
         }
     }
 }
@@ -291,6 +354,7 @@ pub fn build_byo_lupinectl_command(mode: ByoCliMode, traj_path: &str, sim_cmd: &
     let path = if raw_path.is_empty() {
         match mode {
             ByoCliMode::CompareLammps => "in.alloy.lmp",
+            ByoCliMode::ServeIpi => "model.calm.json",
             _ => "traj.extxyz",
         }
     } else {
@@ -317,6 +381,22 @@ pub fn build_byo_lupinectl_command(mode: ByoCliMode, traj_path: &str, sim_cmd: &
         ByoCliMode::CompareLammps => format!(
             "lupinectl compare-lammps --input {path} --calm-gamma-limit 2.5 \\\n  --on-site-ws 127.0.0.1:7491 --output {stem}.lupine.json --on-site-traj {stem}.lptraj"
         ),
+        ByoCliMode::ServeIpi => {
+            let (calm_model, out_stem) = if raw_path.is_empty()
+                || raw_path == "traj.extxyz"
+                || raw_path == "in.alloy.lmp"
+                || raw_path == "model.calm.json"
+            {
+                ("model.calm.json".to_owned(), "ipi_session".to_owned())
+            } else if let Some(prefix) = raw_path.strip_suffix(".calm.json") {
+                (raw_path.to_owned(), stem_for_cli_path(prefix))
+            } else {
+                (format!("{stem}.calm.json"), stem)
+            };
+            format!(
+                "lupinectl serve-ipi --unix /tmp/lupine_ipi.sock --calm-model {calm_model} \\\n  --on-site-ws 127.0.0.1:7491 --relabel-dir ./relabel_dft \\\n  --output {out_stem}.lupine.json --on-site-traj {out_stem}.lptraj"
+            )
+        }
     }
 }
 
@@ -327,6 +407,10 @@ pub struct Desk {
     pub simulator_comparison: Signal<Arc<SimulatorComparison>>,
     pub simulator_metric: Signal<SimulatorTraceMetric>,
     pub selected_sim_step: Signal<usize>,
+    pub sim_step_f64: Signal<f64>,
+    pub sim_playing: Signal<bool>,
+    pub sim_speed: Signal<f64>,
+    pub sim_loop: Signal<bool>,
     pub simulator_presets_open: Signal<bool>,
     pub simulator_attach_open: Signal<bool>,
     pub simulator_switchboard_open: Signal<bool>,
@@ -341,6 +425,7 @@ pub struct Desk {
     pub byo_cli_path: Signal<String>,
     pub byo_cli_cmd: Signal<String>,
     pub byo_ws_input: Signal<String>,
+    pub ipi_client_kind: Signal<IpiClientKind>,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     download_nonce: Signal<u64>,
     pub analysis: Signal<Arc<Analysis>>,
@@ -398,6 +483,10 @@ impl Desk {
             simulator_comparison: signal(Arc::new(simulator_comparison)),
             simulator_metric: signal(SimulatorTraceMetric::Primary),
             selected_sim_step: signal(initial_sim_step),
+            sim_step_f64: signal(initial_sim_step as f64),
+            sim_playing: signal(false),
+            sim_speed: signal(1.0),
+            sim_loop: signal(true),
             simulator_presets_open: signal(false),
             simulator_attach_open: signal(false),
             simulator_switchboard_open: signal(false),
@@ -412,6 +501,7 @@ impl Desk {
             byo_cli_path: signal("traj.extxyz".into()),
             byo_cli_cmd: signal("mpirun -np 8 vasp_std".into()),
             byo_ws_input: signal(String::new()),
+            ipi_client_kind: signal(IpiClientKind::LammpsFixIpi),
             download_nonce: signal(0),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
@@ -447,6 +537,27 @@ impl Desk {
         };
         desk.bind_shortcuts();
         desk.bind_host_drop_events();
+        effect(move || {
+            let sel = desk.selected_sim_step.get();
+            let cur_f = desk.sim_step_f64.get_untracked();
+            if (cur_f.round() as usize) != sel {
+                desk.sim_step_f64.set(sel as f64);
+            }
+        });
+        effect(move || {
+            if desk.sim_playing.get() {
+                let last_tick = stored(nsh_core::time::now());
+                set_interval(Duration::from_millis(16), move || {
+                    let now = nsh_core::time::now();
+                    let dt_s = now
+                        .saturating_duration_since(last_tick.get())
+                        .as_secs_f64()
+                        .clamp(0.001, 0.100);
+                    last_tick.replace(now);
+                    desk.advance_sim_fractional(dt_s);
+                });
+            }
+        });
         effect(move || {
             if desk.playing.get() {
                 set_interval(Duration::from_millis(80), move || desk.advance(1));
@@ -490,6 +601,7 @@ impl Desk {
         on_key_with("mod+s", picker, move |_| self.save());
         on_key("escape", move |_| {
             self.playing.set(false);
+            self.sim_playing.set(false);
             self.notice.set(None);
         });
         for (key, shift) in [("left", -1), ("right", 1)] {
@@ -506,6 +618,7 @@ impl Desk {
 
     pub fn go(self, page: Page) {
         self.playing.set(false);
+        self.sim_playing.set(false);
         self.notice.set(None);
         self.page.set(page);
     }
@@ -780,7 +893,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.9.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v1.0.0 release).",
                 );
             });
         });
@@ -788,6 +901,7 @@ impl Desk {
 
     pub fn load_literature_preset(self, preset: simulator::LiteraturePreset) {
         self.simulator_live_follow.set(false);
+        self.sim_playing.set(false);
         match SimulatorComparison::bundled_preset(preset) {
             Ok(comp) => {
                 let end_step = comp.doc.active_run.steps_executed;
@@ -799,7 +913,9 @@ impl Desk {
                 self.simulator_comparison.set(Arc::new(comp));
                 self.simulator_metric.set(SimulatorTraceMetric::Primary);
                 self.selected_sim_step.set(end_step);
+                self.sim_step_f64.set(end_step as f64);
                 self.molecule_ui.selected_atom.set(None);
+                self.molecule_ui.measured_atoms.set(Vec::new());
                 self.molecule_ui.mode_override.set(None);
                 self.info(format!("Loaded reference example '{title}'. {headline}"));
             }
@@ -899,11 +1015,14 @@ impl Desk {
             "Qualified '{filename}' locally in pure Rust ({fmt_label} · {atoms} atoms · 0 cloud bytes)."
         )));
         self.molecule_ui.selected_atom.set(None);
+        self.molecule_ui.measured_atoms.set(Vec::new());
         self.molecule_ui.mode_override.set(None);
+        self.sim_playing.set(false);
         self.simulator_comparison
             .set(Arc::new(qualified.comparison));
         self.simulator_metric.set(SimulatorTraceMetric::Primary);
         self.selected_sim_step.set(focus_step);
+        self.sim_step_f64.set(focus_step as f64);
         self.go(Page::Simulator);
         self.info(format!(
             "Qualified '{filename}' ({fmt_label}, {formula}, {atoms} atoms, 0 cloud bytes). {diag}"
@@ -1265,10 +1384,83 @@ impl Desk {
     }
 
     pub fn step_sim_frame(self, delta: isize) {
+        self.sim_playing.set(false);
         let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
         let cur = self.selected_sim_step.get_untracked().min(max_s);
         let next = (cur as isize + delta).clamp(0, max_s as isize) as usize;
         self.selected_sim_step.set(next);
+        self.sim_step_f64.set(next as f64);
+    }
+
+    pub fn jump_sim_step(self, step: usize) {
+        self.sim_playing.set(false);
+        let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
+        let clamped = step.min(max_s);
+        self.selected_sim_step.set(clamped);
+        self.sim_step_f64.set(clamped as f64);
+    }
+
+    pub fn scrub_sim_step_f64(self, step_f64: f64) {
+        let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
+        let clamped = step_f64.clamp(0.0, max_s as f64);
+        let rounded = (clamped.round() as usize).min(max_s);
+        self.sim_step_f64.set(clamped);
+        if self.selected_sim_step.get_untracked() != rounded {
+            self.selected_sim_step.set(rounded);
+        }
+    }
+
+    pub fn toggle_sim_play(self) {
+        let next_play = !self.sim_playing.get_untracked();
+        if next_play {
+            let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
+            if max_s > 0 && self.sim_step_f64.get_untracked() >= (max_s as f64) - 1e-4 {
+                self.sim_step_f64.set(0.0);
+                self.selected_sim_step.set(0);
+            }
+        }
+        self.sim_playing.set(next_play);
+    }
+
+    pub fn advance_sim_fractional(self, dt_s: f64) {
+        let max_s = self.simulator_comparison.with_untracked(|c| c.max_steps());
+        if max_s == 0 {
+            self.sim_playing.set(false);
+            return;
+        }
+        let max_f = max_s as f64;
+        let speed = self.sim_speed.get_untracked().clamp(0.1, 16.0);
+        // Traverse the active trajectory in ~5.2 s at 1x speed (min 1.8 steps/s for short NEB paths)
+        let base_steps_per_sec = (max_f / 5.2).max(1.8);
+        let cur = self.sim_step_f64.get_untracked().clamp(0.0, max_f);
+        let raw_next = cur + base_steps_per_sec * speed * dt_s;
+        let next = if raw_next >= max_f {
+            if self.sim_loop.get_untracked() {
+                raw_next % max_f
+            } else {
+                self.sim_playing.set(false);
+                max_f
+            }
+        } else {
+            raw_next
+        };
+        let rounded = (next.round() as usize).min(max_s);
+        self.sim_step_f64.set(next);
+        if self.selected_sim_step.get_untracked() != rounded {
+            self.selected_sim_step.set(rounded);
+        }
+    }
+
+    pub fn copy_ipi_client_snippet(self, kind: IpiClientKind) {
+        let snippet = kind.snippet();
+        let label = kind.label();
+        let clip = set_clipboard_text(snippet.to_owned());
+        self.owner_task(async move {
+            let _ = clip.await;
+            self.info(format!(
+                "Copied {label} i-PI client configuration snippet to clipboard (connects directly to `lupinectl serve-ipi`)."
+            ));
+        });
     }
 
     pub fn copy_simulator_attach_snippet(self, torchsim: bool) {
@@ -2705,4 +2897,39 @@ fn percent_decode_path(raw: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byo_serve_ipi_command_and_all_four_simulator_client_snippets_verified() {
+        assert_eq!(ByoCliMode::ServeIpi.label(), "In-flight i-PI socket");
+        let cmd_default = build_byo_lupinectl_command(ByoCliMode::ServeIpi, "", "");
+        assert!(cmd_default.starts_with(
+            "lupinectl serve-ipi --unix /tmp/lupine_ipi.sock --calm-model model.calm.json"
+        ));
+        assert!(cmd_default.contains("--on-site-ws 127.0.0.1:7491"));
+        assert!(cmd_default.contains("--output ipi_session.lupine.json"));
+        assert!(cmd_default.contains("--on-site-traj ipi_session.lptraj"));
+
+        let cmd_custom =
+            build_byo_lupinectl_command(ByoCliMode::ServeIpi, "cu_zr_melt.calm.json", "");
+        assert!(cmd_custom.contains("--calm-model cu_zr_melt.calm.json"));
+        assert!(cmd_custom.contains("--output cu_zr_melt.lupine.json"));
+
+        assert!(
+            IpiClientKind::LammpsFixIpi
+                .snippet()
+                .contains("fix lupine_guard all ipi")
+        );
+        assert!(IpiClientKind::Cp2kDriver.snippet().contains("&DRIVER"));
+        assert!(
+            IpiClientKind::QuantumEspressoIpi
+                .snippet()
+                .contains("--ipi")
+        );
+        assert!(IpiClientKind::VaspAse.snippet().contains("SocketClient"));
+    }
 }

@@ -1,15 +1,15 @@
 //! Pure-Rust Bring-Your-Own-Experiment Lab Workbench, Universal `lupinectl` Simulator Guard,
-//! Side-by-Side Comparison Bench, & `lupi.live` 3D Stage (`Lupine Desktop v0.9.0`).
+//! In-Flight `i-PI` Socket Pre-Commit Guard, Side-by-Side Comparison Bench, & 4D Observatory (`Lupine Desktop v1.0.0`).
 //!
 //! Empowers materials simulation laboratories to drop/open their own native trajectories
 //! and crystal structures (`.extxyz`, `.xyz`, `.lammpstrj`, `.dump`, VASP `OUTCAR`/`POSCAR`,
 //! `.lptraj`) in 100% pure Rust/WASM (`0` Python, `0` cloud coordinates), or attach
-//! zero-Python `lupinectl` (`qualify`, `watch`, `exec`, `compare-lammps`) to live LAMMPS,
+//! zero-Python `lupinectl` (`qualify`, `watch`, `exec`, `compare-lammps`, `serve-ipi`) to live LAMMPS,
 //! VASP, CP2K, Quantum ESPRESSO, TorchSim, and custom MD simulators.
 
 use super::*;
 use crate::{
-    desk::{ByoCliMode, build_byo_lupinectl_command},
+    desk::{ByoCliMode, IpiClientKind, build_byo_lupinectl_command},
     simulator::{
         LiteraturePreset, OPEN_WEIGHTS_CATALOG, SimulatorComparison, SimulatorIntervention,
         SimulatorSourceKind, SimulatorTraceMetric, bundled_open_weights_4arch_factorial,
@@ -1004,7 +1004,7 @@ fn intervention_card(desk: Desk, iv: SimulatorIntervention, selected_step: usize
     let is_sel = selected_step == iv_step;
     press(
         format!("Inspect intervention at step {iv_step}"),
-        move || desk.selected_sim_step.set(iv_step),
+        move || desk.jump_sim_step(iv_step),
     )
     .flex_col()
     .items_start()
@@ -1280,14 +1280,18 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                         move || desk.byo_cli_mode.get() == m,
                         move || {
                             desk.byo_cli_mode.set(m);
-                            if m == ByoCliMode::CompareLammps
-                                && desk.byo_cli_path.get_untracked() == "traj.extxyz"
-                            {
-                                desk.byo_cli_path.set("in.alloy.lmp".into());
-                            } else if m != ByoCliMode::CompareLammps
-                                && desk.byo_cli_path.get_untracked() == "in.alloy.lmp"
-                            {
-                                desk.byo_cli_path.set("traj.extxyz".into());
+                            let cur = desk.byo_cli_path.get_untracked();
+                            let is_default = matches!(
+                                cur.as_str(),
+                                "traj.extxyz" | "in.alloy.lmp" | "model.calm.json"
+                            );
+                            if is_default {
+                                let next_default = match m {
+                                    ByoCliMode::CompareLammps => "in.alloy.lmp",
+                                    ByoCliMode::ServeIpi => "model.calm.json",
+                                    _ => "traj.extxyz",
+                                };
+                                desk.byo_cli_path.set(next_default.into());
                             }
                         },
                         false,
@@ -1301,9 +1305,16 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                 .child(
                     input()
                         .value(move || desk.byo_cli_path.get())
-                        .placeholder("traj.extxyz, dump.lammpstrj, OUTCAR, or in.alloy.lmp")
+                        .placeholder(move || match desk.byo_cli_mode.get() {
+                            ByoCliMode::ServeIpi => {
+                                "model.calm.json (prewhitened FP64 CALM Mahalanobis model)"
+                                    .to_owned()
+                            }
+                            ByoCliMode::CompareLammps => "in.alloy.lmp".to_owned(),
+                            _ => "traj.extxyz, dump.lammpstrj, OUTCAR, or POSCAR".to_owned(),
+                        })
                         .placeholder_color(MUTED)
-                        .label("Your trajectory or input deck path")
+                        .label("Your trajectory, input deck, or .calm.json model path")
                         .on_focus(move || path_focus.set(true))
                         .on_blur(move || path_focus.set(false))
                         .on_change(move |v: &str| desk.byo_cli_path.set(v.to_owned()))
@@ -1367,6 +1378,92 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                     .line_height(px(16.0)),
                 ),
         )
+        .child(dynamic(move || {
+            if desk.byo_cli_mode.get() != ByoCliMode::ServeIpi {
+                return None;
+            }
+            let active_client = desk.ipi_client_kind.get();
+            Some(
+                view()
+                    .bg(PANEL)
+                    .border_1()
+                    .border_color(TEAL)
+                    .rounded(px(10.0))
+                    .p(px(10.0))
+                    .gap(px(7.0))
+                    .child(
+                        row()
+                            .justify_between()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .child(caption(
+                                "ATTACH STOCK i-PI SIMULATOR CLIENT (PRE-COMMIT CALM γ + ZBL):",
+                                TEAL,
+                            ))
+                            .child(
+                                press(
+                                    format!("Copy {} snippet", active_client.label()),
+                                    move || desk.copy_ipi_client_snippet(active_client),
+                                )
+                                .bg(TEAL)
+                                .hover(|s| s.bg(rgb(0x07584e)))
+                                .min_h(px(26.0))
+                                .px(px(9.0))
+                                .py(px(3.0))
+                                .rounded(px(6.0))
+                                .child(glyph(Glyph::Save, ON_NIGHT, 13.0))
+                                .child(strong(
+                                    format!("Copy {}", active_client.label()),
+                                    11.5,
+                                    ON_NIGHT,
+                                )),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(px(5.0))
+                            .children(IpiClientKind::ALL.map(|ck| {
+                                press(ck.label(), move || desk.ipi_client_kind.set(ck))
+                                    .bg(move || {
+                                        if desk.ipi_client_kind.get() == ck {
+                                            TEAL
+                                        } else {
+                                            WASH
+                                        }
+                                    })
+                                    .hover(move |s| {
+                                        s.bg(move || {
+                                            if desk.ipi_client_kind.get() == ck {
+                                                rgb(0x07584e)
+                                            } else {
+                                                rgb(0xd0ebe1)
+                                            }
+                                        })
+                                    })
+                                    .min_h(px(25.0))
+                                    .px(px(8.5))
+                                    .py(px(3.0))
+                                    .rounded(px(6.0))
+                                    .child(strong(ck.label(), 11.2, INK).text_color(move || {
+                                        if desk.ipi_client_kind.get() == ck {
+                                            ON_NIGHT
+                                        } else {
+                                            INK
+                                        }
+                                    }))
+                            })),
+                    )
+                    .child(
+                        view()
+                            .bg(NIGHT)
+                            .rounded(px(7.0))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .child(body(active_client.snippet(), 11.2, AQUA).line_height(px(15.5))),
+                    ),
+            )
+        }))
         .child(
             row()
                 .justify_between()
@@ -1403,7 +1500,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
             TEAL,
         ))
         .child(body(
-            "Streaming lupinectl watch, exec, or compare-lammps on this machine? Paste its loopback token to watch atoms live in 3D (0 cloud bytes), or sync Cloudflare receipts.",
+            "Running lupinectl serve-ipi, watch, exec, or compare-lammps locally? Paste its loopback token to watch & steer atoms live in 3D (0 cloud bytes), or sync Cloudflare receipts.",
             12.5,
             MUTED,
         ))
@@ -1498,6 +1595,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                     row()
                         .flex_wrap()
                         .gap(px(6.0))
+                        .child(format_badge("i-PI UNIX/TCP"))
                         .child(format_badge(".extxyz / .xyz"))
                         .child(format_badge(".lammpstrj / .dump"))
                         .child(format_badge("VASP OUTCAR / POSCAR"))
@@ -1761,11 +1859,116 @@ fn reference_examples_bar(desk: Desk) -> View {
 }
 
 pub fn page(desk: Desk, narrow: bool) -> View {
+    // Keep `plot_card` (and `<lupi-stage>` WebGL2 canvas) mounted persistently across step
+    // scrubbing, 60-120 Hz Hermite animation, and preset switches — ZERO DOM/WebGL2 remounts!
+    let plot_card =
+        view()
+            .flex_1()
+            .min_w(px(if narrow { 280.0 } else { 540.0 }))
+            .bg(NIGHT)
+            .rounded(px(17.0))
+            .p(px(20.0))
+            .gap(px(14.0))
+            .child(molecule::simulator_stage(desk, desk.molecule_ui, narrow))
+            .child(view().h(px(1.0)).bg(rgb(0x224c51)).flex_none())
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(10.0))
+                    .child(dynamic(move || {
+                        let comp = desk.simulator_comparison.get();
+                        Some(row().flex_wrap().gap(px(7.0)).children(
+                            SimulatorTraceMetric::ALL.map(|m| {
+                                let lbl = m.tab_label(&comp);
+                                switch(
+                                    lbl,
+                                    move || desk.simulator_metric.get() == m,
+                                    move || desk.simulator_metric.set(m),
+                                    true,
+                                )
+                            }),
+                        ))
+                    }))
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(px(14.0))
+                            .child(
+                                row()
+                                    .gap(px(6.0))
+                                    .child(legend_dot(APRICOT, false))
+                                    .child(body("Baseline (Passive)", 12.5, ON_NIGHT)),
+                            )
+                            .child(
+                                row()
+                                    .gap(px(6.0))
+                                    .child(legend_dot(AQUA, false))
+                                    .child(body("With Lupine (Active)", 12.5, ON_NIGHT)),
+                            )
+                            .child(row().gap(px(6.0)).child(legend_dot(LIME, true)).child(body(
+                                "Lupine intervention",
+                                12.5,
+                                ON_NIGHT,
+                            ))),
+                    ),
+            )
+            .child(charts::simulator_comparison(desk))
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(10.0))
+                    .child(body(
+                        move || {
+                            let comp = desk.simulator_comparison.get();
+                            let active_metric = desk.simulator_metric.get();
+                            format!(
+                                "Click plot or use ←/→ to scrub steps · viewing {} ({})",
+                                active_metric.tab_label(&comp),
+                                active_metric.unit(&comp)
+                            )
+                        },
+                        12.5,
+                        FAINT,
+                    ))
+                    .child(dynamic(move || {
+                        let comp = desk.simulator_comparison.get();
+                        let first_iv_step =
+                            comp.doc.active_run.interventions.first().map(|iv| iv.step);
+                        let final_step = comp.max_steps();
+                        Some(
+                            row()
+                                .gap(px(7.0))
+                                .child(switch(
+                                    "Step 0 (initial)",
+                                    move || desk.selected_sim_step.get() == 0,
+                                    move || desk.jump_sim_step(0),
+                                    true,
+                                ))
+                                .child(first_iv_step.map(|iv_s| {
+                                    switch(
+                                        "First intervention",
+                                        move || desk.selected_sim_step.get() == iv_s,
+                                        move || desk.jump_sim_step(iv_s),
+                                        true,
+                                    )
+                                }))
+                                .child(switch(
+                                    "Final step",
+                                    move || desk.selected_sim_step.get() == final_step,
+                                    move || desk.jump_sim_step(final_step),
+                                    true,
+                                )),
+                        )
+                    })),
+            );
+
     view()
         .gap(px(19.0))
         .child(title(
             "Bring your own experiment & simulator guard",
-            "Qualify your lab's native trajectories in pure Rust (0 Python, 0 cloud coordinates), or attach lupinectl to live LAMMPS, VASP, CP2K, TorchSim, and custom MD runs.",
+            "Qualify your lab's native trajectories in pure Rust (0 Python, 0 cloud coordinates), or attach lupinectl (including in-flight i-PI socket pre-commit guard) to live LAMMPS, VASP, CP2K, Quantum ESPRESSO, TorchSim, and custom MD runs.",
         ))
         .child(byo_lab_workbench_card(desk, narrow))
         .child(active_byo_banner(desk))
@@ -1773,136 +1976,43 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(live_cloud_stream_banner(desk))
         .child(open_weights_switchboard_drawer(desk))
         .child(attach_drawer(desk, narrow))
-        .child(dynamic(move || {
-            let comp = desk.simulator_comparison.get();
-            let step = desk.selected_sim_step.get();
-            let active_metric = desk.simulator_metric.get();
-            let first_iv_step = comp
-                .doc
-                .active_run
-                .interventions
-                .first()
-                .map(|iv| iv.step);
-            let final_step = comp.max_steps();
-
-            let plot_card = view()
-                .flex_1()
-                .min_w(px(if narrow { 280.0 } else { 540.0 }))
-                .bg(NIGHT)
-                .rounded(px(17.0))
-                .p(px(20.0))
-                .gap(px(14.0))
-                .child(molecule::simulator_stage(desk, desk.molecule_ui, narrow))
-                .child(view().h(px(1.0)).bg(rgb(0x224c51)).flex_none())
+        .child(
+            view()
+                .gap(px(18.0))
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(impact_banner(&comp, narrow))
+                }))
                 .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(10.0))
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .gap(px(7.0))
-                                .children(SimulatorTraceMetric::ALL.map(|m| {
-                                    let lbl = m.tab_label(&comp);
-                                    switch(
-                                        lbl,
-                                        move || desk.simulator_metric.get() == m,
-                                        move || desk.simulator_metric.set(m),
-                                        true,
-                                    )
-                                })),
-                        )
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .gap(px(14.0))
-                                .child(
-                                    row()
-                                        .gap(px(6.0))
-                                        .child(legend_dot(APRICOT, false))
-                                        .child(body("Baseline (Passive)", 12.5, ON_NIGHT)),
-                                )
-                                .child(
-                                    row()
-                                        .gap(px(6.0))
-                                        .child(legend_dot(AQUA, false))
-                                        .child(body("With Lupine (Active)", 12.5, ON_NIGHT)),
-                                )
-                                .child(
-                                    row()
-                                        .gap(px(6.0))
-                                        .child(legend_dot(LIME, true))
-                                        .child(body("Lupine intervention", 12.5, ON_NIGHT)),
-                                ),
-                        ),
+                    view()
+                        .gap(px(18.0))
+                        .when(!narrow, |v| v.flex_row().items_start())
+                        .child(plot_card)
+                        .child(dynamic(move || {
+                            let comp = desk.simulator_comparison.get();
+                            let step = desk.selected_sim_step.get();
+                            Some(step_inspector(desk, &comp, step))
+                        })),
                 )
-                .child(charts::simulator_comparison(desk))
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(ptx_proof_ledger_card(&comp, narrow))
+                }))
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(epistemic_decomposition_card(desk, &comp, narrow))
+                }))
                 .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(10.0))
+                    surface()
+                        .p(px(16.0))
+                        .gap(px(5.0))
+                        .selectable(true)
+                        .child(caption("PROBLEM-ADAPTIVE INVARIANTS & EPISTEMIC BOUNDARY", TEAL))
                         .child(body(
-                            format!(
-                                "Click plot or use ←/→ to scrub steps · viewing {} ({})",
-                                active_metric.tab_label(&comp),
-                                active_metric.unit(&comp)
-                            ),
-                            12.5,
-                            FAINT,
-                        ))
-                        .child(
-                            row()
-                                .gap(px(7.0))
-                                .child(switch(
-                                    "Step 0 (initial)",
-                                    move || desk.selected_sim_step.get() == 0,
-                                    move || desk.selected_sim_step.set(0),
-                                    true,
-                                ))
-                                .child(first_iv_step.map(|iv_s| {
-                                    switch(
-                                        "First intervention",
-                                        move || desk.selected_sim_step.get() == iv_s,
-                                        move || desk.selected_sim_step.set(iv_s),
-                                        true,
-                                    )
-                                }))
-                                .child(switch(
-                                    "Final step",
-                                    move || desk.selected_sim_step.get() == final_step,
-                                    move || desk.selected_sim_step.set(final_step),
-                                    true,
-                                )),
-                        ),
-                );
-
-            Some(
-                view()
-                    .gap(px(18.0))
-                    .child(impact_banner(&comp, narrow))
-                    .child(
-                        view()
-                            .gap(px(18.0))
-                            .when(!narrow, |v| v.flex_row().items_start())
-                            .child(plot_card)
-                            .child(step_inspector(desk, &comp, step)),
-                    )
-                    .child(ptx_proof_ledger_card(&comp, narrow))
-                    .child(epistemic_decomposition_card(desk, &comp, narrow))
-                    .child(
-                        surface()
-                            .p(px(16.0))
-                            .gap(px(5.0))
-                            .selectable(true)
-                            .child(caption("PROBLEM-ADAPTIVE INVARIANTS & EPISTEMIC BOUNDARY", TEAL))
-                            .child(body(
-                                "Lupine adapts its active guards to the simulation protocol: structural relaxations enforce mechanical-work consistency, close-contact backtracking, and FP64/high-precision switching when T4 step erasure stalls f_max; microcanonical NVE dynamics enforce symplectic total-energy conservation and sub-cycled collision dt clamping; elastic strain scans enforce the 4ε/(V₀δ²) finite-strain rounding bound and Born eigen-cone admissibility. Active intervention eliminates T4 numerical/integration corruption and flags OOD disagreement, while DFT reference functional error (T1) remains bounded separately via second-opinion and Error-Geometry ribbon diagnostics.",
-                                13.5,
-                                MUTED,
-                            )),
-                    ),
-            )
-        }))
+                            "Lupine adapts its active guards to the simulation protocol: structural relaxations enforce mechanical-work consistency, close-contact backtracking, and FP64/high-precision switching when T4 step erasure stalls f_max; microcanonical NVE dynamics enforce symplectic total-energy conservation and sub-cycled collision dt clamping; elastic strain scans enforce the 4ε/(V₀δ²) finite-strain rounding bound and Born eigen-cone admissibility. Active intervention eliminates T4 numerical/integration corruption and flags OOD disagreement, while DFT reference functional error (T1) remains bounded separately via second-opinion and Error-Geometry ribbon diagnostics.",
+                            13.5,
+                            MUTED,
+                        )),
+                ),
+        )
 }
