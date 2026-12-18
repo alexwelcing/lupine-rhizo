@@ -2,6 +2,10 @@
  * Shared TypeScript contracts and color palette tokens for Lupine × Lupi Stage.
  */
 
+import type { ColormapMode } from './colormaps.ts';
+
+export type { ColormapMode };
+
 export interface NshComponentContext {
   emit(event: string, data?: unknown): void;
   setSize(width: number, height: number): void;
@@ -80,6 +84,10 @@ export type LupiSceneProp =
 
 export type StageViewMode = 'ghost_diff' | 'split_lockstep' | 'active_only';
 export type CameraPresetName = 'iso' | 'xy' | 'xz' | 'yz' | 'fit';
+export type SupercellMode = '1x1x1' | 'ghost_shell' | '2x2x2';
+export type ClipHklMode = 'off' | '100' | '110' | '111' | '001';
+export type BulkFilterMode = 'all' | 'xray_bulk' | 'defect_pocket_only';
+export type IsosurfaceMode = 'off' | 'calm_envelope' | 't4_cloud' | 'ion_percolation';
 
 export interface LupiStateProp {
   step: number;
@@ -104,6 +112,16 @@ export interface LupiStateProp {
   ptx_spotlight: unknown;
   structure_sha256: string;
   on_site_ws_target: string;
+  colormap_mode?: ColormapMode;
+  supercell_mode?: SupercellMode;
+  clip_hkl?: ClipHklMode;
+  clip_offset?: number;
+  clip_slab?: number;
+  bulk_filter?: BulkFilterMode;
+  isosurface_mode?: IsosurfaceMode;
+  isosurface_level?: number;
+  show_rdf?: boolean;
+  measured_atoms?: number[];
 }
 
 export interface SelectAtomPayload {
@@ -115,11 +133,56 @@ export interface SelectAtomPayload {
   calm_gamma: number;
 }
 
+export interface MeasureAtomsPayload {
+  indices: number[];
+  atoms: number[];
+  distance_a?: number | null;
+  angle_deg?: number | null;
+  dihedral_deg?: number | null;
+}
+
+export type IpiControlAction =
+  | 'pause'
+  | 'resume'
+  | 'step_once'
+  | 'force_certified_audit'
+  | 'set_calm_threshold'
+  | 'export_relabel_extxyz';
+
+export interface IpiControlMessage {
+  type: 'ipi_control';
+  action: IpiControlAction;
+  tau_refuse?: number;
+  center_atom?: number;
+  radius_a?: number;
+}
+
+export interface IpiTelemetryMessage {
+  type: 'ipi_telemetry';
+  paused: boolean;
+  step: number;
+  tau_refuse: number;
+  routed_backend: 'fast' | 'certified_fp64' | 'zbl_shield';
+  calm_max_gamma: number;
+  r_min_a: number;
+  relabel_snapshots_saved: number;
+}
+
 export interface HudCallout {
   world: [number, number, number];
   text: string;
   tone: 'aqua' | 'apricot' | 'rust' | 'lime' | 'muted';
   pane?: 'both' | 'left' | 'right';
+}
+
+export interface ColorbarSpec {
+  mode: ColormapMode;
+  label: string;
+  unit: string;
+  minVal: number;
+  maxVal: number;
+  threshold?: number | null;
+  histogram: Float32Array | number[];
 }
 
 export const PALETTE = {
@@ -163,4 +226,14 @@ export const DEFAULT_STAGE_STATE: LupiStateProp = {
   ptx_spotlight: null,
   structure_sha256: '',
   on_site_ws_target: '',
+  colormap_mode: 'species',
+  supercell_mode: '1x1x1',
+  clip_hkl: 'off',
+  clip_offset: 0.0,
+  clip_slab: 0.0,
+  bulk_filter: 'all',
+  isosurface_mode: 'off',
+  isosurface_level: 1.2,
+  show_rdf: false,
+  measured_atoms: [],
 };
