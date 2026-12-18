@@ -604,10 +604,10 @@ mod tests {
         }
 
         // Verify W is strictly upper triangular with positive diagonal:
-        for r in 0..8 {
-            assert!(reloaded.whitening_upper[r][r] > 0.0);
-            for c in 0..r {
-                assert_eq!(reloaded.whitening_upper[r][c], 0.0);
+        for (r, row_vals) in reloaded.whitening_upper.iter().enumerate() {
+            assert!(row_vals[r] > 0.0);
+            for &val in row_vals.iter().take(r) {
+                assert_eq!(val, 0.0);
             }
         }
 
