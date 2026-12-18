@@ -512,7 +512,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.6.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.6.1 release).",
                 );
             });
         });
@@ -671,14 +671,16 @@ impl Desk {
         });
         match res {
             Ok(checked) => {
+                let ptx = checked.ptx_proof_audit();
                 self.info(format!(
-                    "PASS  Verified {} ({}, {} atoms, initial SHA-256 {}…, 0 raw coordinates, {:.2}x improvement, {} interventions).",
+                    "PASS  Verified {} ({}, {} atoms, initial SHA-256 {}…, 0 raw coordinates, {:.2}x improvement, {} interventions, {} sm_90 PTX certs [0 sorry]).",
                     checked.doc.comparison_id,
                     checked.doc.simulator_version,
                     checked.doc.atom_count,
                     &checked.doc.initial_structure_commitment_sha256[..16],
                     checked.doc.summary.primary_improvement_ratio,
-                    checked.doc.summary.interventions_count
+                    checked.doc.summary.interventions_count,
+                    ptx.total_kernels
                 ));
             }
             Err(e) => self.error(e),

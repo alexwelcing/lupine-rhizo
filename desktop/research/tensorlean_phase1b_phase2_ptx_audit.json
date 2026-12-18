@@ -1,0 +1,190 @@
+{
+  "schema": "lupine.tensorlean.phase1b_phase2_ptx_audit.v1",
+  "hardware_environment": {
+    "gpu_name": "NVIDIA A100-SXM4-40GB",
+    "compute_capability": "8.0",
+    "native_sm_arch": "sm_80",
+    "driver_version": "580.82.07",
+    "nvcc_version": "Build cuda_13.0.r13.0/compiler.36424714_0",
+    "ptx_compile_flags": "nvcc -O3 -arch=sm_90 --fmad=false --ptx"
+  },
+  "compiled_ptx_kernels": {
+    "cubic_spline_conservative_force_fp64": {
+      "cu_file": "cubic_spline_conservative_force_fp64.cu",
+      "cu_sha256": "1f257c0bfb91ea1cf614007151c0cf4009f774076ebea973f4d35dbe1cc2a1da",
+      "sm90_ptx_file": "cubic_spline_conservative_force_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 2443,
+      "sm90_ptx_sha256": "06949bddd627d7ac237952ce9171612acf22dead2f9cc3a24a80346d94def0b1",
+      "sm90_hash10": "06949bddd6",
+      "sm80_ptx_file": "cubic_spline_conservative_force_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 2443,
+      "sm80_ptx_sha256": "543ad9610f0ae74cdeeceeda2829ca77feaac164434961d881d7fd640b8312ca"
+    },
+    "cubic_spline_nonconservative_buggy_fp32": {
+      "cu_file": "cubic_spline_nonconservative_buggy_fp32.cu",
+      "cu_sha256": "2479b27d3e4f76a0e51e9c249c660a4d9b245dad5eeb4185f3198f92cd466501",
+      "sm90_ptx_file": "cubic_spline_nonconservative_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 2415,
+      "sm90_ptx_sha256": "04cba0d2ef910cb777592aa78514caffc36b7c4724d2612ca921e4ccb8710786",
+      "sm90_hash10": "04cba0d2ef",
+      "sm80_ptx_file": "cubic_spline_nonconservative_buggy_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 2415,
+      "sm80_ptx_sha256": "e6f3b07a4ff68b1dab12673c59b5a8ac752f38b2e59b36ab369ade2d242781a3"
+    },
+    "jepa_m1_ternary_energy_int64": {
+      "cu_file": "jepa_m1_ternary_energy_int64.cu",
+      "cu_sha256": "afbfadb4d39880b0bab6f363212a49e433b9fb4f28f453f2cce233cc9c643e5d",
+      "sm90_ptx_file": "jepa_m1_ternary_energy_int64.sm90.ptx",
+      "sm90_ptx_bytes": 4023,
+      "sm90_ptx_sha256": "0a1696d08f4d7b32bdf461bd5a5c8a0f904717bd1ad370554d8be93b318f56f4",
+      "sm90_hash10": "0a1696d08f",
+      "sm80_ptx_file": "jepa_m1_ternary_energy_int64.sm80.ptx",
+      "sm80_ptx_bytes": 4023,
+      "sm80_ptx_sha256": "4b8aee2ffefd1275ddf5ff51bfccd2b74180bc296b202553a4bf485761841e8a"
+    },
+    "jepa_m1_ternary_buggy_int8_wrap": {
+      "cu_file": "jepa_m1_ternary_buggy_int8_wrap.cu",
+      "cu_sha256": "3d7f0cf2649f620bbe5fa5f5ec80b4bf4ebcd38c2d2757f75dc2929be5ab1138",
+      "sm90_ptx_file": "jepa_m1_ternary_buggy_int8_wrap.sm90.ptx",
+      "sm90_ptx_bytes": 4347,
+      "sm90_ptx_sha256": "1358c532cf7bb9ae4a4967f3e7db4d7e48616fd1a29935008f23b413103f08c2",
+      "sm90_hash10": "1358c532cf",
+      "sm80_ptx_file": "jepa_m1_ternary_buggy_int8_wrap.sm80.ptx",
+      "sm80_ptx_bytes": 4347,
+      "sm80_ptx_sha256": "428ab3c2587e98b9c32e69d83cb33183dc19ab3006cb47d33a35249fc22f3a66"
+    },
+    "tf32x3_multisplit_force_dot4_fp32": {
+      "cu_file": "tf32x3_multisplit_force_dot4_fp32.cu",
+      "cu_sha256": "c4d0294f0e0450cc972f79c26d99df2a0aada494411e0bf079dca6f7de29b302",
+      "sm90_ptx_file": "tf32x3_multisplit_force_dot4_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 2994,
+      "sm90_ptx_sha256": "5b82195d7c7f791612827bbdc1b35805db303755242bf6978e6c731039c28c06",
+      "sm90_hash10": "5b82195d7c",
+      "sm80_ptx_file": "tf32x3_multisplit_force_dot4_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 2994,
+      "sm80_ptx_sha256": "366e227e716c6b8da0d9dd103513b4f4c14ca483fce832dcda5ed1cca61b809d"
+    },
+    "tf32_onepass_trunc_buggy_fp32": {
+      "cu_file": "tf32_onepass_trunc_buggy_fp32.cu",
+      "cu_sha256": "bed0700ad65873173337759b5101217291583ad525971eb3f652dbf68623f6de",
+      "sm90_ptx_file": "tf32_onepass_trunc_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 1900,
+      "sm90_ptx_sha256": "a09325a5fee55fad9f0ccbff8b18f660072ed8be5ff159bcde692278a5bd36d0",
+      "sm90_hash10": "a09325a5fe",
+      "sm80_ptx_file": "tf32_onepass_trunc_buggy_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 1900,
+      "sm80_ptx_sha256": "fb7bfad84f8518ffd09b74a5c2910dbd6bc523a395640d940c0f0cbba533a5ca"
+    },
+    "jet_hermite_receiver_gather_fp64": {
+      "cu_file": "jet_hermite_receiver_gather_fp64.cu",
+      "cu_sha256": "129dce7a11bc09c6fb19d534a1906d455c544a3257f318fd7e7411a3c4d556d9",
+      "sm90_ptx_file": "jet_hermite_receiver_gather_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 3450,
+      "sm90_ptx_sha256": "86b05edb007e8788318e06b33b616e06acdabe0a11037bd60d95d8d15fd7430f",
+      "sm90_hash10": "86b05edb00",
+      "sm80_ptx_file": "jet_hermite_receiver_gather_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 3450,
+      "sm80_ptx_sha256": "feaeed61509e7353e9a997e1484bf39b599562cb837a1009852f6b394fe2ce86"
+    },
+    "jet_hermite_int32_stride_buggy_fp64": {
+      "cu_file": "jet_hermite_int32_stride_buggy_fp64.cu",
+      "cu_sha256": "9926c9cfe7331c7c9c17b67ae7a9e5f233635afafedae23a24a164e804b51d27",
+      "sm90_ptx_file": "jet_hermite_int32_stride_buggy_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 3521,
+      "sm90_ptx_sha256": "7d1164656b16c0af6aa9df77f55b4da34be796d8b6a6f161becf7a1638e2bfa2",
+      "sm90_hash10": "7d1164656b",
+      "sm80_ptx_file": "jet_hermite_int32_stride_buggy_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 3521,
+      "sm80_ptx_sha256": "eb62570f810668dd15b3147af09b4bf65dfc67b21e895e2a547def896e79b270"
+    }
+  },
+  "formal_witness_checks": {
+    "spline_witness_exact_force_ev_per_a": -3.0,
+    "spline_witness_bug_force_ev_per_a": -2.0,
+    "spline_witness_error_ev_per_a": 1.0,
+    "jepa_witness_exact_energy": 65536,
+    "jepa_witness_int8_bug_energy": 0,
+    "tf32x3_witness_error_ev_per_a": 2.384185791015625e-07,
+    "tf32_onepass_witness_error_ev_per_a": 0.0019533634185791016,
+    "hermite_int64_offset_elements": 2147483648,
+    "hermite_int32_wrapped_offset_elements": -2147483648
+  },
+  "experiment_c_cubic_spline_conservative_force": {
+    "n_frames": 10000,
+    "inv_dr_per_angstrom": 2.0,
+    "fp64_max_energy_error_ev": 1.223647132740919e-15,
+    "fp64_max_force_error_ev_per_a": 3.581783130649714e-15,
+    "buggy_fp32_witness_force_error_ev_per_a": 1.0,
+    "buggy_fp32_max_force_error_ev_per_a": 3.9300567736721064,
+    "buggy_fp32_rms_force_error_ev_per_a": 1.0512227242649406,
+    "buggy_fp32_frames_exceeding_5e6_gate": 9978,
+    "gate_passed": true
+  },
+  "experiment_d_jepa_m1_ternary_epistemic_head": {
+    "n_frames": 10000,
+    "tau_energy_threshold": 1000,
+    "kept_frames_exact": 2,
+    "refused_ood_frames_exact": 9998,
+    "int64_exact_energy_mismatches": 0,
+    "int64_refused_zero_mutation_violations": 0,
+    "buggy_int8_witness_true_energy": 65536,
+    "buggy_int8_witness_wrapped_energy": 0,
+    "buggy_int8_false_keeps_on_refused_ood": 11,
+    "gate_passed": true
+  },
+  "experiment_e_tf32x3_multisplit_vs_onepass_tf32": {
+    "n_frames": 10000,
+    "relaxation_safe_force_gate_ev_per_a": 4.5e-06,
+    "tf32x3_max_force_error_ev_per_a": 5.820457005256685e-07,
+    "tf32x3_rms_force_error_ev_per_a": 9.617723260698435e-08,
+    "tf32_onepass_witness_error_ev_per_a": 0.0019533634185791016,
+    "tf32_onepass_max_force_error_ev_per_a": 0.0020293669649404933,
+    "tf32_onepass_rms_force_error_ev_per_a": 0.00046062419813689987,
+    "tf32_onepass_frames_exceeding_4p5e6_gate": 9905,
+    "analytical_hessian_error_tf32x3_ev_per_a2": 0.0001968032335249003,
+    "analytical_hessian_error_tf32_onepass_h0p01_ev_per_a2": 0.20327002982738265,
+    "hessian_precision_gain_x": 1032.859197415901,
+    "gate_passed": true
+  },
+  "experiment_f_jet_hermite_receiver_sorted_and_int64_stride": {
+    "n_frames": 10000,
+    "fp64_max_node_gather_error_ev_per_a": 3.665855750531909e-15,
+    "bitwise_run_to_run_max_diff": 0.0,
+    "atomic_add_count": 0,
+    "foundation_model_int32_overflow_thresholds": [
+      {
+        "model_family": "eSEN / UMA-L",
+        "channels": 256,
+        "l_max": 6,
+        "avg_neighbors": 40,
+        "per_atom_edge_floats": 501760,
+        "max_safe_atoms_int32": 4279
+      },
+      {
+        "model_family": "Orb-v3-conservative-inf",
+        "channels": 1024,
+        "l_max": 0,
+        "avg_neighbors": 60,
+        "per_atom_edge_floats": 61440,
+        "max_safe_atoms_int32": 34952
+      },
+      {
+        "model_family": "MACE-MP-0-L",
+        "channels": 128,
+        "l_max": 2,
+        "avg_neighbors": 40,
+        "per_atom_edge_floats": 46080,
+        "max_safe_atoms_int32": 46603
+      },
+      {
+        "model_family": "PET-OAM-XL",
+        "channels": 640,
+        "l_max": 0,
+        "avg_neighbors": 40,
+        "per_atom_edge_floats": 25600,
+        "max_safe_atoms_int32": 83886
+      }
+    ],
+    "gate_passed": true
+  }
+}

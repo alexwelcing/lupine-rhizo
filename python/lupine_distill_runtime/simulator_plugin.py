@@ -11,6 +11,7 @@ coordinate privacy (SHA-256 structure commitments only; zero raw coordinates).
 from __future__ import annotations
 
 import copy
+import contextlib
 import hashlib
 import json
 import math
@@ -28,6 +29,39 @@ SIMULATOR_DURABLE_TASK_ID = "simulator-comparison-audit@v1"
 SIMULATOR_DURABLE_ENTRYPOINT = "lupine.simulator.side_by_side_comparison_v1"
 
 EV_PER_A3_TO_GPA = 160.2176634
+
+# Signed 32-bit flat edge-feature index overflow atom thresholds (N_atoms * z_bar * C * (L_max+1)^2 >= 2^31)
+# certified by TensorLean sm_90 PTX proofs:
+# - jet_hermite_receiver_gather_fp64@sm90_86b05edb00 (VERIFIED_PTX, 64-bit edge_stride)
+# - jet_hermite_int32_stride_buggy_fp64@sm90_7d1164656b (REFUTED_COUNTEREXAMPLE, signed int32 wraparound)
+FOUNDATION_INT32_STRIDE_ATOM_LIMITS: dict[str, int] = {
+    "esen": 4279,
+    "uma": 4279,
+    "orb": 34952,
+    "mace": 46603,
+    "mace_off": 46603,
+    "sevennet": 46603,
+    "nequix": 46603,
+    "upet": 83886,
+    "pet": 83886,
+    "grace": 83886,
+}
+
+EDGE_INDEX_FIELD_NAMES: tuple[str, ...] = (
+    "edge_index",
+    "neighbor_indices",
+    "neighbors",
+    "sender",
+    "receiver",
+    "senders",
+    "receivers",
+    "mapping",
+    "cell_shifts_idx",
+    "system_idx",
+    "batch",
+    "row",
+    "col",
+)
 
 PluginMode = Literal["passive", "active"]
 ProblemProfile = Literal[
@@ -440,6 +474,199 @@ def resolve_open_weights_model(
             return rec
     known = ", ".join(m["model_id"] for m in OPEN_WEIGHTS_MODEL_CATALOG)
     raise ValueError(f"Unknown open-weights model {model_name!r}. Registered open models: {known}")
+
+
+def resolve_int32_stride_atom_limit(model_name: str = "grace-2l-oam-l") -> tuple[str, int]:
+    """Return (resolved_family, int32_overflow_atom_limit) for an atomistic MLIP checkpoint."""
+    norm = (model_name or "grace-2l-oam-l").strip().lower().replace("_", "-")
+    for entry in OPEN_WEIGHTS_MODEL_CATALOG:
+        aliases = tuple(a.lower().replace("_", "-") for a in entry.get("aliases", ()))
+        ckpt = str(entry["checkpoint"]).lower().replace("_", "-")
+        if norm == entry["model_id"] or norm == ckpt or norm in aliases or entry["model_id"] in norm:
+            fam = str(entry["family"])
+            return fam, int(FOUNDATION_INT32_STRIDE_ATOM_LIMITS.get(fam, 46603))
+    if "esen" in norm:
+        return "esen", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["esen"]
+    if "uma" in norm:
+        return "uma", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["uma"]
+    if "orb" in norm:
+        return "orb", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["orb"]
+    if "sevennet" in norm or "7net" in norm:
+        return "sevennet", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["sevennet"]
+    if "nequix" in norm:
+        return "nequix", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["nequix"]
+    if "upet" in norm or "pet" in norm:
+        return "upet", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["upet"]
+    if "grace" in norm:
+        return "grace", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["grace"]
+    if "mace-off" in norm:
+        return "mace_off", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["mace_off"]
+    if "mace" in norm:
+        return "mace", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["mace"]
+    return "mace", FOUNDATION_INT32_STRIDE_ATOM_LIMITS["mace"]
+
+
+def _promote_single_index_buffer_to_int64(val: Any) -> tuple[Any, bool]:
+    """Promote a single 32-bit integer NumPy array or PyTorch tensor to 64-bit int64."""
+    if isinstance(val, np.ndarray):
+        if val.dtype in (np.int32, np.uint32):
+            return val.astype(np.int64, copy=False), True
+        return val, False
+    dtype_attr = getattr(val, "dtype", None)
+    if dtype_attr is not None:
+        dtype_str = str(dtype_attr).lower()
+        if ("int32" in dtype_str or "uint32" in dtype_str) and hasattr(val, "to"):
+            import sys
+
+            torch_mod = sys.modules.get("torch")
+            if torch_mod is not None and hasattr(torch_mod, "int64"):
+                return val.to(torch_mod.int64), True
+    return val, False
+
+
+def promote_edge_indices_to_int64(obj: Any) -> tuple[Any, int]:
+    """Promote 32-bit edge/neighbor index buffers on a TorchSim SimState or graph dict to int64.
+
+    Eliminates signed 32-bit flat edge-stride wraparound (``jet_hermite_int32_stride_buggy_fp64``
+    at ``sm90_7d1164656b``) in favor of certified 64-bit edge-stride addressing
+    (``jet_hermite_receiver_gather_fp64`` at ``sm90_86b05edb00``).
+    """
+    promoted = 0
+    if obj is None:
+        return obj, 0
+    if isinstance(obj, dict):
+        for key in EDGE_INDEX_FIELD_NAMES:
+            if key in obj and obj[key] is not None:
+                new_val, changed = _promote_single_index_buffer_to_int64(obj[key])
+                if changed:
+                    obj[key] = new_val
+                    promoted += 1
+        return obj, promoted
+    for key in EDGE_INDEX_FIELD_NAMES:
+        if hasattr(obj, key):
+            cur_val = getattr(obj, key)
+            if cur_val is not None:
+                new_val, changed = _promote_single_index_buffer_to_int64(cur_val)
+                if changed:
+                    setattr(obj, key, new_val)
+                    promoted += 1
+    return obj, promoted
+
+
+def _detect_torch_allow_tf32() -> bool:
+    """Inspect whether PyTorch CUDA matmul / cuDNN one-pass TF32 is currently enabled."""
+    import sys
+
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return False
+    backends = getattr(torch_mod, "backends", None)
+    cuda_be = getattr(backends, "cuda", None)
+    matmul_be = getattr(cuda_be, "matmul", None)
+    cudnn_be = getattr(backends, "cudnn", None)
+    matmul_tf32 = bool(getattr(matmul_be, "allow_tf32", False))
+    cudnn_tf32 = bool(getattr(cudnn_be, "allow_tf32", False))
+    return bool(matmul_tf32 or cudnn_tf32)
+
+
+def _disable_torch_onepass_tf32() -> bool:
+    """Disable one-pass 10-bit-mantissa TF32 Tensor-Core truncation in PyTorch if loaded."""
+    import sys
+
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return False
+    changed = False
+    backends = getattr(torch_mod, "backends", None)
+    cuda_be = getattr(backends, "cuda", None)
+    matmul_be = getattr(cuda_be, "matmul", None)
+    cudnn_be = getattr(backends, "cudnn", None)
+    if matmul_be is not None and getattr(matmul_be, "allow_tf32", False):
+        matmul_be.allow_tf32 = False
+        changed = True
+    if cudnn_be is not None and getattr(cudnn_be, "allow_tf32", False):
+        cudnn_be.allow_tf32 = False
+        changed = True
+    if hasattr(torch_mod, "set_float32_matmul_precision"):
+        with contextlib.suppress(Exception):
+            if (
+                hasattr(torch_mod, "get_float32_matmul_precision")
+                and torch_mod.get_float32_matmul_precision() != "highest"
+            ):
+                changed = True
+            torch_mod.set_float32_matmul_precision("highest")
+    return changed
+
+
+def audit_open_backend_ptx_hazards(
+    *,
+    atom_count: int,
+    model_name: str = "grace-2l-oam-l",
+    problem_profile: str = "relaxation",
+    target_fmax_ev_per_a: float = 0.001,
+    allow_tf32: bool | None = None,
+    precision_label: str = "",
+    edge_index_dtype: str = "int64",
+    batch_structures: int = 1,
+) -> dict[str, Any]:
+    """Audit open MLIP backend configurations against TensorLean Phase 2 sm_90 PTX T4 hazards."""
+    resolved_profile, _, _, _, _ = resolve_problem_profile(problem_profile)
+    family, atom_limit = resolve_int32_stride_atom_limit(model_name)
+    effective_atoms = max(1, int(atom_count)) * max(1, int(batch_structures))
+    exceeds_int32_limit = effective_atoms >= atom_limit
+    norm_edge_dtype = str(edge_index_dtype or "int64").strip().lower()
+    is_int32_edge_dtype = "int32" in norm_edge_dtype or "uint32" in norm_edge_dtype
+    int32_stride_hazard = bool(exceeds_int32_limit and is_int32_edge_dtype)
+
+    prec_norm = str(precision_label or "").strip().lower()
+    is_explicit_high_prec = (
+        "float64" in prec_norm
+        or "fp64" in prec_norm
+        or "tf32x3" in prec_norm
+        or "float32-highest" in prec_norm
+    )
+    if allow_tf32 is None:
+        tf32_active = (not is_explicit_high_prec) and (
+            ("tf32" in prec_norm and "tf32x3" not in prec_norm) or _detect_torch_allow_tf32()
+        )
+    else:
+        tf32_active = bool(allow_tf32) and (not is_explicit_high_prec)
+
+    tight_force_or_curvature_gate = resolved_profile in (
+        "relaxation",
+        "neb_barrier",
+        "elastic_strain",
+    ) and float(target_fmax_ev_per_a) <= 0.005
+    tf32_stall_hazard = bool(tf32_active and tight_force_or_curvature_gate)
+
+    flags: list[str] = []
+    if int32_stride_hazard:
+        flags.append("t4_int32_edge_stride_overflow_risk")
+    if tf32_stall_hazard:
+        flags.append("t4_onepass_tf32_force_stall_risk")
+
+    return {
+        "model_family": family,
+        "problem_profile": resolved_profile,
+        "atom_count": int(atom_count),
+        "batch_structures": int(batch_structures),
+        "effective_atoms": int(effective_atoms),
+        "int32_stride_atom_limit": int(atom_limit),
+        "requires_int64_edge_stride": bool(exceeds_int32_limit),
+        "edge_index_dtype": norm_edge_dtype,
+        "int32_stride_hazard": int32_stride_hazard,
+        "onepass_tf32_active": bool(tf32_active),
+        "tf32_stall_hazard": tf32_stall_hazard,
+        "flags": flags,
+        "verified_ptx_certificates": [
+            "jet_hermite_receiver_gather_fp64@sm90_86b05edb00",
+            "tf32x3_multisplit_force_dot4_fp32@sm90_5b82195d7c",
+        ],
+        "refuted_bug_certificates": [
+            "jet_hermite_int32_stride_buggy_fp64@sm90_7d1164656b",
+            "tf32_onepass_trunc_buggy_fp32@sm90_a09325a5fe",
+        ],
+    }
 
 
 def _resolve_grace_checkpoint_target(entry: dict[str, Any]) -> str:
@@ -964,6 +1191,7 @@ class PotentialAdapter:
         self._upgrade_fn = upgrade_fn
         self.upgraded = False
         self.last_native_uq_gamma: float | None = None
+        self.promoted_int64_index_tensors: int = 0
 
     @classmethod
     def from_ase_calculator(
@@ -1042,6 +1270,9 @@ class PotentialAdapter:
             torch.set_default_dtype(dtype)
             try:
                 sim_state = atoms_to_state([atoms], device=device, dtype=dtype)
+                sim_state, promoted_n = promote_edge_indices_to_int64(sim_state)
+                if promoted_n and state["adapter"] is not None:
+                    state["adapter"].promoted_int64_index_tensors += promoted_n
                 if getattr(sim_state.positions, "requires_grad", False):
                     sim_state.positions = sim_state.positions.detach()
                 with torch.enable_grad():
@@ -1114,11 +1345,13 @@ class LupineTorchSimPlugin:
         integrator_name: str = "fire",
         thresholds: PluginThresholds | None = None,
         second_opinion: PotentialAdapter | None = None,
+        model_name: str = "grace-2l-oam-l",
     ) -> None:
         if mode not in ("passive", "active"):
             raise ValueError(f"mode must be 'passive' or 'active', got {mode!r}")
         self.adapter = adapter
         self.mode: PluginMode = mode
+        self.model_name = model_name
         (
             self.resolved_profile,
             self.primary_metric_key,
@@ -1128,6 +1361,7 @@ class LupineTorchSimPlugin:
         ) = resolve_problem_profile(problem_profile, integrator_name=integrator_name)
         self.thresholds = thresholds or PluginThresholds()
         self.second_opinion = second_opinion
+        self.last_ptx_guard_audit: dict[str, Any] | None = None
 
         self.frames: list[SimulatorFrameRecord] = []
         self.interventions: list[SimulatorIntervention] = []
@@ -1151,6 +1385,69 @@ class LupineTorchSimPlugin:
         if self.primary_metric_key == "born_min_eigen_gpa":
             return frame.born_min_eigen_gpa
         return frame.f_max_ev_per_a
+
+    def audit_ptx_guards(
+        self,
+        atoms_or_state: Any,
+        *,
+        edge_index_dtype: str | None = None,
+        allow_tf32: bool | None = None,
+        batch_structures: int = 1,
+    ) -> dict[str, Any]:
+        """Audit (and in ``active`` mode mitigate) Phase 2 open-backend int32 stride & one-pass TF32 hazards."""
+        if isinstance(atoms_or_state, int):
+            n_atoms = atoms_or_state
+            target_obj = None
+        elif hasattr(atoms_or_state, "__len__"):
+            n_atoms = len(atoms_or_state)
+            target_obj = atoms_or_state
+        else:
+            pos_attr = getattr(atoms_or_state, "positions", None)
+            n_atoms = int(pos_attr.shape[0]) if pos_attr is not None and hasattr(pos_attr, "shape") else 1
+            target_obj = atoms_or_state
+
+        inferred_dtype = edge_index_dtype
+        if inferred_dtype is None and target_obj is not None:
+            for key in EDGE_INDEX_FIELD_NAMES:
+                val = target_obj.get(key) if isinstance(target_obj, dict) else getattr(target_obj, key, None)
+                if val is not None and hasattr(val, "dtype"):
+                    inferred_dtype = str(val.dtype)
+                    break
+        if inferred_dtype is None:
+            inferred_dtype = "int64"
+
+        audit = audit_open_backend_ptx_hazards(
+            atom_count=n_atoms,
+            model_name=self.model_name,
+            problem_profile=self.resolved_profile,
+            target_fmax_ev_per_a=self.thresholds.target_fmax_ev_per_a,
+            allow_tf32=allow_tf32,
+            precision_label=self.adapter.precision_label,
+            edge_index_dtype=inferred_dtype,
+            batch_structures=batch_structures,
+        )
+        mitigations: list[str] = []
+        if self.mode == "active":
+            if target_obj is not None:
+                _, promoted_n = promote_edge_indices_to_int64(target_obj)
+                if promoted_n > 0:
+                    self.adapter.promoted_int64_index_tensors += promoted_n
+                    audit["edge_index_dtype"] = "int64"
+                    audit["int32_stride_hazard"] = False
+                    audit["flags"] = [
+                        f for f in audit["flags"] if f != "t4_int32_edge_stride_overflow_risk"
+                    ]
+                    mitigations.append(f"promoted_{promoted_n}_edge_index_buffers_to_int64")
+            if audit["tf32_stall_hazard"] and _disable_torch_onepass_tf32():
+                audit["onepass_tf32_active"] = False
+                audit["tf32_stall_hazard"] = False
+                audit["flags"] = [
+                    f for f in audit["flags"] if f != "t4_onepass_tf32_force_stall_risk"
+                ]
+                mitigations.append("disabled_torch_onepass_tf32_matmul_and_cudnn")
+        audit["mitigations_applied"] = mitigations
+        self.last_ptx_guard_audit = audit
+        return audit
 
     def compute_ood_score(self, atoms: Any, forces: np.ndarray, r_min_a: float) -> float:
         """Compute calibrated OOD / CALM gamma / cross-model disagreement score."""
@@ -3499,7 +3796,9 @@ class LupineLiveHook:
             integrator_name=integrator_name,
             thresholds=thresholds,
             second_opinion=second_opinion,
+            model_name=model_label,
         )
+        self.plugin.audit_ptx_guards(atoms)
         self.model_label = model_label
         self.second_opinion_label = second_opinion_label
         self.hardware_label = hardware_label or detect_hardware_label("cuda")
@@ -3773,6 +4072,7 @@ class LupineLiveHook:
 
     def pareto_summary(self) -> dict[str, Any]:
         total = max(1, self.fast_kernel_steps + self.escalated_fp64_steps)
+        ptx_audit = self.plugin.last_ptx_guard_audit or self.plugin.audit_ptx_guards(self.atoms)
         return {
             "total_steps": self.fast_kernel_steps + self.escalated_fp64_steps,
             "fast_kernel_steps": self.fast_kernel_steps,
@@ -3782,6 +4082,8 @@ class LupineLiveHook:
             "active_precision_label": self.adapter.precision_label,
             "interventions_count": len(self.plugin.interventions),
             "counterfactual_fp32_erasures_prevented": self._counterfactual_fp32_erasures,
+            "promoted_int64_index_tensors": int(self.adapter.promoted_int64_index_tensors),
+            "ptx_guard_audit": ptx_audit,
         }
 
     def to_comparison_bundle(self) -> dict[str, Any]:

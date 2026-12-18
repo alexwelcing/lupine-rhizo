@@ -73,7 +73,7 @@ Ta (BCC, NM) & $266.3$ / $158.2$ / $87.4$ & $3.326$ & $247.5$ / $171.4$ / $40.2$
 
 \begin{table*}[htbp]
 \centering
-\caption{Phase~1 \texttt{TensorLean} (\texttt{arXiv:2612.05654v1}, Lean~\texttt{v4.34.1}, \texttt{0 sorry}, \texttt{0 Smt.trust}) formal verification and counterexample disproof of compiled NVIDIA Hopper \texttt{sm\_90} PTX assembly (\texttt{nvcc -O3 -arch=sm\_90 --fmad=false --ptx}) paired with 10,000-frame \texttt{NVIDIA A100-SXM4-80GB} execution across $10^5$-atom $\mathrm{Li_6PS_5Cl}$ barrier readout ($|E_{\mathrm{tot}}|=5.5{\times}10^5$\,eV) and sloppy hyper-ribbon \texttt{CALM} refusal ($\kappa(\mathbf{L})=4{\times}10^8$, $\tau^2=9.0$). Certificate SHA-256: \texttt{853d073a02d2fec7}.}
+\caption{Complete 12-kernel \texttt{TensorLean} (\texttt{arXiv:2612.05654v1}, Lean~\texttt{v4.34.1}, \texttt{0 sorry}, \texttt{0 Smt.trust}) formal verification (6 \textbf{VERIFIED PTX}) and counterexample disproof (6 \textbf{REFUTED}) of compiled NVIDIA Hopper \texttt{sm\_90} PTX assembly (\texttt{nvcc -O3 -arch=sm\_90 --fmad=false --ptx}) paired with 10,000-frame \texttt{NVIDIA A100} execution across Phase~1 ($10^5$-atom $\mathrm{Li_6PS_5Cl}$ readout \& sloppy \texttt{CALM} refusal), Phase~1b ($C^2$ conservative spline \& 1.58-bit ternary \texttt{JEPA} $\mathcal{M}_1$), and Phase~2 (\texttt{TF32x3} vs.\ one-pass \texttt{TF32} \& receiver-sorted \texttt{int64} Hermite gather). Certificate SHA-256: \texttt{b0258c30d5e4b753}.}
 \label{tab:tensorleanptx}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lllll@{}}
@@ -84,6 +84,14 @@ Compiled CUDA Kernel & \texttt{sm\_90} PTX Digest & \texttt{TensorLean} Verdict 
 \texttt{mlip\_supercell\_tree\_readout\_buggy\_fp32} & \texttt{sm90\_1e29247ffb} (3851\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Erases $62.5 \to 0.0$\,meV ($11.22{\times}$ rate) & $119.20$\,meV max ($2,455/10{,}000 > 40$\,meV) \\
 \texttt{calm\_prewhitened\_refusal\_fp64} & \texttt{sm90\_0bd0fa6e02} (4409\,B) & \textbf{VERIFIED PTX} + 0-Mut.\ & $|\Delta D^2| \le 9.16{\times}10^{-4} < 10^{-3}$; 0-write refuse & $1.50e-07$ max; $0/10{,}000$ mismatch; $0/6,835$ mut.\ \\
 \texttt{calm\_prewhitened\_refusal\_buggy\_fp32} & \texttt{sm90\_393f87de9e} (4285\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Collapses OOD $D^2 = 9.132 \to 0.25$ & $3,712/6,835$ (54.31\%) silent OOD leaks \\
+\texttt{cubic\_spline\_conservative\_force\_fp64} & \texttt{sm90\_06949bddd6} (2443\,B) & \textbf{VERIFIED PTX} ($F = -\partial_r E$) & $|\Delta E| \le 10^{-8}$\,eV, $|\Delta F| \le 10^{-7}$\,eV/\AA{} & $3.58e-15$\,eV/\AA{} max ($0$ work drift) \\
+\texttt{cubic\_spline\_nonconservative\_buggy\_fp32} & \texttt{sm90\_04cba0d2ef} (2415\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Cubic deriv.\ $3 \to 2$ ($|\Delta F| = 1.0$\,eV/\AA{}) & $3.93$\,eV/\AA{} max ($9,978/10{,}000$ corrupt) \\
+\texttt{jepa\_m1\_ternary\_energy\_int64} & \texttt{sm90\_0a1696d08f} (4023\,B) & \textbf{VERIFIED PTX} + 0-Mut.\ & Exact $\tilde{W}\in\{-1,0,+1\}$ $\mathcal{E}_\psi$ ($0$ tol) & $0/10{,}000$ mismatch; $0/9,998$ refused mut.\ \\
+\texttt{jepa\_m1\_ternary\_buggy\_int8\_wrap} & \texttt{sm90\_1358c532cf} (4347\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & \texttt{bfe.s64} 8-bit wrap $256 \to 0$ ($\mathcal{E}_\psi: 65{,}536 \to 0$) & $11$ false OOD keeps on $\mathcal{E}_\psi > 10^3$ \\
+\texttt{tf32x3\_multisplit\_force\_dot4\_fp32} & \texttt{sm90\_5b82195d7c} (2994\,B) & \textbf{VERIFIED PTX} (\texttt{TF32x3}) & $|\Delta F| \le 3.0{\times}10^{-6} < 4.5{\times}10^{-6}$\,eV/\AA{} & $5.82e-07$\,eV/\AA{} max ($1032.9{\times}$ Hessian) \\
+\texttt{tf32\_onepass\_trunc\_buggy\_fp32} & \texttt{sm90\_a09325a5fe} (1900\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & 10-bit \texttt{TF32} $|\Delta F| = 1.95{\times}10^{-3}$\,eV/\AA{} ($434{\times}$ gate) & $9,905/10{,}000$ stall frames ($0.203$\,eV/\AA{}$^2$ $\Delta H$) \\
+\texttt{jet\_hermite\_receiver\_gather\_fp64} & \texttt{sm90\_86b05edb00} (3450\,B) & \textbf{VERIFIED PTX} (0-\texttt{atomicAdd}) & 64-bit $N\cdot S < 2^{62}$, $|\Delta g| \le 10^{-6}$\,eV/\AA{} & $3.67e-15$\,eV/\AA{} max ($0.0$ run-to-run diff) \\
+\texttt{jet\_hermite\_int32\_stride\_buggy\_fp64} & \texttt{sm90\_7d1164656b} (3521\,B) & \textbf{REFUTED} (\texttt{BugDisproof}) & Signed \texttt{int32} $4\cdot 2^{29} \to -2^{31}$ ($4.0 \to 0.0$) & Wraps at $4{,}279$ (eSEN), $34{,}952$ (Orb), $46{,}603$ (MACE), $83{,}886$ (PET) \\
 \bottomrule
 \end{tabular}%
 }

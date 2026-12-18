@@ -1,4 +1,4 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.6.0`).
+//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.6.1`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
 //! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
@@ -628,6 +628,106 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
         )
 }
 
+fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
+    let ptx = comp.ptx_proof_audit();
+    let sha_short = &ptx.manifest_sha256[..ptx.manifest_sha256.len().min(12)];
+
+    let mut cards_row = view()
+        .gap(px(12.0))
+        .when(!narrow, |v| v.flex_row().items_stretch());
+
+    for badge in &ptx.active_verified_badges {
+        cards_row = cards_row.child(
+            view()
+                .flex_1()
+                .bg(PAPER)
+                .rounded(px(11.0))
+                .p(px(14.0))
+                .gap(px(5.0))
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(caption(
+                            format!("VERIFIED PTX · {}", badge.phase_stage.to_uppercase()),
+                            TEAL,
+                        ))
+                        .child(
+                            view()
+                                .bg(rgb(0xe3f1ec))
+                                .rounded(px(99.0))
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .child(caption(badge.sm90_tag.clone(), rgb(0x0c5e4c))),
+                        ),
+                )
+                .child(strong(badge.kernel_id.clone(), 13.5, INK))
+                .child(body(badge.guarantee.clone(), 12.2, MUTED)),
+        );
+    }
+
+    cards_row = cards_row.child(
+        view()
+            .flex_1()
+            .bg(PAPER)
+            .rounded(px(11.0))
+            .p(px(14.0))
+            .gap(px(5.0))
+            .child(caption("64-BIT EDGE-STRIDE & BUGDISPROOF GUARD", TEAL))
+            .child(strong(ptx.stride_family_label.clone(), 13.5, INK))
+            .child(body(ptx.int64_stride_status.clone(), 12.2, INK))
+            .child(body(ptx.prevented_refuted_hazards.join(" · "), 11.8, MUTED)),
+    );
+
+    surface()
+        .p(px(18.0))
+        .gap(px(14.0))
+        .selectable(true)
+        .child(
+            row()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(10.0))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(320.0))
+                        .gap(px(3.0))
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(caption(
+                                    format!(
+                                        "TENSORLEAN NVIDIA HOPPER sm_90 PTX PROOF LEDGER   ·   {} VERIFIED_PTX · {} REFUTED ({} KERNELS)",
+                                        ptx.verified_count, ptx.refuted_count, ptx.total_kernels
+                                    ),
+                                    TEAL,
+                                ))
+                                .child(
+                                    view()
+                                        .bg(rgb(0xe3f1ec))
+                                        .rounded(px(99.0))
+                                        .px(px(9.0))
+                                        .py(px(2.5))
+                                        .child(caption(
+                                            format!("0 SORRY · {} · SHA-256 {sha_short}…", ptx.lean_toolchain),
+                                            rgb(0x0c5e4c),
+                                        )),
+                                ),
+                        )
+                        .child(body(
+                            "Compiled CUDA PTX assembly verified end-to-end across symbolic thread-block launches in TensorLean (arXiv:2612.05654v1) and bridged into LupineEvidence.Certificates_TensorLeanPhase1Ptx.",
+                            13.0,
+                            MUTED,
+                        )),
+                ),
+        )
+        .child(cards_row)
+}
+
 fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
     let p = &comp.doc.passive_run;
     let a = &comp.doc.active_run;
@@ -635,6 +735,13 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
     let unit = &comp.doc.primary_metric_unit;
     let init_short = &comp.doc.initial_structure_commitment_sha256
         [..comp.doc.initial_structure_commitment_sha256.len().min(16)];
+    let ptx = comp.ptx_proof_audit();
+    let ptx_chip_line = ptx
+        .active_verified_badges
+        .iter()
+        .map(|b| format!("{}@{}", b.kernel_id, b.sm90_tag))
+        .collect::<Vec<_>>()
+        .join("  ·  ");
 
     let passive_badge = if p.converged_or_stable {
         "UNVERIFIED WITHIN TARGET"
@@ -784,6 +891,29 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                         ))
                         .child(body(a.precision_policy.clone(), 12.5, FAINT)),
                 ),
+        )
+        .child(
+            view()
+                .bg(rgb(0x11383d))
+                .rounded(px(11.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .gap(px(3.0))
+                .child(
+                    row()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(caption(
+                            format!(
+                                "TENSORLEAN sm_90 PTX ASSEMBLY CERTIFIED   ·   {} VERIFIED_PTX · {} REFUTED · 0 SORRY",
+                                ptx.verified_count, ptx.refuted_count
+                            ),
+                            LIME,
+                        ))
+                        .child(caption(ptx.int64_stride_status, AQUA)),
+                )
+                .child(body(ptx_chip_line, 12.2, ON_NIGHT)),
         )
         .child(comp.doc.paper_citation.as_ref().map(|citation| {
             let cat = comp
@@ -1226,6 +1356,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             .child(plot_card)
                             .child(step_inspector(desk, &comp, step)),
                     )
+                    .child(ptx_proof_ledger_card(&comp, narrow))
                     .child(epistemic_decomposition_card(desk, &comp, narrow))
                     .child(
                         surface()

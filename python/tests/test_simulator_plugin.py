@@ -8,19 +8,23 @@ from ase import Atoms
 from ase.build import bulk
 from ase.calculators.emt import EMT
 from lupine_distill_runtime.simulator_plugin import (
+    FOUNDATION_INT32_STRIDE_ATOM_LIMITS,
     SIMULATOR_COMPARISON_SCHEMA,
     LupineLiveHook,
     LupineTorchSimPlugin,
     PluginThresholds,
     PotentialAdapter,
     assert_no_raw_coordinates,
+    audit_open_backend_ptx_hazards,
     build_argyrodite_saddle_atoms,
     compare_torchsim_side_by_side,
     fp32_round_scalar,
     list_open_weights_models,
     list_torchsim_literature_presets,
     load_orb_calculator,
+    promote_edge_indices_to_int64,
     push_simulator_comparison_to_cloudflare,
+    resolve_int32_stride_atom_limit,
     resolve_open_weights_model,
     resolve_problem_profile,
 )
@@ -395,8 +399,8 @@ def test_neb_barrier_saddle_hyperplane_and_literature_preset_registry() -> None:
 def test_live_hook_async_background_streaming_and_counterfactual_shadow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ase.optimize import FIRE
     import lupine_distill_runtime.simulator_plugin as sp
+    from ase.optimize import FIRE
 
     pushed: list[tuple[str, dict[str, object]]] = []
 
@@ -512,3 +516,82 @@ def test_stream_live_side_by_side_relaxation_emits_incremental_checkpoints(
     assert cloud_pushes[-1].endswith("-final")
     assert bundle["active_run"]["final_primary_metric"] < bundle["passive_run"]["final_primary_metric"]
     assert bundle["summary"]["harmful_interventions"] == 0
+
+
+@pytest.mark.unit
+def test_phase2_ptx_int32_stride_and_tf32_guards_detect_and_mitigate_hazards() -> None:
+    # 1. Exact foundation int32 stride wraparound thresholds match TensorLean Phase 2 sm_90 proofs
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["esen"] == 4279
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["uma"] == 4279
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["orb"] == 34952
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["mace"] == 46603
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["upet"] == 83886
+    assert FOUNDATION_INT32_STRIDE_ATOM_LIMITS["grace"] == 83886
+    assert resolve_int32_stride_atom_limit("mace-mpa-0") == ("mace", 46603)
+    assert resolve_int32_stride_atom_limit("pet-mad-s-1.6.0") == ("upet", 83886)
+    assert resolve_int32_stride_atom_limit("eSEN-30M-OAM") == ("esen", 4279)
+
+    # 2. An 86-structure TorchSim batch of 50-atom supercells (4,300 effective atoms >= 4,279)
+    # wraps signed int32 flat edge pointers in eSEN/UMA-L and stalls under one-pass TF32
+    hazard_audit = audit_open_backend_ptx_hazards(
+        atom_count=50,
+        batch_structures=86,
+        model_name="eSEN-30M-OAM",
+        problem_profile="relaxation",
+        target_fmax_ev_per_a=0.001,
+        allow_tf32=True,
+        precision_label="float32-high (TF32)",
+        edge_index_dtype="int32",
+    )
+    assert hazard_audit["effective_atoms"] == 4300
+    assert hazard_audit["requires_int64_edge_stride"] is True
+    assert hazard_audit["int32_stride_hazard"] is True
+    assert hazard_audit["tf32_stall_hazard"] is True
+    assert "t4_int32_edge_stride_overflow_risk" in hazard_audit["flags"]
+    assert "t4_onepass_tf32_force_stall_risk" in hazard_audit["flags"]
+    assert (
+        "jet_hermite_receiver_gather_fp64@sm90_86b05edb00"
+        in hazard_audit["verified_ptx_certificates"]
+    )
+    assert (
+        "tf32x3_multisplit_force_dot4_fp32@sm90_5b82195d7c"
+        in hazard_audit["verified_ptx_certificates"]
+    )
+
+    # 3. promote_edge_indices_to_int64 converts int32/uint32 graph buffers on SimState & dicts
+    graph_dict = {
+        "edge_index": np.array([[0, 1, 2], [1, 2, 0]], dtype=np.int32),
+        "neighbors": np.array([1, 2, 0], dtype=np.uint32),
+        "weights": np.array([0.5, 0.5, 0.5], dtype=np.float64),
+    }
+    promoted_dict, count_dict = promote_edge_indices_to_int64(graph_dict)
+    assert count_dict == 2
+    assert promoted_dict["edge_index"].dtype == np.int64
+    assert promoted_dict["neighbors"].dtype == np.int64
+    assert promoted_dict["weights"].dtype == np.float64
+
+    class _DummySimState:
+        def __init__(self) -> None:
+            self.positions = np.zeros((47000, 3), dtype=np.float32)
+            self.row = np.arange(47000, dtype=np.int32)
+            self.col = np.arange(47000, dtype=np.int32)
+
+    dummy_state = _DummySimState()
+    adapter = PotentialAdapter.from_ase_calculator(EMT(), precision_label="float32-high (TF32)")
+    passive_plugin = LupineTorchSimPlugin(
+        adapter, mode="passive", problem_profile="relaxation", model_name="mace-mpa-0"
+    )
+    passive_audit = passive_plugin.audit_ptx_guards(dummy_state, allow_tf32=True)
+    assert passive_audit["int32_stride_hazard"] is True
+    assert dummy_state.row.dtype == np.int32
+
+    active_plugin = LupineTorchSimPlugin(
+        adapter, mode="active", problem_profile="relaxation", model_name="mace-mpa-0"
+    )
+    active_audit = active_plugin.audit_ptx_guards(dummy_state, allow_tf32=False)
+    assert active_audit["int32_stride_hazard"] is False
+    assert active_audit["edge_index_dtype"] == "int64"
+    assert dummy_state.row.dtype == np.int64
+    assert dummy_state.col.dtype == np.int64
+    assert adapter.promoted_int64_index_tensors == 2
+    assert "promoted_2_edge_index_buffers_to_int64" in active_audit["mitigations_applied"]

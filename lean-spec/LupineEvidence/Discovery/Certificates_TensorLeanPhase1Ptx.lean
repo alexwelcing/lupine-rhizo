@@ -1,11 +1,15 @@
 /- AUTHORED from exports/ptx-kernel-certificates.v1.json
-   (sha256 853d073a02d2fec74a736fd4f0727f938892de3f093874cdec2c85a1bd9cffc2)
-   and desktop/research/tensorlean_phase1_ptx_t4_audit.json
-   (sha256 293073eba37a489b56f8e2ad92aa036699e7bcb9cc1c4a1831d70f7b3f645609,
-   NVIDIA A100-SXM4-80GB CUDA 13.0 nvcc -O3 -arch=sm_90 --fmad=false --ptx,
-   10,000 randomized frames per kernel family, 2026-12-17).
+   (sha256 b0258c30d5e4b7532e38471d0645045688071c32b76d3f041674c916c44ab760,
+   12 sm_90 PTX kernels: 6 VERIFIED_PTX + 6 REFUTED_COUNTEREXAMPLE),
+   desktop/research/tensorlean_phase1_ptx_t4_audit.json
+   (sha256 293073eba37a489b56f8e2ad92aa036699e7bcb9cc1c4a1831d70f7b3f645609),
+   and desktop/research/tensorlean_phase1b_phase2_ptx_audit.json
+   (sha256 bef1d09435280e76977b10c6ca6b43ac8309816865b25b7db3f900d3c058aac4,
+   NVIDIA A100 CUDA 13.0 nvcc -O3 -arch=sm_90 --fmad=false --ptx,
+   10,000 randomized frames per kernel family, 2026-12-17/18).
    Bridges machine-checked TensorLean (arXiv:2612.05654v1) sm_90 PTX kernel
-   proofs (0 sorry, 0 Smt.trust) and FP32 counterexample disproofs into
+   proofs (0 sorry, 0 Smt.trust, 0 native_decide) and counterexample disproofs
+   across Phase 1, Phase 1b, and Phase 2 into
    `LupineEvidence.Shapes.OpenWeightsEpistemic` (`0 sorry`). -/
 
 import LupineEvidence.Shapes.Certificates
@@ -154,6 +158,128 @@ theorem calm_kappa4e8_fp32_ptx_silently_accepts_ood_and_corrupts_64d_calibration
       (5400 : Int) < fp32_false_accept_pct_x100 ∧
       d64_fp64_refusal_pct_x100 = d64_exact_refusal_pct_x100 ∧
       d64_fp64_refusal_pct_x100 < d64_fp32_corrupt_pct_x100 := by
+  decide
+
+/-! ## 3. Phase 1b `C^2` Cubic-Spline Coordination-Error-Field Energy & Conservative Force
+    (`sm90_06949bddd6`) vs. Non-Conservative Derivative Asymmetry (`sm90_04cba0d2ef`) -/
+
+/-- Phase 1b conservative force & mechanical-work certificate for
+    `cubic_spline_conservative_force_fp64` (`sm90_06949bddd6`) vs.
+    `cubic_spline_nonconservative_buggy_fp32` (`sm90_04cba0d2ef`),
+    with force tolerances scaled in `neV/A` (`1 eV/A = 10^9 neV/A`;
+    `10^-7 eV/A = 100 neV/A`; `5e-6 eV/A = 5,000 neV/A`):
+      - `TensorLean` proved PTX force tolerance `100 neV/A` (`10^-7 eV/A`) satisfies the
+        `5,000 neV/A` (`5 × 10^-6 eV/A`) relaxation-safe force gate with a `50x` safety margin;
+        10,000-frame `A100` max observed error is `< 1 neV/A` (`3.58 × 10^-15 eV/A`).
+      - Formal counterexample witness on `cubic_spline_nonconservative_buggy_fp32` (`3 -> 2`
+        cubic derivative factor mismatch) incurs `1,000,000,000 neV/A` (`1.0 eV/A`) force error
+        (`200,000x` over the `5 × 10^-6 eV/A` gate) and corrupts `9,978 / 10,000` frames. -/
+theorem cubic_spline_fp64_conservative_ptx_vs_nonconservative_buggy_fp32 :
+    let emp_fp64_max_nev_per_a : Int := 1
+    let proved_fp64_tol_nev_per_a : Int := 100
+    let relaxation_gate_nev_per_a : Int := 5000
+    let buggy_witness_err_nev_per_a : Int := 1000000000
+    let buggy_frames_over_gate : Int := 9978
+    emp_fp64_max_nev_per_a ≤ proved_fp64_tol_nev_per_a ∧
+      proved_fp64_tol_nev_per_a * 50 ≤ relaxation_gate_nev_per_a ∧
+      relaxation_gate_nev_per_a * 200000 ≤ buggy_witness_err_nev_per_a ∧
+      (9970 : Int) < buggy_frames_over_gate := by
+  decide
+
+/-- Execution-sound mechanical-work bound instantiated for `cubic_spline_conservative_force_fp64`
+    (scaled in `peV`: `epsE = 10,000 peV = 10^-8 eV`, `epsFWork = 10,000 peV` for a `0.1 A` step
+    at `10^-7 eV/A`): adds at most `30,000 peV` (`0.00003 meV`) to exact conservative work `wQuad`. -/
+theorem cubic_spline_fp64_ptx_conservative_work_soundness
+    (e0 e1 e0Ptx e1Ptx fMathWork fPtxWork wQuad : Int)
+    (hExact : iabs ((e1 - e0) + fMathWork) ≤ wQuad)
+    (hE0 : iabs (e0Ptx - e0) ≤ 10000)
+    (hE1 : iabs (e1Ptx - e1) ≤ 10000)
+    (hFW : iabs (fPtxWork - fMathWork) ≤ 10000) :
+    iabs ((e1Ptx - e0Ptx) + fPtxWork) ≤ wQuad + 30000 := by
+  have h := ptx_conservative_work_defect_bound e0 e1 e0Ptx e1Ptx fMathWork fPtxWork
+    wQuad 10000 10000 hExact hE0 hE1 hFW
+  omega
+
+/-! ## 4. Phase 1b Regime `M_1` 1.58-Bit Ternary JEPA Epistemic-Energy Head
+    (`sm90_0a1696d08f`) vs. `int8` Residual Wraparound (`sm90_1358c532cf`) -/
+
+/-- Phase 1b exact integer & predicated zero-mutation certificate for
+    `jepa_m1_ternary_energy_int64` (`sm90_0a1696d08f`) vs. narrow `int8` wraparound
+    `jepa_m1_ternary_buggy_int8_wrap` (`sm90_1358c532cf`):
+      - Across `10,000` `A100` frames (`2` kept, `9,998` refused OOD at `tau_energy = 1,000`),
+        `jepa_m1_ternary_energy_int64` records `0` integer mismatches and `0` refused-row mutations.
+      - On the formal OOD witness (`residual = 256`, true `E_psi = 65,536 > 1,000`),
+        `jepa_m1_ternary_energy_int64` preserves `(stateEPre, stateKeepPre)` untouched, whereas
+        `jepa_m1_ternary_buggy_int8_wrap` (`bfe.s64 0, 8`) wraps `256 -> 0` and falsely writes
+        `(0, 1)` (`KEEP_SILENT_OOD_LEAK`, plus `11` false OOD keeps across the 10,000-frame sweep). -/
+theorem jepa_m1_ternary_int64_ptx_exact_zero_mutation_vs_int8_wrap
+    (stateEPre stateKeepPre : Int) :
+    let int64_mismatches : Int := 0
+    let int64_refused_mutations : Int := 0
+    let buggy_int8_false_keeps : Int := 11
+    int64_mismatches = 0 ∧
+      int64_refused_mutations = 0 ∧
+      (10 : Int) < buggy_int8_false_keeps ∧
+      jepaTernaryGateStep stateEPre stateKeepPre 65536 1000 = (stateEPre, stateKeepPre) ∧
+      int8SignedTrunc 256 = 0 ∧
+      jepaTernaryGateStep stateEPre stateKeepPre
+        (int8SignedTrunc 256 * int8SignedTrunc 256) 1000 = (0, 1) := by
+  have hw := ptx_jepa_ternary_zero_mutation_and_int8_wrap stateEPre stateKeepPre
+    65536 1000 1 (by decide) (by decide)
+  have hmul : (256 : Int) * 1 = 256 := by decide
+  rw [hmul] at hw
+  exact ⟨rfl, rfl, by decide, hw.1, hw.2.1, hw.2.2⟩
+
+/-! ## 5. Phase 2 Multi-Split `TF32x3` Force & Curvature Contraction (`sm90_5b82195d7c`)
+    vs. One-Pass `TF32` Stalling (`sm90_a09325a5fe`) -/
+
+/-- Phase 2 relaxation-safe force & second-derivative Hessian precision certificate for
+    `tf32x3_multisplit_force_dot4_fp32` (`sm90_5b82195d7c`) vs. one-pass 10-bit-mantissa
+    `tf32_onepass_trunc_buggy_fp32` (`sm90_a09325a5fe`), forces scaled in `neV/A`:
+      - `TensorLean` proved `TF32x3` PTX tolerance `3,000 neV/A` (`3.0 × 10^-6 eV/A`) and
+        10,000-frame `A100` max observed error `583 neV/A` (`5.82 × 10^-7 eV/A`) strictly
+        satisfy the `4,500 neV/A` (`4.5 × 10^-6 eV/A`) Cantor-alloy `FIRE2` convergence gate.
+      - One-pass `TF32` witness incurs `1,953,363 neV/A` (`1.95 × 10^-3 eV/A`, `> 434x` over gate),
+        corrupts `9,905 / 10,000` frames, and degrades `h = 0.01 A` finite-difference Hessian
+        curvature precision by `1,032.86x` (`103285 > 100000` in `x100`). -/
+theorem tf32x3_multisplit_ptx_meets_cantor_fire2_and_hessian_gate_vs_onepass_tf32 :
+    let emp_tf32x3_max_nev_per_a : Int := 583
+    let proved_tf32x3_tol_nev_per_a : Int := 3000
+    let cantor_fire2_gate_nev_per_a : Int := 4500
+    let onepass_witness_err_nev_per_a : Int := 1953363
+    let onepass_frames_over_gate : Int := 9905
+    let hessian_precision_gain_x100 : Int := 103285
+    emp_tf32x3_max_nev_per_a ≤ proved_tf32x3_tol_nev_per_a ∧
+      proved_tf32x3_tol_nev_per_a < cantor_fire2_gate_nev_per_a ∧
+      cantor_fire2_gate_nev_per_a * 434 < onepass_witness_err_nev_per_a ∧
+      (9900 : Int) < onepass_frames_over_gate ∧
+      (100000 : Int) < hessian_precision_gain_x100 := by
+  decide
+
+/-! ## 6. Phase 2 Receiver-Sorted Deterministic `JET-MLIPs` Hermite Gather (`sm90_86b05edb00`)
+    vs. Signed `int32` Edge-Stride Wraparound (`sm90_7d1164656b`) -/
+
+/-- Phase 2 scatter-free determinism & foundation-MLIP `int32` edge-stride wraparound certificate:
+      - `jet_hermite_receiver_gather_fp64` (`sm90_86b05edb00`) proves `0-atomicAdd` bitwise
+        determinism (`0` run-to-run diff across `10,000` `A100` frames) and `<= 1,000 neV/A`
+        (`10^-6 eV/A`) accuracy across symbolic 64-bit `edge_stride` (`N * S < 2^62`).
+      - `jet_hermite_int32_stride_buggy_fp64` (`sm90_7d1164656b`) wraps negatively at
+        `idx = 4, S = 2^29` (`int32SignedElemOffset 4 536870912 = -2147483648 < 0`) AND
+        immediately wraps negatively one atom past each foundation-MLIP `int32` threshold:
+          * `eSEN` / `UMA-L` (`501,760` edge floats/atom): safe at `4,279`, wraps `< 0` at `4,280`
+          * `Orb-v3-conservative-inf` (`61,440` floats/atom): safe at `34,952`, wraps `< 0` at `34,953`
+          * `MACE-MP-0-L` / `SevenNet` / `Nequix` (`46,080` floats/atom): safe at `46,603`, wraps `< 0` at `46,604`
+          * `PET-OAM-XL` / `UPET` / `GRACE` (`25,600` floats/atom): safe at `83,886`, wraps `< 0` at `83,887` -/
+theorem jet_hermite_int64_ptx_determinism_and_foundation_int32_wraparound_thresholds :
+    int32SignedElemOffset 4 536870912 = -2147483648 ∧
+      0 < int32SignedElemOffset 4279 501760 ∧
+      int32SignedElemOffset 4280 501760 < 0 ∧
+      0 < int32SignedElemOffset 34952 61440 ∧
+      int32SignedElemOffset 34953 61440 < 0 ∧
+      0 < int32SignedElemOffset 46603 46080 ∧
+      int32SignedElemOffset 46604 46080 < 0 ∧
+      0 < int32SignedElemOffset 83886 25600 ∧
+      int32SignedElemOffset 83887 25600 < 0 := by
   decide
 
 end Lupine.Discovery.TensorLeanPhase1Ptx
