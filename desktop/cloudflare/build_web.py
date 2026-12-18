@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Lupine Desktop 0.6.1 for Cloudflare Workers Static Assets (nsh-platform-web WASM)."""
+"""Build Lupine Desktop 0.7.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2)."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lupine Desktop 0.6.1 · Cloud GPU Lab</title>
+<title>Lupine Desktop 0.7.0 · Cloud GPU Lab &amp; 3D Atomistic Stage</title>
 <link rel="icon" type="image/svg+xml" href="./lupine.svg">
 <style>
   html, body {
@@ -52,11 +52,12 @@ INDEX_HTML = """<!doctype html>
 <body>
 <div id="app"></div>
 <div id="boot-banner">
-  <strong>Lupine Desktop 0.6.1</strong>
-  <span id="boot-detail">Initializing Native Shell WebAssembly engine…</span>
+  <strong>Lupine Desktop 0.7.0</strong>
+  <span id="boot-detail">Initializing Native Shell WebAssembly &amp; Lupi 3D Impostor engine…</span>
 </div>
 <script type="module">
   import { createPlayer } from "./nsh.js";
+  import { registerLupiStage } from "./lupi-stage.js";
 
   window.__lupineErrors = [];
   window.__lupineLogs = [];
@@ -80,6 +81,7 @@ INDEX_HTML = """<!doctype html>
       },
     });
     window.__lupinePlayer = player;
+    registerLupiStage(player);
     player.runRust();
     window.__lupineReady = true;
     banner.style.opacity = "0";
@@ -183,6 +185,16 @@ def main() -> None:
     if not wasm_src.is_file():
         raise RuntimeError(f"Expected compiled WebAssembly binary at {wasm_src}")
 
+    if shutil.which("node") and (HERE / "build_lupi_stage.mjs").is_file():
+        subprocess.run(
+            ["node", str(HERE / "build_lupi_stage.mjs")],
+            cwd=DESKTOP_ROOT.parent,
+            check=True,
+        )
+    lupi_stage_js = HERE / "assets" / "lupi-stage.js"
+    if not lupi_stage_js.is_file():
+        raise RuntimeError(f"Expected compiled Lupi 3D stage bundle at {lupi_stage_js}")
+
     out_dir = args.out.resolve()
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -190,19 +202,28 @@ def main() -> None:
 
     (out_dir / "index.html").write_text(INDEX_HTML, encoding="utf-8", newline="\n")
     shutil.copyfile(nsh_js, out_dir / "nsh.js")
+    shutil.copyfile(lupi_stage_js, out_dir / "lupi-stage.js")
     shutil.copyfile(wasm_src, out_dir / "lupine.wasm")
     shutil.copyfile(DESKTOP_ROOT / "assets" / "lupine.svg", out_dir / "lupine.svg")
 
+    traj_src_dir = DESKTOP_ROOT / "research" / "trajectories"
+    if traj_src_dir.is_dir():
+        traj_out_dir = out_dir / "trajectories"
+        traj_out_dir.mkdir(parents=True, exist_ok=True)
+        for lpt in sorted(traj_src_dir.glob("*.lptraj")):
+            shutil.copyfile(lpt, traj_out_dir / lpt.name)
+
     manifest_lines = []
-    for item in sorted(out_dir.iterdir()):
+    for item in sorted(out_dir.rglob("*")):
         if item.is_file() and item.name != "SHA256SUMS":
-            manifest_lines.append(f"{sha256(item)}  {item.name}\n")
+            rel = item.relative_to(out_dir).as_posix()
+            manifest_lines.append(f"{sha256(item)}  {rel}\n")
     (out_dir / "SHA256SUMS").write_text("".join(manifest_lines), encoding="utf-8", newline="\n")
 
     print(f"Built Cloudflare WebAssembly bundle in {out_dir}:")
     for line in manifest_lines:
-        name = line.strip().split()[-1]
-        size_kib = (out_dir / name).stat().st_size / 1024.0
+        rel = line.strip().split()[-1]
+        size_kib = (out_dir / rel).stat().st_size / 1024.0
         print(f"  {line.strip()} ({size_kib:.1f} KiB)")
 
 

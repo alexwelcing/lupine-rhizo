@@ -4,8 +4,8 @@
 //! 1-line live `LupineLiveHook` streaming, pure-Rust LAMMPS `pair_style grace`
 //! `CALM γ` live streaming, and Lean-4-certified 4-architecture `T4 -> T2 -> T1`
 //! epistemic factorial, and 12-kernel `TensorLean` (`arXiv:2612.05654v1`) NVIDIA
-//! Hopper `sm_90` PTX verification & `int64` edge-stride audit
-//! (`Lupine Desktop 0.6.1`, `dev.lupine.simulator-comparison/v1`).
+//! Hopper `sm_90` PTX verification, `int64` edge-stride audit, and `lupi.live` 3D
+//! atomistic trajectory stage (`Lupine Desktop 0.7.0`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -1848,6 +1848,15 @@ pub fn run_live_local_lammps_preset(
     executable: Option<PathBuf>,
     cancel: &AtomicBool,
 ) -> Result<SimulatorComparison, String> {
+    run_live_local_lammps_preset_with_lptraj(preset, executable, cancel).map(|(c, _)| c)
+}
+
+/// Run a live local LAMMPS side-by-side comparison and also return in-memory `LPT1` 3D frames captured before `0700` sandbox deletion.
+pub fn run_live_local_lammps_preset_with_lptraj(
+    preset: LiteraturePreset,
+    executable: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<(SimulatorComparison, Option<Vec<u8>>), String> {
     let target_preset = if preset.is_lammps() {
         preset
     } else {
@@ -1863,6 +1872,14 @@ pub fn run_live_local_lammps_preset(
     let ver = passive_out.version.clone();
     let atoms = passive_out.atom_count;
     let active_out = lupine_engines::run_instrumented_lammps(executable, &active_script, cancel)?;
+
+    let init_sha_preview = passive_out
+        .commitments
+        .first()
+        .map(|c| c.commitment_sha256.clone())
+        .unwrap_or_default();
+    let maybe_lptraj =
+        lupine_engines::encode_dual_arm_lpt1(&passive_out, &active_out, &init_sha_preview);
 
     let passive = decode_live_lammps_arm(passive_out, false, profile, target, false)?;
     let active = decode_live_lammps_arm(active_out, true, profile, target, has_shift)?;
@@ -1940,7 +1957,9 @@ pub fn run_live_local_lammps_preset(
         }
     }
     let bytes = record::serialize(&payload)?;
-    SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)
+    let comp =
+        SimulatorComparison::from_json_bytes(&bytes, SimulatorSourceKind::LiveLocalLammps, None)?;
+    Ok((comp, maybe_lptraj))
 }
 
 #[cfg(test)]

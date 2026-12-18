@@ -314,7 +314,7 @@ fn viewer(desk: Desk) -> View {
                     if let Some(run) = desk.slot().result.get() { run.receipt.probe.version.clone() }
                     else { "LAMMPS 10 Dec 2025".to_string() }
                 },14.0,ON_NIGHT)))
-            .child(charts::dimer(desk))
+            .child(molecule::lab_dimer_stage(desk, desk.molecule_ui))
             .child(row().justify_between().gap(px(10.0)).flex_wrap()
                 .child(row().gap(px(5.0))
                     .child(switch("Separation", move || !energy(), move || desk.series.set(Series::Separation),true))

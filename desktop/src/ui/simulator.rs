@@ -1,4 +1,4 @@
-//! Simulator Plugin & Side-by-Side Comparison Workbench (`Lupine Desktop 0.6.1`).
+//! Simulator Plugin, Side-by-Side Comparison Workbench, & `lupi.live` 3D Stage (`Lupine Desktop 0.7.0`).
 //!
 //! Shows computational materials scientists how Lupine attaches to running
 //! `TorchSim` (open-weights GPU MLIPs: `GRACE`, `MACE`, `UPET`, `Nequix`) and `LAMMPS` (`lmp`)
@@ -1261,6 +1261,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .rounded(px(17.0))
                 .p(px(20.0))
                 .gap(px(14.0))
+                .child(molecule::simulator_stage(desk, desk.molecule_ui, narrow))
+                .child(view().h(px(1.0)).bg(rgb(0x224c51)).flex_none())
                 .child(
                     row()
                         .justify_between()

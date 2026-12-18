@@ -10,16 +10,25 @@ coordinate privacy (SHA-256 structure commitments only; zero raw coordinates).
 
 from __future__ import annotations
 
-import copy
 import contextlib
+import copy
 import hashlib
+import hmac
 import json
 import math
+import os
+import secrets
+import socket
+import struct
+import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
@@ -27,6 +36,13 @@ import numpy as np
 SIMULATOR_COMPARISON_SCHEMA = "dev.lupine.simulator-comparison/v1"
 SIMULATOR_DURABLE_TASK_ID = "simulator-comparison-audit@v1"
 SIMULATOR_DURABLE_ENTRYPOINT = "lupine.simulator.side_by_side_comparison_v1"
+
+LPT1_MAGIC = b"LPT1"
+LPT1_VERSION = 1
+LPT1_FLAG_HAS_T4_VECTORS = 0x0001
+LPT1_FLAG_HAS_CALM_GAMMA = 0x0002
+LPT1_FLAG_HAS_DEFORMING_CELL = 0x0004
+_RFC6455_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 EV_PER_A3_TO_GPA = 160.2176634
 
@@ -189,6 +205,389 @@ def structure_commitment_sha256(
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _pad4(n: int) -> int:
+    return (int(n) + 3) & ~3
+
+
+def _hex_prefix_bytes(hex_digest: str, n_bytes: int) -> bytes:
+    cleaned = str(hex_digest or "").strip()
+    needed_hex = n_bytes * 2
+    if len(cleaned) >= needed_hex:
+        with contextlib.suppress(ValueError):
+            return bytes.fromhex(cleaned[:needed_hex])
+    raw = b""
+    for idx in range(0, min(len(cleaned) - (len(cleaned) % 2), needed_hex), 2):
+        with contextlib.suppress(ValueError):
+            raw += bytes.fromhex(cleaned[idx : idx + 2])
+    return raw.ljust(n_bytes, b"\x00")[:n_bytes]
+
+
+def encode_lpt1_trajectory(
+    atomic_numbers: Any,
+    cell0: Any,
+    pos0: Any,
+    initial_structure_commitment_sha256: str,
+    passive_frames: Sequence[dict[str, Any]] = (),
+    active_frames: Sequence[dict[str, Any]] = (),
+    *,
+    pbc: Any = True,
+) -> bytes:
+    """Encode on-site passive & active 3D keyframes into a 4-byte-aligned little-endian ``LPT1`` blob."""
+    z_arr = np.clip(np.asarray(atomic_numbers, dtype=np.int64).ravel(), 0, 255).astype(np.uint8)
+    n_atoms = int(z_arr.size)
+    if n_atoms <= 0 or n_atoms > 65535:
+        raise ValueError(f"LPT1 n_atoms must be within 1..65535, got {n_atoms}")
+    if len(passive_frames) > 65535 or len(active_frames) > 65535:
+        raise ValueError("LPT1 frame counts must fit in uint16")
+
+    cell0_f32 = np.asarray(cell0, dtype=np.float32).reshape(9)
+    pos0_f32 = np.asarray(pos0, dtype=np.float32).reshape(n_atoms, 3)
+    pos0_f64 = pos0_f32.astype(np.float64)
+
+    if isinstance(pbc, (bool, np.bool_)):
+        pbc_mask = 7 if bool(pbc) else 0
+    elif isinstance(pbc, int):
+        pbc_mask = int(pbc) & 0xFFFF
+    else:
+        pbc_seq = [bool(x) for x in np.asarray(pbc).ravel().tolist()[:3]]
+        while len(pbc_seq) < 3:
+            pbc_seq.append(False)
+        pbc_mask = (1 if pbc_seq[0] else 0) | (2 if pbc_seq[1] else 0) | (4 if pbc_seq[2] else 0)
+
+    all_frames = list(passive_frames) + list(active_frames)
+    flags = 0
+    disps_f64: list[np.ndarray] = []
+    max_abs_disp = 0.0
+
+    for frame in all_frames:
+        f_pos = np.asarray(frame["positions"], dtype=np.float64).reshape(n_atoms, 3)
+        disp = f_pos - pos0_f64
+        disps_f64.append(disp)
+        if disp.size:
+            frame_max = float(np.max(np.abs(disp)))
+            if frame_max > max_abs_disp:
+                max_abs_disp = frame_max
+        if frame.get("t4_force_vectors") is not None or frame.get("t4_df") is not None:
+            flags |= LPT1_FLAG_HAS_T4_VECTORS
+        if frame.get("calm_gamma") is not None or frame.get("gamma") is not None:
+            flags |= LPT1_FLAG_HAS_CALM_GAMMA
+        if frame.get("cell") is not None:
+            f_cell = np.asarray(frame["cell"], dtype=np.float32).reshape(9)
+            if float(np.max(np.abs(f_cell - cell0_f32))) > 1e-5:
+                flags |= LPT1_FLAG_HAS_DEFORMING_CELL
+
+    pos_scale_a = float(np.float32(max(max_abs_disp / 32000.0, 1e-6)))
+    scale_denom = max(pos_scale_a, 1e-12)
+    init_prefix12 = _hex_prefix_bytes(initial_structure_commitment_sha256, 12)
+
+    chunks: list[bytes] = [
+        struct.pack(
+            "<4sHHHHHHf12s",
+            LPT1_MAGIC,
+            LPT1_VERSION,
+            flags,
+            n_atoms,
+            len(passive_frames),
+            len(active_frames),
+            pbc_mask,
+            pos_scale_a,
+            init_prefix12,
+        ),
+        z_arr.tobytes() + (b"\x00" * (_pad4(n_atoms) - n_atoms)),
+        cell0_f32.astype("<f4", copy=False).tobytes(),
+        pos0_f32.reshape(-1).astype("<f4", copy=False).tobytes(),
+    ]
+
+    for frame, disp in zip(all_frames, disps_f64, strict=True):
+        step_u16 = min(max(int(frame.get("step", 0)), 0), 65535)
+        raw_t4 = (
+            frame["t4_force_vectors"]
+            if frame.get("t4_force_vectors") is not None
+            else frame.get("t4_df")
+        )
+        t4_arr: np.ndarray | None = None
+        f_t4_max = max(0.0, float(frame.get("f_t4_max_ev_a", 0.0)))
+        if raw_t4 is not None:
+            t4_arr = np.asarray(raw_t4, dtype=np.float64).reshape(n_atoms, 3)
+            vec_peak = float(np.max(np.linalg.norm(t4_arr, axis=-1))) if n_atoms > 0 else 0.0
+            if vec_peak > f_t4_max:
+                f_t4_max = vec_peak
+        f_t4_max_f32 = float(np.float32(f_t4_max))
+
+        sha_hex = str(
+            frame.get("structure_commitment_sha256") or frame.get("commitment_sha256") or ""
+        )
+        if len(sha_hex) < 16:
+            f_cell_for_sha = (
+                np.asarray(frame["cell"], dtype=np.float64).reshape(3, 3)
+                if frame.get("cell") is not None
+                else cell0_f32.reshape(3, 3).astype(np.float64)
+            )
+            sha_hex = structure_commitment_sha256(
+                z_arr,
+                np.asarray(frame["positions"], dtype=np.float64).reshape(n_atoms, 3),
+                f_cell_for_sha,
+                pbc,
+            )
+        sha_prefix8 = _hex_prefix_bytes(sha_hex, 8)
+        chunks.append(struct.pack("<HHf8s", step_u16, 0, f_t4_max_f32, sha_prefix8))
+
+        if flags & LPT1_FLAG_HAS_DEFORMING_CELL:
+            f_cell32 = (
+                np.asarray(frame["cell"], dtype="<f4").reshape(9)
+                if frame.get("cell") is not None
+                else cell0_f32.astype("<f4", copy=False)
+            )
+            chunks.append(f_cell32.tobytes())
+
+        disp_i16 = np.clip(np.rint(disp / scale_denom), -32767, 32767).astype("<i2").reshape(-1)
+        disp_bytes = disp_i16.tobytes()
+        chunks.append(disp_bytes + (b"\x00" * (_pad4(len(disp_bytes)) - len(disp_bytes))))
+
+        if flags & LPT1_FLAG_HAS_T4_VECTORS:
+            if t4_arr is not None and f_t4_max_f32 > 1e-12:
+                t4_i8 = (
+                    np.clip(np.rint((t4_arr / f_t4_max_f32) * 127.0), -127, 127)
+                    .astype(np.int8)
+                    .reshape(-1)
+                )
+            else:
+                t4_i8 = np.zeros(3 * n_atoms, dtype=np.int8)
+            t4_bytes = t4_i8.tobytes()
+            chunks.append(t4_bytes + (b"\x00" * (_pad4(len(t4_bytes)) - len(t4_bytes))))
+
+        if flags & LPT1_FLAG_HAS_CALM_GAMMA:
+            raw_gamma = (
+                frame["calm_gamma"]
+                if frame.get("calm_gamma") is not None
+                else frame.get("gamma")
+            )
+            if raw_gamma is None:
+                g_vec = np.zeros(n_atoms, dtype=np.float64)
+            else:
+                g_flat = np.asarray(raw_gamma, dtype=np.float64).ravel()
+                if g_flat.size == 0:
+                    g_vec = np.zeros(n_atoms, dtype=np.float64)
+                elif g_flat.size == 1:
+                    g_vec = np.full(n_atoms, float(g_flat[0]), dtype=np.float64)
+                else:
+                    g_vec = g_flat[:n_atoms]
+            calm_u8 = np.clip(np.rint(g_vec / 0.02), 0, 255).astype(np.uint8)
+            calm_bytes = calm_u8.tobytes()
+            chunks.append(calm_bytes + (b"\x00" * (_pad4(len(calm_bytes)) - len(calm_bytes))))
+
+    blob = b"".join(chunks)
+    if len(blob) % 4 != 0:
+        raise AssertionError(f"LPT1 payload length {len(blob)} is not 4-byte aligned")
+    return blob
+
+
+def _write_lptraj_atomic_0600(target_path: Path, payload: bytes) -> None:
+    """Atomically write an ``LPT1`` ``.lptraj`` trajectory file with strict ``0o600`` permissions."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target_path.parent / f".{target_path.name}.tmp-{secrets.token_hex(8)}"
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_path, 0o600)
+        with os.fdopen(fd, "wb") as out_f:
+            out_f.write(payload)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
+
+
+def _encode_ws_binary_frame(payload: bytes) -> bytes:
+    n = len(payload)
+    if n <= 125:
+        return struct.pack("!BB", 0x82, n) + payload
+    if n <= 65535:
+        return struct.pack("!BBH", 0x82, 126, n) + payload
+    return struct.pack("!BBQ", 0x82, 127, n) + payload
+
+
+class _OnSiteLoopbackWsServer:
+    """Loopback-only (``127.0.0.1``) RFC-6455 WebSocket broadcaster gated by a 256-bit capability token."""
+
+    def __init__(self, port: int = 0, *, cap_token: str | None = None) -> None:
+        import base64
+
+        port_int = int(port)
+        if port_int < 0 or port_int > 65535:
+            raise ValueError(f"on_site_ws_port must be within 0..65535, got {port!r}")
+        env_cap = os.environ.get("LUPINE_ONSITE_CAP", "").strip()
+        resolved_cap = (cap_token or env_cap or secrets.token_hex(32)).strip()
+        if len(resolved_cap) < 16:
+            raise ValueError("on-site WebSocket capability token must be at least 16 characters")
+
+        self._b64encode = base64.b64encode
+        self.cap_token = resolved_cap
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if port_int != 0:
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", port_int))
+        self._sock.listen(8)
+        bound_host, bound_port = self._sock.getsockname()[:2]
+        if bound_host != "127.0.0.1":
+            self._sock.close()
+            raise RuntimeError(f"Refusing non-loopback WebSocket bind host {bound_host!r}")
+        self.port = int(bound_port)
+        self.fragment = f"#on_site_ws=127.0.0.1:{self.port}&cap={self.cap_token}"
+
+        self._lock = threading.Lock()
+        self._latest_lpt1: bytes | None = None
+        self._clients: list[socket.socket] = []
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._accept_loop,
+            name=f"lupine-onsite-ws-{self.port}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _accept_loop(self) -> None:
+        while True:
+            try:
+                conn, _addr = self._sock.accept()
+            except OSError:
+                return
+            with self._lock:
+                if self._closed:
+                    with contextlib.suppress(OSError):
+                        conn.close()
+                    return
+            threading.Thread(
+                target=self._handle_client,
+                args=(conn,),
+                daemon=True,
+            ).start()
+
+    def _handle_client(self, conn: socket.socket) -> None:
+        try:
+            conn.settimeout(5.0)
+            with contextlib.suppress(OSError):
+                conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                if len(buf) >= 8192:
+                    conn.sendall(
+                        b"HTTP/1.1 431 Request Header Fields Too Large\r\n"
+                        b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    conn.close()
+                    return
+                chunk = conn.recv(1024)
+                if not chunk:
+                    conn.close()
+                    return
+                buf += chunk
+
+            hdr_bytes = buf.split(b"\r\n\r\n", 1)[0]
+            lines = hdr_bytes.decode("latin-1", errors="replace").split("\r\n")
+            parts = lines[0].split()
+            if len(parts) < 2 or parts[0] != "GET":
+                conn.sendall(
+                    b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                conn.close()
+                return
+
+            parsed = urllib.parse.urlsplit(parts[1])
+            if parsed.path not in ("/onsite", "/onsite/"):
+                conn.sendall(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                conn.close()
+                return
+
+            qs = urllib.parse.parse_qs(parsed.query)
+            provided_cap = (qs.get("cap") or [""])[0]
+            if not provided_cap or not hmac.compare_digest(provided_cap, self.cap_token):
+                conn.sendall(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n"
+                    b"Content-Length: 9\r\nConnection: close\r\n\r\nForbidden"
+                )
+                conn.close()
+                return
+
+            headers: dict[str, str] = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            ws_key = headers.get("sec-websocket-key", "")
+            if not ws_key or "websocket" not in headers.get("upgrade", "").lower():
+                conn.sendall(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                conn.close()
+                return
+
+            accept_val = self._b64encode(
+                hashlib.sha1((ws_key + _RFC6455_WS_GUID).encode("ascii")).digest()
+            ).decode("ascii")
+            resp = (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Accept: {accept_val}\r\n\r\n"
+            ).encode("ascii")
+            conn.sendall(resp)
+            conn.settimeout(None)
+
+            with self._lock:
+                if self._closed:
+                    conn.close()
+                    return
+                if self._latest_lpt1 is not None:
+                    conn.sendall(_encode_ws_binary_frame(self._latest_lpt1))
+                self._clients.append(conn)
+        except OSError:
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    def publish(self, lpt1_payload: bytes) -> None:
+        frame = _encode_ws_binary_frame(lpt1_payload)
+        with self._lock:
+            if self._closed:
+                return
+            self._latest_lpt1 = lpt1_payload
+            alive: list[socket.socket] = []
+            for client in self._clients:
+                try:
+                    client.sendall(frame)
+                    alive.append(client)
+                except OSError:
+                    with contextlib.suppress(OSError):
+                        client.close()
+            self._clients = alive
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            clients = list(self._clients)
+            self._clients.clear()
+        for client in clients:
+            with contextlib.suppress(OSError):
+                client.sendall(b"\x88\x00")
+            with contextlib.suppress(OSError):
+                client.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                client.close()
+        with contextlib.suppress(OSError):
+            self._sock.close()
+        with contextlib.suppress(OSError):
+            wake = socket.create_connection(("127.0.0.1", self.port), timeout=0.05)
+            wake.close()
+        self._thread.join(timeout=1.0)
 
 
 def fp32_round_scalar(val_f64: float) -> float:
@@ -1191,6 +1590,8 @@ class PotentialAdapter:
         self._upgrade_fn = upgrade_fn
         self.upgraded = False
         self.last_native_uq_gamma: float | None = None
+        self.last_native_uq_gamma_per_atom: np.ndarray | None = None
+        self.last_t4_force_vectors: np.ndarray | None = None
         self.promoted_int64_index_tensors: int = 0
 
     @classmethod
@@ -1213,9 +1614,11 @@ class PotentialAdapter:
             work.calc = state["calc"]
             e_raw = float(work.get_potential_energy())
             energy = fp32_round_scalar(e_raw) if state["fp32_readout"] else e_raw
-            forces = np.asarray(work.get_forces(), dtype=np.float64)
-            if state["fp32_readout"]:
-                forces = np.asarray(np.asarray(forces, dtype=np.float32), dtype=np.float64)
+            f_raw = np.asarray(work.get_forces(), dtype=np.float64)
+            f_fp32 = np.asarray(np.asarray(f_raw, dtype=np.float32), dtype=np.float64)
+            forces = f_fp32 if state["fp32_readout"] else f_raw
+            if state["adapter"] is not None:
+                state["adapter"].last_t4_force_vectors = f_fp32 - f_raw
             stress = None
             try:
                 stress = np.asarray(work.get_stress(voigt=True), dtype=np.float64)
@@ -1226,6 +1629,7 @@ class PotentialAdapter:
                 gamma_arr = np.asarray(results["gamma"], dtype=np.float64)
                 if gamma_arr.size:
                     state["adapter"].last_native_uq_gamma = float(np.max(gamma_arr))
+                    state["adapter"].last_native_uq_gamma_per_atom = gamma_arr.ravel().copy()
             return energy, forces, stress
 
         def _upgrade() -> tuple[Callable[[Any], tuple[float, np.ndarray, np.ndarray | None]], str]:
@@ -1282,11 +1686,13 @@ class PotentialAdapter:
             e_tensor = out["energy"]
             e_f64 = float(e_tensor.detach().cpu().to(torch.float64).reshape(-1)[0].item())
             energy = fp32_round_scalar(e_f64) if state["fp32_readout"] else e_f64
-            forces = (
+            f_raw = (
                 out["forces"].detach().cpu().to(torch.float64).numpy().reshape(len(atoms), 3)
             )
-            if state["fp32_readout"]:
-                forces = np.asarray(np.asarray(forces, dtype=np.float32), dtype=np.float64)
+            f_fp32 = np.asarray(np.asarray(f_raw, dtype=np.float32), dtype=np.float64)
+            forces = f_fp32 if state["fp32_readout"] else f_raw
+            if state["adapter"] is not None:
+                state["adapter"].last_t4_force_vectors = f_fp32 - f_raw
             stress = None
             if "stress" in out and out["stress"] is not None:
                 s_np = out["stress"].detach().cpu().to(torch.float64).numpy()
@@ -1302,6 +1708,7 @@ class PotentialAdapter:
                 g_np = out["gamma"].detach().cpu().to(torch.float64).numpy()
                 if g_np.size:
                     state["adapter"].last_native_uq_gamma = float(np.max(g_np))
+                    state["adapter"].last_native_uq_gamma_per_atom = g_np.ravel().copy()
             return energy, forces, stress
 
         def _upgrade() -> tuple[Callable[[Any], tuple[float, np.ndarray, np.ndarray | None]], str]:
@@ -3784,9 +4191,9 @@ class LupineLiveHook:
         run_id: str | None = None,
         stream_every_steps: int = 10,
         async_stream: bool = True,
+        on_site_traj_path: str | Path | None = None,
+        on_site_ws_port: int | None = None,
     ) -> None:
-        import os
-
         self.atoms = atoms
         self.adapter = adapter
         self.plugin = LupineTorchSimPlugin(
@@ -3823,6 +4230,31 @@ class LupineLiveHook:
         self._stall_anchor_frame: dict[str, Any] | None = None
         self._shadow_passive_frames: list[dict[str, Any]] = []
 
+        self.on_site_traj_path: Path | None = (
+            Path(on_site_traj_path) if on_site_traj_path is not None else None
+        )
+        self._on_site_ws: _OnSiteLoopbackWsServer | None = None
+        self.on_site_ws_port: int | None = None
+        self.on_site_ws_cap: str | None = None
+        self.on_site_ws_fragment: str | None = None
+        if on_site_ws_port is not None:
+            self._on_site_ws = _OnSiteLoopbackWsServer(int(on_site_ws_port))
+            self.on_site_ws_port = self._on_site_ws.port
+            self.on_site_ws_cap = self._on_site_ws.cap_token
+            self.on_site_ws_fragment = self._on_site_ws.fragment
+            print(self.on_site_ws_fragment, file=sys.stderr, flush=True)
+
+        self._on_site_enabled = (self.on_site_traj_path is not None) or (
+            self._on_site_ws is not None
+        )
+        self._on_site_z0 = np.asarray(atoms.get_atomic_numbers(), dtype=np.int64).copy()
+        self._on_site_cell0 = np.asarray(atoms.get_cell().array, dtype=np.float64).copy()
+        self._on_site_pos0 = np.asarray(atoms.get_positions(), dtype=np.float64).copy()
+        self._on_site_pbc = atoms.get_pbc()
+        self._on_site_passive_frames: list[dict[str, Any]] = []
+        self._on_site_active_frames: list[dict[str, Any]] = []
+        self._stall_anchor_on_site_frame: dict[str, Any] | None = None
+
         self._streamer: LiveCloudBundleStreamer | None = None
         if self.worker_url and self.tenant_token:
             self._streamer = LiveCloudBundleStreamer(
@@ -3834,12 +4266,17 @@ class LupineLiveHook:
             )
 
         self._initial_commitment = structure_commitment_sha256(
-            np.asarray(atoms.get_atomic_numbers(), dtype=np.int64),
-            np.asarray(atoms.get_positions(), dtype=np.float64),
-            np.asarray(atoms.get_cell().array, dtype=np.float64),
-            atoms.get_pbc(),
+            self._on_site_z0,
+            self._on_site_pos0,
+            self._on_site_cell0,
+            self._on_site_pbc,
         )
         self._started_perf = time.perf_counter()
+
+    def __del__(self) -> None:
+        if getattr(self, "_on_site_ws", None) is not None:
+            with contextlib.suppress(Exception):
+                self._on_site_ws.close()
 
     @property
     def cloud_receipts(self) -> list[dict[str, Any]]:
@@ -3874,6 +4311,8 @@ class LupineLiveHook:
         run_id: str | None = None,
         stream_every_steps: int = 10,
         async_stream: bool = True,
+        on_site_traj_path: str | Path | None = None,
+        on_site_ws_port: int | None = None,
     ) -> LupineLiveHook:
         """Attach Lupine in 1 line to any ASE optimizer/MD driver (`dyn.attach(...)`)."""
         integrator_name = type(dyn).__name__.lower() if dyn is not None else "fire"
@@ -3947,6 +4386,8 @@ class LupineLiveHook:
             run_id=run_id,
             stream_every_steps=stream_every_steps,
             async_stream=async_stream,
+            on_site_traj_path=on_site_traj_path,
+            on_site_ws_port=on_site_ws_port,
         )
         if dyn is not None and hasattr(dyn, "attach"):
             dyn.attach(hook, interval=1)
@@ -3968,6 +4409,7 @@ class LupineLiveHook:
         action = "observe_only"
         extra_flags: list[str] = []
         intervened = False
+        upgrade_t4_vec: np.ndarray | None = None
 
         # Counterfactual unguarded FP32 extensive readout erasure on every step
         cf_erasure_mev = 0.0
@@ -3996,11 +4438,15 @@ class LupineLiveHook:
             and self._prev_eval_energy_ev is not None
             and cf_erasure_mev >= self.plugin.thresholds.t4_erasure_trigger_mev
         ):
+            forces_pre_upgrade = np.asarray(forces, dtype=np.float64).copy()
             f_before = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
             if self.plugin.frames:
                 self._stall_anchor_frame = dict(self.plugin.frames[-1].to_dict())
+            if self._on_site_enabled and self._on_site_active_frames:
+                self._stall_anchor_on_site_frame = copy.deepcopy(self._on_site_active_frames[-1])
             new_prec = self.adapter.upgrade_precision()
             energy, forces, stress = self.adapter.evaluate(target_atoms)
+            upgrade_t4_vec = forces_pre_upgrade - np.asarray(forces, dtype=np.float64)
             f_after = float(np.max(np.linalg.norm(forces, axis=-1))) if forces.size else 0.0
             action = "upgrade_precision_fp64_readout"
             extra_flags.append("precision_upgraded")
@@ -4047,6 +4493,15 @@ class LupineLiveHook:
             anchor["action"] = "line_search_stalled_fp32_zero_gap"
             anchor["flags"] = ["t4_fp32_step_erasure"]
             self._shadow_passive_frames.append(anchor)
+
+        if self._on_site_enabled:
+            self._record_and_broadcast_on_site_step(
+                step=cur_step,
+                atoms=target_atoms,
+                forces=forces,
+                upgrade_t4_vec=upgrade_t4_vec,
+                commitment_sha256=rec.structure_commitment_sha256,
+            )
 
         self.step_index += 1
 
@@ -4213,6 +4668,122 @@ class LupineLiveHook:
         assert_no_raw_coordinates(bundle)
         return bundle
 
+    def to_comparison_doc(self) -> dict[str, Any]:
+        """Alias for ``to_comparison_bundle()`` returning the coordinate-free ``dev.lupine.simulator-comparison/v1`` JSON dict."""
+        return self.to_comparison_bundle()
+
+    def _record_and_broadcast_on_site_step(
+        self,
+        *,
+        step: int,
+        atoms: Any,
+        forces: np.ndarray,
+        upgrade_t4_vec: np.ndarray | None,
+        commitment_sha256: str,
+    ) -> None:
+        pos_now = np.asarray(atoms.get_positions(), dtype=np.float64).copy()
+        cell_now = np.asarray(atoms.get_cell().array, dtype=np.float64).copy()
+        n_atoms = pos_now.shape[0]
+
+        t4_vec: np.ndarray | None = None
+        if upgrade_t4_vec is not None and upgrade_t4_vec.shape == (n_atoms, 3):
+            t4_vec = upgrade_t4_vec.copy()
+        elif (
+            getattr(self.adapter, "last_t4_force_vectors", None) is not None
+            and np.asarray(self.adapter.last_t4_force_vectors).shape == (n_atoms, 3)
+        ):
+            t4_vec = np.asarray(self.adapter.last_t4_force_vectors, dtype=np.float64).copy()
+        elif forces.shape == (n_atoms, 3):
+            f64 = np.asarray(forces, dtype=np.float64)
+            t4_vec = np.asarray(np.asarray(f64, dtype=np.float32), dtype=np.float64) - f64
+
+        calm_gamma: np.ndarray | None = None
+        calc_obj = getattr(atoms, "calc", None)
+        calc_res = getattr(calc_obj, "results", None)
+        if isinstance(calc_res, dict) and calc_res.get("gamma") is not None:
+            g_arr = np.asarray(calc_res["gamma"], dtype=np.float64).ravel()
+            if g_arr.size:
+                calm_gamma = (
+                    np.full(n_atoms, float(g_arr[0]), dtype=np.float64)
+                    if g_arr.size == 1
+                    else g_arr[:n_atoms].copy()
+                )
+        elif getattr(self.adapter, "last_native_uq_gamma_per_atom", None) is not None:
+            g_arr = np.asarray(self.adapter.last_native_uq_gamma_per_atom, dtype=np.float64).ravel()
+            if g_arr.size:
+                calm_gamma = (
+                    np.full(n_atoms, float(g_arr[0]), dtype=np.float64)
+                    if g_arr.size == 1
+                    else g_arr[:n_atoms].copy()
+                )
+        elif getattr(self.adapter, "last_native_uq_gamma", None) is not None:
+            calm_gamma = np.full(
+                n_atoms, float(self.adapter.last_native_uq_gamma), dtype=np.float64
+            )
+
+        active_rec: dict[str, Any] = {
+            "step": int(step),
+            "positions": pos_now,
+            "cell": cell_now,
+            "structure_commitment_sha256": commitment_sha256,
+        }
+        if t4_vec is not None:
+            active_rec["t4_force_vectors"] = (
+                np.zeros_like(t4_vec)
+                if (self.plugin.mode == "active" and self.adapter.upgraded and upgrade_t4_vec is None)
+                else t4_vec
+            )
+        if calm_gamma is not None:
+            active_rec["calm_gamma"] = calm_gamma
+        self._on_site_active_frames.append(active_rec)
+
+        if self._stall_anchor_on_site_frame is None:
+            passive_rec = copy.deepcopy(active_rec)
+            if t4_vec is not None:
+                passive_rec["t4_force_vectors"] = t4_vec
+            self._on_site_passive_frames.append(passive_rec)
+        else:
+            stalled_rec = copy.deepcopy(self._stall_anchor_on_site_frame)
+            stalled_rec["step"] = int(step)
+            if t4_vec is not None and stalled_rec.get("t4_force_vectors") is None:
+                stalled_rec["t4_force_vectors"] = t4_vec
+            self._on_site_passive_frames.append(stalled_rec)
+
+        lpt1_payload = self.encode_on_site_lpt1()
+        if self.on_site_traj_path is not None:
+            _write_lptraj_atomic_0600(self.on_site_traj_path, lpt1_payload)
+        if self._on_site_ws is not None:
+            self._on_site_ws.publish(lpt1_payload)
+
+    def encode_on_site_lpt1(self) -> bytes:
+        """Encode the currently recorded on-site trajectory frames into binary ``LPT1``."""
+        if not self._on_site_active_frames and not self._on_site_passive_frames:
+            seed_frame = {
+                "step": 0,
+                "positions": self._on_site_pos0,
+                "cell": self._on_site_cell0,
+                "structure_commitment_sha256": self._initial_commitment,
+            }
+            passive_seq: Sequence[dict[str, Any]] = (seed_frame,)
+            active_seq: Sequence[dict[str, Any]] = (seed_frame,)
+        else:
+            passive_seq = self._on_site_passive_frames
+            active_seq = self._on_site_active_frames
+        return encode_lpt1_trajectory(
+            atomic_numbers=self._on_site_z0,
+            cell0=self._on_site_cell0,
+            pos0=self._on_site_pos0,
+            initial_structure_commitment_sha256=self._initial_commitment,
+            passive_frames=passive_seq,
+            active_frames=active_seq,
+            pbc=self._on_site_pbc,
+        )
+
+    def close_on_site_ws(self) -> None:
+        """Cleanly shut down the background ``127.0.0.1`` loopback WebSocket server if active."""
+        if self._on_site_ws is not None:
+            self._on_site_ws.close()
+
     def stream_snapshot(self, *, suffix: str = "") -> dict[str, Any] | None:
         """Push an incremental live checkpoint to Cloudflare Durable Runs."""
         if not self.worker_url or not self.tenant_token:
@@ -4234,10 +4805,17 @@ class LupineLiveHook:
         """Mark live session complete, flush final snapshot to Cloudflare, and return final bundle."""
         self._finalized = True
         bundle = self.to_comparison_bundle()
+        if self._on_site_enabled:
+            lpt1_payload = self.encode_on_site_lpt1()
+            if self.on_site_traj_path is not None:
+                _write_lptraj_atomic_0600(self.on_site_traj_path, lpt1_payload)
+            if self._on_site_ws is not None:
+                self._on_site_ws.publish(lpt1_payload)
         cur_step = int(bundle["active_run"]["steps_executed"])
         if self._streamer is not None:
             self._streamer.enqueue(bundle, step=cur_step, suffix="final")
             self._streamer.close(timeout_s=timeout_s)
+        self.close_on_site_ws()
         return bundle
 
 

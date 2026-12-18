@@ -9,6 +9,10 @@ from ase.build import bulk
 from ase.calculators.emt import EMT
 from lupine_distill_runtime.simulator_plugin import (
     FOUNDATION_INT32_STRIDE_ATOM_LIMITS,
+    LPT1_FLAG_HAS_CALM_GAMMA,
+    LPT1_FLAG_HAS_DEFORMING_CELL,
+    LPT1_FLAG_HAS_T4_VECTORS,
+    LPT1_MAGIC,
     SIMULATOR_COMPARISON_SCHEMA,
     LupineLiveHook,
     LupineTorchSimPlugin,
@@ -18,6 +22,7 @@ from lupine_distill_runtime.simulator_plugin import (
     audit_open_backend_ptx_hazards,
     build_argyrodite_saddle_atoms,
     compare_torchsim_side_by_side,
+    encode_lpt1_trajectory,
     fp32_round_scalar,
     list_open_weights_models,
     list_torchsim_literature_presets,
@@ -595,3 +600,298 @@ def test_phase2_ptx_int32_stride_and_tf32_guards_detect_and_mitigate_hazards() -
     assert dummy_state.col.dtype == np.int64
     assert adapter.promoted_int64_index_tensors == 2
     assert "promoted_2_edge_index_buffers_to_int64" in active_audit["mitigations_applied"]
+
+
+def _recv_exact(sock: object, n_bytes: int) -> bytes:
+    import socket as _socket
+
+    assert isinstance(sock, _socket.socket)
+    chunks: list[bytes] = []
+    rem = n_bytes
+    while rem > 0:
+        part = sock.recv(rem)
+        if not part:
+            raise AssertionError(f"Unexpected EOF with {rem} bytes remaining")
+        chunks.append(part)
+        rem -= len(part)
+    return b"".join(chunks)
+
+
+def _read_ws_binary_frame(sock: object) -> tuple[int, bytes]:
+    import struct
+
+    hdr2 = _recv_exact(sock, 2)
+    opcode_byte = hdr2[0]
+    assert (hdr2[1] & 0x80) == 0, "Server-to-client RFC-6455 frames must be unmasked"
+    length_code = hdr2[1] & 0x7F
+    if length_code <= 125:
+        payload_len = length_code
+    elif length_code == 126:
+        (payload_len,) = struct.unpack("!H", _recv_exact(sock, 2))
+    else:
+        (payload_len,) = struct.unpack("!Q", _recv_exact(sock, 8))
+    return opcode_byte, _recv_exact(sock, payload_len)
+
+
+@pytest.mark.unit
+def test_encode_lpt1_trajectory_header_alignment_and_quantization() -> None:
+    import struct
+
+    # 5 atoms (odd atom count exercises pad4(5)=8, pad4(30)=32, pad4(15)=16)
+    z = np.array([29, 29, 29, 14, 6], dtype=np.int64)
+    cell0 = np.array([[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]], dtype=np.float64)
+    pos0 = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.8, 1.8, 0.0],
+            [1.8, 0.0, 1.8],
+            [0.0, 1.8, 1.8],
+            [3.6, 3.6, 3.6],
+        ],
+        dtype=np.float64,
+    )
+    init_sha = "deadbeefcafebabe0123456789abcdef0123456789abcdef0123456789abcdef"
+    frame_sha1 = "feedface112233445566778899aabbccddeeff00112233445566778899aabbcc"
+
+    deformed_cell = cell0.copy()
+    deformed_cell[1, 0] = 0.25  # bx = 0.25 -> triggers HAS_DEFORMING_CELL (0x0004)
+    pos1 = pos0.copy()
+    pos1[0] = np.array([0.32, -0.18, 0.09])
+    t4_vec = np.array(
+        [
+            [0.12, -0.09, 0.0],
+            [0.0, 0.02, -0.01],
+            [-0.03, 0.0, 0.01],
+            [0.01, 0.01, -0.02],
+            [0.0, 0.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    gammas = np.array([0.20, 0.60, 1.00, 1.80, 2.50], dtype=np.float64)
+
+    blob = encode_lpt1_trajectory(
+        atomic_numbers=z,
+        cell0=cell0,
+        pos0=pos0,
+        initial_structure_commitment_sha256=init_sha,
+        passive_frames=[
+            {
+                "step": 0,
+                "positions": pos0,
+                "cell": cell0,
+                "structure_commitment_sha256": init_sha,
+            }
+        ],
+        active_frames=[
+            {
+                "step": 0,
+                "positions": pos0,
+                "cell": cell0,
+                "structure_commitment_sha256": init_sha,
+            },
+            {
+                "step": 7,
+                "positions": pos1,
+                "cell": deformed_cell,
+                "t4_force_vectors": t4_vec,
+                "calm_gamma": gammas,
+                "structure_commitment_sha256": frame_sha1,
+            },
+        ],
+        pbc=True,
+    )
+
+    assert len(blob) % 4 == 0
+    (
+        magic,
+        ver,
+        flags,
+        n_atoms,
+        n_passive,
+        n_active,
+        pbc_mask,
+        pos_scale_a,
+        prefix12,
+    ) = struct.unpack("<4sHHHHHHf12s", blob[:32])
+    assert magic == LPT1_MAGIC
+    assert ver == 1
+    assert flags == (
+        LPT1_FLAG_HAS_T4_VECTORS | LPT1_FLAG_HAS_CALM_GAMMA | LPT1_FLAG_HAS_DEFORMING_CELL
+    )
+    assert (n_atoms, n_passive, n_active, pbc_mask) == (5, 1, 2, 7)
+    assert pos_scale_a >= 1e-6
+    assert prefix12 == bytes.fromhex(init_sha[:24])
+
+    # Anchor block: atomic_numbers padded to 8 B (3 trailing 0x00 bytes), cell0 (36 B), pos0 (60 B)
+    assert blob[32:40] == bytes([29, 29, 29, 14, 6, 0, 0, 0])
+    anchor_end = 32 + 8 + 36 + (12 * 5)
+    # Keyframe size: 16 hdr + 36 cell + 32 disp (pad4(30)) + 16 t4 (pad4(15)) + 8 calm (pad4(5)) = 108 B
+    kf_size = 16 + 36 + 32 + 16 + 8
+    assert len(blob) == anchor_end + 3 * kf_size
+
+    kf2 = blob[anchor_end + 2 * kf_size : anchor_end + 3 * kf_size]
+    step_u16, reserved_u16, f_t4_max, sha8 = struct.unpack("<HHf8s", kf2[:16])
+    assert (step_u16, reserved_u16) == (7, 0)
+    assert abs(f_t4_max - 0.15) < 1e-6  # sqrt(0.12^2 + (-0.09)^2) == 0.15
+    assert sha8 == bytes.fromhex(frame_sha1[:16])
+
+    # Verify disp padding trailing 2 bytes are 0x00 and reconstructed pos1[0] matches
+    disp_block = kf2[16 + 36 : 16 + 36 + 32]
+    assert disp_block[30:32] == b"\x00\x00"
+    disp_vals = np.frombuffer(disp_block[:30], dtype="<i2").reshape(5, 3)
+    recon_pos0 = pos0.astype(np.float32) + disp_vals.astype(np.float32) * pos_scale_a
+    assert np.max(np.abs(recon_pos0 - pos1.astype(np.float32))) <= pos_scale_a + 1e-6
+
+    # Verify calm_q quantization: [0.20, 0.60, 1.00, 1.80, 2.50] / 0.02 -> [10, 30, 50, 90, 125, 0, 0, 0]
+    calm_block = kf2[16 + 36 + 32 + 16 :]
+    assert calm_block == bytes([10, 30, 50, 90, 125, 0, 0, 0])
+
+
+@pytest.mark.unit
+def test_lupine_live_hook_on_site_lptraj_0600_and_loopback_ws_capability_gate(
+    tmp_path: object,
+) -> None:
+    import base64
+    import hashlib
+    import json
+    import socket
+    import struct
+    from pathlib import Path
+    from urllib.parse import parse_qs
+
+    from ase.optimize import FIRE
+
+    assert isinstance(tmp_path, Path)
+    traj_path = tmp_path / "live_onsite.lptraj"
+
+    atoms = bulk("Cu", "fcc", a=3.615, cubic=True) * (2, 2, 2)
+    del atoms[0]  # 31 atoms (odd atom count exercises all 4-byte padding paths!)
+    rng = np.random.default_rng(23)
+    atoms.positions += rng.normal(0.0, 0.045, size=atoms.positions.shape)
+    atoms.calc = EMT()
+
+    adapter = _make_noisy_tf32_like_adapter(can_upgrade=True)
+    adapter.last_native_uq_gamma_per_atom = np.linspace(0.24, 1.48, len(atoms))
+    adapter.last_native_uq_gamma = 1.48
+
+    dyn = FIRE(atoms, logfile=None)
+    hook = LupineLiveHook.attach(
+        dyn,
+        atoms,
+        model="grace-2l-oam-l",
+        mode="active",
+        adapter=adapter,
+        thresholds=PluginThresholds(target_fmax_ev_per_a=0.002, t4_erasure_trigger_mev=0.10),
+        on_site_traj_path=traj_path,
+        on_site_ws_port=0,
+    )
+    try:
+        assert hook.on_site_ws_port is not None and hook.on_site_ws_port > 0
+        assert hook.on_site_ws_cap is not None and len(hook.on_site_ws_cap) == 64
+        assert hook.on_site_ws_fragment == (
+            f"#on_site_ws=127.0.0.1:{hook.on_site_ws_port}&cap={hook.on_site_ws_cap}"
+        )
+        frag_params = parse_qs(hook.on_site_ws_fragment.lstrip("#"))
+        assert frag_params["on_site_ws"] == [f"127.0.0.1:{hook.on_site_ws_port}"]
+        assert frag_params["cap"] == [hook.on_site_ws_cap]
+
+        # 1. Wrong capability token MUST be rejected with HTTP 403 Forbidden and 0 LPT1 bytes
+        with socket.create_connection(("127.0.0.1", hook.on_site_ws_port), timeout=5.0) as bad_sock:
+            bad_req = (
+                f"GET /onsite?cap={'0' * 64} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{hook.on_site_ws_port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            bad_sock.sendall(bad_req)
+            bad_resp = b""
+            while True:
+                part = bad_sock.recv(1024)
+                if not part:
+                    break
+                bad_resp += part
+            assert bad_resp.startswith(b"HTTP/1.1 403 Forbidden")
+            assert LPT1_MAGIC not in bad_resp
+
+        # 2. Valid capability token upgrades cleanly and streams binary LPT1 frames live
+        with socket.create_connection(("127.0.0.1", hook.on_site_ws_port), timeout=5.0) as ws_sock:
+            ws_key = "dGhlIHNhbXBsZSBub25jZQ=="
+            expected_accept = base64.b64encode(
+                hashlib.sha1(
+                    (ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+                ).digest()
+            ).decode("ascii")
+            ok_req = (
+                f"GET /onsite?cap={hook.on_site_ws_cap} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{hook.on_site_ws_port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {ws_key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            ws_sock.sendall(ok_req)
+            resp_hdr = b""
+            while b"\r\n\r\n" not in resp_hdr:
+                resp_hdr += _recv_exact(ws_sock, 1)
+            hdr_txt = resp_hdr.decode("ascii")
+            assert hdr_txt.startswith("HTTP/1.1 101 Switching Protocols")
+            assert f"Sec-WebSocket-Accept: {expected_accept}" in hdr_txt
+
+            dyn.run(fmax=0.02, steps=8)
+
+            streamed_frames: list[bytes] = []
+            for _ in range(hook.step_index):
+                opcode, payload = _read_ws_binary_frame(ws_sock)
+                assert opcode == 0x82
+                assert payload[:4] == LPT1_MAGIC
+                assert len(payload) % 4 == 0
+                streamed_frames.append(payload)
+
+            assert len(streamed_frames) == hook.step_index
+
+        # 3. Late-connecting authenticated client immediately receives latest LPT1 snapshot
+        with socket.create_connection(("127.0.0.1", hook.on_site_ws_port), timeout=5.0) as late_sock:
+            late_req = (
+                f"GET /onsite?cap={hook.on_site_ws_cap} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{hook.on_site_ws_port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            late_sock.sendall(late_req)
+            late_hdr = b""
+            while b"\r\n\r\n" not in late_hdr:
+                late_hdr += _recv_exact(late_sock, 1)
+            assert late_hdr.startswith(b"HTTP/1.1 101 Switching Protocols")
+            opcode_late, latest_ws_blob = _read_ws_binary_frame(late_sock)
+            assert opcode_late == 0x82
+
+        # 4. Verify 0o600 .lptraj file permissions & byte-exact match with latest WebSocket payload
+        assert traj_path.is_file()
+        assert (traj_path.stat().st_mode & 0o777) == 0o600
+        disk_blob = traj_path.read_bytes()
+        assert disk_blob == latest_ws_blob
+        assert disk_blob == streamed_frames[-1]
+
+        magic, ver, flags, n_atoms, n_passive, n_active, pbc_mask, _scale, prefix12 = struct.unpack(
+            "<4sHHHHHHf12s", disk_blob[:32]
+        )
+        assert (magic, ver, n_atoms, pbc_mask) == (LPT1_MAGIC, 1, 31, 7)
+        assert n_passive == hook.step_index and n_active == hook.step_index
+        assert (flags & LPT1_FLAG_HAS_T4_VECTORS) != 0
+        assert (flags & LPT1_FLAG_HAS_CALM_GAMMA) != 0
+
+        # 5. Paired comparison JSON MUST remain 100% coordinate-free and leak zero capability tokens
+        doc = hook.to_comparison_doc()
+        assert_no_raw_coordinates(doc)
+        assert prefix12 == bytes.fromhex(doc["initial_structure_commitment_sha256"][:24])
+    finally:
+        final_doc = hook.finalize()
+
+    assert_no_raw_coordinates(final_doc)
+    serialized = json.dumps(final_doc)
+    assert "positions" not in serialized
+    assert str(hook.on_site_ws_cap) not in serialized

@@ -706,6 +706,7 @@ fn inspector(desk: Desk) -> View {
                     TEAL,
                 )),
         )
+        .child(molecule::geometry_shear_stage(desk, desk.molecule_ui))
         .child(dynamic(move || {
             let r = selected_row(desk);
             let has_refusal = r.born_refused_models > 0;
