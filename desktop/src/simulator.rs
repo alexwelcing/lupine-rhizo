@@ -384,7 +384,10 @@ pub fn bundled_ptx_certificate_manifest() -> Result<PtxCertificateManifest, Stri
         || !manifest.verifier.zero_smt_trust
         || !manifest.verifier.zero_native_decide
     {
-        return Err("PTX certificate manifest must certify 0 sorry, 0 Smt.trust, and 0 native_decide.".into());
+        return Err(
+            "PTX certificate manifest must certify 0 sorry, 0 Smt.trust, and 0 native_decide."
+                .into(),
+        );
     }
     let verified = manifest
         .kernels
@@ -400,7 +403,9 @@ pub fn bundled_ptx_certificate_manifest() -> Result<PtxCertificateManifest, Stri
         || refuted != manifest.verifier.refuted_counterexample_count
         || manifest.kernels.len() != manifest.verifier.total_kernel_count
     {
-        return Err("PTX certificate manifest kernel counts disagree with verifier summary.".into());
+        return Err(
+            "PTX certificate manifest kernel counts disagree with verifier summary.".into(),
+        );
     }
     for k in &manifest.kernels {
         if !is_lower_hex64(&k.sm90_ptx_sha256)
@@ -1103,87 +1108,90 @@ impl SimulatorComparison {
             }
         };
 
-        let (active_verified_badges, prevented_refuted_hazards) =
-            match self.doc.problem_profile.as_str() {
-                "neb_barrier" => (
-                    vec![
-                        mk_badge(
-                            "mlip_supercell_tree_readout_fp64",
-                            "FP64 tree barrier ≤ 10⁻⁵ meV @ 10⁵ atoms (1,000× inside 0.01 meV gate)",
-                        ),
-                        mk_badge(
-                            "cubic_spline_conservative_force_fp64",
-                            "C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 curl work drift)",
-                        ),
-                        mk_badge(
-                            "calm_prewhitened_refusal_fp64",
-                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
-                        ),
-                    ],
-                    vec![
-                        format!(
-                            "Refuted {} (FP32 62.5→0.0 meV barrier erasure, 11.2× hop rate)",
-                            find_tag("mlip_supercell_tree_readout_buggy_fp32").0
-                        ),
-                        format!(
-                            "Refuted {} (FP32 CALM 54.3% silent OOD leak)",
-                            find_tag("calm_prewhitened_refusal_buggy_fp32").0
-                        ),
-                    ],
-                ),
-                "relaxation" | "elastic_strain" => (
-                    vec![
-                        mk_badge(
-                            "tf32x3_multisplit_force_dot4_fp32",
-                            "TF32x3 multi-split ≤ 3.0×10⁻⁶ eV/Å (1,032.9× FD Hessian gain)",
-                        ),
-                        mk_badge(
-                            "jet_hermite_receiver_gather_fp64",
-                            "int64 receiver-sorted Hermite gather (N·S < 2⁶², 0 atomicAdd)",
-                        ),
-                        mk_badge(
-                            "calm_prewhitened_refusal_fp64",
-                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
-                        ),
-                    ],
-                    vec![
-                        format!(
-                            "Refuted {} (one-pass TF32 1.95×10⁻³ eV/Å FIRE2 stall & 0.203 eV/Å² ΔH)",
-                            find_tag("tf32_onepass_trunc_buggy_fp32").0
-                        ),
-                        format!(
-                            "Refuted {} (signed mul.lo.s32 −16 GiB edge-stride wraparound)",
-                            find_tag("jet_hermite_int32_stride_buggy_fp64").0
-                        ),
-                    ],
-                ),
-                _ => (
-                    vec![
-                        mk_badge(
-                            "cubic_spline_conservative_force_fp64",
-                            "Exact C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 NVE curl drift)",
-                        ),
-                        mk_badge(
-                            "calm_prewhitened_refusal_fp64",
-                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
-                        ),
-                        mk_badge(
-                            "jepa_m1_ternary_energy_int64",
-                            "1.58-bit ternary JEPA E_ψ exact int64 + 0-write OOD refuse",
-                        ),
-                    ],
-                    vec![
-                        format!(
-                            "Refuted {} (backward 3→2 spline deriv. 1.0 eV/Å curl drift)",
-                            find_tag("cubic_spline_nonconservative_buggy_fp32").0
-                        ),
-                        format!(
-                            "Refuted {} (bfe.s64 int8 wrap 65,536→0 OOD Gate-1 leak)",
-                            find_tag("jepa_m1_ternary_buggy_int8_wrap").0
-                        ),
-                    ],
-                ),
-            };
+        let (active_verified_badges, prevented_refuted_hazards) = match self
+            .doc
+            .problem_profile
+            .as_str()
+        {
+            "neb_barrier" => (
+                vec![
+                    mk_badge(
+                        "mlip_supercell_tree_readout_fp64",
+                        "FP64 tree barrier ≤ 10⁻⁵ meV @ 10⁵ atoms (1,000× inside 0.01 meV gate)",
+                    ),
+                    mk_badge(
+                        "cubic_spline_conservative_force_fp64",
+                        "C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 curl work drift)",
+                    ),
+                    mk_badge(
+                        "calm_prewhitened_refusal_fp64",
+                        "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                    ),
+                ],
+                vec![
+                    format!(
+                        "Refuted {} (FP32 62.5→0.0 meV barrier erasure, 11.2× hop rate)",
+                        find_tag("mlip_supercell_tree_readout_buggy_fp32").0
+                    ),
+                    format!(
+                        "Refuted {} (FP32 CALM 54.3% silent OOD leak)",
+                        find_tag("calm_prewhitened_refusal_buggy_fp32").0
+                    ),
+                ],
+            ),
+            "relaxation" | "elastic_strain" => (
+                vec![
+                    mk_badge(
+                        "tf32x3_multisplit_force_dot4_fp32",
+                        "TF32x3 multi-split ≤ 3.0×10⁻⁶ eV/Å (1,032.9× FD Hessian gain)",
+                    ),
+                    mk_badge(
+                        "jet_hermite_receiver_gather_fp64",
+                        "int64 receiver-sorted Hermite gather (N·S < 2⁶², 0 atomicAdd)",
+                    ),
+                    mk_badge(
+                        "calm_prewhitened_refusal_fp64",
+                        "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                    ),
+                ],
+                vec![
+                    format!(
+                        "Refuted {} (one-pass TF32 1.95×10⁻³ eV/Å FIRE2 stall & 0.203 eV/Å² ΔH)",
+                        find_tag("tf32_onepass_trunc_buggy_fp32").0
+                    ),
+                    format!(
+                        "Refuted {} (signed mul.lo.s32 −16 GiB edge-stride wraparound)",
+                        find_tag("jet_hermite_int32_stride_buggy_fp64").0
+                    ),
+                ],
+            ),
+            _ => (
+                vec![
+                    mk_badge(
+                        "cubic_spline_conservative_force_fp64",
+                        "Exact C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 NVE curl drift)",
+                    ),
+                    mk_badge(
+                        "calm_prewhitened_refusal_fp64",
+                        "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                    ),
+                    mk_badge(
+                        "jepa_m1_ternary_energy_int64",
+                        "1.58-bit ternary JEPA E_ψ exact int64 + 0-write OOD refuse",
+                    ),
+                ],
+                vec![
+                    format!(
+                        "Refuted {} (backward 3→2 spline deriv. 1.0 eV/Å curl drift)",
+                        find_tag("cubic_spline_nonconservative_buggy_fp32").0
+                    ),
+                    format!(
+                        "Refuted {} (bfe.s64 int8 wrap 65,536→0 OOD Gate-1 leak)",
+                        find_tag("jepa_m1_ternary_buggy_int8_wrap").0
+                    ),
+                ],
+            ),
+        };
 
         let lower_model = self.doc.model_label.to_ascii_lowercase();
         let matched_thr = if lower_model.contains("esen") || lower_model.contains("uma") {

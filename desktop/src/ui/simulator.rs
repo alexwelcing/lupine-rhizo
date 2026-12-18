@@ -677,11 +677,7 @@ fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
             .child(caption("64-BIT EDGE-STRIDE & BUGDISPROOF GUARD", TEAL))
             .child(strong(ptx.stride_family_label.clone(), 13.5, INK))
             .child(body(ptx.int64_stride_status.clone(), 12.2, INK))
-            .child(body(
-                ptx.prevented_refuted_hazards.join(" · "),
-                11.8,
-                MUTED,
-            )),
+            .child(body(ptx.prevented_refuted_hazards.join(" · "), 11.8, MUTED)),
     );
 
     surface()
