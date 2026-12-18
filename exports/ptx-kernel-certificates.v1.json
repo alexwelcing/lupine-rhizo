@@ -1,6 +1,6 @@
 {
   "schema": "lupine.ptx_kernel_certificates.v1",
-  "phase": "phase1_proprietary_audit_and_refusal_kernels",
+  "phase": "phase1_phase1b_phase2_proprietary_and_open_backend_ptx_suite",
   "verifier": {
     "framework": "TensorLean",
     "reference": "arXiv:2612.05654v1",
@@ -8,6 +8,9 @@
     "lean_toolchain": "leanprover/lean4:v4.34.1",
     "decoupled_workspace_module": "tensorlean-mlip",
     "static_audit_tool": "proofs/tools/verify.py",
+    "verified_kernel_count": 6,
+    "refuted_counterexample_count": 6,
+    "total_kernel_count": 12,
     "zero_sorry": true,
     "zero_smt_trust": true,
     "zero_native_decide": true,
@@ -23,6 +26,14 @@
     "lowered_sm90_module": {
       "relpath": "proofs/Lowered/CUDA/lupine/mlip_phase1_t4_audit/sm90/mlip_phase1_t4_audit.lean",
       "sha256": "0d0e6bee4273c5c647bc43319079c2e518fceefda65b259077f8e70e62e65a53"
+    },
+    "phase1b_phase2_spec_module": {
+      "relpath": "specs/CUDA/lupine/mlip_phase1b_phase2_ptx_audit.lean",
+      "sha256": "f57abe6cbb925a0e7c1770658eada59f3f1e289f7833f6e005988e8f63bc41ab"
+    },
+    "phase1b_phase2_lowered_sm90_module": {
+      "relpath": "proofs/Lowered/CUDA/lupine/mlip_phase1b_phase2_ptx_audit/sm90/mlip_phase1b_phase2_ptx_audit.lean",
+      "sha256": "49d921d00be06bc23bb64c237ca472a0862b60f44328459eaf916ae3b2d52970"
     }
   },
   "empirical_gpu_benchmark_lock": {
@@ -33,9 +44,44 @@
     "ptx_compile_flags": "nvcc -O3 -arch=sm_90 --fmad=false --ptx",
     "n_randomized_frames_per_family": 10000
   },
+  "phase1b_phase2_empirical_gpu_benchmark_lock": {
+    "relpath": "desktop/research/tensorlean_phase1b_phase2_ptx_audit.json",
+    "sha256": "bef1d09435280e76977b10c6ca6b43ac8309816865b25b7db3f900d3c058aac4",
+    "gpu_name": "NVIDIA A100-SXM4-40GB",
+    "nvcc_version": "Build cuda_13.0.r13.0/compiler.36424714_0",
+    "ptx_compile_flags": "nvcc -O3 -arch=sm_90 --fmad=false --ptx",
+    "n_randomized_frames_per_family": 10000
+  },
+  "foundation_int32_stride_thresholds": [
+    {
+      "model_family": "esen_uma",
+      "display_name": "eSEN / UMA-L (L_max=6, C=256, z_bar=40)",
+      "per_atom_edge_floats": 501760,
+      "max_safe_atoms_int32": 4279
+    },
+    {
+      "model_family": "orb",
+      "display_name": "Orb-v3-conservative-inf (W=1024, z_bar=60)",
+      "per_atom_edge_floats": 61440,
+      "max_safe_atoms_int32": 34952
+    },
+    {
+      "model_family": "mace_sevennet_nequix",
+      "display_name": "MACE-MP-0-L / SevenNet / Nequix (L_max=2, C=128, z_bar=40)",
+      "per_atom_edge_floats": 46080,
+      "max_safe_atoms_int32": 46603
+    },
+    {
+      "model_family": "upet_grace",
+      "display_name": "PET-OAM-XL / UPET / GRACE (d=640, z_bar=40)",
+      "per_atom_edge_floats": 25600,
+      "max_safe_atoms_int32": 83886
+    }
+  ],
   "kernels": [
     {
       "kernel_id": "mlip_supercell_tree_readout_fp64",
+      "phase_stage": "phase1",
       "family": "extensive_supercell_pairwise_tree_readout_and_barrier",
       "verdict": "VERIFIED_PTX",
       "epistemic_tier_closed": "T4_extensive_total_energy_ulp_cancellation_and_int32_stride_overflow",
@@ -84,6 +130,7 @@
     },
     {
       "kernel_id": "mlip_supercell_tree_readout_buggy_fp32",
+      "phase_stage": "phase1",
       "family": "extensive_supercell_pairwise_tree_readout_and_barrier",
       "verdict": "REFUTED_COUNTEREXAMPLE",
       "epistemic_tier_closed": "T4_fp32_extensive_barrier_erasure_exceeding_40mev_battery_budget",
@@ -117,6 +164,7 @@
     },
     {
       "kernel_id": "calm_prewhitened_refusal_fp64",
+      "phase_stage": "phase1",
       "family": "sloppy_hyper_ribbon_prewhitened_calm_mahalanobis_refusal",
       "verdict": "VERIFIED_PTX",
       "epistemic_tier_closed": "T4_sloppy_hyper_ribbon_mahalanobis_cancellation_and_refused_cell_mutation",
@@ -168,6 +216,7 @@
     },
     {
       "kernel_id": "calm_prewhitened_refusal_buggy_fp32",
+      "phase_stage": "phase1",
       "family": "sloppy_hyper_ribbon_prewhitened_calm_mahalanobis_refusal",
       "verdict": "REFUTED_COUNTEREXAMPLE",
       "epistemic_tier_closed": "T4_fp32_stiff_mode_erasure_and_silent_ood_false_acceptance",
@@ -197,6 +246,321 @@
         "Lupine.calm_prewhitened_refusal_buggy_fp32.sm90_393f87de9e.BugDisproof.not_lowered_toProp_fp32",
         "Lupine.calm_prewhitened_refusal_buggy_fp32.sm90_393f87de9e.BugDisproof.not_scalar_dyEst_fits_fp32",
         "Lupine.calm_prewhitened_refusal_buggy_fp32.sm90_393f87de9e.BugDisproof.fp32_silently_accepts_ood_at_kappa_4e8"
+      ]
+    },
+    {
+      "kernel_id": "cubic_spline_conservative_force_fp64",
+      "phase_stage": "phase1b",
+      "family": "cubic_spline_coordination_error_field_and_conservative_force",
+      "verdict": "VERIFIED_PTX",
+      "epistemic_tier_closed": "T4_forward_backward_derivative_asymmetry_and_nonconservative_nve_work_drift",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_conservative_force_fp64.cu",
+      "cu_sha256": "1f257c0bfb91ea1cf614007151c0cf4009f774076ebea973f4d35dbe1cc2a1da",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_conservative_force_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 2443,
+      "sm90_ptx_sha256": "06949bddd627d7ac237952ce9171612acf22dead2f9cc3a24a80346d94def0b1",
+      "sm90_hash10": "06949bddd6",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_conservative_force_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 2443,
+      "sm80_ptx_sha256": "543ad9610f0ae74cdeeceeda2829ca77feaac164434961d881d7fd640b8312ca",
+      "symbolic_launch_domain": {
+        "batch_dimension_N_lt": "2^31",
+        "threads_per_cta": 256,
+        "pointer_index_arithmetic": "int64_mul_wide_u32_shl_b64",
+        "t_frac_domain": [
+          0.0,
+          1.0
+        ],
+        "inv_dr_range_per_a": [
+          0.0,
+          32.0
+        ],
+        "exact_conservative_gradient_law": "F = -dE/dr = -inv_dr * (c1 + 2*c2*t + 3*c3*t^2)"
+      },
+      "proved_tolerance": {
+        "kind": "allclose",
+        "atol_energy_ev": 1e-08,
+        "atol_force_ev_per_a": 1e-07,
+        "rtol": 0.0,
+        "zero_algebraic_gradient_error": true
+      },
+      "verified_lean_modules": {
+        "Termination": "517744cba96847c8b48ba5ced63d6d596c2b97a1b92ae0497e56e7f0f184bfff",
+        "DataRaceFree": "2b56cfd5d72fb5f940866739930081571421adc0aedea4e41cb9160a054ea3cb",
+        "Tolerance": "f9987c046832a5289a7bfeff70745f3654cbe224b6b3f416677d96eb2f9b04cf",
+        "Functional": "27812e33108351fd0f71cbf7285e45e7ba53ddeff59f506b31f9d2c9114f44ea",
+        "Goal": "04b844aa63a91b3eb5010ac472dfd6272a266a8febfaf6f067e0a7685d5e3c10"
+      },
+      "verified_theorems": [
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.Termination.dlf_all_ctas",
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.DataRaceFree.drf_holds",
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.Functional.sgrid_frame_and_footprint",
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.Functional.all_structural",
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.Functional.final_values",
+        "Lupine.cubic_spline_conservative_force_fp64.sm90_06949bddd6.Tolerance.write_fits"
+      ]
+    },
+    {
+      "kernel_id": "cubic_spline_nonconservative_buggy_fp32",
+      "phase_stage": "phase1b",
+      "family": "cubic_spline_coordination_error_field_and_conservative_force",
+      "verdict": "REFUTED_COUNTEREXAMPLE",
+      "epistemic_tier_closed": "T4_backward_cubic_derivative_factor_mismatch_3_to_2_driving_secular_drift",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_nonconservative_buggy_fp32.cu",
+      "cu_sha256": "2479b27d3e4f76a0e51e9c249c660a4d9b245dad5eeb4185f3198f92cd466501",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_nonconservative_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 2415,
+      "sm90_ptx_sha256": "04cba0d2ef910cb777592aa78514caffc36b7c4724d2612ca921e4ccb8710786",
+      "sm90_hash10": "04cba0d2ef",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/cubic_spline_nonconservative_buggy_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 2415,
+      "sm80_ptx_sha256": "e6f3b07a4ff68b1dab12673c59b5a8ac752f38b2e59b36ab369ade2d242781a3",
+      "counterexample_witness": {
+        "exact_force_ev_per_a": -3.0,
+        "buggy_ptx_force_ev_per_a": -2.0,
+        "nonconservative_force_error_ev_per_a": 1.0,
+        "frames_exceeding_5e6_gate": 9978
+      },
+      "verified_lean_modules": {
+        "BugDisproof": "6d74cd98ce5e23f51c4a10feba77eaa43f81880d5b221e45758bc10b99b21abc"
+      },
+      "verified_theorems": [
+        "Lupine.cubic_spline_nonconservative_buggy_fp32.sm90_04cba0d2ef.BugDisproof.not_lowered_post_nonconservative",
+        "Lupine.cubic_spline_nonconservative_buggy_fp32.sm90_04cba0d2ef.BugDisproof.not_lowered_toProp_nonconservative",
+        "Lupine.cubic_spline_nonconservative_buggy_fp32.sm90_04cba0d2ef.BugDisproof.bug_ptx_force_deviates_by_one_ev_per_ang"
+      ]
+    },
+    {
+      "kernel_id": "jepa_m1_ternary_energy_int64",
+      "phase_stage": "phase1b",
+      "family": "regime_m1_1p58bit_ternary_jepa_epistemic_energy_head",
+      "verdict": "VERIFIED_PTX",
+      "epistemic_tier_closed": "T4_ternary_gate1_integer_wraparound_and_refused_ood_cell_mutation",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_energy_int64.cu",
+      "cu_sha256": "afbfadb4d39880b0bab6f363212a49e433b9fb4f28f453f2cce233cc9c643e5d",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_energy_int64.sm90.ptx",
+      "sm90_ptx_bytes": 4023,
+      "sm90_ptx_sha256": "0a1696d08f4d7b32bdf461bd5a5c8a0f904717bd1ad370554d8be93b318f56f4",
+      "sm90_hash10": "0a1696d08f",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_energy_int64.sm80.ptx",
+      "sm80_ptx_bytes": 4023,
+      "sm80_ptx_sha256": "4b8aee2ffefd1275ddf5ff51bfccd2b74180bc296b202553a4bf485761841e8a",
+      "symbolic_launch_domain": {
+        "batch_dimension_N_lt": "2^31",
+        "threads_per_cta": 256,
+        "ternary_weights": [
+          -1,
+          0,
+          1
+        ],
+        "quantized_input_range": [
+          -32768,
+          32768
+        ],
+        "zero_mutation_on_refuse": true
+      },
+      "proved_tolerance": {
+        "kind": "exact_integer",
+        "atol_energy": 0,
+        "rtol": 0.0,
+        "out_keep_write_exact_u32": true
+      },
+      "verified_lean_modules": {
+        "Termination": "0d7884fc01ec6caa9ad536f75f7baa5ea26fc317ffc5d0be093f71cf92f8c7ed",
+        "DataRaceFree": "080535791453d5d2ca184d069cae6d887d52d7f369bd5a58cb278eee7f1e137a",
+        "Tolerance": "980404f55be0e38c715f19fc08e73da548eaa06db1625e75bebd0f892cab7cc5",
+        "Functional": "ea125c7c9826ba1971b65899face9cb7528f056d70b6f6f30810375ef1391d54",
+        "Goal": "6e2a969c1e880b10e4b9c48116e9c676ce8db42b47a8eb20f31beffece604e01"
+      },
+      "verified_theorems": [
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Termination.dlf_all_ctas",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.DataRaceFree.drf_holds",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Functional.sgrid_frame_and_footprint",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Functional.refused_row_not_written",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Functional.all_structural_when_all_licensed",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Functional.final_values",
+        "Lupine.jepa_m1_ternary_energy_int64.sm90_0a1696d08f.Tolerance.write_fits"
+      ]
+    },
+    {
+      "kernel_id": "jepa_m1_ternary_buggy_int8_wrap",
+      "phase_stage": "phase1b",
+      "family": "regime_m1_1p58bit_ternary_jepa_epistemic_energy_head",
+      "verdict": "REFUTED_COUNTEREXAMPLE",
+      "epistemic_tier_closed": "T4_narrow_int8_residual_wraparound_256_to_0_collapsing_ood_energy_65536_to_0",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_buggy_int8_wrap.cu",
+      "cu_sha256": "3d7f0cf2649f620bbe5fa5f5ec80b4bf4ebcd38c2d2757f75dc2929be5ab1138",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_buggy_int8_wrap.sm90.ptx",
+      "sm90_ptx_bytes": 4347,
+      "sm90_ptx_sha256": "1358c532cf7bb9ae4a4967f3e7db4d7e48616fd1a29935008f23b413103f08c2",
+      "sm90_hash10": "1358c532cf",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/jepa_m1_ternary_buggy_int8_wrap.sm80.ptx",
+      "sm80_ptx_bytes": 4347,
+      "sm80_ptx_sha256": "428ab3c2587e98b9c32e69d83cb33183dc19ab3006cb47d33a35249fc22f3a66",
+      "counterexample_witness": {
+        "threshold_tau_energy": 1000,
+        "exact_epistemic_energy": 65536,
+        "int8_wrapped_hardware_energy": 0,
+        "exact_decision": "REFUSE",
+        "int8_hardware_decision": "KEEP_SILENT_OOD_LEAK"
+      },
+      "verified_lean_modules": {
+        "BugDisproof": "6c7f2ad92e798fce42890c9ed0f7b1fe455f58978ac88a290dd6087bbf45eae0"
+      },
+      "verified_theorems": [
+        "Lupine.jepa_m1_ternary_buggy_int8_wrap.sm90_1358c532cf.BugDisproof.not_lowered_post_int8_wrap",
+        "Lupine.jepa_m1_ternary_buggy_int8_wrap.sm90_1358c532cf.BugDisproof.not_lowered_toProp_int8_wrap",
+        "Lupine.jepa_m1_ternary_buggy_int8_wrap.sm90_1358c532cf.BugDisproof.bug_ptx_energy_wraps_65536_to_zero"
+      ]
+    },
+    {
+      "kernel_id": "tf32x3_multisplit_force_dot4_fp32",
+      "phase_stage": "phase2",
+      "family": "multisplit_tf32x3_tensor_core_force_contraction",
+      "verdict": "VERIFIED_PTX",
+      "epistemic_tier_closed": "T4_tensor_core_tf32_mantissa_truncation_stalling_cantor_alloy_fire2_and_hessians",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/tf32x3_multisplit_force_dot4_fp32.cu",
+      "cu_sha256": "c4d0294f0e0450cc972f79c26d99df2a0aada494411e0bf079dca6f7de29b302",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/tf32x3_multisplit_force_dot4_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 2994,
+      "sm90_ptx_sha256": "5b82195d7c7f791612827bbdc1b35805db303755242bf6978e6c731039c28c06",
+      "sm90_hash10": "5b82195d7c",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/tf32x3_multisplit_force_dot4_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 2994,
+      "sm80_ptx_sha256": "366e227e716c6b8da0d9dd103513b4f4c14ca483fce832dcda5ed1cca61b809d",
+      "symbolic_launch_domain": {
+        "batch_dimension_N_lt": "2^31",
+        "threads_per_cta": 256,
+        "split_residual_bound": 0.0009765625,
+        "emulated_cutlass_op": "OpMultiplyAddFastF32_TF32x3"
+      },
+      "proved_tolerance": {
+        "kind": "allclose",
+        "atol_force_ev_per_a": 3e-06,
+        "relaxation_safe_gate_ev_per_a": 4.5e-06,
+        "rtol": 0.0
+      },
+      "verified_lean_modules": {
+        "Termination": "fd1bf320388a7e6f58437dc617172e62d6f31a93281b98382eff4275bb32eb1f",
+        "DataRaceFree": "dcfd90b61fc174b57f2431860cbcb94bb68db020c8f41390b2816b1820db1277",
+        "Tolerance": "204dbc1e1fa3e6baac0b26504a9381637eb7b4349d8f66de536043f68de0549d",
+        "Functional": "c3ece568f0f7ff5b4bd1e11327727f2b3c682b8e04f32b1f670002264c2a07e7",
+        "Goal": "84f824970e8962aba7efd4bbe669f044617ec04d60319b50f322adbe085a41d6"
+      },
+      "verified_theorems": [
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.Termination.dlf_all_ctas",
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.DataRaceFree.drf_holds",
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.Functional.sgrid_frame_and_footprint",
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.Functional.all_structural",
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.Functional.final_values",
+        "Lupine.tf32x3_multisplit_force_dot4_fp32.sm90_5b82195d7c.Tolerance.write_fits"
+      ]
+    },
+    {
+      "kernel_id": "tf32_onepass_trunc_buggy_fp32",
+      "phase_stage": "phase2",
+      "family": "multisplit_tf32x3_tensor_core_force_contraction",
+      "verdict": "REFUTED_COUNTEREXAMPLE",
+      "epistemic_tier_closed": "T4_onepass_10bit_tf32_force_jitter_exceeding_cantor_fire2_gate_by_434x",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/tf32_onepass_trunc_buggy_fp32.cu",
+      "cu_sha256": "bed0700ad65873173337759b5101217291583ad525971eb3f652dbf68623f6de",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/tf32_onepass_trunc_buggy_fp32.sm90.ptx",
+      "sm90_ptx_bytes": 1900,
+      "sm90_ptx_sha256": "a09325a5fee55fad9f0ccbff8b18f660072ed8be5ff159bcde692278a5bd36d0",
+      "sm90_hash10": "a09325a5fe",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/tf32_onepass_trunc_buggy_fp32.sm80.ptx",
+      "sm80_ptx_bytes": 1900,
+      "sm80_ptx_sha256": "fb7bfad84f8518ffd09b74a5c2910dbd6bc523a395640d940c0f0cbba533a5ca",
+      "counterexample_witness": {
+        "exact_force_ev_per_a": 4.001953363418579,
+        "tf32_onepass_hardware_force_ev_per_a": 4.0,
+        "force_jitter_error_ev_per_a": 0.0019533634185791016,
+        "relaxation_safe_gate_ev_per_a": 4.5e-06,
+        "hessian_precision_loss_x": 1032.859197415901
+      },
+      "verified_lean_modules": {
+        "BugDisproof": "136886892198cbb587fb386f2ab82e719e94a02c171f0a754839d03f0599e8e7"
+      },
+      "verified_theorems": [
+        "Lupine.tf32_onepass_trunc_buggy_fp32.sm90_a09325a5fe.BugDisproof.not_lowered_post_tf32_onepass",
+        "Lupine.tf32_onepass_trunc_buggy_fp32.sm90_a09325a5fe.BugDisproof.not_lowered_toProp_tf32_onepass",
+        "Lupine.tf32_onepass_trunc_buggy_fp32.sm90_a09325a5fe.BugDisproof.bug_ptxValue_hw_eq_four"
+      ]
+    },
+    {
+      "kernel_id": "jet_hermite_receiver_gather_fp64",
+      "phase_stage": "phase2",
+      "family": "receiver_sorted_deterministic_jet_hermite_conv_and_int64_edge_stride",
+      "verdict": "VERIFIED_PTX",
+      "epistemic_tier_closed": "T4_unordered_atomicAdd_scatter_noise_and_int32_edge_feature_stride_wraparound",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_receiver_gather_fp64.cu",
+      "cu_sha256": "129dce7a11bc09c6fb19d534a1906d455c544a3257f318fd7e7411a3c4d556d9",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_receiver_gather_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 3450,
+      "sm90_ptx_sha256": "86b05edb007e8788318e06b33b616e06acdabe0a11037bd60d95d8d15fd7430f",
+      "sm90_hash10": "86b05edb00",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_receiver_gather_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 3450,
+      "sm80_ptx_sha256": "feaeed61509e7353e9a997e1484bf39b599562cb837a1009852f6b394fe2ce86",
+      "symbolic_launch_domain": {
+        "batch_dimension_N_lt": "2^31",
+        "symbolic_edge_stride_S_range": "4 <= S < 2^31",
+        "max_64bit_element_index": "N * S < 2^62",
+        "atomic_add_count": 0,
+        "threads_per_cta": 256
+      },
+      "proved_tolerance": {
+        "kind": "allclose",
+        "atol_node_gather_ev_per_a": 1e-06,
+        "rtol": 0.0,
+        "bitwise_deterministic_receiver_gather": true
+      },
+      "verified_lean_modules": {
+        "Termination": "30089570b01f774c615a6d933fd1c188dd921ace15ae71fc394178ad33063bb7",
+        "DataRaceFree": "bb7c2e5bda284bc6f8706dbe6806d1988aaa8ec6c028bd26790dad71da467ab6",
+        "Tolerance": "d319dba25092adf8c7ec95c01ab5f3df1d8d68dfc65e6057295b18a572472b1c",
+        "Functional": "86c4139ffe1d050af5f5dc77fae5f82eb9949c86e9f2f2eb6e2a03c39d27dfdd",
+        "Goal": "1f819f8815613d6780e5ff252168f244f07ef6e3457b962d9538a11c30c2a3fd"
+      },
+      "verified_theorems": [
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.Termination.dlf_all_ctas",
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.DataRaceFree.drf_holds",
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.Functional.sgrid_frame_and_footprint",
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.Functional.all_structural",
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.Functional.final_values",
+        "Lupine.jet_hermite_receiver_gather_fp64.sm90_86b05edb00.Tolerance.write_fits"
+      ]
+    },
+    {
+      "kernel_id": "jet_hermite_int32_stride_buggy_fp64",
+      "phase_stage": "phase2",
+      "family": "receiver_sorted_deterministic_jet_hermite_conv_and_int64_edge_stride",
+      "verdict": "REFUTED_COUNTEREXAMPLE",
+      "epistemic_tier_closed": "T4_signed_int32_edge_stride_wraparound_at_4279_esen_34952_orb_46603_mace_83886_pet_atoms",
+      "cu_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_int32_stride_buggy_fp64.cu",
+      "cu_sha256": "9926c9cfe7331c7c9c17b67ae7a9e5f233635afafedae23a24a164e804b51d27",
+      "sm90_ptx_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_int32_stride_buggy_fp64.sm90.ptx",
+      "sm90_ptx_bytes": 3521,
+      "sm90_ptx_sha256": "7d1164656b16c0af6aa9df77f55b4da34be796d8b6a6f161becf7a1638e2bfa2",
+      "sm90_hash10": "7d1164656b",
+      "sm80_ptx_relpath": "data/ptx/phase1b_phase2_audit/jet_hermite_int32_stride_buggy_fp64.sm80.ptx",
+      "sm80_ptx_bytes": 3521,
+      "sm80_ptx_sha256": "eb62570f810668dd15b3147af09b4bf65dfc67b21e895e2a547def896e79b270",
+      "counterexample_witness": {
+        "atom_index": 4,
+        "edge_stride_elements": 536870912,
+        "int64_element_offset": 2147483648,
+        "int32_wrapped_element_offset": -2147483648,
+        "exact_node_gather_ev_per_a": 4.0,
+        "wrapped_ptx_node_gather_ev_per_a": 0.0
+      },
+      "verified_lean_modules": {
+        "BugDisproof": "770f8c8a65a2e49f9d6811e74df9a642e3c813b0341efcbfd77da78edd579a41"
+      },
+      "verified_theorems": [
+        "Lupine.jet_hermite_int32_stride_buggy_fp64.sm90_7d1164656b.BugDisproof.not_lowered_post_int32_stride",
+        "Lupine.jet_hermite_int32_stride_buggy_fp64.sm90_7d1164656b.BugDisproof.not_lowered_toProp_int32_stride",
+        "Lupine.jet_hermite_int32_stride_buggy_fp64.sm90_7d1164656b.BugDisproof.bug_thread4_int32_stride_wraps"
       ]
     }
   ]

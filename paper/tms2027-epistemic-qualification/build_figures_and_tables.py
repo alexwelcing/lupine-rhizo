@@ -76,6 +76,9 @@ def build_ledger() -> dict[str, Any]:
     ptx_audit, sources["tensorlean_phase1_ptx_audit"] = load_json_with_sha(
         "desktop/research/tensorlean_phase1_ptx_t4_audit.json"
     )
+    ptx_p2_audit, sources["tensorlean_phase1b_phase2_ptx_audit"] = load_json_with_sha(
+        "desktop/research/tensorlean_phase1b_phase2_ptx_audit.json"
+    )
     tms_base, sources["tms2027_sep2026_baseline"] = load_json_with_sha(
         "paper/tms2027-proceedings/results.json"
     )
@@ -205,9 +208,15 @@ def build_ledger() -> dict[str, Any]:
         "tensorlean_phase1_ptx": {
             "verifier": ptx_certs["verifier"],
             "kernels": ptx_certs["kernels"],
+            "foundation_int32_stride_thresholds": ptx_certs["foundation_int32_stride_thresholds"],
             "formal_witness_checks": ptx_audit["formal_witness_checks"],
+            "phase1b_phase2_witness_checks": ptx_p2_audit["formal_witness_checks"],
             "experiment_a_100k_tree_readout": ptx_audit["experiment_a_100k_atom_li6ps5cl_tree_readout"],
             "experiment_b_sloppy_calm_refusal": ptx_audit["experiment_b_sloppy_hyper_ribbon_calm_refusal"],
+            "experiment_c_cubic_spline": ptx_p2_audit["experiment_c_cubic_spline_conservative_force"],
+            "experiment_d_jepa_ternary": ptx_p2_audit["experiment_d_jepa_m1_ternary_epistemic_head"],
+            "experiment_e_tf32x3_vs_tf32": ptx_p2_audit["experiment_e_tf32x3_multisplit_vs_onepass_tf32"],
+            "experiment_f_jet_hermite_int64": ptx_p2_audit["experiment_f_jet_hermite_receiver_sorted_and_int64_stride"],
         },
     }
     return ledger
@@ -255,6 +264,8 @@ def render_macros_tex(ledger: dict[str, Any]) -> str:
         f"\\newcommand{{\\PtxCalmFpThirtyTwoFalseAccepts}}{{{ptx_b['fp32_false_accepts_on_5001_ood_frames']:,}}}\n"
         f"\\newcommand{{\\PtxCalmFpThirtyTwoLeakPct}}{{{ptx_b['fp32_ood_false_accept_rate_pct']:.2f}}}\n"
         f"\\newcommand{{\\PtxCalmSixtyFourExactPct}}{{{ptx_b['d64_pet_kokkos_gaussian_calibration']['exact_false_refusal_pct']:.1f}}}\n"
+        f"\\newcommand{{\\PtxTfThreeTwoHessianGainX}}{{{ptx['experiment_e_tf32x3_vs_tf32']['hessian_precision_gain_x']:.1f}}}\n"
+        f"\\newcommand{{\\PtxTfThreeTwoOverGateCount}}{{{ptx['experiment_e_tf32x3_vs_tf32']['tf32_onepass_frames_exceeding_4p5e6_gate']:,}}}\n"
     )
 
 
@@ -411,11 +422,24 @@ def _render_ptx_table_tex(ledger: dict[str, Any]) -> str:
     ptx = ledger["tensorlean_phase1_ptx"]
     pa = ptx["experiment_a_100k_tree_readout"]
     pb = ptx["experiment_b_sloppy_calm_refusal"]
+    pc = ptx["experiment_c_cubic_spline"]
+    pd = ptx["experiment_d_jepa_ternary"]
+    pe = ptx["experiment_e_tf32x3_vs_tf32"]
+    pf = ptx["experiment_f_jet_hermite_int64"]
+    cert_sha16 = ledger["sources"]["ptx_kernel_certificates"]["sha256"][:16]
     kmap = {k["kernel_id"]: k for k in ptx["kernels"]}
     k1 = kmap["mlip_supercell_tree_readout_fp64"]
     k2 = kmap["mlip_supercell_tree_readout_buggy_fp32"]
     k3 = kmap["calm_prewhitened_refusal_fp64"]
     k4 = kmap["calm_prewhitened_refusal_buggy_fp32"]
+    k5 = kmap["cubic_spline_conservative_force_fp64"]
+    k6 = kmap["cubic_spline_nonconservative_buggy_fp32"]
+    k7 = kmap["jepa_m1_ternary_energy_int64"]
+    k8 = kmap["jepa_m1_ternary_buggy_int8_wrap"]
+    k9 = kmap["tf32x3_multisplit_force_dot4_fp32"]
+    k10 = kmap["tf32_onepass_trunc_buggy_fp32"]
+    k11 = kmap["jet_hermite_receiver_gather_fp64"]
+    k12 = kmap["jet_hermite_int32_stride_buggy_fp64"]
     rows = [
         (
             f"\\texttt{{{tex_escape(k1['kernel_id'])}}} & \\texttt{{sm90\\_{k1['sm90_hash10']}}} ({k1['sm90_ptx_bytes']}\\,B) & "
@@ -441,16 +465,63 @@ def _render_ptx_table_tex(ledger: dict[str, Any]) -> str:
             f"Collapses OOD $D^2 = {pb['fp32_witness_frame0_true_d2']:.3f} \\to {pb['fp32_witness_frame0_gpu_d2']:.2f}$ & "
             f"${pb['fp32_false_accepts_on_5001_ood_frames']:,}/{pb['refused_frames_exact']:,}$ ({pb['fp32_ood_false_accept_rate_pct']:.2f}\\%) silent OOD leaks \\\\"
         ),
+        (
+            f"\\texttt{{{tex_escape(k5['kernel_id'])}}} & \\texttt{{sm90\\_{k5['sm90_hash10']}}} ({k5['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{VERIFIED PTX} ($F = -\\partial_r E$) & "
+            "$|\\Delta E| \\le 10^{-8}$\\,eV, $|\\Delta F| \\le 10^{-7}$\\,eV/\\AA{} & "
+            f"${pc['fp64_max_force_error_ev_per_a']:.2e}$\\,eV/\\AA{{}} max ($0$ work drift) \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k6['kernel_id'])}}} & \\texttt{{sm90\\_{k6['sm90_hash10']}}} ({k6['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{REFUTED} (\\texttt{BugDisproof}) & "
+            "Cubic deriv.\\ $3 \\to 2$ ($|\\Delta F| = 1.0$\\,eV/\\AA{}) & "
+            f"${pc['buggy_fp32_max_force_error_ev_per_a']:.2f}$\\,eV/\\AA{{}} max (${pc['buggy_fp32_frames_exceeding_5e6_gate']:,}/10{{,}}000$ corrupt) \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k7['kernel_id'])}}} & \\texttt{{sm90\\_{k7['sm90_hash10']}}} ({k7['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{VERIFIED PTX} + 0-Mut.\\ & "
+            "Exact $\\tilde{W}\\in\\{-1,0,+1\\}$ $\\mathcal{E}_\\psi$ ($0$ tol) & "
+            f"$0/10{{,}}000$ mismatch; $0/{pd['refused_ood_frames_exact']:,}$ refused mut.\\ \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k8['kernel_id'])}}} & \\texttt{{sm90\\_{k8['sm90_hash10']}}} ({k8['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{REFUTED} (\\texttt{BugDisproof}) & "
+            "\\texttt{bfe.s64} 8-bit wrap $256 \\to 0$ ($\\mathcal{E}_\\psi: 65{,}536 \\to 0$) & "
+            f"${pd['buggy_int8_false_keeps_on_refused_ood']}$ false OOD keeps on $\\mathcal{{E}}_\\psi > 10^3$ \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k9['kernel_id'])}}} & \\texttt{{sm90\\_{k9['sm90_hash10']}}} ({k9['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{VERIFIED PTX} (\\texttt{TF32x3}) & "
+            "$|\\Delta F| \\le 3.0{\\times}10^{-6} < 4.5{\\times}10^{-6}$\\,eV/\\AA{} & "
+            f"${pe['tf32x3_max_force_error_ev_per_a']:.2e}$\\,eV/\\AA{{}} max (${pe['hessian_precision_gain_x']:.1f}{{\\times}}$ Hessian) \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k10['kernel_id'])}}} & \\texttt{{sm90\\_{k10['sm90_hash10']}}} ({k10['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{REFUTED} (\\texttt{BugDisproof}) & "
+            "10-bit \\texttt{TF32} $|\\Delta F| = 1.95{\\times}10^{-3}$\\,eV/\\AA{} ($434{\\times}$ gate) & "
+            f"${pe['tf32_onepass_frames_exceeding_4p5e6_gate']:,}/10{{,}}000$ stall frames ($0.203$\\,eV/\\AA{{}}$^2$ $\\Delta H$) \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k11['kernel_id'])}}} & \\texttt{{sm90\\_{k11['sm90_hash10']}}} ({k11['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{VERIFIED PTX} (0-\\texttt{atomicAdd}) & "
+            "64-bit $N\\cdot S < 2^{62}$, $|\\Delta g| \\le 10^{-6}$\\,eV/\\AA{} & "
+            f"${pf['fp64_max_node_gather_error_ev_per_a']:.2e}$\\,eV/\\AA{{}} max ($0.0$ run-to-run diff) \\\\"
+        ),
+        (
+            f"\\texttt{{{tex_escape(k12['kernel_id'])}}} & \\texttt{{sm90\\_{k12['sm90_hash10']}}} ({k12['sm90_ptx_bytes']}\\,B) & "
+            "\\textbf{REFUTED} (\\texttt{BugDisproof}) & "
+            "Signed \\texttt{int32} $4\\cdot 2^{29} \\to -2^{31}$ ($4.0 \\to 0.0$) & "
+            "Wraps at $4{,}279$ (eSEN), $34{,}952$ (Orb), $46{,}603$ (MACE), $83{,}886$ (PET) \\\\"
+        ),
     ]
     return (
         "\\begin{table*}[htbp]\n"
         "\\centering\n"
-        "\\caption{Phase~1 \\texttt{TensorLean} (\\texttt{arXiv:2612.05654v1}, Lean~\\texttt{v4.34.1}, \\texttt{0 sorry}, \\texttt{0 Smt.trust}) "
-        "formal verification and counterexample disproof of compiled NVIDIA Hopper \\texttt{sm\\_90} PTX assembly "
-        "(\\texttt{nvcc -O3 -arch=sm\\_90 --fmad=false --ptx}) paired with 10,000-frame \\texttt{NVIDIA A100-SXM4-80GB} execution "
-        "across $10^5$-atom $\\mathrm{Li_6PS_5Cl}$ barrier readout ($|E_{\\mathrm{tot}}|=5.5{\\times}10^5$\\,eV) and "
-        "sloppy hyper-ribbon \\texttt{CALM} refusal ($\\kappa(\\mathbf{L})=4{\\times}10^8$, $\\tau^2=9.0$). "
-        "Certificate SHA-256: \\texttt{853d073a02d2fec7}.}\n"
+        "\\caption{Complete 12-kernel \\texttt{TensorLean} (\\texttt{arXiv:2612.05654v1}, Lean~\\texttt{v4.34.1}, \\texttt{0 sorry}, \\texttt{0 Smt.trust}) "
+        "formal verification (6 \\textbf{VERIFIED PTX}) and counterexample disproof (6 \\textbf{REFUTED}) of compiled NVIDIA Hopper \\texttt{sm\\_90} PTX assembly "
+        "(\\texttt{nvcc -O3 -arch=sm\\_90 --fmad=false --ptx}) paired with 10,000-frame \\texttt{NVIDIA A100} execution "
+        "across Phase~1 ($10^5$-atom $\\mathrm{Li_6PS_5Cl}$ readout \\& sloppy \\texttt{CALM} refusal), Phase~1b ($C^2$ conservative spline \\& 1.58-bit ternary \\texttt{JEPA} $\\mathcal{M}_1$), "
+        f"and Phase~2 (\\texttt{{TF32x3}} vs.\\ one-pass \\texttt{{TF32}} \\& receiver-sorted \\texttt{{int64}} Hermite gather). Certificate SHA-256: \\texttt{{{cert_sha16}}}.}}\n"
         "\\label{tab:tensorleanptx}\n"
         "\\resizebox{\\textwidth}{!}{%\n"
         "\\begin{tabular}{@{}lllll@{}}\n"
@@ -916,12 +987,17 @@ def generate_figures(ledger: dict[str, Any]) -> None:
     plt.close(fig)
 
     # ------------------------------------------------------------------
-    # FIGURE 6: TensorLean sm_90 PTX Verification & Counterexample Closure
+    # FIGURE 6: 12-Kernel TensorLean sm_90 PTX Verification & Counterexample Closure
     # ------------------------------------------------------------------
     ptx = ledger["tensorlean_phase1_ptx"]
     pa = ptx["experiment_a_100k_tree_readout"]
     pb = ptx["experiment_b_sloppy_calm_refusal"]
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.5), constrained_layout=True)
+    pc = ptx["experiment_c_cubic_spline"]
+    pe = ptx["experiment_e_tf32x3_vs_tf32"]
+    pf_thr = ptx["foundation_int32_stride_thresholds"]
+    fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(
+        2, 2, figsize=(12.2, 8.6), constrained_layout=True
+    )
 
     # Panel (a): 100,000-atom Li6PS5Cl supercell barrier error across 9 orders of magnitude
     a_labels = [
@@ -955,20 +1031,20 @@ def generate_figures(ledger: dict[str, Any]) -> None:
     ax1.barh(ay, a_vals, color=a_cols, height=0.56, edgecolor="#1c2f30", linewidth=0.6)
     for idx_a, val_a in enumerate(a_vals):
         lbl_a = f"{val_a:.2f} meV" if val_a >= 1.0 else f"{val_a:.2e} meV"
-        ax1.text(val_a * 1.45, idx_a, lbl_a, va="center", fontsize=8.0, fontweight="bold")
+        ax1.text(val_a * 1.45, idx_a, lbl_a, va="center", fontsize=7.9, fontweight="bold")
     ax1.set_xscale("log")
     ax1.set_xlim(5.0e-8, 2.5e4)
     ax1.set_yticks(ay)
-    ax1.set_yticklabels(a_labels, fontsize=8.1)
+    ax1.set_yticklabels(a_labels, fontsize=8.0)
     ax1.invert_yaxis()
     ax1.set_xlabel(r"100,000-atom $\mathrm{Li_6PS_5Cl}$ barrier error $|\Delta E^{\ddagger}_{\mathrm{PTX}} - \Delta E^{\ddagger}_{\mathbb{R}}|$ (meV)")
     ax1.set_title(r"(a) $10^5$-atom supercell readout PTX ($|E_{\mathrm{tot}}|=5.5\times 10^5$ eV)")
-    ax1.legend(loc="lower right", frameon=True, facecolor="white", fontsize=7.6)
+    ax1.legend(loc="lower right", frameon=True, facecolor="white", fontsize=7.4)
 
-    # Panel (b): Sloppy hyper-ribbon CALM prewhitened refusal at kappa(L) = 4e8
+    # Panel (b): Sloppy hyper-ribbon CALM prewhitened refusal at kappa(L) = 4e8 + JEPA M1 zero-mut
     b_cats = [
-        "Formal witness D²\n(τ² = 9.00 gate)",
-        "OOD false-accept\nleakage (6,835 OOD)",
+        "CALM witness D²\n(τ² = 9.00 gate)",
+        "CALM OOD leak\n(6,835 OOD frames)",
         "64-D Gaussian ID\nfalse-refusal / corrupt",
     ]
     xb6 = np.arange(len(b_cats))
@@ -988,9 +1064,9 @@ def generate_figures(ledger: dict[str, Any]) -> None:
         pb["fp32_ood_false_accept_rate_pct"],
         pb["d64_pet_kokkos_gaussian_calibration"]["fp32_naive_quadratic_corrupted_or_refused_pct"],
     ]
-    bars_ex = ax2.bar(xb6 - bw6, exact_b, bw6, color="#112f32", label="Exact ℝ oracle")
-    bars_64 = ax2.bar(xb6, fp64_b, bw6, color="#0d6b63", label="FP64 PTX (verified + 0-mut.)")
-    bars_32 = ax2.bar(xb6 + bw6, fp32_b, bw6, color="#c94a38", label="FP32 PTX / naive FP32 (refuted)")
+    bars_ex = ax2.bar(xb6 - bw6, exact_b, bw6, color="#112f32", label="Exact ℝ / INT64 oracle")
+    bars_64 = ax2.bar(xb6, fp64_b, bw6, color="#0d6b63", label="Verified PTX (0-mut. refuse)")
+    bars_32 = ax2.bar(xb6 + bw6, fp32_b, bw6, color="#c94a38", label="Refuted FP32 / int8-wrap")
     for grp in (bars_ex, bars_64, bars_32):
         for idx_g, bar in enumerate(grp):
             hv = bar.get_height()
@@ -1002,24 +1078,92 @@ def generate_figures(ledger: dict[str, Any]) -> None:
                 txt,
                 ha="center",
                 va="bottom",
-                fontsize=7.5,
+                fontsize=7.4,
                 fontweight="bold",
             )
     ax2.annotate(
-        "FP32 erases 2⁻²⁶ stiff mode:\nD² collapses 9.13 → 0.25 (≤ 9.0)\n54.31% OOD frames silently leak!",
+        "CALM FP32: 9.13 → 0.25 (54.3% leak)\nJEPA int8: 65,536 → 0 (bfe.s64 wrap)",
         xy=(0 + bw6, pb["fp32_witness_frame0_gpu_d2"] + 4.0),
-        xytext=(0.04, 68.0),
+        xytext=(0.03, 69.0),
         arrowprops={"arrowstyle": "->", "color": "#8b261d", "lw": 1.1},
-        fontsize=7.8,
+        fontsize=7.6,
         color="#8b261d",
-        bbox={"boxstyle": "round,pad=0.28", "fc": "#fff5f0", "ec": "#d96b38", "lw": 0.8},
+        bbox={"boxstyle": "round,pad=0.26", "fc": "#fff5f0", "ec": "#d96b38", "lw": 0.8},
     )
     ax2.set_xticks(xb6)
-    ax2.set_xticklabels(b_cats, fontsize=8.1)
+    ax2.set_xticklabels(b_cats, fontsize=8.0)
     ax2.set_ylim(0, 114.0)
     ax2.set_ylabel("Squared Mahalanobis distance $D^2$ or rate (%)")
-    ax2.set_title(r"(b) Sloppy hyper-ribbon CALM PTX ($\kappa(\mathbf{L})=4\times 10^8$)")
-    ax2.legend(loc="upper left", frameon=True, facecolor="white", fontsize=7.6)
+    ax2.set_title(r"(b) CALM ($\kappa=4\times 10^8$) & ternary JEPA Gate-1 PTX", fontsize=10.2)
+    ax2.legend(loc="upper left", frameon=True, facecolor="white", fontsize=7.4)
+
+    # Panel (c): Phase 1b & Phase 2 Force / Curvature PTX (Spline + TF32x3 vs One-Pass TF32)
+    c_labels = [
+        "Buggy spline deriv. PTX\n(3→2 cubic term; 9,978/10k)",
+        "One-pass TF32 PTX\n(10-bit mant.; 9,905/10k stall)",
+        "TF32x3 multi-split PTX\n(proved bound: 3.0×10⁻⁶ eV/Å)",
+        "TF32x3 A100 10k-frame max\n(1,032.9× Hessian gain)",
+        "Conservative FP64 spline PTX\n(proved F = −∂E/∂r: 10⁻⁷ eV/Å)",
+    ]
+    c_vals = [
+        pc["buggy_fp32_max_force_error_ev_per_a"],
+        pe["tf32_onepass_max_force_error_ev_per_a"],
+        3.0e-6,
+        pe["tf32x3_max_force_error_ev_per_a"],
+        1.0e-7,
+    ]
+    c_cols = ["#c94a38", "#e07a3f", "#0d6b63", "#43aa8b", "#2a5c8a"]
+    cy = np.arange(len(c_labels))
+    ax3.axvline(
+        pe["relaxation_safe_force_gate_ev_per_a"],
+        color="#8b261d",
+        linestyle="--",
+        linewidth=1.3,
+        label="Cantor FIRE2 / phonon gate (4.5×10⁻⁶ eV/Å)",
+    )
+    ax3.barh(cy, c_vals, color=c_cols, height=0.58, edgecolor="#1c2f30", linewidth=0.6)
+    for idx_c, val_c in enumerate(c_vals):
+        lbl_c = f"{val_c:.2f}" if val_c >= 0.1 else f"{val_c:.2e}"
+        ax3.text(val_c * 1.4, idx_c, f"{lbl_c} eV/Å", va="center", fontsize=7.8, fontweight="bold")
+    ax3.set_xscale("log")
+    ax3.set_xlim(2.0e-8, 320.0)
+    ax3.set_yticks(cy)
+    ax3.set_yticklabels(c_labels, fontsize=7.9)
+    ax3.invert_yaxis()
+    ax3.set_xlabel(r"Force kernel error $|F_{\mathrm{PTX}} - F_{\mathbb{R}}|$ (eV/Å, log scale)")
+    ax3.set_title(r"(c) Conservative $C^2$ spline & TF32x3 vs. one-pass TF32", fontsize=10.2)
+    ax3.legend(loc="lower right", frameon=True, facecolor="white", fontsize=7.4)
+
+    # Panel (d): Foundation-MLIP signed int32 edge-stride overflow thresholds vs 100k supercell
+    d_labels = [
+        "eSEN / UMA-L\n(L_max=6, 501,760 fl/atom)",
+        "Orb-v3-conserv.-inf\n(W=1024, 61,440 fl/atom)",
+        "MACE / SevenNet / Nequix\n(L_max=2, 46,080 fl/atom)",
+        "PET-OAM-XL / GRACE\n(d=640, 25,600 fl/atom)",
+        "JET-MLIPs int64 PTX\n(proved sm90_86b05edb00)",
+    ]
+    d_vals = [int(x["max_safe_atoms_int32"]) for x in pf_thr] + [200000]
+    d_cols = ["#c94a38", "#e07a3f", "#e09f3e", "#577590", "#0d6b63"]
+    dy = np.arange(len(d_labels))
+    ax4.axvline(
+        100000,
+        color="#8b261d",
+        linestyle="--",
+        linewidth=1.3,
+        label=r"100,000-atom $\mathrm{Li_6PS_5Cl}$ supercell target",
+    )
+    ax4.barh(dy, d_vals, color=d_cols, height=0.58, edgecolor="#1c2f30", linewidth=0.6)
+    for idx_d, val_d in enumerate(d_vals):
+        lbl_d = "N·S < 2⁶² (int64)" if idx_d == 4 else f"{val_d:,} atoms"
+        ax4.text(val_d * 1.06, idx_d, lbl_d, va="center", fontsize=7.8, fontweight="bold")
+    ax4.set_xscale("log")
+    ax4.set_xlim(1.5e3, 3.6e6)
+    ax4.set_yticks(dy)
+    ax4.set_yticklabels(d_labels, fontsize=7.9)
+    ax4.invert_yaxis()
+    ax4.set_xlabel("Max safe atoms before signed 32-bit edge-pointer wrap")
+    ax4.set_title(r"(d) Foundation int32 wrap vs. int64 Hermite PTX", fontsize=10.2)
+    ax4.legend(loc="lower right", frameon=True, facecolor="white", fontsize=7.4)
 
     for ext in ("pdf", "png"):
         fig.savefig(FIG_DIR / f"fig6_tensorlean_sm90_ptx_t4_closure.{ext}", dpi=300)

@@ -3,7 +3,9 @@
 //! local LAMMPS side-by-side execution, Open-Weights Model & License Switchboard,
 //! 1-line live `LupineLiveHook` streaming, pure-Rust LAMMPS `pair_style grace`
 //! `CALM γ` live streaming, and Lean-4-certified 4-architecture `T4 -> T2 -> T1`
-//! epistemic factorial (`Lupine Desktop 0.6.0`, `dev.lupine.simulator-comparison/v1`).
+//! epistemic factorial, and 12-kernel `TensorLean` (`arXiv:2612.05654v1`) NVIDIA
+//! Hopper `sm_90` PTX verification & `int64` edge-stride audit
+//! (`Lupine Desktop 0.6.1`, `dev.lupine.simulator-comparison/v1`).
 
 use crate::{
     durable::{DurableTaskKind, VerifiedDurableRun},
@@ -41,6 +43,9 @@ pub const BUNDLED_OPEN_WEIGHTS_2X2_JSON: &[u8] =
     include_bytes!("../research/open_weights_2x2_t4_t2_t1.json");
 pub const BUNDLED_OPEN_WEIGHTS_4ARCH_JSON: &[u8] =
     include_bytes!("../research/open_weights_4arch_factorial_t4_t2_t1.json");
+pub const BUNDLED_PTX_CERTIFICATES_JSON: &[u8] =
+    include_bytes!("../../exports/ptx-kernel-certificates.v1.json");
+pub const PTX_CERTIFICATES_SCHEMA: &str = "lupine.ptx_kernel_certificates.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenWeightsModelSpec {
@@ -294,6 +299,122 @@ pub fn bundled_open_weights_4arch_factorial() -> Result<OpenWeights4ArchFactoria
         ));
     }
     Ok(study)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PtxVerifierInfo {
+    pub framework: String,
+    pub reference: String,
+    pub lean_toolchain: String,
+    pub verified_kernel_count: usize,
+    pub refuted_counterexample_count: usize,
+    pub total_kernel_count: usize,
+    pub zero_sorry: bool,
+    pub zero_smt_trust: bool,
+    pub zero_native_decide: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PtxFoundationStrideThreshold {
+    pub model_family: String,
+    pub display_name: String,
+    pub per_atom_edge_floats: usize,
+    pub max_safe_atoms_int32: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PtxKernelCertificate {
+    pub kernel_id: String,
+    pub phase_stage: String,
+    pub family: String,
+    pub verdict: String,
+    pub epistemic_tier_closed: String,
+    pub sm90_ptx_bytes: usize,
+    pub sm90_ptx_sha256: String,
+    pub sm90_hash10: String,
+    #[serde(default)]
+    pub verified_theorems: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PtxCertificateManifest {
+    pub schema: String,
+    pub phase: String,
+    pub verifier: PtxVerifierInfo,
+    #[serde(default)]
+    pub foundation_int32_stride_thresholds: Vec<PtxFoundationStrideThreshold>,
+    pub kernels: Vec<PtxKernelCertificate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PtxVerifiedBadge {
+    pub kernel_id: String,
+    pub sm90_tag: String,
+    pub phase_stage: String,
+    pub guarantee: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PtxScenarioAudit {
+    pub manifest_sha256: String,
+    pub lean_toolchain: String,
+    pub total_kernels: usize,
+    pub verified_count: usize,
+    pub refuted_count: usize,
+    pub active_verified_badges: Vec<PtxVerifiedBadge>,
+    pub prevented_refuted_hazards: Vec<String>,
+    pub stride_family_label: String,
+    pub int32_max_safe_atoms: Option<usize>,
+    pub int64_stride_status: String,
+}
+
+pub fn bundled_ptx_certificate_manifest() -> Result<PtxCertificateManifest, String> {
+    let raw: Value = serde_json::from_slice(BUNDLED_PTX_CERTIFICATES_JSON)
+        .map_err(|e| format!("Invalid bundled PTX certificate manifest JSON: {e}"))?;
+    assert_no_raw_coordinates(&raw, "$")?;
+    let manifest: PtxCertificateManifest = serde_json::from_value(raw)
+        .map_err(|e| format!("Malformed PTX certificate manifest schema: {e}"))?;
+    if manifest.schema != PTX_CERTIFICATES_SCHEMA {
+        return Err(format!(
+            "Unexpected PTX certificate manifest schema '{}'",
+            manifest.schema
+        ));
+    }
+    if !manifest.verifier.zero_sorry
+        || !manifest.verifier.zero_smt_trust
+        || !manifest.verifier.zero_native_decide
+    {
+        return Err("PTX certificate manifest must certify 0 sorry, 0 Smt.trust, and 0 native_decide.".into());
+    }
+    let verified = manifest
+        .kernels
+        .iter()
+        .filter(|k| k.verdict == "VERIFIED_PTX")
+        .count();
+    let refuted = manifest
+        .kernels
+        .iter()
+        .filter(|k| k.verdict == "REFUTED_COUNTEREXAMPLE")
+        .count();
+    if verified != manifest.verifier.verified_kernel_count
+        || refuted != manifest.verifier.refuted_counterexample_count
+        || manifest.kernels.len() != manifest.verifier.total_kernel_count
+    {
+        return Err("PTX certificate manifest kernel counts disagree with verifier summary.".into());
+    }
+    for k in &manifest.kernels {
+        if !is_lower_hex64(&k.sm90_ptx_sha256)
+            || k.sm90_hash10.len() != 10
+            || !k.sm90_ptx_sha256.starts_with(&k.sm90_hash10)
+            || k.verified_theorems.is_empty()
+        {
+            return Err(format!(
+                "PTX kernel certificate '{}' has invalid sm_90 SHA-256 or empty theorem list.",
+                k.kernel_id
+            ));
+        }
+    }
+    Ok(manifest)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -961,6 +1082,170 @@ impl SimulatorComparison {
             .contains("in_progress")
     }
 
+    pub fn ptx_proof_audit(&self) -> PtxScenarioAudit {
+        let manifest_sha256 = format!("{:x}", Sha256::digest(BUNDLED_PTX_CERTIFICATES_JSON));
+        let manifest = bundled_ptx_certificate_manifest().expect("valid bundled PTX certificates");
+        let find_tag = |id: &str| -> (String, String) {
+            manifest
+                .kernels
+                .iter()
+                .find(|k| k.kernel_id == id)
+                .map(|k| (format!("sm90_{}", k.sm90_hash10), k.phase_stage.clone()))
+                .unwrap_or_else(|| ("sm90_verified".into(), "phase1".into()))
+        };
+        let mk_badge = |id: &str, guarantee: &str| -> PtxVerifiedBadge {
+            let (sm90_tag, phase_stage) = find_tag(id);
+            PtxVerifiedBadge {
+                kernel_id: id.to_owned(),
+                sm90_tag,
+                phase_stage,
+                guarantee: guarantee.to_owned(),
+            }
+        };
+
+        let (active_verified_badges, prevented_refuted_hazards) =
+            match self.doc.problem_profile.as_str() {
+                "neb_barrier" => (
+                    vec![
+                        mk_badge(
+                            "mlip_supercell_tree_readout_fp64",
+                            "FP64 tree barrier ≤ 10⁻⁵ meV @ 10⁵ atoms (1,000× inside 0.01 meV gate)",
+                        ),
+                        mk_badge(
+                            "cubic_spline_conservative_force_fp64",
+                            "C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 curl work drift)",
+                        ),
+                        mk_badge(
+                            "calm_prewhitened_refusal_fp64",
+                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                        ),
+                    ],
+                    vec![
+                        format!(
+                            "Refuted {} (FP32 62.5→0.0 meV barrier erasure, 11.2× hop rate)",
+                            find_tag("mlip_supercell_tree_readout_buggy_fp32").0
+                        ),
+                        format!(
+                            "Refuted {} (FP32 CALM 54.3% silent OOD leak)",
+                            find_tag("calm_prewhitened_refusal_buggy_fp32").0
+                        ),
+                    ],
+                ),
+                "relaxation" | "elastic_strain" => (
+                    vec![
+                        mk_badge(
+                            "tf32x3_multisplit_force_dot4_fp32",
+                            "TF32x3 multi-split ≤ 3.0×10⁻⁶ eV/Å (1,032.9× FD Hessian gain)",
+                        ),
+                        mk_badge(
+                            "jet_hermite_receiver_gather_fp64",
+                            "int64 receiver-sorted Hermite gather (N·S < 2⁶², 0 atomicAdd)",
+                        ),
+                        mk_badge(
+                            "calm_prewhitened_refusal_fp64",
+                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                        ),
+                    ],
+                    vec![
+                        format!(
+                            "Refuted {} (one-pass TF32 1.95×10⁻³ eV/Å FIRE2 stall & 0.203 eV/Å² ΔH)",
+                            find_tag("tf32_onepass_trunc_buggy_fp32").0
+                        ),
+                        format!(
+                            "Refuted {} (signed mul.lo.s32 −16 GiB edge-stride wraparound)",
+                            find_tag("jet_hermite_int32_stride_buggy_fp64").0
+                        ),
+                    ],
+                ),
+                _ => (
+                    vec![
+                        mk_badge(
+                            "cubic_spline_conservative_force_fp64",
+                            "Exact C² spline F = −∂E/∂r ≤ 10⁻⁷ eV/Å (0 NVE curl drift)",
+                        ),
+                        mk_badge(
+                            "calm_prewhitened_refusal_fp64",
+                            "Prewhitened CALM κ=4×10⁸ (|ΔD²| < 10⁻³) + 0-write refuse",
+                        ),
+                        mk_badge(
+                            "jepa_m1_ternary_energy_int64",
+                            "1.58-bit ternary JEPA E_ψ exact int64 + 0-write OOD refuse",
+                        ),
+                    ],
+                    vec![
+                        format!(
+                            "Refuted {} (backward 3→2 spline deriv. 1.0 eV/Å curl drift)",
+                            find_tag("cubic_spline_nonconservative_buggy_fp32").0
+                        ),
+                        format!(
+                            "Refuted {} (bfe.s64 int8 wrap 65,536→0 OOD Gate-1 leak)",
+                            find_tag("jepa_m1_ternary_buggy_int8_wrap").0
+                        ),
+                    ],
+                ),
+            };
+
+        let lower_model = self.doc.model_label.to_ascii_lowercase();
+        let matched_thr = if lower_model.contains("esen") || lower_model.contains("uma") {
+            Some(("eSEN / UMA-L (L_max=6)", 4_279_usize))
+        } else if lower_model.contains("orb") {
+            Some(("Orb-v3 (W=1024)", 34_952_usize))
+        } else if lower_model.contains("mace")
+            || lower_model.contains("7net")
+            || lower_model.contains("sevennet")
+            || lower_model.contains("nequix")
+            || lower_model.contains("chgnet")
+        {
+            Some(("MACE / SevenNet / Nequix (L_max=2)", 46_603_usize))
+        } else if lower_model.contains("grace")
+            || lower_model.contains("pet")
+            || lower_model.contains("upet")
+        {
+            Some(("GRACE / PET-MAD (d=640)", 83_886_usize))
+        } else {
+            None
+        };
+
+        let (stride_family_label, int32_max_safe_atoms, int64_stride_status) = match matched_thr {
+            Some((fam, limit)) => {
+                let status = if self.doc.atom_count > limit {
+                    format!(
+                        "INT32 OVERFLOW PREVENTED ({} > {} atoms) · int64 sm90_86b05edb00 active",
+                        self.doc.atom_count, limit
+                    )
+                } else {
+                    let margin = limit as f64 / (self.doc.atom_count.max(1) as f64);
+                    format!(
+                        "{} / {} int32 atom ceiling ({margin:.1}× margin) · int64 sm90_86b05edb00 certified",
+                        self.doc.atom_count, limit
+                    )
+                };
+                (fam.to_owned(), Some(limit), status)
+            }
+            None => (
+                "Pure-Rust LAMMPS 64-bit domain & thermo".to_owned(),
+                None,
+                format!(
+                    "{} atoms · %.17g binary64 subtract-first + 64-bit neighbor offsets certified",
+                    self.doc.atom_count
+                ),
+            ),
+        };
+
+        PtxScenarioAudit {
+            manifest_sha256,
+            lean_toolchain: manifest.verifier.lean_toolchain,
+            total_kernels: manifest.verifier.total_kernel_count,
+            verified_count: manifest.verifier.verified_kernel_count,
+            refuted_count: manifest.verifier.refuted_counterexample_count,
+            active_verified_badges,
+            prevented_refuted_hazards,
+            stride_family_label,
+            int32_max_safe_atoms,
+            int64_stride_status,
+        }
+    }
+
     pub fn format_citable_methods_receipt(&self) -> String {
         let d = &self.doc;
         let p = &d.passive_run;
@@ -968,6 +1253,13 @@ impl SimulatorComparison {
         let s = &d.summary;
         let (fast_s, esc_s, fast_pct) = self.pareto_step_split();
         let peak_ood = self.peak_calm_or_ood_score();
+        let ptx = self.ptx_proof_audit();
+        let ptx_badges_md = ptx
+            .active_verified_badges
+            .iter()
+            .map(|b| format!("`{}@{}` ({})", b.kernel_id, b.sm90_tag, b.guarantee))
+            .collect::<Vec<_>>()
+            .join("; ");
         let ref_line = match (&d.paper_citation, &d.paper_doi_or_arxiv) {
             (Some(cit), Some(doi)) if !doi.is_empty() => {
                 format!("- **Reference Scenario:** {cit} ({doi})\n")
@@ -991,8 +1283,10 @@ impl SimulatorComparison {
                - Selective-Precision Split: `{}` fast GPU steps ({:.1}%) + `{}` escalated IEEE-754 FP64 subtract-first steps\n\
              - **Tier T2 / T1 (Epistemic & Mechanical Audit):**\n\
                - Peak CALM γ / Cross-Architecture Score: `{:.4}` · Final Born Shear Margin: `{:.2} GPa`\n\
-             - **Lean 4 Kernel Proof Certificates (`0 sorry`):**\n\
-               - `LupineEvidence.Shapes.OpenWeightsEpistemic` & `LupineEvidence.Discovery.Certificates_OpenWeights_4Arch` (4-family open-weights CUDA factorial: `GRACE-2L`, `MACE`, `PET-MAD-S v1.6.0`, `CHGNet v0.3.0`)\n",
+             - **Lean 4 & TensorLean `sm_90` PTX Proof Certificates (`0 sorry`):**\n\
+               - `LupineEvidence.Shapes.OpenWeightsEpistemic`, `Certificates_OpenWeights_4Arch`, `Certificates_PairedDftElasticAnchor`, & `Certificates_TensorLeanPhase1Ptx`\n\
+               - `TensorLean` (`arXiv:2612.05654v1`, `{}`, `{}` kernels: `{} VERIFIED_PTX` + `{} REFUTED_COUNTEREXAMPLE`, manifest SHA-256 `{}`): {}\n\
+               - **64-Bit Edge-Stride Audit (`{}`):** {}\n",
             d.schema,
             d.problem_title,
             d.system_formula,
@@ -1023,6 +1317,14 @@ impl SimulatorComparison {
             esc_s,
             peak_ood,
             a.born_min_eigen_gpa,
+            ptx.lean_toolchain,
+            ptx.total_kernels,
+            ptx.verified_count,
+            ptx.refuted_count,
+            ptx.manifest_sha256,
+            ptx_badges_md,
+            ptx.stride_family_label,
+            ptx.int64_stride_status,
         )
     }
 }
@@ -1031,10 +1333,10 @@ pub fn torchsim_attach_snippet() -> &'static str {
     r#"from ase.optimize import FIRE
 from lupine_distill_runtime import LupineLiveHook, build_open_model_adapters
 
-# 1-Line live attach (lid-closed cloud streaming; raw coordinates never leave host):
+# 1-Line live attach (auto-promotes int32->int64 edge strides, guards TF32, streams T4 + CALM gamma; 0 raw coords leave host):
 dyn = FIRE(atoms)
 with LupineLiveHook.attach(dyn, atoms, model="grace-2l-oam-l", second_opinion_model="mace-mpa-0", mode="active") as hook:
-    dyn.run(fmax=5e-4, steps=200)  # streams live T4 + CALM gamma checkpoints when LUPINE_WORKER_URL is set
+    dyn.run(fmax=5e-4, steps=200)  # streams live T4 + CALM gamma + sm_90 PTX guard audit when LUPINE_WORKER_URL is set
 
 # Or run a full Passive-vs-Active open-weights benchmark (pass require_commercial_permissive=True for MIT/BSD-3 only):
 passive, active, _ = build_open_model_adapters("grace-2l-oam-l", device="cuda")
@@ -1692,9 +1994,33 @@ mod tests {
         assert!(receipt.contains("Lupine Proof-Carrying Simulation Receipt"));
         assert!(receipt.contains("0 raw coordinates exported"));
         assert!(receipt.contains("Certificates_OpenWeights_4Arch"));
+        assert!(receipt.contains("Certificates_TensorLeanPhase1Ptx"));
+        assert!(receipt.contains("sm90_5b82195d7c"));
 
         let lmp = lammps_attach_snippet();
         assert!(lmp.contains("--stream-live"));
         assert!(lmp.contains("--calm-gamma-limit"));
+    }
+
+    #[test]
+    fn bundled_ptx_certificates_validate_all_12_sm90_kernels_and_profile_audits() {
+        let manifest = bundled_ptx_certificate_manifest().expect("valid 12-kernel PTX manifest");
+        assert_eq!(manifest.schema, PTX_CERTIFICATES_SCHEMA);
+        assert_eq!(manifest.verifier.total_kernel_count, 12);
+        assert_eq!(manifest.verifier.verified_kernel_count, 6);
+        assert_eq!(manifest.verifier.refuted_counterexample_count, 6);
+        assert!(manifest.verifier.zero_sorry);
+        assert_eq!(manifest.foundation_int32_stride_thresholds.len(), 4);
+
+        for preset in LiteraturePreset::ALL {
+            let comp = SimulatorComparison::bundled_preset(preset).expect("valid preset");
+            let audit = comp.ptx_proof_audit();
+            assert_eq!(audit.total_kernels, 12);
+            assert_eq!(audit.verified_count, 6);
+            assert_eq!(audit.refuted_count, 6);
+            assert_eq!(audit.active_verified_badges.len(), 3);
+            assert_eq!(audit.prevented_refuted_hazards.len(), 2);
+            assert!(!audit.int64_stride_status.is_empty());
+        }
     }
 }

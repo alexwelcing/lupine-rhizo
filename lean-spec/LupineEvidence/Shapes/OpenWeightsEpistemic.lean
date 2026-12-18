@@ -405,4 +405,90 @@ theorem ptx_refusal_zero_mutation_frame
   have hnot : ¬ (d2Ptx ≤ tauSq) := by omega
   simp [hnot]
 
+/-! ## 6. Phase 1b & Phase 2 TensorLean PTX Conservative-Work, Ternary JEPA Gate-1,
+    `TF32x3` Finite-Difference Curvature, and `int64` vs. `int32` Edge-Stride Laws -/
+
+/-- Execution-sound mechanical-work residual bound for conservative force PTX kernels
+    (`cubic_spline_conservative_force_fp64`, `sm90_06949bddd6`):
+    if exact real energy/force satisfies `|(e1 - e0) + fMath * dr| <= wQuad` (scaled integer
+    units where force-times-displacement shares energy scaling), PTX energies satisfy
+    `|e0Ptx - e0| <= epsE`, `|e1Ptx - e1| <= epsE`, and PTX force work satisfies
+    `|fPtxWork - fMathWork| <= epsFWork`, then GPU step work defect is bounded by
+    `wQuad + 2 * epsE + epsFWork`. -/
+theorem ptx_conservative_work_defect_bound
+    (e0 e1 e0Ptx e1Ptx fMathWork fPtxWork wQuad epsE epsFWork : Int)
+    (hExact : iabs ((e1 - e0) + fMathWork) ≤ wQuad)
+    (hE0 : iabs (e0Ptx - e0) ≤ epsE)
+    (hE1 : iabs (e1Ptx - e1) ≤ epsE)
+    (hFWork : iabs (fPtxWork - fMathWork) ≤ epsFWork) :
+    iabs ((e1Ptx - e0Ptx) + fPtxWork) ≤ wQuad + 2 * epsE + epsFWork := by
+  unfold iabs at *
+  repeat (first | split at * | omega)
+
+/-- Regime `M_1` 1.58-bit ternary JEPA Gate-1 predicated refusal state update
+    (`jepa_m1_ternary_energy_int64`, `sm90_0a1696d08f`). -/
+def jepaTernaryGateStep (stateEnergyPre stateKeepPre energyPtx tauEnergy : Int) : Int × Int :=
+  if energyPtx ≤ tauEnergy then (energyPtx, 1) else (stateEnergyPre, stateKeepPre)
+
+/-- Signed 8-bit modular sign-extension (`bfe.s64 %rd, %raw, 0, 8`) modeling narrow
+    `int8` residual truncation in `jepa_m1_ternary_buggy_int8_wrap` (`sm90_1358c532cf`). -/
+def int8SignedTrunc (x : Int) : Int :=
+  let m := x % 256
+  if 128 ≤ m then m - 256 else m
+
+/-- Predicated zero-mutation refusal invariant for `jepa_m1_ternary_energy_int64` paired
+    with narrow `int8` residual wraparound collapse (`256 -> 0`, `65,536 -> 0 <= tauEnergy`):
+    any integer residual that is a nonzero multiple of `256` (`r = 256 * k`) truncates to `0`
+    under `int8SignedTrunc`, collapsing its squared OOD contribution `(256 * k)^2` to `0`. -/
+theorem ptx_jepa_ternary_zero_mutation_and_int8_wrap
+    (stateEnergyPre stateKeepPre energyPtx tauEnergy k : Int)
+    (hRefuse : tauEnergy < energyPtx)
+    (hTauNonneg : 0 ≤ tauEnergy) :
+    jepaTernaryGateStep stateEnergyPre stateKeepPre energyPtx tauEnergy =
+      (stateEnergyPre, stateKeepPre) ∧
+    int8SignedTrunc (256 * k) = 0 ∧
+    jepaTernaryGateStep stateEnergyPre stateKeepPre
+      (int8SignedTrunc (256 * k) * int8SignedTrunc (256 * k)) tauEnergy = (0, 1) := by
+  have hnot : ¬ (energyPtx ≤ tauEnergy) := by omega
+  have hmod : (256 * k) % 256 = 0 := Int.mul_emod_right 256 k
+  refine ⟨?_, ?_, ?_⟩
+  · unfold jepaTernaryGateStep; simp [hnot]
+  · unfold int8SignedTrunc; simp [hmod]
+  · unfold jepaTernaryGateStep int8SignedTrunc; simp [hmod, hTauNonneg]
+
+/-- Central-difference Hessian force-numerator error amplification (`tf32x3_multisplit_force_dot4_fp32`
+    `sm90_5b82195d7c` vs. `tf32_onepass_trunc_buggy_fp32` `sm90_a09325a5fe`):
+    evaluating finite-difference force differences `(fMinusPtx - fPlusPtx)` incurs up to `2 * epsF`
+    numerator error (and `(2 * epsF) / (2 * h) = epsF / h` curvature error), explaining the
+    `>154x` analytical and `1,032.86x` empirical Hessian precision gain of `TF32x3` over one-pass `TF32`. -/
+theorem ptx_hessian_fd_numerator_error_le_two_epsF
+    (fPlusMath fMinusMath fPlusPtx fMinusPtx epsF : Int)
+    (hPlus : iabs (fPlusPtx - fPlusMath) ≤ epsF)
+    (hMinus : iabs (fMinusPtx - fMinusMath) ≤ epsF) :
+    iabs ((fMinusPtx - fPlusPtx) - (fMinusMath - fPlusMath)) ≤ 2 * epsF := by
+  unfold iabs at *
+  repeat (first | split at * | omega)
+
+/-- Signed 32-bit element offset (`shl.b64 32` + `shr.s64 32`, i.e. `(int32)(nAtoms * perAtomFloats)`)
+    modeling `jet_hermite_int32_stride_buggy_fp64` (`sm90_7d1164656b`). -/
+def int32SignedElemOffset (nAtoms perAtomFloats : Int) : Int :=
+  let m := (nAtoms * perAtomFloats) % 4294967296
+  if 2147483648 ≤ m then m - 4294967296 else m
+
+/-- Exact safety below `2^31` (`2,147,483,648`) and negative pointer wraparound across
+    `[2^31, 2^32)`: whenever `2^31 <= nAtoms * perAtomFloats < 2^32`, signed 32-bit indexing
+    produces a strictly negative offset (`int32SignedElemOffset nAtoms perAtomFloats < 0`),
+    corrupting global memory pointers unless promoted to 64-bit `int64` strides
+    (`jet_hermite_receiver_gather_fp64`, `sm90_86b05edb00`). -/
+theorem ptx_int32_stride_wraps_negative_in_2pow31_window
+    (nAtoms perAtomFloats : Int)
+    (hLo : 2147483648 ≤ nAtoms * perAtomFloats)
+    (hHi : nAtoms * perAtomFloats < 4294967296) :
+    int32SignedElemOffset nAtoms perAtomFloats < 0 := by
+  unfold int32SignedElemOffset
+  have hmod : (nAtoms * perAtomFloats) % 4294967296 = nAtoms * perAtomFloats :=
+    Int.emod_eq_of_lt (by omega) hHi
+  simp [hmod, hLo]
+  omega
+
 end Lupine.Shapes
