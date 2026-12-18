@@ -2,15 +2,39 @@
  * WebGL2 GLSL ES 3.00 shaders ported directly from Lupi's TSL pipeline:
  * - packages/scene/src/tsl/impostorKit.ts (raySphere, rayCappedCylinder, sphereOcclusion,
  *   5-panel ANALYTIC_SOFTBOX_RIG, Cook-Torrance GGX + clearcoat + Burley wrap + subsurface BRDF)
- * - packages/scene/src/tsl/atomImpostorMaterial.ts (1.3x tangent-plane quad, 8-neighbor contact occlusion,
+ * - packages/scene/src/tsl/atomImpostorMaterial.ts (tangent-plane quad, 8-neighbor contact occlusion,
+ *   analytic [hkl] half-space/slab slicer with solid lit cross-section disc capping,
  *   ghost Fresnel translucency, selection/PTX spotlight rim glow, exact gl_FragDepth)
  * - packages/scene/src/tsl/bondImpostorMaterial.ts (view-space right-handed box, solid/dashed/dotted +
- *   tapered AQUA->APRICOT->RUST displacement filaments, junction sphere occlusion, exact gl_FragDepth)
+ *   tapered AQUA->APRICOT->RUST displacement filaments, junction sphere occlusion, [hkl] clip, exact gl_FragDepth)
  * - <AtomHalos /> CALM gamma radial corona halos (AQUA / APRICOT / pulsing RUST)
  * - <VectorGlyphs /> instanced 3D cylindrical shaft + cone arrowhead glyphs
  * - Screen-space anti-aliased 3D line ribbons (<SimulationCell />, <AtomTrails />, lock cages, collision chords)
- * - Translucent/lit 3D triangle overlays (PS4 tetrahedra, NEB barrier arch tubes, Born ellipsoid/hyperboloid, ZBL spheres)
+ * - Translucent/lit 3D triangle overlays (PS4 tetrahedra, Marching-Tetrahedra isosurfaces, NEB arches, Born shells)
  */
+
+export interface ClipSliceUniforms {
+  enabled: boolean;
+  normalWorld: [number, number, number];
+  offsetWorld: number;
+  slabThickness: number;
+  capCrossSection: boolean;
+}
+
+const CLIP_SLICE_GLSL = `
+uniform float u_clipEnabled;
+uniform vec3 u_clipNormal;
+uniform float u_clipOffset;
+uniform float u_clipSlab;
+
+bool lupiOutsideClip(vec3 worldP) {
+  if (u_clipEnabled < 0.5) return false;
+  float d = dot(worldP, u_clipNormal);
+  if (d > u_clipOffset) return true;
+  if (u_clipSlab > 0.0 && d < u_clipOffset - u_clipSlab) return true;
+  return false;
+}
+`;
 
 const SHARED_BRDF_GLSL = `
 vec3 toViewDir(mat4 viewMat, vec3 worldDir) {
@@ -219,10 +243,16 @@ uniform mat4 u_proj;
 uniform vec2 u_viewportSize;
 uniform float u_selectedAtom;
 uniform float u_hoverAtom;
+uniform float u_glowWeight;
+uniform float u_clipEnabled;
+uniform vec3 u_clipNormal;
+uniform float u_clipOffset;
+uniform float u_clipSlab;
 
 out vec3 v_viewCenter;
+out vec3 v_worldCenter;
+out vec3 v_proxy;
 out float v_radius;
-out vec2 v_uv;
 out vec3 v_color;
 out float v_alpha;
 out float v_pixelRadius;
@@ -236,12 +266,26 @@ void main() {
   float atomIdx = a_material.w;
   bool isSel = (u_selectedAtom >= 0.0 && abs(atomIdx - u_selectedAtom) < 0.5);
   bool isHov = (u_hoverAtom >= 0.0 && abs(atomIdx - u_hoverAtom) < 0.5);
-  float swell = isSel ? 1.07 : (isHov ? 1.05 : 1.0);
+  float uiScale = clamp(u_glowWeight, 0.0, 1.0);
+  float swell = 1.0 + (isSel ? 0.07 : (isHov ? 0.05 : 0.0)) * uiScale;
   float radius = a_centerRadius.w * swell;
 
   if (radius <= 0.0 || a_colorAlpha.a <= 0.001) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
+  }
+
+  // Conservative world-space sphere cull against active [hkl] half-space / slab
+  if (u_clipEnabled > 0.5) {
+    float dc = dot(a_centerRadius.xyz, u_clipNormal);
+    if (dc - radius > u_clipOffset) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    if (u_clipSlab > 0.0 && dc + radius < u_clipOffset - u_clipSlab) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
   }
 
   vec3 viewCenter = (u_view * vec4(a_centerRadius.xyz, 1.0)).xyz;
@@ -254,15 +298,18 @@ void main() {
     return;
   }
 
-  // 1.3x tangent-plane quad (ATOM_IMPOSTOR_QUAD_SCALE = 1.3)
+  // Perspective-aligned tangent-plane quad so off-axis sliced discs never parallax-clip
+  float qz = min(viewCenter.z + radius, -0.065);
+  vec2 qCenter = viewCenter.xy * (qz / min(viewCenter.z, -1e-4));
   vec3 quadView = vec3(
-    viewCenter.xy + a_quadCorner * (radius * 1.3),
-    viewCenter.z + radius
+    qCenter + a_quadCorner * (radius * 1.38),
+    qz
   );
 
   v_viewCenter = viewCenter;
+  v_worldCenter = a_centerRadius.xyz;
+  v_proxy = quadView;
   v_radius = radius;
-  v_uv = a_quadCorner;
   v_color = a_colorAlpha.rgb;
   v_alpha = a_colorAlpha.a;
   v_pixelRadius = pixelRadius;
@@ -270,7 +317,7 @@ void main() {
   v_atomIndex = atomIdx;
   v_emission = a_emission.rgb;
   v_flags = a_emission.w;
-  v_glow = isSel ? 1.15 : (isHov ? 0.65 : 0.0);
+  v_glow = (isSel ? 1.15 : (isHov ? 0.65 : 0.0)) * u_glowWeight;
 
   gl_Position = u_proj * vec4(quadView, 1.0);
 }
@@ -282,8 +329,9 @@ precision highp int;
 precision highp sampler2D;
 
 in vec3 v_viewCenter;
+in vec3 v_worldCenter;
+in vec3 v_proxy;
 in float v_radius;
-in vec2 v_uv;
 in vec3 v_color;
 in float v_alpha;
 in float v_pixelRadius;
@@ -294,6 +342,7 @@ in float v_flags;
 in float v_glow;
 
 uniform mat4 u_view;
+uniform mat4 u_invView;
 uniform mat4 u_proj;
 uniform sampler2D u_contactTex;
 uniform sampler2D u_radiusTex;
@@ -302,22 +351,95 @@ uniform float u_contactRange;
 uniform float u_contactStrength;
 uniform float u_bondStubRadius;
 uniform float u_bondStubReach;
+uniform float u_capCrossSection;
+uniform float u_glowWeight;
+
+${CLIP_SLICE_GLSL}
 
 out vec4 fragColor;
 
 ${SHARED_BRDF_GLSL}
 
 void main() {
-  vec3 proxy = v_viewCenter + vec3(v_uv * (v_radius * 1.3), v_radius);
-  vec3 rd = normalize(proxy);
-  vec3 oc = -v_viewCenter; // ro = (0,0,0) -> oc = ro - center
+  vec3 rd = normalize(v_proxy);
+  vec3 oc = -v_viewCenter;
   float b = dot(oc, rd);
   float c = dot(oc, oc) - v_radius * v_radius;
   float disc = b * b - c;
   if (disc < 0.0) discard;
 
-  float t = -b - sqrt(max(disc, 0.0));
-  if (t <= 0.0) discard;
+  float sq = sqrt(max(disc, 0.0));
+  float tSphereNear = -b - sq;
+  float tSphereFar = -b + sq;
+  if (tSphereFar <= 0.0) discard;
+
+  float tNear = tSphereNear;
+  float tFar = tSphereFar;
+  bool frontSliced = false;
+
+  if (u_clipEnabled > 0.5) {
+    vec3 roW = u_invView[3].xyz;
+    vec3 rdW = mat3(u_invView) * rd;
+    float s0 = dot(roW, u_clipNormal);
+    float sd = dot(rdW, u_clipNormal);
+
+    // Upper half-space: dot(worldP, u_clipNormal) <= u_clipOffset
+    if (abs(sd) <= 1e-7) {
+      if (s0 > u_clipOffset) discard;
+    } else {
+      float tHi = (u_clipOffset - s0) / sd;
+      if (sd < 0.0) {
+        if (tHi > tFar) discard;
+        if (tHi > tNear) {
+          tNear = tHi;
+          frontSliced = true;
+        }
+      } else {
+        if (tHi < tNear) discard;
+        if (tHi < tFar) tFar = tHi;
+      }
+    }
+
+    // Optional finite slab: dot(worldP, u_clipNormal) >= u_clipOffset - u_clipSlab
+    if (u_clipSlab > 0.0) {
+      float loOffset = u_clipOffset - u_clipSlab;
+      if (abs(sd) <= 1e-7) {
+        if (s0 < loOffset) discard;
+      } else {
+        float tLo = (loOffset - s0) / sd;
+        if (sd > 0.0) {
+          if (tLo > tFar) discard;
+          if (tLo > tNear) {
+            tNear = tLo;
+            frontSliced = true;
+          }
+        } else {
+          if (tLo < tNear) discard;
+          if (tLo < tFar) tFar = tLo;
+        }
+      }
+    }
+
+    if (tNear > tFar || tFar <= 0.0) discard;
+  }
+
+  float t = tNear;
+  bool isCap = false;
+  bool isBackShell = false;
+
+  if (frontSliced) {
+    if (u_capCrossSection > 0.5) {
+      if (tNear <= 0.0) discard;
+      t = tNear;
+      isCap = true;
+    } else {
+      if (tFar < tSphereFar - 1e-5 || tFar <= 0.0) discard;
+      t = tFar;
+      isBackShell = true;
+    }
+  } else {
+    if (t <= 0.0) discard;
+  }
 
   vec3 hitView = rd * t;
   vec4 clipHit = u_proj * vec4(hitView, 1.0);
@@ -326,18 +448,27 @@ void main() {
   if (ndcZ < -1.0 || ndcZ > 1.0) discard;
   gl_FragDepth = ndcZ * 0.5 + 0.5;
 
-  vec3 normal = normalize(hitView - v_viewCenter);
   vec3 toEye = normalize(-hitView);
+  vec3 normal;
+  if (isCap) {
+    vec3 planeN = toViewDir(u_view, -u_clipNormal);
+    if (dot(planeN, toEye) < 0.0) planeN = -planeN;
+    normal = planeN;
+  } else {
+    normal = normalize(hitView - v_viewCenter);
+    if (isBackShell) normal = -normal;
+  }
+
   float facing = clamp(dot(normal, toEye), 0.0, 1.0);
 
-  // Translucent APRICOT ghost sphere mode (ghost_diff passive reference)
+  // Translucent APRICOT/X-ray ghost sphere mode (ghost_diff / xray_bulk / ghost_shell)
   if (v_flags > 0.5 && v_flags < 1.5) {
     float fresnel = pow(1.0 - facing, 2.35);
     vec3 keyView = toViewDir(u_view, vec3(0.4545, 0.7071, 0.5417));
     float keyLit = max(dot(normal, keyView) * 0.5 + 0.5, 0.0);
     vec3 ghostLin = v_color * (0.45 + 0.75 * keyLit) + v_color * (1.45 * fresnel) + vec3(1.0, 0.82, 0.62) * (0.55 * pow(1.0 - facing, 4.0));
     vec3 ghostSrgb = toneMapAndEncodeSrgb(ghostLin);
-    float alpha = clamp(v_alpha * (0.62 + 1.15 * fresnel), 0.08, 0.72);
+    float alpha = clamp(v_alpha * (0.62 + 1.15 * fresnel), 0.04, 0.72);
     fragColor = vec4(ghostSrgb, alpha);
     return;
   }
@@ -356,29 +487,59 @@ void main() {
       float valid = step(0.5, dot(offsetBytes, offsetBytes));
       if (valid > 0.5) {
         vec3 offsetModel = offsetBytes * toModelUnits;
-        vec3 offsetView = (u_view * vec4(offsetModel, 0.0)).xyz;
         int nZ = int(floor(texel.w * 255.0 + 0.5));
         float nRadius = texelFetch(u_radiusTex, ivec2(nZ, 0), 0).r;
-        vec3 nCenter = v_viewCenter + offsetView;
-        occ += sphereOcclusion(hitView, normal, nCenter, nRadius);
+        float clipWeight = 1.0;
+        if (u_clipEnabled > 0.5) {
+          vec3 nWorld = v_worldCenter + offsetModel;
+          float nd = dot(nWorld, u_clipNormal);
+          clipWeight = 1.0 - smoothstep(u_clipOffset - nRadius * 0.25, u_clipOffset + nRadius * 0.55, nd);
+          if (u_clipSlab > 0.0) {
+            float lo = u_clipOffset - u_clipSlab;
+            clipWeight *= smoothstep(lo - nRadius * 0.55, lo + nRadius * 0.25, nd);
+          }
+        }
+        if (clipWeight > 0.01) {
+          vec3 offsetView = (u_view * vec4(offsetModel, 0.0)).xyz;
+          vec3 nCenter = v_viewCenter + offsetView;
+          occ += clipWeight * sphereOcclusion(hitView, normal, nCenter, nRadius);
 
-        float distModel = length(offsetModel);
-        if (distModel <= u_bondStubReach && nRadius > 1e-4 && u_bondStubRadius > 1e-4) {
-          vec3 stubDir = offsetView / max(length(offsetView), 1e-6);
-          vec3 stubCenter = v_viewCenter + stubDir * (v_radius + u_bondStubRadius * 0.6);
-          occ += sphereOcclusion(hitView, normal, stubCenter, u_bondStubRadius * 1.4);
+          float distModel = length(offsetModel);
+          if (!isCap && distModel <= u_bondStubReach && nRadius > 1e-4 && u_bondStubRadius > 1e-4) {
+            vec3 stubDir = offsetView / max(length(offsetView), 1e-6);
+            vec3 stubCenter = v_viewCenter + stubDir * (v_radius + u_bondStubRadius * 0.6);
+            occ += clipWeight * sphereOcclusion(hitView, normal, stubCenter, u_bondStubRadius * 1.4);
+          }
         }
       }
     }
     openness = 1.0 - min(occ * u_contactStrength, 0.82);
+    if (isCap) openness = mix(openness, 1.0, 0.55);
+  }
+
+  vec3 baseCol = v_color;
+  float rough = v_mat.y;
+  if (isCap) {
+    // Analytic cross-section disc radial coordinate uDisc in [0, 1] -> concentric mineral section rings & cortical rim
+    vec3 rel = hitView - v_viewCenter;
+    float dPlane = dot(rel, normal);
+    vec3 inPlane = rel - normal * dPlane;
+    float rDiscMax = sqrt(max(v_radius * v_radius - dPlane * dPlane, 1e-6));
+    float uDisc = clamp(length(inPlane) / rDiscMax, 0.0, 1.0);
+    float rings = 0.5 + 0.5 * cos(uDisc * 18.849556);
+    float ringFade = (1.0 - smoothstep(0.84, 0.96, uDisc)) * smoothstep(0.05, 0.22, uDisc);
+    float outerBevel = smoothstep(0.87, 0.965, uDisc);
+    float innerGroove = exp(-pow((uDisc - 0.84) / 0.035, 2.0));
+    baseCol = baseCol * (0.94 + 0.11 * rings * ringFade - 0.14 * innerGroove) + mix(baseCol, vec3(1.0), 0.28) * (0.20 * outerBevel);
+    rough = mix(rough, 0.20, 0.45);
   }
 
   vec3 lit = lupiShadeSurface(
     normal,
-    v_color,
+    baseCol,
     v_mat.x,
-    v_mat.y,
-    v_mat.z,
+    rough,
+    isCap ? v_mat.z * 0.35 : v_mat.z,
     openness,
     v_emission,
     v_pixelRadius,
@@ -393,7 +554,7 @@ void main() {
   }
   if (v_flags > 1.5) {
     float ptxRim = pow(1.0 - facing, 3.0);
-    lit += vec3(0.20, 0.80, 0.56) * ptxRim * 0.45;
+    lit += vec3(0.20, 0.80, 0.56) * ptxRim * 0.45 * clamp(u_glowWeight, 0.25, 1.5);
   }
 
   fragColor = vec4(toneMapAndEncodeSrgb(lit), v_alpha);
@@ -486,9 +647,12 @@ in float v_opacity;
 in float v_pixelRadius;
 
 uniform mat4 u_view;
+uniform mat4 u_invView;
 uniform mat4 u_proj;
 uniform float u_junctionRadius;
 uniform float u_junctionStrength;
+
+${CLIP_SLICE_GLSL}
 
 out vec4 fragColor;
 
@@ -564,6 +728,8 @@ void main() {
   if (flag < 0.0 || t <= 0.0) discard;
 
   vec3 hitView = rd * t;
+  if (lupiOutsideClip((u_invView * vec4(hitView, 1.0)).xyz)) discard;
+
   float axial = clamp(dot(hitView - v_viewA, ax), 0.0, segLen);
   float u = axial / segLen;
 
@@ -647,6 +813,7 @@ uniform mat4 u_proj;
 out vec2 v_uv;
 out float v_gamma;
 out float v_pulse;
+out vec3 v_viewPos;
 
 void main() {
   float gamma = a_haloGammaPulse.x;
@@ -661,6 +828,7 @@ void main() {
   v_uv = a_quadCorner;
   v_gamma = gamma;
   v_pulse = a_haloGammaPulse.y;
+  v_viewPos = quadView;
   gl_Position = u_proj * vec4(quadView, 1.0);
 }
 `;
@@ -671,10 +839,17 @@ precision highp float;
 in vec2 v_uv;
 in float v_gamma;
 in float v_pulse;
+in vec3 v_viewPos;
+
+uniform mat4 u_invView;
+
+${CLIP_SLICE_GLSL}
 
 out vec4 fragColor;
 
 void main() {
+  if (lupiOutsideClip((u_invView * vec4(v_viewPos, 1.0)).xyz)) discard;
+
   float r = length(v_uv);
   if (r > 1.0 || r < 0.34) discard;
 
@@ -719,6 +894,7 @@ uniform mat4 u_view;
 uniform mat4 u_proj;
 
 out vec3 v_viewNormal;
+out vec3 v_worldPos;
 out float v_axialU;
 out float v_magNorm;
 
@@ -748,6 +924,7 @@ void main() {
   );
 
   v_viewNormal = normalize((u_view * vec4(worldNormal, 0.0)).xyz);
+  v_worldPos = worldPos;
   v_axialU = a_tmplPosPart.w;
   v_magNorm = a_glyphVecNorm.w;
   gl_Position = u_proj * (u_view * vec4(worldPos, 1.0));
@@ -758,16 +935,21 @@ export const GLYPH_FS = `#version 300 es
 precision highp float;
 
 in vec3 v_viewNormal;
+in vec3 v_worldPos;
 in float v_axialU;
 in float v_magNorm;
 
 uniform mat4 u_view;
+
+${CLIP_SLICE_GLSL}
 
 out vec4 fragColor;
 
 ${SHARED_BRDF_GLSL}
 
 void main() {
+  if (lupiOutsideClip(v_worldPos)) discard;
+
   // APRICOT (#ffb16f) shaft -> RUST (#a94714) arrowhead tip
   vec3 cApricot = vec3(1.000, 0.439, 0.158);
   vec3 cRust    = vec3(0.460, 0.075, 0.010);
@@ -811,6 +993,7 @@ out vec4 v_color;
 out float v_cross;
 out float v_alongA;
 out float v_dashPeriod;
+out vec3 v_viewPos;
 
 void main() {
   vec4 vA = u_view * vec4(a_segAWidth.xyz, 1.0);
@@ -853,6 +1036,7 @@ void main() {
   v_cross = a_ribbonCorner.y;
   v_alongA = u * worldLen;
   v_dashPeriod = a_segBDash.w;
+  v_viewPos = mix(vA.xyz, vB.xyz, u);
   gl_Position = clip;
 }
 `;
@@ -864,10 +1048,17 @@ in vec4 v_color;
 in float v_cross;
 in float v_alongA;
 in float v_dashPeriod;
+in vec3 v_viewPos;
+
+uniform mat4 u_invView;
+
+${CLIP_SLICE_GLSL}
 
 out vec4 fragColor;
 
 void main() {
+  if (lupiOutsideClip((u_invView * vec4(v_viewPos, 1.0)).xyz)) discard;
+
   if (v_dashPeriod > 0.001) {
     if (fract(v_alongA / v_dashPeriod) > 0.56) discard;
   }
@@ -889,12 +1080,14 @@ uniform mat4 u_view;
 uniform mat4 u_proj;
 
 out vec3 v_viewPos;
+out vec3 v_worldPos;
 out vec3 v_viewNormal;
 out vec4 v_color;
 
 void main() {
   vec4 vp = u_view * vec4(a_pos, 1.0);
   v_viewPos = vp.xyz;
+  v_worldPos = a_pos;
   v_viewNormal = normalize((u_view * vec4(a_normal, 0.0)).xyz);
   v_color = a_color;
   gl_Position = u_proj * vp;
@@ -905,14 +1098,19 @@ export const MESH_FS = `#version 300 es
 precision highp float;
 
 in vec3 v_viewPos;
+in vec3 v_worldPos;
 in vec3 v_viewNormal;
 in vec4 v_color;
 
 uniform mat4 u_view;
 
+${CLIP_SLICE_GLSL}
+
 out vec4 fragColor;
 
 void main() {
+  if (lupiOutsideClip(v_worldPos)) discard;
+
   vec3 N = normalize(v_viewNormal);
   if (!gl_FrontFacing) N = -N;
   vec3 V = normalize(-v_viewPos);

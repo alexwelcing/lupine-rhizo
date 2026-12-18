@@ -1,8 +1,9 @@
 /**
  * Low-level WebGL2 GPU Pipeline for Lupi Stage:
  * Compiles all 7 GLSL ES 3.00 shader programs, manages indexed VAO/VBO layer slots,
- * R32F radius palette texture, RGBA8 8-neighbor contact occlusion texture, and
- * single-viewport / dual-viewport (gl.scissor + gl.viewport split_lockstep) passes.
+ * R32F radius palette texture, RGBA8 8-neighbor contact occlusion texture,
+ * analytic [hkl] clip/slab uniforms + CPU inverse-view matrix, single/dual-viewport passes,
+ * and 4x MSAA offscreen supersampled pixel capture.
  */
 
 import { RADIUS_PALETTE_256 } from './elements.ts';
@@ -22,7 +23,10 @@ import {
   MESH_VS,
   RIBBON_FS,
   RIBBON_VS,
+  type ClipSliceUniforms,
 } from './shaders.ts';
+
+export type { ClipSliceUniforms } from './shaders.ts';
 
 // Slot indices in RenderLayerData.buffers / counts:
 export const SLOT_ATOM_OP = 0;   // 16 floats/inst
@@ -56,6 +60,51 @@ export function emptyRenderLayer(): RenderLayerData {
     bondStubReach: 2.9,
     junctionRadius: 0.45,
   };
+}
+
+/** Exact column-major 4x4 affine / general inverse for view -> world reconstruction. */
+function invertMat4ColMajor(out: Float32Array, m: Float32Array): void {
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+
+  const det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-12) {
+    out.fill(0);
+    out[0] = 1; out[5] = 1; out[10] = 1; out[15] = 1;
+    return;
+  }
+  const invDet = 1.0 / det;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * invDet;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * invDet;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * invDet;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * invDet;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * invDet;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * invDet;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * invDet;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * invDet;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * invDet;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * invDet;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * invDet;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * invDet;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * invDet;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * invDet;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * invDet;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * invDet;
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string, label: string): WebGLShader {
@@ -156,6 +205,17 @@ export class LupiGlPipeline {
   private readonly arrowIdxCount: number;
   private readonly radiusTex: WebGLTexture;
   private readonly uLocs: Map<WebGLProgram, Record<string, WebGLUniformLocation | null>> = new Map();
+  private readonly invViewMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+  private clipSlice: ClipSliceUniforms = {
+    enabled: false,
+    normalWorld: [0, 0, 1],
+    offsetWorld: 0,
+    slabThickness: 0,
+    capCrossSection: true,
+  };
+  private glowWeight = 1.0;
+  private skipBackdrop = false;
 
   readonly primaryLayer: LayerGpuBuffers;
   readonly secondaryLayer: LayerGpuBuffers;
@@ -212,6 +272,25 @@ export class LupiGlPipeline {
     this.primaryLayer = this.createLayer(quadV, quadI, ribV, boxV, boxI, arrV, arrI);
     this.secondaryLayer = this.createLayer(quadV, quadI, ribV, boxV, boxI, arrV, arrI);
     gl.bindVertexArray(null);
+  }
+
+  setClipSlice(clip: ClipSliceUniforms): void {
+    const nx = Number.isFinite(clip.normalWorld[0]) ? clip.normalWorld[0] : 0;
+    const ny = Number.isFinite(clip.normalWorld[1]) ? clip.normalWorld[1] : 0;
+    const nz = Number.isFinite(clip.normalWorld[2]) ? clip.normalWorld[2] : 1;
+    const len = Math.hypot(nx, ny, nz);
+    const inv = len > 1e-9 ? 1.0 / len : 0;
+    this.clipSlice = {
+      enabled: Boolean(clip.enabled) && len > 1e-9,
+      normalWorld: len > 1e-9 ? [nx * inv, ny * inv, nz * inv] : [0, 0, 1],
+      offsetWorld: Number.isFinite(clip.offsetWorld) ? clip.offsetWorld : 0,
+      slabThickness: Number.isFinite(clip.slabThickness) && clip.slabThickness > 0 ? clip.slabThickness : 0,
+      capCrossSection: Boolean(clip.capCrossSection),
+    };
+  }
+
+  setGlowWeight(weight: number): void {
+    this.glowWeight = Number.isFinite(weight) ? Math.max(0, weight) : 1.0;
   }
 
   private createTex(
@@ -333,29 +412,53 @@ export class LupiGlPipeline {
   ): void {
     const gl = this.gl;
     const [pBack, pAtom, pBond, pHalo, pGlyph, pRibbon, pMesh] = this.progs;
+    invertMat4ColMajor(this.invViewMatrix, viewMatrix);
+
+    const cs = this.clipSlice;
+    const clipOn = cs.enabled ? 1.0 : 0.0;
+    const cn0 = cs.normalWorld[0];
+    const cn1 = cs.normalWorld[1];
+    const cn2 = cs.normalWorld[2];
+    const clipOff = cs.offsetWorld;
+    const clipSlab = cs.slabThickness;
+    const clipCap = cs.capCrossSection ? 1.0 : 0.0;
+
     const setCam = (p: WebGLProgram, withVp = false) => {
       gl.useProgram(p);
       const u = this.uLocs.get(p)!;
-      gl.uniformMatrix4fv(u.u_view, false, viewMatrix);
-      gl.uniformMatrix4fv(u.u_proj, false, projMatrix);
-      if (withVp) gl.uniform2f(u.u_viewportSize, vpW, vpH);
+      if (u.u_view) gl.uniformMatrix4fv(u.u_view, false, viewMatrix);
+      if (u.u_invView) gl.uniformMatrix4fv(u.u_invView, false, this.invViewMatrix);
+      if (u.u_proj) gl.uniformMatrix4fv(u.u_proj, false, projMatrix);
+      if (withVp && u.u_viewportSize) gl.uniform2f(u.u_viewportSize, vpW, vpH);
+      if (u.u_clipEnabled) gl.uniform1f(u.u_clipEnabled, clipOn);
+      if (u.u_clipNormal) gl.uniform3f(u.u_clipNormal, cn0, cn1, cn2);
+      if (u.u_clipOffset) gl.uniform1f(u.u_clipOffset, clipOff);
+      if (u.u_clipSlab) gl.uniform1f(u.u_clipSlab, clipSlab);
+      if (u.u_capCrossSection) gl.uniform1f(u.u_capCrossSection, clipCap);
+      if (u.u_glowWeight) gl.uniform1f(u.u_glowWeight, this.glowWeight);
       return u;
     };
 
     gl.enable(gl.SCISSOR_TEST);
     gl.viewport(vpX, vpY, vpW, vpH);
     gl.scissor(vpX, vpY, vpW, vpH);
-    gl.clearColor(0.043, 0.188, 0.208, 1.0);
+    if (this.skipBackdrop) {
+      gl.clearColor(0.0, 0.0, 0.0, 0.0);
+    } else {
+      gl.clearColor(0.043, 0.188, 0.208, 1.0);
+    }
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // 0. Backdrop
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
-    gl.depthMask(false);
-    gl.useProgram(pBack);
-    gl.bindVertexArray(this.emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    // 0. Backdrop (skipped during transparent publication PNG offscreen renders)
+    if (!this.skipBackdrop) {
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.depthMask(false);
+      gl.useProgram(pBack);
+      gl.bindVertexArray(this.emptyVao);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
 
     // 1. Opaque ray-cast sphere impostors
     gl.enable(gl.DEPTH_TEST);
@@ -453,6 +556,174 @@ export class LupiGlPipeline {
     gl.disable(gl.SCISSOR_TEST);
   }
 
+  /**
+   * Render scene offscreen using a 4x MSAA WebGL2 FBO + resolve FBO, temporarily disabling
+   * interactive glow (`glowWeight = 0`) and skipping `BACKDROP_FS` when `transparentBg` is true.
+   * Returns top-down row-flipped RGBA pixels ready for `ImageData`.
+   */
+  renderSupersampledPixels(
+    width: number,
+    height: number,
+    transparentBg: boolean,
+    drawSceneAtSize: (w: number, h: number) => void,
+  ): Uint8ClampedArray {
+    const gl = this.gl;
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    const maxRb = Math.max(256, (gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number) || 4096);
+    const fbW = Math.min(w, maxRb);
+    const fbH = Math.min(h, maxRb);
+    const maxSamples = (gl.getParameter(gl.MAX_SAMPLES) as number) || 0;
+    const samples = Math.min(4, Math.max(0, maxSamples));
+
+    const prevDrawFbo = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prevReadFbo = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prevRbo = gl.getParameter(gl.RENDERBUFFER_BINDING) as WebGLRenderbuffer | null;
+    const prevViewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const prevGlow = this.glowWeight;
+    const prevSkipBg = this.skipBackdrop;
+
+    let msaaFbo: WebGLFramebuffer | null = null;
+    let msaaColorRbo: WebGLRenderbuffer | null = null;
+    let msaaDepthRbo: WebGLRenderbuffer | null = null;
+    let resolveFbo: WebGLFramebuffer | null = null;
+    let resolveColorRbo: WebGLRenderbuffer | null = null;
+
+    try {
+      msaaFbo = gl.createFramebuffer();
+      msaaColorRbo = gl.createRenderbuffer();
+      msaaDepthRbo = gl.createRenderbuffer();
+      resolveFbo = gl.createFramebuffer();
+      resolveColorRbo = gl.createRenderbuffer();
+      if (!msaaFbo || !msaaColorRbo || !msaaDepthRbo || !resolveFbo || !resolveColorRbo) {
+        throw new Error('Failed to allocate offscreen MSAA FBO resources');
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColorRbo);
+      if (samples > 1) {
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, fbW, fbH);
+      } else {
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fbW, fbH);
+      }
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColorRbo);
+
+      gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepthRbo);
+      if (samples > 1) {
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, fbW, fbH);
+      } else {
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, fbW, fbH);
+      }
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepthRbo);
+
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        throw new Error('Offscreen MSAA framebuffer incomplete');
+      }
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, resolveFbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, resolveColorRbo);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, fbW, fbH);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, resolveColorRbo);
+
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        throw new Error('Offscreen resolve framebuffer incomplete');
+      }
+
+      this.glowWeight = 0;
+      this.skipBackdrop = transparentBg;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.viewport(0, 0, fbW, fbH);
+      if (transparentBg) {
+        gl.clearColor(0.0, 0.0, 0.0, 0.0);
+      } else {
+        gl.clearColor(0.043, 0.188, 0.208, 1.0);
+      }
+      gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      drawSceneAtSize(fbW, fbH);
+
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolveFbo);
+      gl.blitFramebuffer(0, 0, fbW, fbH, 0, 0, fbW, fbH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, resolveFbo);
+      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+      const raw = new Uint8Array(fbW * fbH * 4);
+      gl.readPixels(0, 0, fbW, fbH, gl.RGBA, gl.UNSIGNED_BYTE, raw);
+
+      const out = new Uint8ClampedArray(w * h * 4);
+      if (fbW === w && fbH === h) {
+        const rowBytes = w * 4;
+        for (let y = 0; y < h; y++) {
+          const srcOff = (h - 1 - y) * rowBytes;
+          const dstOff = y * rowBytes;
+          if (transparentBg) {
+            for (let i = 0; i < rowBytes; i += 4) {
+              const a = raw[srcOff + i + 3];
+              if (a === 0) {
+                out[dstOff + i + 3] = 0;
+              } else if (a === 255) {
+                out[dstOff + i] = raw[srcOff + i];
+                out[dstOff + i + 1] = raw[srcOff + i + 1];
+                out[dstOff + i + 2] = raw[srcOff + i + 2];
+                out[dstOff + i + 3] = 255;
+              } else {
+                const invA = 255 / a;
+                out[dstOff + i] = raw[srcOff + i] * invA;
+                out[dstOff + i + 1] = raw[srcOff + i + 1] * invA;
+                out[dstOff + i + 2] = raw[srcOff + i + 2] * invA;
+                out[dstOff + i + 3] = a;
+              }
+            }
+          } else {
+            out.set(raw.subarray(srcOff, srcOff + rowBytes), dstOff);
+          }
+        }
+      } else {
+        for (let y = 0; y < h; y++) {
+          const sy = Math.min(fbH - 1, Math.floor(((h - 1 - y) * fbH) / h));
+          for (let x = 0; x < w; x++) {
+            const sx = Math.min(fbW - 1, Math.floor((x * fbW) / w));
+            const sIdx = (sy * fbW + sx) * 4;
+            const dIdx = (y * w + x) * 4;
+            const a = raw[sIdx + 3];
+            if (transparentBg && a > 0 && a < 255) {
+              const invA = 255 / a;
+              out[dIdx] = raw[sIdx] * invA;
+              out[dIdx + 1] = raw[sIdx + 1] * invA;
+              out[dIdx + 2] = raw[sIdx + 2] * invA;
+              out[dIdx + 3] = a;
+            } else {
+              out[dIdx] = raw[sIdx];
+              out[dIdx + 1] = raw[sIdx + 1];
+              out[dIdx + 2] = raw[sIdx + 2];
+              out[dIdx + 3] = a;
+            }
+          }
+        }
+      }
+      return out;
+    } finally {
+      this.glowWeight = prevGlow;
+      this.skipBackdrop = prevSkipBg;
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prevDrawFbo);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prevReadFbo);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, prevRbo);
+      if (prevViewport && prevViewport.length === 4) {
+        gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+      }
+      if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+      if (resolveFbo) gl.deleteFramebuffer(resolveFbo);
+      if (msaaColorRbo) gl.deleteRenderbuffer(msaaColorRbo);
+      if (msaaDepthRbo) gl.deleteRenderbuffer(msaaDepthRbo);
+      if (resolveColorRbo) gl.deleteRenderbuffer(resolveColorRbo);
+    }
+  }
+
   destroy(): void {
     const gl = this.gl;
     for (const l of [this.primaryLayer, this.secondaryLayer]) {
@@ -466,3 +737,6 @@ export class LupiGlPipeline {
     for (const p of this.progs) gl.deleteProgram(p);
   }
 }
+
+export const LupiGlRenderer = LupiGlPipeline;
+export type LupiGlRenderer = LupiGlPipeline;
