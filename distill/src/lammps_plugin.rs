@@ -461,7 +461,8 @@ pub fn encode_lpt1_trajectory(
 
 /// Atomically write a local `0600`-permissioned `LPT1` `.lptraj` file.
 pub fn write_lptraj_atomic_0600(path: &Path, lpt1_bytes: &[u8]) -> Result<()> {
-    if lpt1_bytes.len() < 32 || &lpt1_bytes[0..4] != b"LPT1" || lpt1_bytes.len() % 4 != 0 {
+    if lpt1_bytes.len() < 32 || &lpt1_bytes[0..4] != b"LPT1" || !lpt1_bytes.len().is_multiple_of(4)
+    {
         bail!(
             "refusing to write malformed LPT1 buffer to '{}'",
             path.display()
@@ -526,7 +527,7 @@ fn sha1_bytes(data: &[u8]) -> [u8; 20] {
     let mut h4: u32 = 0xC3D2_E1F0;
 
     let bit_len = (data.len() as u64) * 8;
-    let mut msg = Vec::with_capacity(((data.len() + 9 + 63) / 64) * 64);
+    let mut msg = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
     msg.extend_from_slice(data);
     msg.push(0x80);
     while (msg.len() % 64) != 56 {
@@ -534,10 +535,10 @@ fn sha1_bytes(data: &[u8]) -> [u8; 20] {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0_u32; 80];
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
