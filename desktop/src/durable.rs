@@ -241,6 +241,7 @@ pub struct VerifiedPartReplay {
     pub lost_frame_ids_late: Vec<u32>,
     pub payload_detail: PartPayloadDetail,
     pub accepted_device: Option<DurableDeviceProvenance>,
+    pub ptx_attestation: Option<crate::simulator::RuntimePtxAttestation>,
     pub raw_bytes: Option<Vec<u8>>,
 }
 
@@ -268,6 +269,7 @@ pub struct VerifiedDurableRun {
     pub replacements_authorized_count: usize,
     pub refused_submissions: Vec<RefusedSubmission>,
     pub cuda_verified_parts_count: usize,
+    pub attested_ptx_parts_count: usize,
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -396,6 +398,9 @@ pub fn verify_experiment_receipt_offline(bytes: &[u8], check_lean: bool) -> Resu
     if bytes.len() as u64 > MAX_BYTES {
         return Err("This experiment receipt exceeds the 2 MiB document limit.".into());
     }
+    let raw_val: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("malformed receipt JSON: {e}"))?;
+    lupine_protocol::assert_no_raw_coordinates(&raw_val, "$")?;
     let receipt = lupine_lab::receipt::verify_master_receipt_json(bytes, check_lean, None)
         .map_err(|e| e.to_string())?;
     let promoted_count = receipt.ledgers.iter().filter(|l| l.promoted).count();
@@ -1456,6 +1461,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
     let mut combined = Vec::new();
     let mut verified_parts_count = 0_usize;
     let mut cuda_verified_parts_count = 0_usize;
+    let mut attested_ptx_parts_count = 0_usize;
 
     for (expected_idx, part) in bundle.parts.iter().enumerate() {
         if part.part_index != expected_idx {
@@ -1581,6 +1587,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     att_id, att.runner_revision, bundle.run.expected_runner_revision
                 ));
             }
+            let mut ptx_attestation = None;
             if att.device.cuda_used {
                 if att
                     .device
@@ -1594,7 +1601,14 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                         .as_deref()
                         .unwrap_or_default()
                         .is_empty()
-                    || att
+                {
+                    return Err(format!(
+                        "Attempt '{}' claims cuda_used=true without physical GPU name and compute capability.",
+                        att_id
+                    ));
+                }
+                if task_kind != DurableTaskKind::SimulatorComparisonAudit
+                    && att
                         .device
                         .ptx_sha256
                         .as_deref()
@@ -1606,6 +1620,19 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                     ));
                 }
                 cuda_verified_parts_count += 1;
+            }
+            if let Some(ref digest) = att.device.ptx_sha256 {
+                let att_res = crate::simulator::attest_runtime_ptx_digest(digest, None)?;
+                if matches!(
+                    att_res,
+                    crate::simulator::RuntimePtxAttestation::VerifiedTensorLean { .. }
+                ) {
+                    attested_ptx_parts_count += 1;
+                }
+                ptx_attestation = Some(att_res);
+            } else if att.device.cuda_used {
+                ptx_attestation =
+                    Some(crate::simulator::RuntimePtxAttestation::UnattestedLegacyOrDriverCubin);
             }
 
             let decoded_opt = match &part.verified_bytes_base64 {
@@ -1987,6 +2014,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 lost_frame_ids_late: lost_late,
                 payload_detail,
                 accepted_device: Some(att.device.clone()),
+                ptx_attestation,
                 raw_bytes: decoded_opt,
             });
         } else {
@@ -2022,6 +2050,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
                 lost_frame_ids_late: Vec::new(),
                 payload_detail: PartPayloadDetail::Halide,
                 accepted_device: None,
+                ptx_attestation: None,
                 raw_bytes: None,
             });
         }
@@ -2107,6 +2136,7 @@ pub fn replay(bytes: &[u8]) -> Result<VerifiedDurableRun, String> {
         replacements_authorized_count: replacements_authorized,
         refused_submissions,
         cuda_verified_parts_count,
+        attested_ptx_parts_count,
     })
 }
 
@@ -2473,9 +2503,37 @@ cell_id,element,structure,model_id,architecture,functional,cohort,a0_angstrom,su
         // Leaking a non-zero gated_eigen_err_norm_gpa on Born-unstable part B must fail closed!
         let mut leaked_eg_b = eg_b;
         leaked_eg_b[24..32].copy_from_slice(&42.5_f64.to_le_bytes());
-        let mut bad_eg_bundle = eg_bundle;
+        let mut bad_eg_bundle = eg_bundle.clone();
         bad_eg_bundle.parts[1].output_sha256 = Some(sha256_hex(&leaked_eg_b));
         bad_eg_bundle.parts[1].verified_bytes_base64 = Some(encode_base64(&leaked_eg_b));
         assert!(replay(&serde_json::to_vec(&bad_eg_bundle).unwrap()).is_err());
+
+        // 5. Runtime PTX attestation: historical recovered-run replays as UnattestedLegacyOrDriverCubin,
+        //    VERIFIED_PTX increments attested_ptx_parts_count, REFUTED_COUNTEREXAMPLE rejects fail-closed,
+        //    and SimulatorComparisonAudit allows cuda_used=true with ptx_sha256=None.
+        assert_eq!(checked_eg.attested_ptx_parts_count, 0);
+        assert_eq!(
+            checked_eg.parts[0].ptx_attestation,
+            Some(crate::simulator::RuntimePtxAttestation::UnattestedLegacyOrDriverCubin)
+        );
+
+        let mut verified_ptx_bundle = eg_bundle.clone();
+        verified_ptx_bundle.attempts[0].device.ptx_sha256 =
+            Some("f194ae8e881c5a944d61a2369b9467b92f74293a7e0e83571a9284efac660a0b".to_owned());
+        let checked_ptx = replay(&serde_json::to_vec(&verified_ptx_bundle).unwrap())
+            .expect("VERIFIED_PTX digest must pass");
+        assert_eq!(checked_ptx.attested_ptx_parts_count, 1);
+        assert!(matches!(
+            checked_ptx.parts[0].ptx_attestation,
+            Some(crate::simulator::RuntimePtxAttestation::VerifiedTensorLean { ref kernel_id, .. })
+            if kernel_id == "mlip_supercell_tree_readout_fp64"
+        ));
+
+        let mut refuted_ptx_bundle = eg_bundle;
+        refuted_ptx_bundle.attempts[0].device.ptx_sha256 =
+            Some("1e29247ffb58d1fd9e474db3df3e2882ebd691af9f8f43b9b977bc071203600f".to_owned());
+        let err_refuted = replay(&serde_json::to_vec(&refuted_ptx_bundle).unwrap())
+            .expect_err("REFUTED_COUNTEREXAMPLE PTX digest must fail closed");
+        assert!(err_refuted.contains("Refuted counterexample PTX kernel digest"));
     }
 }

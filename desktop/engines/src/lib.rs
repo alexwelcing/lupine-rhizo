@@ -342,192 +342,17 @@ pub const LPT1_FLAG_HAS_CALM_GAMMA: u16 = 0x0002;
 pub const LPT1_FLAG_HAS_DEFORMING_CELL: u16 = 0x0004;
 
 #[inline]
-const fn pad4(n: usize) -> usize {
-    (n + 3) & !3
-}
-
-const PERIODIC_TABLE_Z1_TO_92: [(&str, f64); 92] = [
-    ("H", 1.008),
-    ("He", 4.0026),
-    ("Li", 6.94),
-    ("Be", 9.0122),
-    ("B", 10.81),
-    ("C", 12.011),
-    ("N", 14.007),
-    ("O", 15.999),
-    ("F", 18.998),
-    ("Ne", 20.180),
-    ("Na", 22.990),
-    ("Mg", 24.305),
-    ("Al", 26.982),
-    ("Si", 28.085),
-    ("P", 30.974),
-    ("S", 32.06),
-    ("Cl", 35.45),
-    ("Ar", 39.948),
-    ("K", 39.098),
-    ("Ca", 40.078),
-    ("Sc", 44.956),
-    ("Ti", 47.867),
-    ("V", 50.942),
-    ("Cr", 51.996),
-    ("Mn", 54.938),
-    ("Fe", 55.845),
-    ("Co", 58.933),
-    ("Ni", 58.693),
-    ("Cu", 63.546),
-    ("Zn", 65.38),
-    ("Ga", 69.723),
-    ("Ge", 72.630),
-    ("As", 74.922),
-    ("Se", 78.971),
-    ("Br", 79.904),
-    ("Kr", 83.798),
-    ("Rb", 85.468),
-    ("Sr", 87.62),
-    ("Y", 88.906),
-    ("Zr", 91.224),
-    ("Nb", 92.906),
-    ("Mo", 95.95),
-    ("Tc", 98.0),
-    ("Ru", 101.07),
-    ("Rh", 102.91),
-    ("Pd", 106.42),
-    ("Ag", 107.87),
-    ("Cd", 112.41),
-    ("In", 114.82),
-    ("Sn", 118.71),
-    ("Sb", 121.76),
-    ("Te", 127.60),
-    ("I", 126.90),
-    ("Xe", 131.29),
-    ("Cs", 132.91),
-    ("Ba", 137.33),
-    ("La", 138.91),
-    ("Ce", 140.12),
-    ("Pr", 140.91),
-    ("Nd", 144.24),
-    ("Pm", 145.0),
-    ("Sm", 150.36),
-    ("Eu", 151.96),
-    ("Gd", 157.25),
-    ("Tb", 158.93),
-    ("Dy", 162.50),
-    ("Ho", 164.93),
-    ("Er", 167.26),
-    ("Tm", 168.93),
-    ("Yb", 173.05),
-    ("Lu", 174.97),
-    ("Hf", 178.49),
-    ("Ta", 180.95),
-    ("W", 183.84),
-    ("Re", 186.21),
-    ("Os", 190.23),
-    ("Ir", 192.22),
-    ("Pt", 195.08),
-    ("Au", 196.97),
-    ("Hg", 200.59),
-    ("Tl", 204.38),
-    ("Pb", 207.2),
-    ("Bi", 208.98),
-    ("Po", 209.0),
-    ("At", 210.0),
-    ("Rn", 222.0),
-    ("Fr", 223.0),
-    ("Ra", 226.0),
-    ("Ac", 227.0),
-    ("Th", 232.04),
-    ("Pa", 231.04),
-    ("U", 238.03),
-];
-
-fn symbol_to_atomic_number(sym: &str) -> Option<u8> {
-    PERIODIC_TABLE_Z1_TO_92
-        .iter()
-        .position(|&(s, _)| s == sym)
-        .map(|idx| (idx + 1) as u8)
-}
-
-fn mass_to_atomic_number(mass_amu: f64, is_lj_units: bool) -> Option<u8> {
-    if is_lj_units && (mass_amu - 1.0).abs() < 1e-3 {
-        return Some(18);
-    }
-    let mut best: Option<(u8, f64)> = None;
-    for (idx, &(_, ref_m)) in PERIODIC_TABLE_Z1_TO_92.iter().enumerate() {
-        let diff = (mass_amu - ref_m).abs();
-        if diff <= 1.25 && best.is_none_or(|(_, b)| diff < b) {
-            best = Some(((idx + 1) as u8, diff));
-        }
-    }
-    best.map(|(z, _)| z)
+fn pad4(n: usize) -> usize {
+    lupine_protocol::pad4(n)
 }
 
 /// Infer 1-based LAMMPS atom `type -> atomic_number (Z)` mappings from `pair_coeff` element lists and `mass` lines.
 pub fn infer_lammps_atomic_numbers(script_text: &str) -> std::collections::BTreeMap<u32, u8> {
-    let mut map = std::collections::BTreeMap::new();
-    let is_lj = script_text.lines().any(|l| {
-        let t = l.trim();
-        !t.starts_with('#') && t.starts_with("units ") && t.split_whitespace().nth(1) == Some("lj")
-    });
-
-    for line in script_text.lines() {
-        let trimmed = line.split('#').next().unwrap_or("").trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let toks: Vec<&str> = trimmed.split_whitespace().collect();
-        if toks.len() >= 3 && toks[0] == "mass" {
-            if let (Ok(ty), Ok(m)) = (toks[1].parse::<u32>(), toks[2].parse::<f64>()) {
-                if let Some(z) = mass_to_atomic_number(m, is_lj) {
-                    map.entry(ty).or_insert(z);
-                }
-            }
-        } else if toks.len() >= 5 && toks[0] == "pair_coeff" && toks[1] == "*" && toks[2] == "*" {
-            let elems: Vec<Option<u8>> = toks[4..]
-                .iter()
-                .map(|&t| {
-                    if t == "NULL" {
-                        Some(0)
-                    } else {
-                        symbol_to_atomic_number(t)
-                    }
-                })
-                .collect();
-            if !elems.is_empty() && elems.iter().all(Option::is_some) {
-                for (i, z_opt) in elems.into_iter().enumerate() {
-                    if let Some(z) = z_opt.filter(|&z| z > 0) {
-                        map.insert((i + 1) as u32, z);
-                    }
-                }
-            }
-        }
-    }
-    map
+    lupine_atomistic::elements::infer_lammps_type_map_from_script(script_text)
 }
 
 fn decode_hex_prefix<const N: usize>(hex: &str) -> [u8; N] {
-    let mut out = [0_u8; N];
-    let bytes = hex.trim().as_bytes();
-    for (i, slot) in out.iter_mut().enumerate() {
-        let hi_idx = i * 2;
-        if hi_idx + 1 >= bytes.len() {
-            break;
-        }
-        let nibble = |b: u8| -> Option<u8> {
-            match b {
-                b'0'..=b'9' => Some(b - b'0'),
-                b'a'..=b'f' => Some(b - b'a' + 10),
-                b'A'..=b'F' => Some(b - b'A' + 10),
-                _ => None,
-            }
-        };
-        if let (Some(hi), Some(lo)) = (nibble(bytes[hi_idx]), nibble(bytes[hi_idx + 1])) {
-            *slot = (hi << 4) | lo;
-        } else {
-            break;
-        }
-    }
-    out
+    lupine_protocol::hex_decode_prefix::<N>(hex.trim()).unwrap_or([0_u8; N])
 }
 
 /// Captured step commitment and minimum pair distance from a sandboxed LAMMPS run.
@@ -768,8 +593,6 @@ fn parse_dump_commitments(
     dump_path: &Path,
     type_to_z: &std::collections::BTreeMap<u32, u8>,
 ) -> Result<(usize, Vec<LammpsFrameCommitment>, Vec<LammpsOnSiteFrame>), String> {
-    use sha2::{Digest, Sha256};
-
     let raw = fs::read_to_string(dump_path);
     let _ = fs::remove_file(dump_path);
     let raw = raw.map_err(|e| format!("Could not read LAMMPS commitment dump. {e}"))?;
@@ -787,73 +610,40 @@ fn parse_dump_commitments(
             if atom_count == 0 {
                 atom_count = n_atoms;
             }
-            let mut hasher = Sha256::new();
             let box_hdr = lines.next().unwrap_or("");
             let is_triclinic = box_hdr.contains("xy xz yz");
-            hasher.update(box_hdr.trim().as_bytes());
-            hasher.update(b"\n");
             let mut box_rows = [[0.0_f64; 3]; 3];
             for row in &mut box_rows {
                 let b_line = lines.next().unwrap_or("");
-                let vals: Vec<f64> = b_line
+                for (c, v) in b_line
                     .split_whitespace()
                     .filter_map(|tok| tok.parse::<f64>().ok())
-                    .collect();
-                for (c, &v) in vals.iter().take(3).enumerate() {
+                    .take(3)
+                    .enumerate()
+                {
                     row[c] = v;
                 }
-                let canon: Vec<String> = vals
-                    .iter()
-                    .map(|&v| {
-                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
-                        format!("{clean:.6}")
-                    })
-                    .collect();
-                hasher.update(canon.join(",").as_bytes());
-                hasher.update(b"\n");
             }
-            let (lx, ly, lz, xlo, ylo, zlo, cell) = if is_triclinic {
-                let (xy, xz, yz) = (box_rows[0][2], box_rows[1][2], box_rows[2][2]);
-                let xlo = box_rows[0][0] - 0.0_f64.min(xy).min(xz).min(xy + xz);
-                let xhi = box_rows[0][1] - 0.0_f64.max(xy).max(xz).max(xy + xz);
-                let ylo = box_rows[1][0] - 0.0_f64.min(yz);
-                let yhi = box_rows[1][1] - 0.0_f64.max(yz);
-                let zlo = box_rows[2][0];
-                let zhi = box_rows[2][1];
-                let (ax, by, cz) = (xhi - xlo, yhi - ylo, zhi - zlo);
-                (
-                    ax,
-                    by,
-                    cz,
-                    xlo,
-                    ylo,
-                    zlo,
-                    [
-                        ax as f32, 0.0, 0.0, xy as f32, by as f32, 0.0, xz as f32, yz as f32,
-                        cz as f32,
-                    ],
-                )
+            let (xy, xz, yz) = if is_triclinic {
+                (box_rows[0][2], box_rows[1][2], box_rows[2][2])
             } else {
-                let (xlo, ylo, zlo) = (box_rows[0][0], box_rows[1][0], box_rows[2][0]);
-                let (lx, ly, lz) = (
-                    box_rows[0][1] - xlo,
-                    box_rows[1][1] - ylo,
-                    box_rows[2][1] - zlo,
-                );
-                (
-                    lx,
-                    ly,
-                    lz,
-                    xlo,
-                    ylo,
-                    zlo,
-                    [
-                        lx as f32, 0.0, 0.0, 0.0, ly as f32, 0.0, 0.0, 0.0, lz as f32,
-                    ],
-                )
+                (0.0, 0.0, 0.0)
             };
+            let (pcell_f64, [xlo, ylo, zlo]) =
+                lupine_atomistic::PeriodicCell::lammps_box_bounds_with_origin(
+                    box_rows[0][0],
+                    box_rows[0][1],
+                    xy,
+                    box_rows[1][0],
+                    box_rows[1][1],
+                    xz,
+                    box_rows[2][0],
+                    box_rows[2][1],
+                    yz,
+                    0b111,
+                );
+            let cell = pcell_f64.to_row_major_f32();
             let _ = lines.next();
-            let mut pos: Vec<[f64; 3]> = Vec::with_capacity(n_atoms);
             let mut atoms_sorted: Vec<(u64, u8, [f32; 3])> = Vec::with_capacity(n_atoms);
             for idx in 0..n_atoms {
                 let a_line = lines.next().unwrap_or("");
@@ -865,7 +655,6 @@ fn parse_dump_commitments(
                     .filter_map(|tok| tok.parse::<f64>().ok())
                     .collect();
                 if xyz.len() == 3 {
-                    pos.push([xyz[0], xyz[1], xyz[2]]);
                     let atom_id = id_tok.parse::<u64>().unwrap_or(idx as u64);
                     let ty_id = ty_tok.parse::<u32>().unwrap_or(1);
                     let z = type_to_z
@@ -882,54 +671,49 @@ fn parse_dump_commitments(
                         ],
                     ));
                 }
-                let coords: Vec<String> = xyz
-                    .iter()
-                    .map(|&v| {
-                        let clean = if v.abs() < 1e-11 { 0.0 } else { v };
-                        format!("{clean:.6}")
-                    })
-                    .collect();
-                hasher.update(format!("{id_tok}:{ty_tok}:{}\n", coords.join(",")).as_bytes());
             }
             atoms_sorted.sort_by_key(|a| a.0);
-            let mut min_d2 = f64::INFINITY;
-            for i in 0..pos.len() {
-                for j in (i + 1)..pos.len() {
-                    let mut dx = pos[i][0] - pos[j][0];
-                    let mut dy = pos[i][1] - pos[j][1];
-                    let mut dz = pos[i][2] - pos[j][2];
-                    if lx > 1e-6 {
-                        dx -= (dx / lx).round() * lx;
-                    }
-                    if ly > 1e-6 {
-                        dy -= (dy / ly).round() * ly;
-                    }
-                    if lz > 1e-6 {
-                        dz -= (dz / lz).round() * lz;
-                    }
-                    let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 < min_d2 {
-                        min_d2 = d2;
+            let mut atomic_numbers = Vec::with_capacity(atoms_sorted.len());
+            let mut positions = Vec::with_capacity(atoms_sorted.len());
+            for (_, z, p) in atoms_sorted {
+                atomic_numbers.push(z);
+                positions.push(p);
+            }
+            let pcell = lupine_atomistic::PeriodicCell::from_row_major_f32(&cell, 0b111);
+            let nb = pcell.analyze_neighbors_and_bonds(&atomic_numbers, &positions, 5.0);
+            let r_min_a = if let Some((_, _, d, _)) = nb.closest_pair {
+                d
+            } else if positions.len() >= 2 {
+                let mut min_d2 = f64::INFINITY;
+                for i in 0..positions.len() {
+                    for j in (i + 1)..positions.len() {
+                        let d = pcell.mic_delta(positions[i], positions[j]);
+                        let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                        if d2 < min_d2 {
+                            min_d2 = d2;
+                        }
                     }
                 }
-            }
-            let commitment_sha256 = format!("{:x}", hasher.finalize());
-            out.push(LammpsFrameCommitment {
-                step,
-                commitment_sha256: commitment_sha256.clone(),
-                r_min_a: if min_d2.is_finite() {
+                if min_d2.is_finite() {
                     min_d2.sqrt()
                 } else {
                     99.0
-                },
-            });
-            if atoms_sorted.len() == n_atoms && n_atoms > 0 {
-                let mut atomic_numbers = Vec::with_capacity(n_atoms);
-                let mut positions = Vec::with_capacity(n_atoms);
-                for (_, z, p) in atoms_sorted {
-                    atomic_numbers.push(z);
-                    positions.push(p);
                 }
+            } else {
+                99.0
+            };
+            let commitment_sha256 = lupine_protocol::canonical_structure_commitment_sha256(
+                &atomic_numbers,
+                &cell,
+                &positions,
+                0b111,
+            );
+            out.push(LammpsFrameCommitment {
+                step,
+                commitment_sha256: commitment_sha256.clone(),
+                r_min_a,
+            });
+            if atomic_numbers.len() == n_atoms && n_atoms > 0 {
                 on_site_frames.push(LammpsOnSiteFrame {
                     step,
                     commitment_sha256,
@@ -1143,5 +927,77 @@ mod on_site_tests {
         // Verify calm_q quantization: [0.40, 1.20, 2.50] / 0.02 -> [20, 60, 125, 0]
         let calm_off = active_kf1_off + 16 + 20 + 12;
         assert_eq!(&blob[calm_off..calm_off + 4], &[20, 60, 125, 0]);
+    }
+
+    #[test]
+    fn triclinic_mic_and_canonical_sha256_handle_sheared_box_and_mpi_order() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dump_a = dir.path().join("triclinic_a.dump");
+        let dump_b = dir.path().join("triclinic_b.dump");
+        let script = "units metal\nmass 1 28.0855\n";
+        let type_to_z = infer_lammps_atomic_numbers(script);
+
+        // Sheared triclinic box: Lx=10, Ly=10, Lz=10, xy=5.0 -> xhi_bound = 15.0.
+        // Atom 1 at (0.1, 0.1, 0.1); Atom 2 at (5.2, 9.9, 0.1).
+        // Under periodic shift -b = (-5.0, -10.0, 0.0), Atom 2's periodic image lies at (0.2, -0.1, 0.1),
+        // distance = sqrt(0.1^2 + (-0.2)^2 + 0^2) = sqrt(0.05) ~= 0.2236068 A!
+        // (Orthorhombic MIC without xy tilt would falsely compute ~4.901 A.)
+        let dump_sorted = concat!(
+            "ITEM: TIMESTEP\n0\n",
+            "ITEM: NUMBER OF ATOMS\n2\n",
+            "ITEM: BOX BOUNDS xy xz yz pp pp pp\n",
+            "0.0 15.0 5.0\n",
+            "0.0 10.0 0.0\n",
+            "0.0 10.0 0.0\n",
+            "ITEM: ATOMS id type x y z\n",
+            "1 1 0.10000000 0.10000000 0.10000000\n",
+            "2 1 5.20000000 9.90000000 0.10000000\n",
+        );
+        // Same frame with MPI-shuffled atom rows:
+        let dump_shuffled = concat!(
+            "ITEM: TIMESTEP\n0\n",
+            "ITEM: NUMBER OF ATOMS\n2\n",
+            "ITEM: BOX BOUNDS xy xz yz pp pp pp\n",
+            "0.0 15.0 5.0\n",
+            "0.0 10.0 0.0\n",
+            "0.0 10.0 0.0\n",
+            "ITEM: ATOMS id type x y z\n",
+            "2 1 5.20000000 9.90000000 0.10000000\n",
+            "1 1 0.10000000 0.10000000 0.10000000\n",
+        );
+        fs::write(&dump_a, dump_sorted).expect("write dump a");
+        fs::write(&dump_b, dump_shuffled).expect("write dump b");
+
+        let (_, comm_a, frames_a) = parse_dump_commitments(&dump_a, &type_to_z).expect("parse a");
+        let (_, comm_b, frames_b) = parse_dump_commitments(&dump_b, &type_to_z).expect("parse b");
+        let expected_d = (0.01_f64 + 0.04_f64).sqrt();
+        assert!(
+            (comm_a[0].r_min_a - expected_d).abs() < 1e-4,
+            "expected triclinic MIC distance {expected_d}, got {}",
+            comm_a[0].r_min_a
+        );
+        assert_eq!(
+            comm_a[0].commitment_sha256, comm_b[0].commitment_sha256,
+            "canonical structure SHA-256 must be invariant to MPI dump row order"
+        );
+        assert_eq!(
+            comm_a[0].commitment_sha256,
+            lupine_protocol::canonical_structure_commitment_sha256(
+                &frames_a[0].atomic_numbers,
+                &frames_a[0].cell,
+                &frames_a[0].positions,
+                0b111,
+            )
+        );
+        assert_eq!(frames_a[0].positions, frames_b[0].positions);
+    }
+}
+
+#[cfg(test)]
+mod conformance_tests {
+    #[test]
+    fn lean_native_wasm_conformance_vectors_match() {
+        lupine_protocol::verify_canonical_conformance_vectors()
+            .expect("3-way Lean/Native/WASM canonical conformance vectors must match");
     }
 }

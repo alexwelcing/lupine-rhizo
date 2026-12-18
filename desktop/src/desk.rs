@@ -3,10 +3,14 @@
 //! selecting an environment, or starting Lupine.
 
 use crate::{
+    ambiguity::{self, AmbiguityCampaign},
     byo::{self, QualifiedByoExperiment},
     cloud::{self, CloudGpuWorkload, DEFAULT_CLOUD_API_BASE},
     durable::{self, VerifiedDurableRun},
-    geometry::{self, GeometrySettings, GeometrySourceKind, GeometryStudy, LAB_EXAMPLE_CSV},
+    geometry::{
+        self, GeometrySettings, GeometrySourceKind, GeometryStudy, LAB_EXAMPLE_CSV,
+        LAB_KELVIN_6X6_TEMPLATE_CSV,
+    },
     molecule::{LptrajArchive, decode_base64_any},
     record,
     simulator::{
@@ -35,11 +39,20 @@ use std::{
     time::Duration,
 };
 
+type CloudSimPollOutcome = Result<
+    (
+        Vec<cloud::CloudRunListItem>,
+        Option<(VerifiedDurableRun, SimulatorComparison)>,
+    ),
+    String,
+>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Simulator,
     Study,
     Geometry,
+    Ambiguity,
     Recovery,
     Lab,
     Methods,
@@ -75,10 +88,11 @@ fn blocking<T, F: FnOnce() -> T>(f: F) -> WasmBlocking<T> {
 }
 
 impl Page {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Simulator,
         Self::Study,
         Self::Geometry,
+        Self::Ambiguity,
         Self::Recovery,
         Self::Lab,
         Self::Methods,
@@ -88,6 +102,7 @@ impl Page {
             Self::Simulator => "Simulator plugin",
             Self::Study => "Precision study",
             Self::Geometry => "Error geometry",
+            Self::Ambiguity => "Ambiguity & Lean",
             Self::Recovery => "Run recovery",
             Self::Lab => "Dynamics lab",
             Self::Methods => "Methods",
@@ -332,6 +347,10 @@ pub struct Desk {
     pub geometry_study: Signal<Arc<GeometryStudy>>,
     pub selected_element: Signal<usize>,
     pub geometry_guide_open: Signal<bool>,
+    pub ambiguity_campaign: Signal<Arc<AmbiguityCampaign>>,
+    pub selected_ambiguity_domain: Signal<usize>,
+    pub ambiguity_lean_busy: Signal<bool>,
+    pub ambiguity_lean_status: Signal<Option<(bool, String)>>,
     pub durable_run: Signal<Arc<VerifiedDurableRun>>,
     pub selected: Signal<usize>,
     pub magnify: Signal<bool>,
@@ -360,6 +379,7 @@ impl Desk {
         let initial_sim_step = simulator_comparison.doc.active_run.steps_executed;
         let geometry_study = GeometryStudy::evaluate(GeometrySettings::default())?;
         let selected_element = geometry_study.index_of_element("Au").unwrap_or(0);
+        let ambiguity_campaign = AmbiguityCampaign::bundled_3domain()?;
         let durable_run = durable::bundled()?;
         let selected = study
             .index_of(EXAMPLE_FRAME)
@@ -397,6 +417,10 @@ impl Desk {
             geometry_study: signal(Arc::new(geometry_study)),
             selected_element: signal(selected_element),
             geometry_guide_open: signal(true),
+            ambiguity_campaign: signal(Arc::new(ambiguity_campaign)),
+            selected_ambiguity_domain: signal(0),
+            ambiguity_lean_busy: signal(false),
+            ambiguity_lean_status: signal(None),
             durable_run: signal(Arc::new(durable_run)),
             selected: signal(selected),
             magnify: signal(false),
@@ -447,9 +471,11 @@ impl Desk {
     }
 
     fn bind_shortcuts(self) {
-        for (key, page) in ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6"]
-            .into_iter()
-            .zip(Page::ALL)
+        for (key, page) in [
+            "mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7",
+        ]
+        .into_iter()
+        .zip(Page::ALL)
         {
             on_key(key, move |_| self.go(page));
         }
@@ -471,6 +497,7 @@ impl Desk {
                 Page::Simulator => self.step_sim_frame(shift),
                 Page::Study => self.step_frame(shift),
                 Page::Geometry => self.step_element(shift),
+                Page::Ambiguity => self.step_ambiguity_domain(shift),
                 Page::Lab => self.move_sample(shift),
                 Page::Recovery | Page::Methods => {}
             });
@@ -625,6 +652,127 @@ impl Desk {
         }
     }
 
+    pub fn load_kelvin_6x6_example(self) {
+        match GeometryStudy::kelvin_example(GeometrySettings::default()) {
+            Ok(study) => {
+                let n_els = study.elements.len();
+                let stable = study.born_stable_cells;
+                let total = study.total_cells;
+                self.go(Page::Geometry);
+                self.geometry_study.set(Arc::new(study));
+                self.selected_element.set(0);
+                self.info(format!(
+                    "Loaded {total}-cell 6×6 Kelvin non-cubic crystal example ({n_els} phases: Ti HCP, ZrO₂ tetragonal, LiFePO₄ orthorhombic · {stable}/{total} Mouhat–Coudert Born-stable)."
+                ));
+            }
+            Err(err) => self.error(err),
+        }
+    }
+
+    pub fn save_kelvin_template(self) {
+        self.trigger_browser_or_native_save(
+            "lab-kelvin-6x6-template.csv".to_owned(),
+            "6x6 Kelvin Elastic CSV template",
+            "csv",
+            "text/csv",
+            LAB_KELVIN_6X6_TEMPLATE_CSV.as_bytes().to_vec(),
+        );
+    }
+
+    pub fn load_bundled_ambiguity_campaign(self) {
+        match AmbiguityCampaign::bundled_3domain() {
+            Ok(camp) => {
+                let msg = camp.summary_banner_line();
+                self.ambiguity_campaign.set(Arc::new(camp));
+                self.selected_ambiguity_domain.set(0);
+                self.ambiguity_lean_status.set(None);
+                self.go(Page::Ambiguity);
+                self.info(msg);
+            }
+            Err(err) => self.error(err),
+        }
+    }
+
+    pub fn select_ambiguity_domain(self, index: usize) {
+        let len = self.ambiguity_campaign.with_untracked(|c| c.domains.len());
+        if len > 0 {
+            self.selected_ambiguity_domain.set(index.min(len - 1));
+        }
+    }
+
+    pub fn step_ambiguity_domain(self, delta: isize) {
+        let count = self.ambiguity_campaign.with_untracked(|c| c.domains.len());
+        if count > 0 {
+            let cur = self.selected_ambiguity_domain.get_untracked();
+            let next = (cur as isize + delta).rem_euclid(count as isize) as usize;
+            self.selected_ambiguity_domain.set(next);
+        }
+    }
+
+    pub fn verify_active_ambiguity_offline(self) {
+        let res = self
+            .ambiguity_campaign
+            .with_untracked(|c| AmbiguityCampaign::from_json_bytes(&c.filename, &c.raw_json));
+        match res {
+            Ok(checked) => {
+                let msg = checked.summary_banner_line();
+                self.ambiguity_lean_status.set(Some((false, msg.clone())));
+                self.info(msg);
+            }
+            Err(err) => {
+                self.ambiguity_lean_status.set(Some((true, err.clone())));
+                self.error(err);
+            }
+        }
+    }
+
+    pub fn run_ambiguity_lean_verification(self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let msg = "Live Lean 4 kernel subprocess execution runs in the native Lupine Desktop app (`lupine --verify-receipt --lean`); offline pure-Rust ledger & SHA-256 verification passed in WebAssembly.".to_owned();
+            self.ambiguity_lean_status.set(Some((false, msg.clone())));
+            self.info(msg);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.ambiguity_lean_busy.get_untracked() {
+                return;
+            }
+            let raw_bytes = self
+                .ambiguity_campaign
+                .with_untracked(|c| c.raw_json.clone());
+            self.ambiguity_lean_busy.set(true);
+            self.ambiguity_lean_status.set(Some((
+                false,
+                "Running Lean 4 (v4.35.0) kernel + forged-promotion & budget-overflow negative controls…"
+                    .to_owned(),
+            )));
+            self.owner.run(|| {
+                spawn(async move {
+                    let res =
+                        blocking(move || ambiguity::verify_ambiguity_receipt_with_lean(&raw_bytes))
+                            .await
+                            .map_err(|_| {
+                                "Lean 4 verification task stopped unexpectedly.".to_owned()
+                            })
+                            .and_then(|r| r);
+                    self.ambiguity_lean_busy.set(false);
+                    match res {
+                        Ok(summary) => {
+                            self.ambiguity_lean_status
+                                .set(Some((false, summary.clone())));
+                            self.info(summary);
+                        }
+                        Err(err) => {
+                            self.ambiguity_lean_status.set(Some((true, err.clone())));
+                            self.error(err);
+                        }
+                    }
+                });
+            });
+        }
+    }
+
     pub fn copy_gpu_worker_command(self) {
         let cmd = "./durable_session_worker daemon --worker-url https://<YOUR_CONTROL_PLANE_HOST> --device cuda --poll-ms 1000";
         let clip = set_clipboard_text(cmd.to_owned());
@@ -632,7 +780,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.8.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v0.9.0 release).",
                 );
             });
         });
@@ -869,7 +1017,7 @@ impl Desk {
         let stem = stem_for_cli_path(&label);
         self.trigger_browser_or_native_save(
             format!("{stem}.lptraj"),
-            "Lupine LPT1 binary 3D trajectory",
+            "Lupine LPT1/LPT2 binary 3D trajectory",
             "lptraj",
             "application/octet-stream",
             bytes,
@@ -1259,13 +1407,7 @@ impl Desk {
         self.simulator_live_polling.set(true);
         self.owner.run(|| {
             spawn(async move {
-                let outcome: Result<
-                    (
-                        Vec<cloud::CloudRunListItem>,
-                        Option<(VerifiedDurableRun, SimulatorComparison)>,
-                    ),
-                    String,
-                > = async {
+                let outcome: CloudSimPollOutcome = async {
                     let runs = cloud::list_recent_runs(&api_base).await?;
                     let recent_sims = cloud::filter_recent_simulator_runs(&runs);
                     let Some(latest_sim) = recent_sims.first() else {
@@ -1397,13 +1539,7 @@ impl Desk {
         );
         self.owner.run(|| {
             spawn(async move {
-                let outcome: Result<
-                    (
-                        Vec<cloud::CloudRunListItem>,
-                        Option<(VerifiedDurableRun, SimulatorComparison)>,
-                    ),
-                    String,
-                > = async {
+                let outcome: CloudSimPollOutcome = async {
                     let runs = cloud::list_recent_runs(&api_base).await?;
                     let recent_sims = cloud::filter_recent_simulator_runs(&runs);
                     let Some(sim_item) = recent_sims
@@ -1465,13 +1601,18 @@ impl Desk {
             .with_untracked(|g| g.reconfigure(g.settings));
         match result {
             Ok(fresh) => {
+                let kind = if fresh.has_anisotropic_kelvin() {
+                    "6x6 Kelvin anisotropic"
+                } else {
+                    "cubic"
+                };
                 if fresh.factorial.available {
                     let p_clause = match fresh.factorial.perm_p {
                         Some(p) => format!(", exact permutation p = {p:.4}"),
                         None => String::new(),
                     };
                     self.info(format!(
-                        "Verified {} cubic elastic cells ({}/{} Born-stable in active view, {} Born-refused) · S_func = {:+.3}, S_arch = {:+.3}{p_clause}.",
+                        "Verified {} {kind} elastic cells ({}/{} Born-stable in active view, {} Born-refused) · S_func = {:+.3}, S_arch = {:+.3}{p_clause}.",
                         fresh.total_cells,
                         fresh.born_stable_cells,
                         fresh.active_cohort_cells,
@@ -1481,7 +1622,7 @@ impl Desk {
                     ));
                 } else {
                     self.info(format!(
-                        "Verified {} cubic elastic cells across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}).",
+                        "Verified {} {kind} elastic cells across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}).",
                         fresh.total_cells,
                         fresh.elements.len(),
                         fresh.born_stable_cells,
@@ -1868,9 +2009,9 @@ impl Desk {
             return;
         }
 
-        // 1. If a binary LPT1 `.lptraj` matches the currently open SimulatorComparison's
-        //    initial SHA-256 prefix, hydrate Tier-B 3D geometry on the open receipt directly.
-        if data.starts_with(b"LPT1") {
+        // 1. If a binary LPT1/LPT2 `.lptraj` matches the currently open SimulatorComparison's
+        //    initial SHA-256 commitment, hydrate Tier-B 3D geometry on the open receipt directly.
+        if data.starts_with(b"LPT1") || data.starts_with(b"LPT2") {
             let matches_current = self.simulator_comparison.with_untracked(|comp| {
                 LptrajArchive::from_bytes(&data)
                     .ok()
@@ -1934,7 +2075,7 @@ impl Desk {
             Study(Analysis, usize, String, bool),
             Geometry(Arc<GeometryStudy>, usize, String, bool),
             Durable(Arc<VerifiedDurableRun>),
-            ExperimentReceipt(String),
+            ExperimentReceipt(Arc<AmbiguityCampaign>, String),
         }
 
         self.file_busy.set(true);
@@ -1976,9 +2117,16 @@ impl Desk {
                         let verified = durable::replay(&data)?;
                         return Ok(OpenedDocument::Durable(Arc::new(verified)));
                     }
-                    if !csv && durable::is_experiment_receipt_json(&data) {
+                    if !csv
+                        && (durable::is_experiment_receipt_json(&data)
+                            || ambiguity::is_ambiguity_receipt_json(&data))
+                    {
                         let summary = durable::verify_experiment_receipt_offline(&data, false)?;
-                        return Ok(OpenedDocument::ExperimentReceipt(summary));
+                        let campaign = AmbiguityCampaign::from_json_bytes(&filename, &data)?;
+                        return Ok(OpenedDocument::ExperimentReceipt(
+                            Arc::new(campaign),
+                            summary,
+                        ));
                     }
                     if csv {
                         let study = Analysis::from_csv(&data, Settings::default())?;
@@ -2059,16 +2207,21 @@ impl Desk {
                         let cells = geom.total_cells;
                         let els = geom.elements.len();
                         let stable = geom.born_stable_cells;
+                        let kind = if geom.has_anisotropic_kelvin() {
+                            "6×6 Kelvin anisotropic"
+                        } else {
+                            "cubic"
+                        };
                         self.go(Page::Geometry);
                         self.geometry_study.set(geom);
                         self.selected_element.set(sel);
                         self.info(if csv {
                             format!(
-                                "Imported {cells} cubic elastic predictions across {els} phases ({stable}/{cells} Born-stable). Save study includes your CSV."
+                                "Imported {cells} {kind} elastic predictions across {els} phases ({stable}/{cells} Born-stable). Save study includes your CSV."
                             )
                         } else {
                             format!(
-                                "Verified saved error-geometry study ({cells} cells across {els} phases, {stable} Born-stable). File SHA-256 {}…",
+                                "Verified saved error-geometry study ({cells} {kind} cells across {els} phases, {stable} Born-stable). File SHA-256 {}…",
                                 &hash[..16]
                             )
                         });
@@ -2095,7 +2248,11 @@ impl Desk {
                             "Verified durable run {run_id} offline ({verified_parts}/{total_parts} parts verified). File SHA-256 {hash_prefix}…"
                         ));
                     }
-                    Ok(OpenedDocument::ExperimentReceipt(summary)) => {
+                    Ok(OpenedDocument::ExperimentReceipt(campaign, summary)) => {
+                        self.ambiguity_campaign.set(campaign);
+                        self.selected_ambiguity_domain.set(0);
+                        self.ambiguity_lean_status.set(None);
+                        self.go(Page::Ambiguity);
                         self.info(summary);
                     }
                     Err(err) => self.error(err),
@@ -2110,6 +2267,7 @@ impl Desk {
         }
         let current_page = self.page.get_untracked();
         let is_sim = current_page == Page::Simulator;
+        let is_amb = current_page == Page::Ambiguity;
         let lab = current_page == Page::Lab;
         let recovery = current_page == Page::Recovery;
         let is_geom = current_page == Page::Geometry;
@@ -2120,6 +2278,10 @@ impl Desk {
         }
         let sim_bytes = is_sim.then(|| {
             self.simulator_comparison
+                .with_untracked(|c| c.raw_json.clone())
+        });
+        let amb_bytes = is_amb.then(|| {
+            self.ambiguity_campaign
                 .with_untracked(|c| c.raw_json.clone())
         });
         let durable_bytes =
@@ -2139,6 +2301,8 @@ impl Desk {
                         .map(|a| format!("{}.lupine.json", stem_for_cli_path(&a.filename)))
                 })
                 .unwrap_or_else(|| "simulator-comparison.lupine.json".to_owned())
+        } else if is_amb {
+            "ambiguity-receipt.lupine.json".to_owned()
         } else if lab {
             "lupine-run.json".to_owned()
         } else if recovery {
@@ -2177,6 +2341,8 @@ impl Desk {
                     None => Err("Missing run.".into()),
                 }
             } else if let Some(raw) = sim_bytes {
+                Ok(raw)
+            } else if let Some(raw) = amb_bytes {
                 Ok(raw)
             } else if let Some(raw) = durable_bytes {
                 Ok(raw)
@@ -2248,6 +2414,8 @@ impl Desk {
                                 }))?
                             } else if let Some(raw) = sim_bytes {
                                 raw
+                            } else if let Some(raw) = amb_bytes {
+                                raw
                             } else if let Some(raw) = durable_bytes {
                                 raw
                             } else if let Some((g, sel)) = geom_snapshot {
@@ -2269,6 +2437,8 @@ impl Desk {
                             "Saved {}. File SHA-256 {}…",
                             if is_sim {
                                 "simulator comparison"
+                            } else if is_amb {
+                                "ambiguity receipt"
                             } else if lab {
                                 "run receipt"
                             } else if recovery {

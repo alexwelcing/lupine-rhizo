@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Dual-engine 3D Atomistic & Invariant Stage for `Lupine Desktop v0.8.0`.
+//! Dual-engine 3D Atomistic & Invariant Stage for `Lupine Desktop v0.9.0`.
 //!
 //! - On WebAssembly (`wasm32`) when `!mol.webgl_fallback.get()`: mounts the
 //!   registered `<lupi-stage>` WebGL2/Three.js native custom element using the
@@ -62,11 +62,13 @@ pub struct MoleculeUiState {
     pub ptx_spotlight: Signal<Option<String>>,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub webgl_fallback: Signal<bool>,
-    pub on_site_lptraj: Signal<Option<Arc<(String, Vec<u8>, LptrajArchive)>>>,
+    pub on_site_lptraj: Signal<Option<OnSiteLptrajSlot>>,
     pub on_site_status: Signal<Option<String>>,
     pub on_site_ws_target: Signal<String>,
     pub download_request: Signal<Option<(u64, String, String, String)>>,
 }
+
+pub type OnSiteLptrajSlot = Arc<(String, Vec<u8>, LptrajArchive)>;
 
 impl Default for MoleculeUiState {
     fn default() -> Self {
@@ -1189,6 +1191,7 @@ fn draw_atom_cloud(
 /// comparing the `FP64` `AQUA` saddle arch (`+101.6 meV` / `62.5 meV`), the
 /// `100k`-atom `FP32` flat `0.0 meV` erased plank (`11.2×` hop rate), and
 /// `CHGNet` `−4.64 meV` sunken saddle trough.
+#[allow(clippy::too_many_arguments)]
 fn draw_neb_barrier_arch_overlay(
     mut p: Painter,
     left: f32,

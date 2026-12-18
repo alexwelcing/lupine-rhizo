@@ -7,11 +7,13 @@ description = "Mathematical discovery engine for MD simulation data"
 license = "MIT"
 
 [workspace]
-members = [".", "crates/lupine-lab"]
+members = [".", "crates/lupine-lab", "crates/lupine-protocol", "crates/lupine-atomistic"]
 resolver = "2"
 
 [dependencies]
 lupine-lab = { path = "crates/lupine-lab" }
+lupine-protocol = { path = "crates/lupine-protocol" }
+lupine-atomistic = { path = "crates/lupine-atomistic" }
 nalgebra = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

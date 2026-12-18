@@ -20,6 +20,25 @@ pub(crate) const DEFAULT_RIBBON_VERSION: &str = "hyperribbon-v1";
 const FIELD_DOMAIN_REFUSAL_THEOREM: &str = "OpenDistillationFactory.Materials.Theory.\
 SorptionStability.FieldDomain.refusal_has_witness";
 
+const DEFAULT_DIRECTION_GATE_CAP_VERSION: &str = "round4-v2";
+const ROUND3_FROZEN_CAP_VERSION: &str = "round3-frozen";
+const ROUND4_V1_CAP_VERSION: &str = "round4-v1";
+const DEFAULT_DIRECTION_GATE_CLASS_LABEL: &str = "default";
+const MIN_DIRECTION_GATE_CALIBRATION_MEMBERS: usize = 2;
+
+const ABSTAIN_INSUFFICIENT_CALIBRATION: &str = "insufficient_calibration";
+const ABSTAIN_DIRECTION: &str = "direction";
+const ABSTAIN_THEOREM_CAP: &str = "theorem_cap";
+
+const THEOREM_WRONG_DIRECTION_INFLATION: &str =
+    "Shapes.Certificates wrong_direction_inflation_worsens";
+const THEOREM_WRONG_DIRECTION_DEFLATION: &str =
+    "Shapes.Certificates wrong_direction_deflation_worsens";
+const THEOREM_CAPPED_INHULL_INFLATION: &str =
+    "Shapes.Certificates capped_inhull_correction_helps_inflation";
+const THEOREM_CAPPED_INHULL_DEFLATION: &str =
+    "Shapes.Certificates capped_inhull_correction_helps_deflation";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct PolicyLimits {
     pub(crate) max_energy_bias_ev_per_atom: f64,
@@ -464,6 +483,8 @@ pub(crate) struct PolicyAction {
     pub(crate) field: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) value: Option<Value>,
+    #[serde(flatten)]
+    pub(crate) extra: Map<String, Value>,
 }
 
 impl PolicyAction {
@@ -475,6 +496,7 @@ impl PolicyAction {
             theorem_ref: None,
             field: None,
             value: None,
+            extra: Map::new(),
         }
     }
 
@@ -486,6 +508,7 @@ impl PolicyAction {
             theorem_ref: None,
             field: Some(field.to_string()),
             value: None,
+            extra: Map::new(),
         }
     }
 
@@ -497,6 +520,7 @@ impl PolicyAction {
             theorem_ref: None,
             field: Some(field.to_string()),
             value: None,
+            extra: Map::new(),
         }
     }
 
@@ -508,6 +532,7 @@ impl PolicyAction {
             theorem_ref: None,
             field: Some(field.to_string()),
             value: Some(value),
+            extra: Map::new(),
         }
     }
 
@@ -519,6 +544,7 @@ impl PolicyAction {
             theorem_ref: None,
             field: Some(field.to_string()),
             value: Some(value),
+            extra: Map::new(),
         }
     }
 
@@ -530,6 +556,60 @@ impl PolicyAction {
             theorem_ref: theorem_ref.map(str::to_owned),
             field: None,
             value: Some(value),
+            extra: Map::new(),
+        }
+    }
+
+    fn direction_gate_scale_correct(
+        field: &str,
+        class_label: &str,
+        cell: &DirectionGatedCell,
+    ) -> Self {
+        let mut extra = Map::new();
+        extra.insert("gate".to_string(), json!("direction_gate"));
+        extra.insert("applied".to_string(), json!(true));
+        extra.insert("class".to_string(), json!(class_label));
+        extra.insert("b".to_string(), json!(cell.b));
+        extra.insert("s".to_string(), json!(cell.s));
+        extra.insert("n_calibration".to_string(), json!(cell.n_calibration));
+        extra.insert("abstain_reason".to_string(), Value::Null);
+        extra.insert("cap_version".to_string(), json!(cell.cap_version));
+        extra.insert("theorem_refs".to_string(), json!(cell.theorem_refs));
+        Self {
+            action: "scale_correct".to_string(),
+            reason: "direction_gate_passed".to_string(),
+            kind: Some("direction_gate".to_string()),
+            theorem_ref: cell.theorem_refs.first().cloned(),
+            field: Some(field.to_string()),
+            value: None,
+            extra,
+        }
+    }
+
+    fn direction_gate_skip_correction(
+        field: &str,
+        class_label: &str,
+        cell: &DirectionGatedCell,
+    ) -> Self {
+        let abstain_reason = cell.abstain_reason.as_deref().unwrap_or("zero_bias");
+        let mut extra = Map::new();
+        extra.insert("gate".to_string(), json!("direction_gate"));
+        extra.insert("applied".to_string(), json!(false));
+        extra.insert("class".to_string(), json!(class_label));
+        extra.insert("abstain_reason".to_string(), json!(abstain_reason));
+        extra.insert("b".to_string(), json!(cell.b));
+        extra.insert("s".to_string(), json!(cell.s));
+        extra.insert("n_calibration".to_string(), json!(cell.n_calibration));
+        extra.insert("cap_version".to_string(), json!(cell.cap_version));
+        extra.insert("theorem_refs".to_string(), json!(cell.theorem_refs));
+        Self {
+            action: "skip_correction".to_string(),
+            reason: format!("direction_gate_abstain: {abstain_reason}"),
+            kind: Some("direction_gate".to_string()),
+            theorem_ref: cell.theorem_refs.first().cloned(),
+            field: Some(field.to_string()),
+            value: None,
+            extra,
         }
     }
 }
@@ -863,6 +943,14 @@ fn apply_support_corrections(
     else {
         return Ok(());
     };
+
+    if let Some(gate_value) = correction
+        .get("direction_gated_correction_v1")
+        .or_else(|| correction.get("direction_gated_correction"))
+    {
+        apply_direction_gated_correction(request, gate_value, corrected, actions, applied)?;
+        return Ok(());
+    }
 
     let ribbon_fields =
         apply_ribbon_residual_correction(request, correction, corrected, actions, applied, limits);
@@ -1345,6 +1433,7 @@ fn try_apply_projected_ribbon_residual_correction(
         theorem_ref: None,
         field: Some(model.field),
         value: None,
+        extra: Map::new(),
     })
 }
 
@@ -1508,6 +1597,7 @@ fn try_apply_ribbon_residual_correction(
         theorem_ref: None,
         field: Some(model.field),
         value: None,
+        extra: Map::new(),
     })
 }
 
@@ -2227,6 +2317,658 @@ fn add_same_shape(value: &Value, delta: &Value) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+fn divide_same_shape(value: &Value, divisor: f64) -> Option<Value> {
+    if !divisor.is_finite() || divisor == 0.0 {
+        return None;
+    }
+    match value {
+        Value::Number(number) => {
+            let current = number.as_f64()?;
+            if !current.is_finite() {
+                return None;
+            }
+            Some(json!(current / divisor))
+        }
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(divide_same_shape(item, divisor)?);
+            }
+            Some(Value::Array(out))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct DirectionGatedCell {
+    pub(crate) applied: bool,
+    pub(crate) b: Option<f64>,
+    pub(crate) s: Option<f64>,
+    pub(crate) n_calibration: usize,
+    pub(crate) abstain_reason: Option<String>,
+    pub(crate) theorem_refs: Vec<String>,
+    pub(crate) cap_version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DirectionSide {
+    Inflation,
+    Deflation,
+}
+
+fn validate_direction_gate_cap_version(cap_version: &str) -> Result<()> {
+    match cap_version {
+        DEFAULT_DIRECTION_GATE_CAP_VERSION | ROUND3_FROZEN_CAP_VERSION | ROUND4_V1_CAP_VERSION => {
+            Ok(())
+        }
+        _ => bail!("unsupported direction-gate cap_version: {cap_version}"),
+    }
+}
+
+fn direction_abstain_refs(b: f64) -> Vec<String> {
+    if b > 1.0 {
+        vec![THEOREM_WRONG_DIRECTION_INFLATION.to_string()]
+    } else if b < 1.0 {
+        vec![THEOREM_WRONG_DIRECTION_DEFLATION.to_string()]
+    } else {
+        vec![
+            THEOREM_WRONG_DIRECTION_INFLATION.to_string(),
+            THEOREM_WRONG_DIRECTION_DEFLATION.to_string(),
+        ]
+    }
+}
+
+fn check_direction_gate_cap(
+    cap_version: &str,
+    side: DirectionSide,
+    b: f64,
+    s: f64,
+) -> Result<(bool, Vec<String>)> {
+    match cap_version {
+        ROUND3_FROZEN_CAP_VERSION | ROUND4_V1_CAP_VERSION => Ok(((b - 1.0).abs() > s, Vec::new())),
+        DEFAULT_DIRECTION_GATE_CAP_VERSION => match side {
+            DirectionSide::Inflation => Ok((
+                (b - 1.0) > 2.0 * s,
+                vec![THEOREM_CAPPED_INHULL_INFLATION.to_string()],
+            )),
+            DirectionSide::Deflation => Ok((
+                (1.0 - b) > 3.0 * s && b >= 0.5,
+                vec![THEOREM_CAPPED_INHULL_DEFLATION.to_string()],
+            )),
+        },
+        _ => bail!("unsupported direction-gate cap_version: {cap_version}"),
+    }
+}
+
+pub(crate) fn direction_gated_correction(
+    ratios: &[f64],
+    cap_version: &str,
+    min_members: usize,
+) -> Result<DirectionGatedCell> {
+    validate_direction_gate_cap_version(cap_version)?;
+    let mut values: Vec<f64> = ratios
+        .iter()
+        .copied()
+        .filter(|ratio| ratio.is_finite())
+        .collect();
+    let n = values.len();
+    if n < min_members {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: None,
+            s: None,
+            n_calibration: n,
+            abstain_reason: Some(ABSTAIN_INSUFFICIENT_CALIBRATION.to_string()),
+            theorem_refs: Vec::new(),
+            cap_version: cap_version.to_string(),
+        });
+    }
+    values.sort_by(f64::total_cmp);
+    let b = if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        (values[n / 2 - 1] + values[n / 2]) / 2.0
+    };
+    let s = values[n - 1] - values[0];
+    let side = if values.iter().all(|&ratio| ratio > 1.0) {
+        DirectionSide::Inflation
+    } else if values.iter().all(|&ratio| ratio < 1.0) {
+        DirectionSide::Deflation
+    } else {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(b),
+            s: Some(s),
+            n_calibration: n,
+            abstain_reason: Some(ABSTAIN_DIRECTION.to_string()),
+            theorem_refs: direction_abstain_refs(b),
+            cap_version: cap_version.to_string(),
+        });
+    };
+    let (licensed, cap_refs) = check_direction_gate_cap(cap_version, side, b, s)?;
+    if !licensed {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(b),
+            s: Some(s),
+            n_calibration: n,
+            abstain_reason: Some(ABSTAIN_THEOREM_CAP.to_string()),
+            theorem_refs: cap_refs,
+            cap_version: cap_version.to_string(),
+        });
+    }
+    Ok(DirectionGatedCell {
+        applied: true,
+        b: Some(b),
+        s: Some(s),
+        n_calibration: n,
+        abstain_reason: None,
+        theorem_refs: Vec::new(),
+        cap_version: cap_version.to_string(),
+    })
+}
+
+fn prediction_class_label(prediction: &Value) -> String {
+    for key in ["class", "group"] {
+        if let Some(raw) = prediction.get(key).and_then(Value::as_str) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    DEFAULT_DIRECTION_GATE_CLASS_LABEL.to_string()
+}
+
+fn default_gated_field_for_row(row_id: &str) -> Option<&'static str> {
+    match row_id {
+        "energy_volume" => Some("energy_ev_per_atom"),
+        "relaxation_stability" => Some("relaxed_energy_ev_per_atom"),
+        "stress" | "elastic_constants" => Some("stress_gpa"),
+        "forces" => Some("forces_ev_per_angstrom"),
+        _ => None,
+    }
+}
+
+fn normalize_gated_field_name(raw: &str, row_id: &str, prediction: &Value) -> String {
+    if prediction.get(raw).is_some() {
+        return raw.to_string();
+    }
+    match raw {
+        "energy" => default_gated_field_for_row(row_id)
+            .filter(|field| field.contains("energy"))
+            .unwrap_or("energy_ev_per_atom")
+            .to_string(),
+        "relaxed_energy" => "relaxed_energy_ev_per_atom".to_string(),
+        "stress" => "stress_gpa".to_string(),
+        "force" | "forces" => "forces_ev_per_angstrom".to_string(),
+        _ => raw.to_string(),
+    }
+}
+
+fn is_known_gated_field_name(name: &str, prediction: &Value) -> bool {
+    prediction.get(name).is_some()
+        || matches!(
+            name,
+            "energy_ev_per_atom"
+                | "relaxed_energy_ev_per_atom"
+                | "stress_gpa"
+                | "forces_ev_per_angstrom"
+                | "energy"
+                | "relaxed_energy"
+                | "stress"
+                | "force"
+                | "forces"
+        )
+}
+
+fn is_direction_gate_cell_value(value: &Value) -> bool {
+    match value {
+        Value::Array(_) => true,
+        Value::Object(map) => {
+            map.get("applied").is_some_and(Value::is_boolean)
+                || map
+                    .get("b")
+                    .is_some_and(|item| item.is_number() || item.is_null())
+                || map.get("n_calibration").is_some_and(Value::is_number)
+                || map
+                    .get("abstain_reason")
+                    .is_some_and(|item| item.is_string() || item.is_null())
+                || map.get("ratios").is_some_and(Value::is_array)
+                || map.get("calibration_ratios").is_some_and(Value::is_array)
+        }
+        _ => false,
+    }
+}
+
+fn parse_direction_gate_min_members(value: Option<&Value>, default_value: usize) -> Result<usize> {
+    let Some(value) = value else {
+        return Ok(default_value);
+    };
+    let parsed = value
+        .as_u64()
+        .context("direction gate min_members must be a positive integer")?
+        as usize;
+    if parsed == 0 {
+        bail!("direction gate min_members must be at least 1");
+    }
+    Ok(parsed)
+}
+
+fn parse_direction_gate_ratios(items: &[Value]) -> Result<Vec<f64>> {
+    let mut ratios = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Value::Null => {}
+            Value::Number(number) => {
+                if let Some(value) = number.as_f64().filter(|val| val.is_finite()) {
+                    ratios.push(value);
+                }
+            }
+            Value::String(text) => {
+                let parsed: f64 = text
+                    .parse()
+                    .with_context(|| format!("invalid direction gate ratio: {text}"))?;
+                if parsed.is_finite() {
+                    ratios.push(parsed);
+                }
+            }
+            _ => bail!("direction gate ratio entries must be numbers"),
+        }
+    }
+    Ok(ratios)
+}
+
+fn parse_and_verify_direction_gate_cell(
+    cell_value: &Value,
+    default_cap_version: &str,
+    default_min_members: usize,
+) -> Result<DirectionGatedCell> {
+    if let Value::Array(items) = cell_value {
+        let ratios = parse_direction_gate_ratios(items)?;
+        return direction_gated_correction(&ratios, default_cap_version, default_min_members);
+    }
+    let map = cell_value
+        .as_object()
+        .context("direction gate cell must be a JSON object or ratio array")?;
+    let cap_version = map
+        .get("cap_version")
+        .and_then(Value::as_str)
+        .unwrap_or(default_cap_version);
+    validate_direction_gate_cap_version(cap_version)?;
+    let min_members =
+        parse_direction_gate_min_members(map.get("min_members"), default_min_members)?;
+
+    if let Some(ratios_val) = map.get("ratios").or_else(|| map.get("calibration_ratios")) {
+        let items = ratios_val
+            .as_array()
+            .context("direction gate cell 'ratios' must be a JSON array")?;
+        let ratios = parse_direction_gate_ratios(items)?;
+        return direction_gated_correction(&ratios, cap_version, min_members);
+    }
+
+    let raw_applied = map.get("applied").and_then(Value::as_bool).unwrap_or(false);
+    let raw_b = match map.get("b") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_f64()
+                .filter(|val| val.is_finite())
+                .context("direction gate cell 'b' must be a finite number or null")?,
+        ),
+    };
+    let raw_s = match map.get("s") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_f64()
+                .filter(|val| val.is_finite() && *val >= 0.0)
+                .context("direction gate cell 's' must be a non-negative finite number or null")?,
+        ),
+    };
+    let n_calibration = match map.get("n_calibration") {
+        None => 0usize,
+        Some(value) => value
+            .as_u64()
+            .context("direction gate cell 'n_calibration' must be a non-negative integer")?
+            as usize,
+    };
+    let raw_abstain = match map.get("abstain_reason") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .context("direction gate cell 'abstain_reason' must be a string or null")?
+                .to_string(),
+        ),
+    };
+    let mut theorem_refs = match map.get("theorem_refs") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_owned)
+                    .context("direction gate 'theorem_refs' entries must be strings")
+            })
+            .collect::<Result<Vec<_>>>()?,
+        Some(_) => bail!("direction gate cell 'theorem_refs' must be a JSON array"),
+    };
+
+    if n_calibration < min_members {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: None,
+            s: None,
+            n_calibration,
+            abstain_reason: Some(ABSTAIN_INSUFFICIENT_CALIBRATION.to_string()),
+            theorem_refs: Vec::new(),
+            cap_version: cap_version.to_string(),
+        });
+    }
+
+    if !raw_applied {
+        if theorem_refs.is_empty() {
+            if let Some(b_val) = raw_b {
+                match raw_abstain.as_deref() {
+                    Some(ABSTAIN_DIRECTION) => {
+                        theorem_refs = direction_abstain_refs(b_val);
+                    }
+                    Some(ABSTAIN_THEOREM_CAP)
+                        if cap_version == DEFAULT_DIRECTION_GATE_CAP_VERSION =>
+                    {
+                        if b_val > 1.0 {
+                            theorem_refs.push(THEOREM_CAPPED_INHULL_INFLATION.to_string());
+                        } else if b_val < 1.0 {
+                            theorem_refs.push(THEOREM_CAPPED_INHULL_DEFLATION.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: raw_b,
+            s: raw_s,
+            n_calibration,
+            abstain_reason: raw_abstain,
+            theorem_refs,
+            cap_version: cap_version.to_string(),
+        });
+    }
+
+    // Fail-closed re-verification of pre-computed applied cells: a cell
+    // claiming applied=true must still satisfy the strict one-sided median
+    // and selected cap_version theorem cap.
+    let Some(b_val) = raw_b else {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: None,
+            s: raw_s,
+            n_calibration,
+            abstain_reason: raw_abstain,
+            theorem_refs,
+            cap_version: cap_version.to_string(),
+        });
+    };
+    if b_val == 0.0 {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(0.0),
+            s: raw_s,
+            n_calibration,
+            abstain_reason: raw_abstain,
+            theorem_refs,
+            cap_version: cap_version.to_string(),
+        });
+    }
+    if (b_val - 1.0).abs() == 0.0 {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(b_val),
+            s: raw_s,
+            n_calibration,
+            abstain_reason: Some(ABSTAIN_DIRECTION.to_string()),
+            theorem_refs: direction_abstain_refs(b_val),
+            cap_version: cap_version.to_string(),
+        });
+    }
+    let Some(s_val) = raw_s else {
+        let fallback_refs = if cap_version == DEFAULT_DIRECTION_GATE_CAP_VERSION {
+            if b_val > 1.0 {
+                vec![THEOREM_CAPPED_INHULL_INFLATION.to_string()]
+            } else {
+                vec![THEOREM_CAPPED_INHULL_DEFLATION.to_string()]
+            }
+        } else {
+            Vec::new()
+        };
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(b_val),
+            s: None,
+            n_calibration,
+            abstain_reason: Some(ABSTAIN_THEOREM_CAP.to_string()),
+            theorem_refs: fallback_refs,
+            cap_version: cap_version.to_string(),
+        });
+    };
+    let side = if b_val > 1.0 {
+        DirectionSide::Inflation
+    } else {
+        DirectionSide::Deflation
+    };
+    let (licensed, cap_refs) = check_direction_gate_cap(cap_version, side, b_val, s_val)?;
+    if !licensed {
+        return Ok(DirectionGatedCell {
+            applied: false,
+            b: Some(b_val),
+            s: Some(s_val),
+            n_calibration,
+            abstain_reason: Some(ABSTAIN_THEOREM_CAP.to_string()),
+            theorem_refs: cap_refs,
+            cap_version: cap_version.to_string(),
+        });
+    }
+
+    Ok(DirectionGatedCell {
+        applied: true,
+        b: Some(b_val),
+        s: Some(s_val),
+        n_calibration,
+        abstain_reason: None,
+        theorem_refs: Vec::new(),
+        cap_version: cap_version.to_string(),
+    })
+}
+
+fn parse_direction_gate_cells(
+    request: &PolicyRequest,
+    gate_obj: &Map<String, Value>,
+    prediction: &Value,
+    block_cap_version: &str,
+    block_min_members: usize,
+) -> Result<BTreeMap<String, BTreeMap<String, DirectionGatedCell>>> {
+    let mut out: BTreeMap<String, BTreeMap<String, DirectionGatedCell>> = BTreeMap::new();
+
+    let Some(cells_value) = gate_obj.get("cells") else {
+        if is_direction_gate_cell_value(&Value::Object(gate_obj.clone())) {
+            let field = gate_obj
+                .get("field")
+                .and_then(Value::as_str)
+                .map(|raw| normalize_gated_field_name(raw, &request.row_id, prediction))
+                .or_else(|| default_gated_field_for_row(&request.row_id).map(str::to_owned))
+                .context("direction gate single-cell block requires 'field' or a known row_id")?;
+            let class_label = gate_obj
+                .get("class")
+                .or_else(|| gate_obj.get("class_label"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| prediction_class_label(prediction));
+            let cell = parse_and_verify_direction_gate_cell(
+                &Value::Object(gate_obj.clone()),
+                block_cap_version,
+                block_min_members,
+            )?;
+            out.entry(field).or_default().insert(class_label, cell);
+        }
+        return Ok(out);
+    };
+
+    let cells_map = cells_value
+        .as_object()
+        .context("direction_gated_correction_v1 'cells' must be a JSON object")?;
+
+    for (outer_key, outer_val) in cells_map {
+        if is_direction_gate_cell_value(outer_val) {
+            let (field, class_label) =
+                if let Some((raw_field, raw_label)) = outer_key.split_once(':') {
+                    let normalized_field =
+                        normalize_gated_field_name(raw_field.trim(), &request.row_id, prediction);
+                    let label = if raw_label.trim().is_empty() {
+                        DEFAULT_DIRECTION_GATE_CLASS_LABEL.to_string()
+                    } else {
+                        raw_label.trim().to_string()
+                    };
+                    (normalized_field, label)
+                } else if is_known_gated_field_name(outer_key, prediction) {
+                    (
+                        normalize_gated_field_name(outer_key, &request.row_id, prediction),
+                        DEFAULT_DIRECTION_GATE_CLASS_LABEL.to_string(),
+                    )
+                } else {
+                    let field = default_gated_field_for_row(&request.row_id)
+                        .unwrap_or(outer_key.as_str())
+                        .to_string();
+                    (field, outer_key.trim().to_string())
+                };
+            let cell = parse_and_verify_direction_gate_cell(
+                outer_val,
+                block_cap_version,
+                block_min_members,
+            )?;
+            out.entry(field).or_default().insert(class_label, cell);
+        } else {
+            let by_class = outer_val.as_object().with_context(|| {
+                format!("direction gate cells[{outer_key}] must be a class map or cell object")
+            })?;
+            let field = normalize_gated_field_name(outer_key, &request.row_id, prediction);
+            let field_entry = out.entry(field).or_default();
+            for (class_label, cell_val) in by_class {
+                let cell = parse_and_verify_direction_gate_cell(
+                    cell_val,
+                    block_cap_version,
+                    block_min_members,
+                )?;
+                field_entry.insert(class_label.trim().to_string(), cell);
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn apply_direction_gated_correction(
+    request: &PolicyRequest,
+    gate_value: &Value,
+    corrected: &mut Value,
+    actions: &mut Vec<PolicyAction>,
+    applied: &mut Map<String, Value>,
+) -> Result<()> {
+    let gate_obj = gate_value
+        .as_object()
+        .context("direction_gated_correction_v1 must be a JSON object")?;
+    if let Some(schema) = gate_obj.get("schema").and_then(Value::as_str) {
+        if !matches!(
+            schema,
+            "lupine.distill.direction_gate.v1" | "lupine.distill.direction_gated_correction.v1"
+        ) {
+            bail!("unsupported direction gate schema: {schema}");
+        }
+    }
+    let block_cap_version = gate_obj
+        .get("cap_version")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_DIRECTION_GATE_CAP_VERSION);
+    validate_direction_gate_cap_version(block_cap_version)?;
+    let block_min_members = parse_direction_gate_min_members(
+        gate_obj.get("min_members"),
+        MIN_DIRECTION_GATE_CALIBRATION_MEMBERS,
+    )?;
+
+    let cells = parse_direction_gate_cells(
+        request,
+        gate_obj,
+        corrected,
+        block_cap_version,
+        block_min_members,
+    )?;
+    let label = prediction_class_label(corrected);
+    let mut applied_fields = Map::new();
+
+    for (correction_field, field_cells) in &cells {
+        let Some(current_value) = corrected.get(correction_field).cloned() else {
+            continue;
+        };
+        if current_value.is_null() {
+            continue;
+        }
+        let empty_cell;
+        let cell = if let Some(existing) = field_cells.get(&label) {
+            existing
+        } else {
+            empty_cell = direction_gated_correction(&[], block_cap_version, block_min_members)?;
+            &empty_cell
+        };
+        if cell.applied {
+            if let Some(b_val) = cell.b.filter(|&b| b.is_finite() && b != 0.0) {
+                if let Some(scaled_value) = divide_same_shape(&current_value, b_val) {
+                    set_field(corrected, correction_field, scaled_value)?;
+                    applied_fields.insert(
+                        correction_field.clone(),
+                        json!({
+                            "applied": true,
+                            "class": label,
+                            "b": b_val,
+                            "s": cell.s,
+                            "n_calibration": cell.n_calibration,
+                            "cap_version": cell.cap_version,
+                        }),
+                    );
+                    actions.push(PolicyAction::direction_gate_scale_correct(
+                        correction_field,
+                        &label,
+                        cell,
+                    ));
+                    continue;
+                }
+            }
+        }
+        actions.push(PolicyAction::direction_gate_skip_correction(
+            correction_field,
+            &label,
+            cell,
+        ));
+    }
+
+    if !applied_fields.is_empty() {
+        applied.insert(
+            "direction_gated_correction_v1".to_string(),
+            json!({
+                "schema": "lupine.distill.direction_gate.v1",
+                "cap_version": block_cap_version,
+                "fields": applied_fields,
+            }),
+        );
+    }
+
+    Ok(())
 }
 
 fn add_force_bias(value: &Value, delta: &Value) -> Option<Value> {
@@ -3080,5 +3822,286 @@ FieldDomain.refusal_has_witness"
             .actions
             .iter()
             .any(|action| action.action == "delta_correct"));
+    }
+
+    #[test]
+    fn direction_gate_round4_v2_caps_and_theorem_refs_match_spec() {
+        // Inflation admitted: b = 1.35, s = 0.1 -> b - 1 = 0.35 > 2s = 0.2
+        let inflation_ok = direction_gated_correction(&[1.3, 1.4], "round4-v2", 2).unwrap();
+        assert!(inflation_ok.applied);
+        assert!((inflation_ok.b.unwrap() - 1.35).abs() < 1e-12);
+        assert!((inflation_ok.s.unwrap() - 0.1).abs() < 1e-12);
+        assert_eq!(inflation_ok.abstain_reason, None);
+        assert!(inflation_ok.theorem_refs.is_empty());
+
+        // Inflation wide-spread refused: b = 1.15, s = 0.1 -> 0.15 <= 0.2
+        let inflation_cap = direction_gated_correction(&[1.1, 1.2], "round4-v2", 2).unwrap();
+        assert!(!inflation_cap.applied);
+        assert_eq!(inflation_cap.abstain_reason.as_deref(), Some("theorem_cap"));
+        assert_eq!(
+            inflation_cap.theorem_refs,
+            vec![THEOREM_CAPPED_INHULL_INFLATION.to_string()]
+        );
+
+        // Deflation admitted: b = 0.525, s = 0.05 -> 1 - b = 0.475 > 3s = 0.15, b >= 0.5
+        let deflation_ok = direction_gated_correction(&[0.5, 0.55], "round4-v2", 2).unwrap();
+        assert!(deflation_ok.applied);
+        assert!((deflation_ok.b.unwrap() - 0.525).abs() < 1e-12);
+        assert_eq!(deflation_ok.abstain_reason, None);
+        assert!(deflation_ok.theorem_refs.is_empty());
+
+        // Deflation wide-spread refused: b = 0.75, s = 0.1 -> 0.25 <= 0.3
+        let deflation_cap = direction_gated_correction(&[0.7, 0.8], "round4-v2", 2).unwrap();
+        assert!(!deflation_cap.applied);
+        assert_eq!(deflation_cap.abstain_reason.as_deref(), Some("theorem_cap"));
+        assert_eq!(
+            deflation_cap.theorem_refs,
+            vec![THEOREM_CAPPED_INHULL_DEFLATION.to_string()]
+        );
+
+        // Deflation below 0.5 floor refused: b = 0.31 < 0.5
+        let deflation_floor = direction_gated_correction(&[0.3, 0.32], "round4-v2", 2).unwrap();
+        assert!(!deflation_floor.applied);
+        assert_eq!(
+            deflation_floor.abstain_reason.as_deref(),
+            Some("theorem_cap")
+        );
+        assert_eq!(
+            deflation_floor.theorem_refs,
+            vec![THEOREM_CAPPED_INHULL_DEFLATION.to_string()]
+        );
+
+        // Mixed-sign refused: theorem refs follow sign of median b
+        let mixed_hi = direction_gated_correction(&[1.2, 0.9], "round4-v2", 2).unwrap();
+        assert!(!mixed_hi.applied);
+        assert_eq!(mixed_hi.abstain_reason.as_deref(), Some("direction"));
+        assert_eq!(
+            mixed_hi.theorem_refs,
+            vec![THEOREM_WRONG_DIRECTION_INFLATION.to_string()]
+        );
+
+        let mixed_lo = direction_gated_correction(&[0.8, 1.05], "round4-v2", 2).unwrap();
+        assert!(!mixed_lo.applied);
+        assert_eq!(mixed_lo.abstain_reason.as_deref(), Some("direction"));
+        assert_eq!(
+            mixed_lo.theorem_refs,
+            vec![THEOREM_WRONG_DIRECTION_DEFLATION.to_string()]
+        );
+
+        let mixed_eq = direction_gated_correction(&[0.9, 1.1], "round4-v2", 2).unwrap();
+        assert!(!mixed_eq.applied);
+        assert_eq!(mixed_eq.abstain_reason.as_deref(), Some("direction"));
+        assert_eq!(
+            mixed_eq.theorem_refs,
+            vec![
+                THEOREM_WRONG_DIRECTION_INFLATION.to_string(),
+                THEOREM_WRONG_DIRECTION_DEFLATION.to_string()
+            ]
+        );
+
+        // Non-strict boundary ratio == 1.0 refused as direction
+        let boundary_one = direction_gated_correction(&[1.0, 1.2], "round4-v2", 2).unwrap();
+        assert!(!boundary_one.applied);
+        assert_eq!(boundary_one.abstain_reason.as_deref(), Some("direction"));
+
+        // Insufficient calibration (< 2 finite ratios)
+        let insufficient =
+            direction_gated_correction(&[1.5, f64::NAN, f64::INFINITY], "round4-v2", 2).unwrap();
+        assert!(!insufficient.applied);
+        assert_eq!(
+            insufficient.abstain_reason.as_deref(),
+            Some("insufficient_calibration")
+        );
+        assert_eq!(insufficient.b, None);
+        assert_eq!(insufficient.s, None);
+        assert_eq!(insufficient.n_calibration, 1);
+    }
+
+    #[test]
+    fn direction_gate_cap_version_variants_and_rejection() {
+        // b = 1.2, s = 0.1 -> |b - 1| = 0.2 > 0.1 passes 1s cap, fails 2s cap (0.2 <= 0.2)
+        let frozen = direction_gated_correction(&[1.15, 1.25], "round3-frozen", 2).unwrap();
+        let v1 = direction_gated_correction(&[1.15, 1.25], "round4-v1", 2).unwrap();
+        let v2 = direction_gated_correction(&[1.15, 1.25], "round4-v2", 2).unwrap();
+        assert!(frozen.applied);
+        assert!(frozen.theorem_refs.is_empty());
+        assert!(v1.applied);
+        assert!(v1.theorem_refs.is_empty());
+        assert!(!v2.applied);
+        assert_eq!(v2.abstain_reason.as_deref(), Some("theorem_cap"));
+
+        assert!(direction_gated_correction(&[1.5, 1.6], "round9", 2).is_err());
+    }
+
+    #[test]
+    fn decide_applies_and_abstains_direction_gated_correction_v1_cells() {
+        let gate_correction = json!({
+            "direction_gated_correction_v1": {
+                "schema": "lupine.distill.direction_gate.v1",
+                "cap_version": "round4-v2",
+                "cells": {
+                    "energy_ev_per_atom": {
+                        "A": {
+                            "applied": true,
+                            "b": 1.55,
+                            "s": 0.1,
+                            "n_calibration": 2,
+                            "abstain_reason": null,
+                            "theorem_refs": [],
+                            "cap_version": "round4-v2"
+                        },
+                        "B": {
+                            "applied": false,
+                            "b": 1.15,
+                            "s": 0.1,
+                            "n_calibration": 2,
+                            "abstain_reason": "theorem_cap",
+                            "theorem_refs": [THEOREM_CAPPED_INHULL_INFLATION],
+                            "cap_version": "round4-v2"
+                        },
+                        "D": {
+                            "ratios": [0.5, 0.55]
+                        }
+                    }
+                }
+            },
+            "ribbon_residual_correction_v1": {
+                "schema": "lupine.distill.ribbon_residual_correction.v1",
+                "field": "energy_ev_per_atom",
+                "feature_names": ["scalar:energy_ev_per_atom"],
+                "feature_mean": [0.0],
+                "feature_scale": [1.0],
+                "intercept": [0.25],
+                "coefficients": [[0.0]],
+                "support_lift_fraction": 0.9
+            }
+        });
+
+        // Class A: multiplicative 7.75 / 1.55 = 5.0 (superseding ribbon_residual_correction_v1)
+        let req_a = request(
+            "energy_volume",
+            json!({"structure_id": "e1", "class": "A", "energy_ev_per_atom": 7.75}),
+            gate_correction.clone(),
+        );
+        let dec_a = decide(&req_a, DEFAULT_RIBBON_VERSION).unwrap();
+        let val_a = dec_a.corrected_prediction["energy_ev_per_atom"]
+            .as_f64()
+            .unwrap();
+        assert!((val_a - 5.0).abs() < 1e-12);
+        assert!(dec_a
+            .applied_corrections
+            .contains_key("direction_gated_correction_v1"));
+        assert!(!dec_a
+            .applied_corrections
+            .contains_key("ribbon_residual_correction_v1"));
+        let action_a = serde_json::to_value(&dec_a.actions[0]).unwrap();
+        assert_eq!(action_a["action"], json!("scale_correct"));
+        assert_eq!(action_a["gate"], json!("direction_gate"));
+        assert_eq!(action_a["applied"], json!(true));
+        assert_eq!(action_a["class"], json!("A"));
+
+        // Class B: abstains with theorem_cap and theorem_ref
+        let req_b = request(
+            "energy_volume",
+            json!({"structure_id": "e2", "class": "B", "energy_ev_per_atom": 5.0}),
+            gate_correction.clone(),
+        );
+        let dec_b = decide(&req_b, DEFAULT_RIBBON_VERSION).unwrap();
+        assert_eq!(dec_b.corrected_prediction["energy_ev_per_atom"], json!(5.0));
+        assert!(dec_b.applied_corrections.is_empty());
+        let action_b = serde_json::to_value(&dec_b.actions[0]).unwrap();
+        assert_eq!(action_b["action"], json!("skip_correction"));
+        assert_eq!(action_b["gate"], json!("direction_gate"));
+        assert_eq!(action_b["applied"], json!(false));
+        assert_eq!(action_b["abstain_reason"], json!("theorem_cap"));
+        assert_eq!(
+            action_b["theorem_ref"],
+            json!(THEOREM_CAPPED_INHULL_INFLATION)
+        );
+        assert_eq!(
+            action_b["theorem_refs"],
+            json!([THEOREM_CAPPED_INHULL_INFLATION])
+        );
+
+        // Class D (raw deflation ratios [0.5, 0.55] -> b = 0.525): 5.25 / 0.525 = 10.0
+        let req_d = request(
+            "energy_volume",
+            json!({"structure_id": "e3", "group": "D", "energy_ev_per_atom": 5.25}),
+            gate_correction.clone(),
+        );
+        let dec_d = decide(&req_d, DEFAULT_RIBBON_VERSION).unwrap();
+        let val_d = dec_d.corrected_prediction["energy_ev_per_atom"]
+            .as_f64()
+            .unwrap();
+        assert!((val_d - 10.0).abs() < 1e-12);
+
+        // Unknown class Z: fail-closed insufficient_calibration
+        let req_z = request(
+            "energy_volume",
+            json!({"structure_id": "e4", "class": "Z", "energy_ev_per_atom": 5.0}),
+            gate_correction,
+        );
+        let dec_z = decide(&req_z, DEFAULT_RIBBON_VERSION).unwrap();
+        assert_eq!(dec_z.corrected_prediction["energy_ev_per_atom"], json!(5.0));
+        let action_z = serde_json::to_value(&dec_z.actions[0]).unwrap();
+        assert_eq!(action_z["action"], json!("skip_correction"));
+        assert_eq!(
+            action_z["abstain_reason"],
+            json!("insufficient_calibration")
+        );
+        assert_eq!(action_z["n_calibration"], json!(0));
+        assert!(action_z["b"].is_null());
+    }
+
+    #[test]
+    fn decide_re_verifies_forged_applied_cell_and_scales_colon_and_tensor_cells() {
+        // Forged cell claims applied=true with b=1.15, s=0.1 under round4-v2 (0.15 <= 0.2)
+        let forged = request(
+            "energy_volume",
+            json!({"energy_ev_per_atom": 5.0}),
+            json!({
+                "direction_gated_correction": {
+                    "schema": "lupine.distill.direction_gate.v1",
+                    "cap_version": "round4-v2",
+                    "cells": {
+                        "energy:default": {
+                            "applied": true,
+                            "b": 1.15,
+                            "s": 0.1,
+                            "n_calibration": 3
+                        }
+                    }
+                }
+            }),
+        );
+        let forged_dec = decide(&forged, DEFAULT_RIBBON_VERSION).unwrap();
+        assert_eq!(
+            forged_dec.corrected_prediction["energy_ev_per_atom"],
+            json!(5.0)
+        );
+        let forged_action = serde_json::to_value(&forged_dec.actions[0]).unwrap();
+        assert_eq!(forged_action["action"], json!("skip_correction"));
+        assert_eq!(forged_action["abstain_reason"], json!("theorem_cap"));
+
+        // Valid tensor scaling on 2D forces array
+        let forces_req = request(
+            "forces",
+            json!({"class": "fcc", "forces_ev_per_angstrom": [[1.5, -3.0, 4.5]]}),
+            json!({
+                "direction_gated_correction_v1": {
+                    "schema": "lupine.distill.direction_gate.v1",
+                    "cells": {
+                        "forces_ev_per_angstrom": {
+                            "fcc": {"ratios": [1.5, 1.5, 1.5]}
+                        }
+                    }
+                }
+            }),
+        );
+        let forces_dec = decide(&forces_req, DEFAULT_RIBBON_VERSION).unwrap();
+        assert_eq!(
+            forces_dec.corrected_prediction["forces_ev_per_angstrom"],
+            json!([[1.0, -2.0, 3.0]])
+        );
     }
 }

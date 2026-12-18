@@ -66,7 +66,7 @@ jobs:
 
       - name: Run tests
         run: |
-          cargo test --release -p lupine-lab
+          cargo test --release -p lupine-protocol -p lupine-atomistic -p lupine-lab
           cargo test --release -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl
 
       - name: Check formatting
@@ -74,7 +74,7 @@ jobs:
 
       - name: Run clippy
         run: |
-          cargo clippy -p lupine-lab --all-targets -- -D warnings
+          cargo clippy -p lupine-protocol -p lupine-atomistic -p lupine-lab --all-targets -- -D warnings
           cargo clippy -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl -- -D warnings
 
       - name: Install Node for candidate report acceptance

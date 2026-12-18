@@ -69,7 +69,7 @@ jobs:
 
           git archive --format=zip --prefix="Lupine-${VERSION}/" \
             -o "dist/release/Lupine-${VERSION}-desktop-source.zip" \
-            HEAD desktop distill/crates/lupine-lab
+            HEAD desktop distill/crates exports/ptx-kernel-certificates.v1.json
 
       - name: Build static x86_64-unknown-linux-musl durable worker & operator tools
         env:

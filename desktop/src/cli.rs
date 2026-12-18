@@ -14,6 +14,8 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine --save-example PATH  Save five example energy pairs as CSV
   lupine --save-geometry-template PATH
                               Save the 12-row partner-lab cubic elasticity CSV template
+  lupine --save-kelvin-template PATH
+                              Save the 12-row 6x6 Kelvin non-cubic (Ti/ZrO2/LiFePO4) CSV template
   lupine --save-simulator-comparison <torchsim|lammps> PATH
                               Save a bundled verified side-by-side simulator comparison
   lupine --save-sample-trajectory PATH
@@ -57,6 +59,18 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             if geom.total_cells != 165 || geom.born_stable_cells != 154 {
                 return Err("Bundled 165-cell error geometry verification failed.".into());
             }
+            let kelvin = crate::geometry::GeometryStudy::kelvin_example(
+                crate::geometry::GeometrySettings::default(),
+            )?;
+            if kelvin.total_cells != 12 || kelvin.born_stable_cells != 11 {
+                return Err(
+                    "Bundled 6x6 Kelvin error geometry template verification failed.".into(),
+                );
+            }
+            let amb = crate::ambiguity::AmbiguityCampaign::bundled_3domain()?;
+            if amb.domains.len() != 3 || amb.promoted_domains_count != 0 {
+                return Err("Bundled 3-domain ambiguity campaign verification failed.".into());
+            }
             for preset in crate::simulator::LiteraturePreset::ALL {
                 let comp = crate::simulator::SimulatorComparison::bundled_preset(preset)?;
                 if comp.doc.atom_count == 0 || comp.doc.summary.harmful_interventions > 0 {
@@ -94,6 +108,17 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                 false,
             )?;
             Ok("Saved 12-row partner-lab cubic elasticity CSV template (in GPa).".into())
+        }
+        ("--save-kelvin-template", 2) => {
+            record::write(
+                Path::new(&args[1]),
+                crate::geometry::LAB_KELVIN_6X6_TEMPLATE_CSV.as_bytes(),
+                false,
+            )?;
+            Ok(
+                "Saved 12-row partner-lab 6x6 Kelvin anisotropic elasticity CSV template (Ti HCP, ZrO2 tetragonal, LiFePO4 orthorhombic, in GPa)."
+                    .into(),
+            )
         }
         ("--save-sample-trajectory", 2) => {
             let (name, text) = crate::byo::sample_lab_extxyz_fixture();
@@ -149,9 +174,15 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
                     &raw,
                     crate::geometry::GeometrySettings::default(),
                 )?;
+                let symmetry_tag = if geom.has_anisotropic_kelvin() {
+                    "6x6 Kelvin anisotropic"
+                } else {
+                    "cubic"
+                };
                 let mut result = format!(
-                    "PASS  {} cubic elastic predictions across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}). Input SHA-256 {}",
+                    "PASS  {} {} elastic predictions across {} phases ({}/{} Born-stable, {} Born-refused, median PR {:.2}). Input SHA-256 {}",
                     geom.total_cells,
+                    symmetry_tag,
                     geom.elements.len(),
                     geom.born_stable_cells,
                     geom.active_cohort_cells,
@@ -217,9 +248,15 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             }
             if crate::geometry::is_geometry_study_json(&bytes) {
                 let (geom, sel, sha) = crate::geometry::GeometryStudy::replay_document(&bytes)?;
+                let symmetry_tag = if geom.has_anisotropic_kelvin() {
+                    "6x6 Kelvin anisotropic"
+                } else {
+                    "cubic"
+                };
                 return Ok(format!(
-                    "PASS  Recomputed {} cubic elastic cells across {} phases ({}/{} Born-stable, {} Born-refused). Selected {}. SHA-256 {}",
+                    "PASS  Recomputed {} {} elastic cells across {} phases ({}/{} Born-stable, {} Born-refused). Selected {}. SHA-256 {}",
                     geom.total_cells,
+                    symmetry_tag,
                     geom.elements.len(),
                     geom.born_stable_cells,
                     geom.active_cohort_cells,

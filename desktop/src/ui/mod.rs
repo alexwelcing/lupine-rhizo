@@ -1,6 +1,7 @@
 //! Native Shell views. Shared controls give keyboard focus, selected state and
 //! accessible names to the same elements that handle pointer input.
 
+mod ambiguity;
 mod charts;
 mod geometry;
 mod lab;
@@ -218,7 +219,7 @@ fn tabs(desk: Desk, compact: bool) -> View {
     row()
         .role(AccessibilityRole::Tablist)
         .label("Workspace")
-        .gap(px(if compact { 10.0 } else { 19.0 }))
+        .gap(px(if compact { 10.0 } else { 14.0 }))
         .children(Page::ALL.map(move |page| {
             let active = move || desk.page.get() == page;
             press(page.name(), move || desk.go(page))
@@ -245,6 +246,7 @@ fn header(desk: Desk, compact: bool) -> View {
     };
     let name = move || match desk.page.get() {
         Page::Simulator => "Save comparison",
+        Page::Ambiguity => "Save receipt",
         Page::Lab | Page::Recovery => "Save run",
         Page::Study | Page::Geometry | Page::Methods => "Save study",
     };
@@ -257,7 +259,7 @@ fn header(desk: Desk, compact: bool) -> View {
         .child(
             row()
                 .h(px(if compact { 58.0 } else { 68.0 }))
-                .gap(px(if compact { 8.0 } else { 40.0 }))
+                .gap(px(if compact { 8.0 } else { 24.0 }))
                 .child(
                     row()
                         .gap(px(11.0))
@@ -336,7 +338,7 @@ fn title(name: impl IntoReactive<SharedString>, note: impl IntoReactive<SharedSt
 }
 
 pub fn root(desk: Desk) -> View {
-    let compact = computed(|| window().width.0 < 1080.0);
+    let compact = computed(|| window().width.0 < 1160.0);
     let narrow = computed(|| window().width.0 < 1000.0);
     view()
         .flex_1()
@@ -351,6 +353,7 @@ pub fn root(desk: Desk) -> View {
                 Page::Simulator => simulator::page(desk, narrow),
                 Page::Study => precision::page(desk, narrow),
                 Page::Geometry => geometry::page(desk, narrow),
+                Page::Ambiguity => ambiguity::page(desk, narrow),
                 Page::Recovery => recovery::page(desk, narrow),
                 Page::Lab => lab::page(desk, narrow),
                 Page::Methods => methods::page(desk, narrow),

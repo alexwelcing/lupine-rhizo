@@ -1,0 +1,70 @@
+//
+// Phase 2 Lupine Science Verified PTX Kernel (sm_90)
+// Kernel: csr_neighbor_gather_loop_int64_fp64
+// 64-bit uint64 CSR start-offset variable-degree neighbor gather & FP64 accumulation loop
+//
+
+.version 8.5
+.target sm_90
+.address_size 64
+
+.visible .entry csr_neighbor_gather_loop_int64_fp64(
+	.param .u64 csr_neighbor_gather_loop_int64_fp64_param_0,
+	.param .u64 csr_neighbor_gather_loop_int64_fp64_param_1,
+	.param .u64 csr_neighbor_gather_loop_int64_fp64_param_2,
+	.param .u64 csr_neighbor_gather_loop_int64_fp64_param_3,
+	.param .u32 csr_neighbor_gather_loop_int64_fp64_param_4,
+	.param .u64 csr_neighbor_gather_loop_int64_fp64_param_5
+)
+.maxntid 256, 1, 1
+{
+	.reg .pred 	%p<4>;
+	.reg .b32 	%r<8>;
+	.reg .b64 	%rd<13>;
+	.reg .f64 	%fd<4>;
+
+	ld.param.u64 	%rd1, [csr_neighbor_gather_loop_int64_fp64_param_0];
+	ld.param.u64 	%rd2, [csr_neighbor_gather_loop_int64_fp64_param_1];
+	ld.param.u64 	%rd3, [csr_neighbor_gather_loop_int64_fp64_param_2];
+	ld.param.u64 	%rd4, [csr_neighbor_gather_loop_int64_fp64_param_3];
+	ld.param.u32 	%r1, [csr_neighbor_gather_loop_int64_fp64_param_4];
+
+	mov.u32 	%r2, %ctaid.x;
+	mov.u32 	%r3, %tid.x;
+	mad.lo.s32 	%r4, %r2, 256, %r3;
+	setp.ge.u32 	%p1, %r4, %r1;
+	@%p1 ret;
+
+	cvta.to.global.u64 	%rd5, %rd1;
+	cvta.to.global.u64 	%rd6, %rd2;
+	cvta.to.global.u64 	%rd7, %rd3;
+	cvta.to.global.u64 	%rd8, %rd4;
+
+	mul.wide.u32 	%rd9, %r4, 8;
+	mul.wide.u32 	%rd10, %r4, 4;
+	add.s64 	%rd5, %rd5, %rd9;
+	add.s64 	%rd6, %rd6, %rd10;
+	add.s64 	%rd8, %rd8, %rd9;
+
+	ld.global.u64 	%rd11, [%rd5];
+	ld.global.u32 	%r5, [%rd6];
+	mov.f64 	%fd1, 0d0000000000000000;
+	setp.eq.u32 	%p2, %r5, 0;
+	@%p2 bra 	$L__STORE;
+
+	shl.b64 	%rd11, %rd11, 3;
+	add.s64 	%rd12, %rd7, %rd11;
+	mov.u32 	%r6, 0;
+
+$L__LOOP:
+	ld.global.f64 	%fd2, [%rd12];
+	add.rn.f64 	%fd1, %fd1, %fd2;
+	add.s64 	%rd12, %rd12, 8;
+	add.s32 	%r6, %r6, 1;
+	setp.lt.u32 	%p3, %r6, %r5;
+	@%p3 bra 	$L__LOOP;
+
+$L__STORE:
+	st.global.f64 	[%rd8], %fd1;
+	ret;
+}

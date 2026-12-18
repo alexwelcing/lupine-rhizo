@@ -120,6 +120,10 @@ class DistillDecision:
     theorem_hooks: dict[str, Any] | None = None
     raw: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def engine_used(self) -> str:
+        return self.policy_engine
+
 
 class DistillPolicyEngine(Protocol):
     name: str
@@ -262,7 +266,7 @@ class RustPolicyEngine:
 
     @property
     def available(self) -> bool:
-        return self.distill_bin.exists()
+        return self.distill_bin.is_file()
 
     def _policy_limits_args(self) -> list[str]:
         if not self.policy_limits_path:
@@ -654,30 +658,31 @@ class AutoPolicyEngine:
 
     @staticmethod
     def _direction_gate_present(support_model: Any | None) -> bool:
-        """Direction-gated corrections are implemented only by the Python
-        engine; the Rust engine silently ignores the gated block (Codex
-        PR#53 P1), so its presence must route around Rust."""
+        """Whether support evidence carries a direction-gated correction block."""
         evidence = support_evidence(support_model)
         if not isinstance(evidence, dict):
             return False
         correction = evidence.get("correction")
-        return isinstance(correction, dict) and "direction_gated_correction_v1" in correction
+        return isinstance(correction, dict) and (
+            "direction_gated_correction_v1" in correction
+            or "direction_gated_correction" in correction
+        )
 
     def decide(self, **kwargs: Any) -> DistillDecision:
-        if self.rust.available and not self._direction_gate_present(kwargs.get("support_model")):
+        if self.rust.available:
             return self.rust.decide(**kwargs)
         decision = self.python.decide(**kwargs)
         decision.policy_engine = "python_fallback"
-        decision.raw.setdefault("route_reason", "direction_gate_python_engine")
+        decision.raw.setdefault("route_reason", "distill_binary_unavailable")
         return decision
 
     def decide_many(self, **kwargs: Any) -> list[DistillDecision]:
-        if self.rust.available and not self._direction_gate_present(kwargs.get("support_model")):
+        if self.rust.available:
             return self.rust.decide_many(**kwargs)
         decisions = self.python.decide_many(**kwargs)
         for decision in decisions:
             decision.policy_engine = "python_fallback"
-            decision.raw.setdefault("route_reason", "direction_gate_python_engine")
+            decision.raw.setdefault("route_reason", "distill_binary_unavailable")
         return decisions
 
 

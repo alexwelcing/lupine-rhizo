@@ -304,6 +304,17 @@ def exercise(binary, tmp):
     bad_rcpt_doc.write_text(json.dumps(bad_rcpt), encoding="utf-8")
     app("--verify-receipt", bad_rcpt_doc, accept=False)
 
+    # Exercise bundled 3-domain ambiguity campaign master receipt + forged promotion negative control.
+    bundled_3domain_rcpt = HERE.parent / "research" / "ambiguity_campaign_3domain_receipt.json"
+    amb_out = app("--verify-receipt", bundled_3domain_rcpt)
+    require("3 domains, 0/3 promoted, 547 held-out cases" in amb_out,
+            "Bundled 3-domain ambiguity campaign receipt verification mismatch")
+    forged_amb = json.loads(bundled_3domain_rcpt.read_bytes())
+    forged_amb["domains"]["domain2_elastic"]["promoted"] = True
+    forged_amb_doc = tmp / "forged-ambiguity-receipt.json"
+    forged_amb_doc.write_text(json.dumps(forged_amb), encoding="utf-8")
+    app("--verify-receipt", forged_amb_doc, accept=False)
+
     # Exercise Partner Lab elastic error-geometry CSV template, import, offline study replay, and tamper refusal.
     geom_tpl = tmp / "lab-elastic.csv"
     geom_study = tmp / "lab-geometry.lupine.json"
@@ -319,6 +330,22 @@ def exercise(binary, tmp):
     tampered_geom = tmp / "tampered-geometry.lupine.json"
     tampered_geom.write_bytes(geom_study.read_bytes().replace(b'"born_stable_cells": 11', b'"born_stable_cells": 12', 1))
     app("--verify", tampered_geom, accept=False)
+
+    # Exercise 6x6 Kelvin anisotropic non-cubic crystal (Ti HCP, ZrO2 tetragonal, LiFePO4 orthorhombic) CSV & tamper refusal.
+    kelvin_tpl = tmp / "lab-kelvin-6x6.csv"
+    kelvin_study = tmp / "lab-kelvin-geometry.lupine.json"
+    app("--save-kelvin-template", kelvin_tpl)
+    app("--save-kelvin-template", kelvin_tpl, accept=False)
+    kelvin_check = app("--check-csv", kelvin_tpl)
+    require("12 6x6 Kelvin anisotropic elastic predictions across 3 phases (11/12 Born-stable, 1 Born-refused" in kelvin_check,
+            "Partner lab 6x6 Kelvin geometry CSV check mismatch")
+    app("--import-csv", kelvin_tpl, kelvin_study)
+    kelvin_verified = app("--verify", kelvin_study)
+    require("Recomputed 12 6x6 Kelvin anisotropic elastic cells across 3 phases" in kelvin_verified,
+            "Saved 6x6 Kelvin error-geometry study verification mismatch")
+    tampered_kelvin = tmp / "tampered-kelvin.lupine.json"
+    tampered_kelvin.write_bytes(kelvin_study.read_bytes().replace(b'"born_stable_cells": 11', b'"born_stable_cells": 12', 1))
+    app("--verify", tampered_kelvin, accept=False)
 
     # Exercise Simulator Plugin side-by-side comparisons (TorchSim A100 + LAMMPS) and tamper/coordinate-leak refusal.
     ts_comp = tmp / "torchsim-cantor.lupine.json"
@@ -344,7 +371,23 @@ def exercise(binary, tmp):
     tampered_sim.write_text(json.dumps(mismatch_init), encoding="utf-8")
     app("--verify", tampered_sim, accept=False)
 
-    # Exercise pure-Rust Bring-Your-Own-Experiment (.extxyz -> coordinate-free .lupine.json + LPT1 .lptraj).
+    # Exercise fail-closed runtime ptx_sha256 attestation refusal (forged verified_tensorlean_ptx + refuted counterexample PTX).
+    forged_ptx_doc = json.loads(ts_comp.read_bytes())
+    forged_ptx_doc["ptx_attestation_kind"] = "verified_tensorlean_ptx"
+    forged_ptx_doc["executed_ptx_sha256"] = "deadbeef" * 8
+    forged_ptx_sim = tmp / "forged-ptx-sim.lupine.json"
+    forged_ptx_sim.write_text(json.dumps(forged_ptx_doc), encoding="utf-8")
+    app("--verify", forged_ptx_sim, accept=False)
+
+    refuted_ptx_bundle = json.loads(json.dumps(sim_bundle))
+    refuted_ptx_bundle["attempts"][0]["device"]["ptx_sha256"] = (
+        "1e29247ffb58d1fd9e474db3df3e2882ebd691af9f8f43b9b977bc071203600f"
+    )
+    refuted_ptx_run = tmp / "refuted-ptx-run.lupine.json"
+    refuted_ptx_run.write_text(json.dumps(refuted_ptx_bundle), encoding="utf-8")
+    app("--verify-durable-run", refuted_ptx_run, accept=False)
+
+    # Exercise pure-Rust Bring-Your-Own-Experiment (.extxyz -> coordinate-free .lupine.json + LPT2 .lptraj + LPT2 re-qualification).
     byo_extxyz = tmp / "fe_cr_ni_vacancy_hop_lab.extxyz"
     byo_receipt = tmp / "fe_cr_ni_vacancy_hop_lab.lupine.json"
     byo_lptraj = tmp / "fe_cr_ni_vacancy_hop_lab.lptraj"
@@ -357,10 +400,16 @@ def exercise(binary, tmp):
     require("24 atoms" in byo_ver and "0 raw coordinates" in byo_ver,
             "BYOE .lupine.json receipt verification failed")
     lpt_raw = byo_lptraj.read_bytes()
-    require(len(lpt_raw) >= 32 and lpt_raw[:4] == b"LPT1" and len(lpt_raw) % 4 == 0,
-            "BYOE LPT1 .lptraj binary header or 4-byte alignment invalid")
+    require(len(lpt_raw) >= 64 and lpt_raw[:4] == b"LPT2" and len(lpt_raw) % 4 == 0,
+            "BYOE LPT2 .lptraj binary header or 4-byte alignment invalid")
+    requal_receipt = tmp / "requalified_from_lpt2.lupine.json"
+    requal_lptraj = tmp / "requalified_from_lpt2.lptraj"
+    requal_out = app("--qualify", byo_lptraj, requal_receipt, requal_lptraj)
+    require("24 atoms" in requal_out and "0 raw coordinates" in requal_out,
+            "BYOE LPT2 .lptraj re-qualification summary mismatch")
+    app("--verify", requal_receipt)
 
-    print("Reference, CSV, partner-lab error geometry, simulator plugin (TorchSim + LAMMPS + pure-Rust BYOE), durable run (halide, simulation batch, partner summary) and experiment receipt replays matched. Edited studies, tampered runs, coordinate leaks, nonfinite input and overwrite refused.")
+    print("Reference, CSV, partner-lab cubic & 6x6 Kelvin error geometry, simulator plugin (TorchSim + LAMMPS + pure-Rust LPT2 BYOE + runtime PTX attestation), durable run (halide, simulation batch, partner summary) and 3-domain ambiguity receipt replays matched. Edited studies, tampered runs, forged/refuted PTX digests, coordinate leaks, nonfinite input and overwrite refused.")
     return rows
 
 

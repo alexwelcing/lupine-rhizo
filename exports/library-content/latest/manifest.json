@@ -1,10 +1,10 @@
 {
   "schemaVersion": "library-content.v1",
-  "generatedAt": "2026-11-13T15:35:39.243Z",
+  "generatedAt": "2026-12-18T21:03:34.794Z",
   "source": {
     "repo": "lupine-rhizo",
-    "commit": "468406c0ab1283543cdc0b986adb263f5c59af83",
-    "dirty": false,
+    "commit": "9af3747475db5d83d54546b5154a260b46a463a8",
+    "dirty": true,
     "generator": "scripts/export_library_content.mjs"
   },
   "catalog": {
