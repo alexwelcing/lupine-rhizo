@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Dual-engine 3D Atomistic & Invariant Stage for `Lupine Desktop v0.7.0`.
+//! Dual-engine 3D Atomistic & Invariant Stage for `Lupine Desktop v0.8.0`.
 //!
 //! - On WebAssembly (`wasm32`) when `!mol.webgl_fallback.get()`: mounts the
 //!   registered `<lupi-stage>` WebGL2/Three.js native custom element using the
@@ -64,6 +64,8 @@ pub struct MoleculeUiState {
     pub webgl_fallback: Signal<bool>,
     pub on_site_lptraj: Signal<Option<Arc<(String, Vec<u8>, LptrajArchive)>>>,
     pub on_site_status: Signal<Option<String>>,
+    pub on_site_ws_target: Signal<String>,
+    pub download_request: Signal<Option<(u64, String, String, String)>>,
 }
 
 impl Default for MoleculeUiState {
@@ -91,6 +93,8 @@ impl MoleculeUiState {
             webgl_fallback: signal(false),
             on_site_lptraj: signal(None),
             on_site_status: signal(None),
+            on_site_ws_target: signal(String::new()),
+            download_request: signal(None),
         }
     }
 
@@ -262,6 +266,13 @@ pub fn build_stage_state_json(
         "shear_delta": mol.shear_delta.get(),
         "shear_magnify": 25.0,
         "ptx_spotlight": mol.ptx_spotlight.get(),
+        "on_site_ws_target": mol.on_site_ws_target.get(),
+        "download_request": mol.download_request.get().map(|(nonce, filename, mime, b64)| json!({
+            "nonce": nonce,
+            "filename": filename,
+            "mime": mime,
+            "b64": b64,
+        })),
     })
 }
 
@@ -274,6 +285,41 @@ fn handle_lupi_native_event(
     match ev.name.as_ref() {
         "fallbackNeeded" | "fallback_needed" => {
             mol.webgl_fallback.set(true);
+        }
+        "onSiteWsStatus" => {
+            let status = ev
+                .data
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("info");
+            let host = ev
+                .data
+                .get("host")
+                .and_then(Value::as_str)
+                .unwrap_or("127.0.0.1");
+            let atoms = ev.data.get("atoms").and_then(Value::as_u64);
+            let frames = ev.data.get("frames").and_then(Value::as_u64);
+            let msg = match (status, atoms, frames) {
+                ("streaming", Some(na), Some(nf)) => format!(
+                    "Live 127.0.0.1 LPT1 stream active ({host} · {na} atoms · {nf} frames · 0 cloud bytes)."
+                ),
+                ("connected", _, _) => {
+                    format!(
+                        "Connected to on-site loopback WebSocket {host} — awaiting LPT1 frames…"
+                    )
+                }
+                ("error", _, _) => {
+                    let detail = ev
+                        .data
+                        .get("detail")
+                        .or_else(|| ev.data.get("error"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("connection refused or invalid token");
+                    format!("Loopback WebSocket ({host}): {detail}")
+                }
+                _ => format!("Loopback WebSocket ({host}): {status}"),
+            };
+            mol.on_site_status.set(Some(msg));
         }
         "selectAtom" | "select_atom" => {
             let idx_opt = ev

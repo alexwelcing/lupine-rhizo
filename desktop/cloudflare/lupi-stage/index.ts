@@ -83,7 +83,295 @@ function sanitizeState(raw: unknown, prev: LupiStateProp, defaultMode?: StageVie
     work_defect_mev: num(r.work_defect_mev, prev.work_defect_mev),
     ptx_spotlight: 'ptx_spotlight' in r ? r.ptx_spotlight : prev.ptx_spotlight,
     structure_sha256: typeof r.structure_sha256 === 'string' ? r.structure_sha256 : prev.structure_sha256,
+    on_site_ws_target:
+      typeof r.on_site_ws_target === 'string' ? r.on_site_ws_target.trim() : prev.on_site_ws_target,
   };
+}
+
+const MAX_BROWSER_DROP_BYTES = 16 * 1024 * 1024;
+const DROP_CAP_ERROR_MSG =
+  'Dropped file exceeds 16 MiB browser memory cap — use lupinectl qualify --input locally for multi-GB dumps.';
+const GLOBAL_DROP_OVERLAY_ID = 'lupine-global-drop-overlay';
+let lastHandledDownloadNonce = 0;
+
+function maybeTriggerBrowserDownload(raw: unknown): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !raw || typeof raw !== 'object') return;
+  const req = (raw as Record<string, unknown>).download_request;
+  if (!req || typeof req !== 'object') return;
+  const r = req as Record<string, unknown>;
+  const nonce = typeof r.nonce === 'number' && Number.isFinite(r.nonce) ? Math.trunc(r.nonce) : 0;
+  const filename = typeof r.filename === 'string' ? r.filename.trim() : '';
+  const b64 = typeof r.b64 === 'string' ? r.b64 : '';
+  const mime = typeof r.mime === 'string' && r.mime ? r.mime : 'application/octet-stream';
+  if (nonce <= 0 || nonce === lastHandledDownloadNonce || !filename || !b64) return;
+  lastHandledDownloadNonce = nonce;
+  try {
+    const bytes = decodeBase64Bytes(b64);
+    const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch {
+    // non-fatal in headless harnesses without createObjectURL
+  }
+}
+
+function encodeBase64Bytes(bytes: Uint8Array): string {
+  if (bytes.byteLength === 0) return '';
+  if (typeof btoa === 'function') {
+    const STEP = 24576; // 3 * 8192 -> exact 4-char base64 blocks without intermediate '=' padding
+    const parts: string[] = [];
+    for (let i = 0; i < bytes.length; i += STEP) {
+      const end = Math.min(bytes.length, i + STEP);
+      let chunk = '';
+      for (let j = i; j < end; j++) {
+        chunk += String.fromCharCode(bytes[j]);
+      }
+      parts.push(btoa(chunk));
+    }
+    return parts.join('');
+  }
+  const buf = (globalThis as unknown as {
+    Buffer?: { from(b: Uint8Array): { toString(enc: string): string } };
+  }).Buffer;
+  if (buf) return buf.from(bytes).toString('base64');
+  throw new Error('Base64 encoder unavailable');
+}
+
+function normalizeLoopbackHostPort(raw: string): string | null {
+  const m = /^(127\.0\.0\.1|localhost|\[::1\]|::1):(\d{1,5})$/i.exec(raw.trim());
+  if (!m) return null;
+  const port = Number(m[2]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return `127.0.0.1:${port}`;
+}
+
+function parseOnSiteLoopbackSpec(spec: string): { wsHost: string; cap: string } | null {
+  if (typeof spec !== 'string') return null;
+  let s = spec.trim();
+  if (!s) return null;
+
+  if (/^wss?:\/\//i.test(s)) {
+    if (!/^ws:\/\//i.test(s)) return null;
+    try {
+      const u = new URL(s);
+      if (u.username || u.password) return null;
+      const hostWithPort = u.port ? `${u.hostname}:${u.port}` : '';
+      const wsHost = normalizeLoopbackHostPort(hostWithPort);
+      if (!wsHost) return null;
+      let cap = (u.searchParams.get('cap') || '').trim();
+      if (!cap && u.hash) {
+        const hp = new URLSearchParams(u.hash.replace(/^#/, ''));
+        cap = (hp.get('cap') || '').trim();
+      }
+      if (!/^[A-Za-z0-9._-]{4,256}$/.test(cap)) return null;
+      return { wsHost, cap };
+    } catch {
+      return null;
+    }
+  }
+
+  if (/^https?:\/\//i.test(s)) {
+    const hashIdx = s.indexOf('#');
+    if (hashIdx < 0) return null;
+    s = s.slice(hashIdx + 1).trim();
+    if (!s.includes('on_site_ws=')) return null;
+  }
+
+  if (s.startsWith('#') || s.startsWith('?')) {
+    s = s.slice(1).trim();
+  }
+
+  if (s.includes('on_site_ws=')) {
+    const params = new URLSearchParams(s);
+    const rawHost = (params.get('on_site_ws') || '').trim();
+    const cap = (params.get('cap') || '').trim();
+    if (/^ws:\/\//i.test(rawHost)) {
+      const sep = rawHost.includes('?') ? '&' : '?';
+      return parseOnSiteLoopbackSpec(cap ? `${rawHost}${sep}cap=${encodeURIComponent(cap)}` : rawHost);
+    }
+    const wsHost = normalizeLoopbackHostPort(rawHost);
+    if (!wsHost || !/^[A-Za-z0-9._-]{4,256}$/.test(cap)) return null;
+    return { wsHost, cap };
+  }
+
+  const sepMatch = /^([^/?&#]+)(?:\/?\?|\&)(.+)$/.exec(s);
+  if (sepMatch) {
+    const wsHost = normalizeLoopbackHostPort(sepMatch[1]);
+    if (!wsHost) return null;
+    const params = new URLSearchParams(sepMatch[2]);
+    const cap = (params.get('cap') || '').trim();
+    if (!/^[A-Za-z0-9._-]{4,256}$/.test(cap)) return null;
+    return { wsHost, cap };
+  }
+
+  return null;
+}
+
+const INSTALLED_DROP_PLAYERS = new WeakSet<object>();
+let activeDropPlayer: NshPlayer | null = null;
+let windowDropInstalled = false;
+let globalDragDepth = 0;
+
+function hasDraggedFiles(e: DragEvent): boolean {
+  const dt = e.dataTransfer;
+  if (!dt) return false;
+  const types = dt.types as unknown as {
+    includes?: (t: string) => boolean;
+    contains?: (t: string) => boolean;
+    length?: number;
+    [idx: number]: string;
+  } | null;
+  if (types) {
+    if (typeof types.includes === 'function') return types.includes('Files');
+    if (typeof types.contains === 'function') return types.contains('Files');
+    for (let i = 0; i < (types.length ?? 0); i++) {
+      if (types[i] === 'Files') return true;
+    }
+  }
+  return Boolean(dt.files && dt.files.length > 0);
+}
+
+function ensureGlobalDropOverlay(): HTMLElement | null {
+  if (typeof document === 'undefined' || !document.body) return null;
+  const existing = document.getElementById(GLOBAL_DROP_OVERLAY_ID);
+  if (existing) return existing;
+
+  const overlay = document.createElement('div');
+  overlay.id = GLOBAL_DROP_OVERLAY_ID;
+  overlay.style.cssText =
+    'position: fixed; inset: 14px; z-index: 99999; pointer-events: none; border-radius: 14px; border: 2px dashed #79e6c2; background: rgba(11, 48, 53, 0.86); color: #f1faf5; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; backdrop-filter: blur(4px); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-align: center; padding: 24px; box-sizing: border-box;';
+
+  const pill = document.createElement('div');
+  pill.textContent = 'ZERO-CLOUD PURE-RUST / WASM LAB QUALIFIER';
+  pill.style.cssText =
+    'padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(121, 230, 194, 0.58); background: rgba(9, 106, 94, 0.48); color: #79e6c2; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;';
+
+  const headline = document.createElement('div');
+  headline.textContent = 'Drop your lab trajectory, deck, or Lupine receipt';
+  headline.style.cssText = 'font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: #f1faf5;';
+
+  const formats = document.createElement('div');
+  formats.textContent =
+    '.extxyz · .xyz · .lammpstrj · .dump · OUTCAR · POSCAR · XDATCAR · .lptraj · .lupine.json · .csv';
+  formats.style.cssText =
+    'font-size: 12.5px; font-weight: 600; color: #ddf6a7; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;';
+
+  const privacy = document.createElement('div');
+  privacy.textContent =
+    'Parsed & SHA-256 committed locally in browser memory — 0 atomic coordinates uploaded';
+  privacy.style.cssText = 'font-size: 12.5px; color: rgba(241, 250, 245, 0.84);';
+
+  overlay.appendChild(pill);
+  overlay.appendChild(headline);
+  overlay.appendChild(formats);
+  overlay.appendChild(privacy);
+  document.body.appendChild(overlay);
+  return overlay;
+}
+
+function showGlobalDropOverlay(): void {
+  const el = ensureGlobalDropOverlay();
+  if (el) el.style.display = 'flex';
+}
+
+function hideGlobalDropOverlay(): void {
+  globalDragDepth = 0;
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById(GLOBAL_DROP_OVERLAY_ID);
+  if (el) el.style.display = 'none';
+}
+
+function installLupineGlobalFileDrop(player: NshPlayer): void {
+  if (!player || typeof player !== 'object') return;
+  activeDropPlayer = player;
+  INSTALLED_DROP_PLAYERS.add(player);
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const win = window as unknown as { __lupineGlobalDropInstalled?: boolean };
+  if (windowDropInstalled || win.__lupineGlobalDropInstalled) return;
+  windowDropInstalled = true;
+  win.__lupineGlobalDropInstalled = true;
+
+  window.addEventListener('dragenter', (e: DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    globalDragDepth += 1;
+    showGlobalDropOverlay();
+  });
+
+  window.addEventListener('dragover', (e: DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (globalDragDepth <= 0) globalDragDepth = 1;
+    showGlobalDropOverlay();
+  });
+
+  window.addEventListener('dragleave', (e: DragEvent) => {
+    if (globalDragDepth <= 0 && !hasDraggedFiles(e)) return;
+    globalDragDepth = Math.max(0, globalDragDepth - 1);
+    const outOfBounds =
+      e.relatedTarget == null ||
+      e.clientX <= 0 ||
+      e.clientY <= 0 ||
+      e.clientX >= window.innerWidth ||
+      e.clientY >= window.innerHeight;
+    if (outOfBounds || globalDragDepth === 0) {
+      hideGlobalDropOverlay();
+    }
+  });
+
+  // Capture-phase reset guarantees overlay never gets stuck even if an inner target stops propagation on drop.
+  window.addEventListener(
+    'drop',
+    () => {
+      hideGlobalDropOverlay();
+    },
+    true,
+  );
+
+  window.addEventListener('drop', (e: DragEvent) => {
+    if (!hasDraggedFiles(e) && !(e.dataTransfer?.files && e.dataTransfer.files.length > 0)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    hideGlobalDropOverlay();
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_BROWSER_DROP_BYTES) {
+      activeDropPlayer?.hostEvent?.('openDroppedFileError', {
+        name: file.name,
+        error: DROP_CAP_ERROR_MSG,
+      });
+      return;
+    }
+    file
+      .arrayBuffer()
+      .then((buf) => {
+        const bytes = new Uint8Array(buf);
+        const b64 = encodeBase64Bytes(bytes);
+        activeDropPlayer?.hostEvent?.('openDroppedFile', {
+          name: file.name,
+          size: bytes.byteLength,
+          b64,
+        });
+      })
+      .catch((err) => {
+        activeDropPlayer?.hostEvent?.('openDroppedFileError', {
+          name: file.name,
+          error: err instanceof Error ? err.message : 'Failed to read dropped file',
+        });
+      });
+  });
+
+  window.addEventListener('dragend', hideGlobalDropOverlay);
+  window.addEventListener('blur', hideGlobalDropOverlay);
 }
 
 function sceneIdentityKey(scene: LupiSceneProp | null): string {
@@ -179,7 +467,10 @@ function toneColors(tone: HudCallout['tone']): { bg: string; border: string; tex
   }
 }
 
-export function createLupiStageInstance(ctx: NshComponentContext): NshComponentInstance {
+export function createLupiStageInstance(
+  ctx: NshComponentContext,
+  hostPlayer?: NshPlayer,
+): NshComponentInstance {
   const container = document.createElement('div');
   container.style.cssText =
     'position:relative;width:100%;height:100%;overflow:hidden;background:#0b3035;touch-action:none;user-select:none;';
@@ -516,32 +807,47 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
 
   // ─── Tier B Promotion (Local .lptraj Drop & #on_site_ws Loopback Hook) ────
 
-  const tryPromoteLocalLptraj = (bytes: Uint8Array, sourceLabel: string) => {
+  const tryPromoteLocalLptraj = (
+    bytes: Uint8Array,
+    sourceLabel: string,
+    allowUnpinnedLiveStream = false,
+  ): Lpt1Trajectory | null => {
     try {
       const traj = decodeLpt1(bytes);
       const expectedSha = expectedSceneSha256(currentScene) || currentState.structure_sha256 || undefined;
-      if (!verifyLpt1InitialSha(traj, expectedSha)) {
+      const shaMatches = verifyLpt1InitialSha(traj, expectedSha);
+      if (!shaMatches && !allowUnpinnedLiveStream) {
         statusBanner = {
           text: `${sourceLabel}: SHA-256 PREFIX12 MISMATCH — REJECTED`,
           tone: 'rust',
         };
         demand.requestRender();
-        return;
+        return null;
       }
-      const wasZeroCoord = !promotedTraj && !activeTraj;
+      const isNewSystem =
+        !promotedTraj ||
+        promotedTraj.nAtoms !== traj.nAtoms ||
+        promotedTraj.initShaHex24 !== traj.initShaHex24;
+      const shouldFitCamera = (!promotedTraj && !activeTraj) || (allowUnpinnedLiveStream && isNewSystem);
       promotedTraj = traj;
+      const shaShort = (traj.initShaAscii12 || traj.initShaHex24.slice(0, 12)).toLowerCase();
       statusBanner = {
-        text: `${sourceLabel} VERIFIED (${(traj.initShaAscii12 || traj.initShaHex24.slice(0, 12)).toLowerCase()})`,
+        text:
+          allowUnpinnedLiveStream && !shaMatches
+            ? `LIVE ON-SITE STREAM (${shaShort} · ${traj.nAtoms} ATOMS)`
+            : `${sourceLabel} VERIFIED (${shaShort})`,
         tone: 'aqua',
       };
-      rebuildStageGeometry(wasZeroCoord);
+      rebuildStageGeometry(shouldFitCamera);
       demand.requestRender();
+      return traj;
     } catch (err) {
       statusBanner = {
         text: `${sourceLabel} INVALID LPT1 (${err instanceof Error ? err.message : 'parse error'})`,
         tone: 'rust',
       };
       demand.requestRender();
+      return null;
     }
   };
 
@@ -557,26 +863,15 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
     onSiteEndpoint = '';
   };
 
-  const syncOnSiteHashHook = () => {
-    if (destroyed || typeof window === 'undefined') return;
-    const rawHash = window.location.hash || '';
-    if (!rawHash.includes('on_site_ws=')) {
-      closeOnSiteWs();
-      return;
-    }
-    const params = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : rawHash);
-    const wsHost = (params.get('on_site_ws') || '').trim();
-    const cap = (params.get('cap') || '').trim();
-    if (!/^(127\.0\.0\.1|localhost):\d{2,5}$/.test(wsHost) || !/^[0-9a-fA-F]{8,128}$/.test(cap)) {
-      return;
-    }
-    const endpointKey = `${wsHost}#${cap}`;
-    if (endpointKey === onSiteEndpoint && onSiteWs) return;
+  const openOnSiteLoopbackWs = (wsHost: string, cap: string, allowUnpinnedLiveStream: boolean) => {
+    if (destroyed) return;
+    const endpointKey = `${wsHost}#${cap}#${allowUnpinnedLiveStream ? '1' : '0'}`;
+    if (endpointKey === onSiteEndpoint && onSiteWs && onSiteWs.readyState <= 1) return;
     closeOnSiteWs();
     onSiteEndpoint = endpointKey;
 
     try {
-      const ws = new WebSocket(`ws://${wsHost}/lptraj?cap=${encodeURIComponent(cap)}`);
+      const ws = new WebSocket(`ws://${wsHost}/?cap=${encodeURIComponent(cap)}`);
       ws.binaryType = 'arraybuffer';
       onSiteWs = ws;
       ws.onopen = () => {
@@ -587,32 +882,112 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
         } catch {
           // ignore if server streams immediately without auth message
         }
+        ctx.emit('onSiteWsStatus', {
+          status: 'connected',
+          host: wsHost,
+          atoms: promotedTraj ? promotedTraj.nAtoms : 0,
+          frames: promotedTraj ? (promotedTraj.active.length || promotedTraj.passive.length) : 0,
+        });
         demand.requestRender();
       };
       ws.onmessage = (ev) => {
         if (destroyed || onSiteWs !== ws) return;
+        let payloadBytes: Uint8Array | null = null;
         if (ev.data instanceof ArrayBuffer) {
-          tryPromoteLocalLptraj(new Uint8Array(ev.data), 'TIER B ON-SITE WS');
+          payloadBytes = new Uint8Array(ev.data);
         } else if (typeof ev.data === 'string') {
           try {
             const msg = JSON.parse(ev.data) as { lptraj_b64?: string; b64?: string };
             const b64 = msg.lptraj_b64 || msg.b64;
             if (typeof b64 === 'string' && b64.length > 0) {
-              tryPromoteLocalLptraj(decodeBase64Bytes(b64), 'TIER B ON-SITE WS');
+              payloadBytes = decodeBase64Bytes(b64);
             }
           } catch {
             // non-JSON ping ignored
+          }
+        }
+        if (payloadBytes) {
+          const promoted = tryPromoteLocalLptraj(
+            payloadBytes,
+            'TIER B ON-SITE WS',
+            allowUnpinnedLiveStream,
+          );
+          if (promoted) {
+            ctx.emit('onSiteWsStatus', {
+              status: 'streaming',
+              host: wsHost,
+              atoms: promoted.nAtoms,
+              frames: promoted.active.length || promoted.passive.length,
+            });
+          } else {
+            ctx.emit('onSiteWsStatus', {
+              status: 'error',
+              host: wsHost,
+              atoms: 0,
+              frames: 0,
+            });
           }
         }
       };
       ws.onerror = () => {
         if (destroyed || onSiteWs !== ws) return;
         statusBanner = { text: `ON-SITE WS UNAVAILABLE (${wsHost})`, tone: 'apricot' };
+        ctx.emit('onSiteWsStatus', {
+          status: 'error',
+          host: wsHost,
+          atoms: 0,
+          frames: 0,
+        });
         demand.requestRender();
       };
     } catch {
-      // WebSocket blocked by environment
+      statusBanner = { text: `ON-SITE WS UNAVAILABLE (${wsHost})`, tone: 'apricot' };
+      ctx.emit('onSiteWsStatus', {
+        status: 'error',
+        host: wsHost,
+        atoms: 0,
+        frames: 0,
+      });
+      demand.requestRender();
     }
+  };
+
+  const syncOnSiteHashHook = () => {
+    if (destroyed || typeof window === 'undefined') return;
+    if (currentState.on_site_ws_target) return;
+    const rawHash = window.location.hash || '';
+    if (!rawHash.includes('on_site_ws=')) {
+      closeOnSiteWs();
+      return;
+    }
+    const parsed = parseOnSiteLoopbackSpec(rawHash);
+    if (!parsed) {
+      closeOnSiteWs();
+      return;
+    }
+    openOnSiteLoopbackWs(parsed.wsHost, parsed.cap, false);
+  };
+
+  const syncOnSiteTargetProp = (targetSpec: string) => {
+    if (destroyed) return;
+    if (!targetSpec) {
+      syncOnSiteHashHook();
+      return;
+    }
+    const parsed = parseOnSiteLoopbackSpec(targetSpec);
+    if (!parsed) {
+      closeOnSiteWs();
+      statusBanner = { text: 'INVALID ON-SITE LOOPBACK TARGET (127.0.0.1 ONLY)', tone: 'rust' };
+      ctx.emit('onSiteWsStatus', {
+        status: 'error',
+        host: targetSpec,
+        atoms: 0,
+        frames: 0,
+      });
+      demand.requestRender();
+      return;
+    }
+    openOnSiteLoopbackWs(parsed.wsHost, parsed.cap, true);
   };
 
   // ─── Pointer Orbit / Pan / Wheel / Pinch & Spatial-Hash Atom Pick ────────
@@ -785,19 +1160,89 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
     e.preventDefault();
     e.stopPropagation();
     dragDropActive = false;
+    hideGlobalDropOverlay();
     const file = e.dataTransfer?.files?.[0];
     if (!file) {
+      demand.requestRender();
+      return;
+    }
+    const targetPlayer = hostPlayer ?? activeDropPlayer;
+    if (file.size > MAX_BROWSER_DROP_BYTES) {
+      statusBanner = { text: 'FILE EXCEEDS 16 MIB BROWSER CAP', tone: 'rust' };
+      targetPlayer?.hostEvent?.('openDroppedFileError', {
+        name: file.name,
+        error: DROP_CAP_ERROR_MSG,
+      });
       demand.requestRender();
       return;
     }
     file
       .arrayBuffer()
       .then((buf) => {
-        if (!destroyed) tryPromoteLocalLptraj(new Uint8Array(buf), 'LOCAL .LPTRAJ');
+        if (destroyed) return;
+        const bytes = new Uint8Array(buf);
+        const b64 = encodeBase64Bytes(bytes);
+        const isLpt1Magic =
+          bytes.byteLength >= 32 &&
+          bytes[0] === 0x4c &&
+          bytes[1] === 0x50 &&
+          bytes[2] === 0x54 &&
+          bytes[3] === 0x31;
+        let promotedLocally = false;
+        if (isLpt1Magic) {
+          try {
+            const decoded = decodeLpt1(bytes);
+            const expectedSha =
+              expectedSceneSha256(currentScene) || currentState.structure_sha256 || undefined;
+            if (expectedSha && verifyLpt1InitialSha(decoded, expectedSha)) {
+              const wasZeroCoord = !promotedTraj && !activeTraj;
+              promotedTraj = decoded;
+              const shaShort = (
+                decoded.initShaAscii12 || decoded.initShaHex24.slice(0, 12)
+              ).toLowerCase();
+              statusBanner = {
+                text: `LOCAL .LPTRAJ VERIFIED (${shaShort})`,
+                tone: 'aqua',
+              };
+              rebuildStageGeometry(wasZeroCoord);
+              promotedLocally = true;
+            } else if (!expectedSha && !targetPlayer?.hostEvent) {
+              const wasZeroCoord = !promotedTraj && !activeTraj;
+              promotedTraj = decoded;
+              const shaShort = (
+                decoded.initShaAscii12 || decoded.initShaHex24.slice(0, 12)
+              ).toLowerCase();
+              statusBanner = {
+                text: `LOCAL .LPTRAJ VERIFIED (${shaShort})`,
+                tone: 'aqua',
+              };
+              rebuildStageGeometry(wasZeroCoord);
+              promotedLocally = true;
+            }
+          } catch {
+            // Forward non-LPT1 or corrupted files cleanly to Rust/WASM qualifier
+          }
+        }
+        if (!promotedLocally) {
+          statusBanner = {
+            text: `QUALIFYING ${file.name.toUpperCase()} IN RUST/WASM…`,
+            tone: 'aqua',
+          };
+        }
+        targetPlayer?.hostEvent?.('openDroppedFile', {
+          name: file.name,
+          size: bytes.byteLength,
+          b64,
+        });
+        demand.requestRender();
       })
-      .catch(() => {
+      .catch((err) => {
         if (!destroyed) {
           statusBanner = { text: 'FAILED TO READ DROPPED FILE', tone: 'rust' };
+          targetPlayer?.hostEvent?.('openDroppedFileError', {
+            name: file.name,
+            error: err instanceof Error ? err.message : 'Failed to read dropped file',
+          });
           demand.requestRender();
         }
       });
@@ -858,8 +1303,14 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
     currentSceneKey = nextKey;
     needsInitialFit = true;
 
-    // Preserve promoted local .lptraj ONLY if it still matches the new scene's initial_sha256
-    if (promotedTraj && (!nextSha || prevSha !== nextSha || !verifyLpt1InitialSha(promotedTraj, nextSha))) {
+    // Preserve promoted local .lptraj if it matches the new scene's initial_sha256,
+    // or if an explicit live on_site_ws_target stream is actively open.
+    const keepUnpinnedLive = Boolean(currentState.on_site_ws_target && onSiteWs);
+    if (
+      promotedTraj &&
+      !keepUnpinnedLive &&
+      (!nextSha || prevSha !== nextSha || !verifyLpt1InitialSha(promotedTraj, nextSha))
+    ) {
       promotedTraj = null;
       statusBanner = null;
     }
@@ -923,14 +1374,20 @@ export function createLupiStageInstance(ctx: NshComponentContext): NshComponentI
   };
 
   const applyStateProp = (raw: unknown) => {
-    if (!pipeline) {
-      emitFallbackOnce();
-      return;
-    }
+    maybeTriggerBrowserDownload(raw);
     const defaultMode = currentScene && 'default_mode' in currentScene ? currentScene.default_mode : undefined;
     const prevState = currentState;
     const nextState = sanitizeState(raw, prevState, defaultMode);
     currentState = nextState;
+
+    if (nextState.on_site_ws_target !== prevState.on_site_ws_target) {
+      syncOnSiteTargetProp(nextState.on_site_ws_target);
+    }
+
+    if (!pipeline) {
+      emitFallbackOnce();
+      return;
+    }
 
     const cameraTriggered =
       nextState.camera_nonce !== lastCameraNonce ||
@@ -1017,7 +1474,9 @@ export function registerLupiStage(player: NshPlayer): void {
   if (!player || typeof player.registerComponent !== 'function') {
     throw new Error('registerLupiStage requires an nsh player supporting registerComponent');
   }
-  player.registerComponent('lupi-stage', (ctx) => createLupiStageInstance(ctx));
+  installLupineGlobalFileDrop(player);
+  player.registerComponent('lupi-stage', (ctx) => createLupiStageInstance(ctx, player));
 }
 
+export { installLupineGlobalFileDrop, encodeBase64Bytes, parseOnSiteLoopbackSpec };
 export { decodeLpt1, sampleLpt1AtStep, verifyLpt1InitialSha } from './lpt1.ts';
