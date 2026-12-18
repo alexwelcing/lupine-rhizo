@@ -1397,7 +1397,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                             .flex_wrap()
                             .gap(px(6.0))
                             .child(caption(
-                                "ATTACH STOCK i-PI SIMULATOR CLIENT (PRE-COMMIT CALM γ + ZBL):",
+                                "ATTACH STOCK i-PI CLIENT (PRE-COMMIT CALM γ + ZBL):",
                                 TEAL,
                             ))
                             .child(
@@ -1973,16 +1973,11 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(byo_lab_workbench_card(desk, narrow))
         .child(active_byo_banner(desk))
         .child(reference_examples_bar(desk))
-        .child(live_cloud_stream_banner(desk))
         .child(open_weights_switchboard_drawer(desk))
         .child(attach_drawer(desk, narrow))
         .child(
             view()
                 .gap(px(18.0))
-                .child(dynamic(move || {
-                    let comp = desk.simulator_comparison.get();
-                    Some(impact_banner(&comp, narrow))
-                }))
                 .child(
                     view()
                         .gap(px(18.0))
@@ -1994,6 +1989,11 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             Some(step_inspector(desk, &comp, step))
                         })),
                 )
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(impact_banner(&comp, narrow))
+                }))
+                .child(live_cloud_stream_banner(desk))
                 .child(dynamic(move || {
                     let comp = desk.simulator_comparison.get();
                     Some(ptx_proof_ledger_card(&comp, narrow))

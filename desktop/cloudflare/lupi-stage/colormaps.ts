@@ -276,13 +276,17 @@ export function drawColorbarHud(
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#f1faf5';
-  ctx.fillText(opts.label || opts.mode, innerX, headerY);
+  const labelStr = opts.label || opts.mode;
+  const labelW = ctx.measureText(labelStr).width;
+  ctx.fillText(labelStr, innerX, headerY);
 
-  if (opts.unit) {
+  if (opts.unit && opts.mode !== 'crystal_phase' && opts.mode !== 'wigner_seitz') {
     ctx.font = `500 ${subFontPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#8ec7bd';
-    ctx.fillText(opts.unit, innerX + innerW, headerY);
+    if (labelW + ctx.measureText(opts.unit).width + 8 * s <= innerW) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#8ec7bd';
+      ctx.fillText(opts.unit, innerX + innerW, headerY);
+    }
   }
 
   // Geometry of 16-bin spark-histogram, ramp bar, and bottom tick labels

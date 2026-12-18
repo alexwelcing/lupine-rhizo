@@ -1590,313 +1590,50 @@ fn interpolate_arm_hermite_f64(
 
 // ---------------------------------------------------------------------------
 // 4D Observatory Topology, Phase Classifier, Colormaps, Supercells & Metrology
+// (Delegated to `lupine_atomistic::{topology, metrology, isosurface}`)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DefectRole {
-    BulkLattice = 0,
-    DisplacedShell = 1,
-    Interstitial = 2,
-}
+pub use lupine_atomistic::isosurface::{
+    IsosurfaceMesh, TriclinicScalarGrid, extract_isosurface_marching_tetrahedra,
+    splat_atom_scalar_field, splat_ion_percolation_density,
+};
+pub use lupine_atomistic::metrology::{
+    AngleMeasurement, DihedralMeasurement, PairMeasurement, RdfCurve, compute_rdf, measure_angle,
+    measure_dihedral, measure_pair, measure_pair_coords, measure_pair_trajectory,
+};
+pub use lupine_atomistic::topology::{
+    CrystalPhase, DefectRole, VacancySite, WignerSeitzResult,
+    WignerSeitzResult as WignerSeitzAnalysis, analyze_wigner_seitz, classify_local_crystal_phase,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VacancySite {
-    pub site_index: usize,
-    pub position: [f32; 3],
-    pub ref_atomic_number: u8,
-}
+pub const CRYSTAL_PHASES_ALL: [CrystalPhase; 6] = [
+    CrystalPhase::Fcc,
+    CrystalPhase::Hcp,
+    CrystalPhase::Bcc,
+    CrystalPhase::Icosahedral,
+    CrystalPhase::DiamondTetra,
+    CrystalPhase::Disordered,
+];
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct WignerSeitzAnalysis {
-    pub roles: Vec<DefectRole>,
-    pub nearest_site: Vec<usize>,
-    pub site_occupancy: Vec<u16>,
-    pub vacancies: Vec<VacancySite>,
-    pub interstitial_atoms: Vec<usize>,
-}
-
-/// O(N) Wigner–Seitz defect occupancy analysis under 27-image triclinic MIC.
-pub fn analyze_wigner_seitz(
-    ref_cell: &lupine_atomistic::PeriodicCell,
-    ref_z: &[u8],
-    ref_pos: &[[f32; 3]],
-    cur_cell: &lupine_atomistic::PeriodicCell,
-    cur_pos: &[[f32; 3]],
-) -> WignerSeitzAnalysis {
-    let n_ref = ref_pos.len().min(ref_z.len());
-    let n_cur = cur_pos.len();
-    if n_ref == 0 || n_cur == 0 {
-        return WignerSeitzAnalysis {
-            roles: vec![DefectRole::BulkLattice; n_cur],
-            nearest_site: vec![0; n_cur],
-            site_occupancy: vec![0; n_ref],
-            vacancies: Vec::new(),
-            interstitial_atoms: Vec::new(),
-        };
-    }
-
-    // Estimate first-neighbor spacing r_nn from first <= 32 reference atoms
-    let sample_ref = n_ref.min(32);
-    let mut nn_sum = 0.0_f64;
-    let mut nn_cnt = 0_usize;
-    for (i, &pa) in ref_pos[..sample_ref].iter().enumerate() {
-        let mut best_d2 = f64::INFINITY;
-        for (j, &pb) in ref_pos[..n_ref].iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            let d = ref_cell.mic_delta(pa, pb);
-            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-            if d2 > 1e-8 && d2 < best_d2 {
-                best_d2 = d2;
-            }
-        }
-        if best_d2.is_finite() {
-            nn_sum += best_d2.sqrt();
-            nn_cnt += 1;
-        }
-    }
-    let r_nn = if nn_cnt > 0 {
-        (nn_sum / (nn_cnt as f64)).clamp(1.4, 4.2)
-    } else {
-        2.55
-    };
-    let disp_shell_thresh = 0.35 * r_nn;
-
-    // Map current fractional coordinates into reference cell if deforming
-    let map_to_ref = |pt: [f32; 3]| -> [f32; 3] {
-        if let (Some(cur_inv), true) = (cur_cell.h_inv, ref_cell.h_inv.is_some()) {
-            let r = [f64::from(pt[0]), f64::from(pt[1]), f64::from(pt[2])];
-            let s = [
-                r[0] * cur_inv[0] + r[1] * cur_inv[3] + r[2] * cur_inv[6],
-                r[0] * cur_inv[1] + r[1] * cur_inv[4] + r[2] * cur_inv[7],
-                r[0] * cur_inv[2] + r[1] * cur_inv[5] + r[2] * cur_inv[8],
-            ];
-            let h = &ref_cell.h;
-            [
-                (s[0] * h[0] + s[1] * h[3] + s[2] * h[6]) as f32,
-                (s[0] * h[1] + s[1] * h[4] + s[2] * h[7]) as f32,
-                (s[0] * h[2] + s[1] * h[5] + s[2] * h[8]) as f32,
-            ]
-        } else {
-            pt
-        }
-    };
-
-    let mut nearest_site = vec![0_usize; n_cur];
-    let mut nearest_dist = vec![0.0_f64; n_cur];
-    let mut site_occupancy = vec![0_u16; n_ref];
-
-    for (i, &cp) in cur_pos.iter().enumerate() {
-        let mapped = map_to_ref(cp);
-        // Fast check of same-index site first (0-cost when undisturbed!)
-        let mut best_s = i.min(n_ref - 1);
-        let d_self = ref_cell.mic_delta(ref_pos[best_s], mapped);
-        let mut best_d2 = d_self[0] * d_self[0] + d_self[1] * d_self[1] + d_self[2] * d_self[2];
-
-        // If within 0.45 * r_nn of Voronoi center, Voronoi theorem guarantees `best_s` is nearest!
-        let voronoi_safe_r2 = (0.45 * r_nn) * (0.45 * r_nn);
-        if best_d2 > voronoi_safe_r2 {
-            for (s, &rp) in ref_pos[..n_ref].iter().enumerate() {
-                let d = ref_cell.mic_delta(rp, mapped);
-                let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if d2 < best_d2 {
-                    best_d2 = d2;
-                    best_s = s;
-                }
-            }
-        }
-        nearest_site[i] = best_s;
-        nearest_dist[i] = best_d2.sqrt();
-        site_occupancy[best_s] = site_occupancy[best_s].saturating_add(1);
-    }
-
-    let mut vacancies = Vec::new();
-    for (s, &occ) in site_occupancy.iter().enumerate() {
-        if occ == 0 {
-            vacancies.push(VacancySite {
-                site_index: s,
-                position: ref_pos[s],
-                ref_atomic_number: ref_z[s],
-            });
-        }
-    }
-
-    let mut roles = Vec::with_capacity(n_cur);
-    let mut interstitial_atoms = Vec::new();
-    for (i, (&s, &dist)) in nearest_site.iter().zip(nearest_dist.iter()).enumerate() {
-        if site_occupancy[s] >= 2 {
-            roles.push(DefectRole::Interstitial);
-            interstitial_atoms.push(i);
-        } else if dist > disp_shell_thresh {
-            roles.push(DefectRole::DisplacedShell);
-        } else {
-            roles.push(DefectRole::BulkLattice);
-        }
-    }
-
-    WignerSeitzAnalysis {
-        roles,
-        nearest_site,
-        site_occupancy,
-        vacancies,
-        interstitial_atoms,
+pub fn crystal_phase_color(phase: CrystalPhase) -> Rgba {
+    match phase {
+        CrystalPhase::Fcc => rgb(0x2dd4aa),
+        CrystalPhase::Hcp => rgb(0xff9f5a),
+        CrystalPhase::Bcc => rgb(0x4cb5f5),
+        CrystalPhase::Icosahedral => rgb(0xf5cb5c),
+        CrystalPhase::DiamondTetra => rgb(0x9ef0c8),
+        CrystalPhase::Disordered => rgb(0xc77dff),
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CrystalPhase {
-    Fcc = 0,
-    Hcp = 1,
-    Bcc = 2,
-    Icosahedral = 3,
-    DiamondTetra = 4,
-    Disordered = 5,
-}
-
-impl CrystalPhase {
-    pub const ALL: [Self; 6] = [
-        Self::Fcc,
-        Self::Hcp,
-        Self::Bcc,
-        Self::Icosahedral,
-        Self::DiamondTetra,
-        Self::Disordered,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Fcc => "FCC",
-            Self::Hcp => "HCP",
-            Self::Bcc => "BCC",
-            Self::Icosahedral => "ICO",
-            Self::DiamondTetra => "Diamond",
-            Self::Disordered => "Disordered",
-        }
-    }
-
-    pub fn color(self) -> Rgba {
-        match self {
-            Self::Fcc => rgb(0x2dd4aa),
-            Self::Hcp => rgb(0xff9f5a),
-            Self::Bcc => rgb(0x4cb5f5),
-            Self::Icosahedral => rgb(0xf5cb5c),
-            Self::DiamondTetra => rgb(0x9ef0c8),
-            Self::Disordered => rgb(0xc77dff),
-        }
-    }
-}
-
-/// Adaptive Ackland–Jones / bond-angle local crystal phase classifier under 27-image triclinic MIC.
+/// Adaptive Common Neighbor / Ackland–Jones local crystal phase classifier delegated to
+/// [`lupine_atomistic::topology::classify_local_crystal_phase`].
+#[inline]
 pub fn classify_crystal_phases(
     cell: &lupine_atomistic::PeriodicCell,
     positions: &[[f32; 3]],
 ) -> Vec<CrystalPhase> {
-    let n = positions.len();
-    if n < 5 {
-        return vec![CrystalPhase::Disordered; n];
-    }
-
-    let mut adj: Vec<Vec<(f32, [f32; 3])>> = vec![Vec::with_capacity(16); n];
-    cell.for_each_pair_within_cutoff(positions, 4.35, |i, j, dist_a, mic, _| {
-        if dist_a > 0.35 {
-            let d = dist_a as f32;
-            let inv = 1.0 / d;
-            let u = [
-                (mic[0] as f32) * inv,
-                (mic[1] as f32) * inv,
-                (mic[2] as f32) * inv,
-            ];
-            adj[i].push((d, u));
-            adj[j].push((d, [-u[0], -u[1], -u[2]]));
-        }
-    });
-
-    let mut phases = Vec::with_capacity(n);
-    for nbrs in &mut adj {
-        nbrs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if nbrs.len() < 4 {
-            phases.push(CrystalPhase::Disordered);
-            continue;
-        }
-        let d0 = nbrs[0].0.max(0.5);
-
-        // 1. Check 4-coordinated Diamond / Tetrahedral (cos θ ≈ -1/3, gap before 5th neighbor)
-        let n_shell1 = nbrs.iter().take_while(|&&(d, _)| d <= d0 * 1.18).count();
-        if n_shell1 == 4 && (nbrs.len() == 4 || nbrs[4].0 > d0 * 1.32) {
-            let mut tetra_pairs = 0_usize;
-            for a in 0..4 {
-                for b in (a + 1)..4 {
-                    let c = dot3(nbrs[a].1, nbrs[b].1);
-                    if (-0.56..=-0.12).contains(&c) {
-                        tetra_pairs += 1;
-                    }
-                }
-            }
-            if tetra_pairs >= 5 {
-                phases.push(CrystalPhase::DiamondTetra);
-                continue;
-            }
-        }
-
-        if nbrs.len() < 12 {
-            phases.push(CrystalPhase::Disordered);
-            continue;
-        }
-
-        // 2. Check 14-neighbor BCC (8 inner at a*sqrt(3)/2 + 6 outer at a -> ratio ~ 1.1547)
-        if nbrs.len() >= 14 {
-            let r_inner = nbrs[7].0 / d0;
-            let r_outer0 = nbrs[8].0 / d0;
-            let r_outer5 = nbrs[13].0 / d0;
-            if r_inner <= 1.11 && (1.08..=1.27).contains(&r_outer0) && r_outer5 <= 1.30 {
-                let mut lin14 = 0_usize;
-                for a in 0..14 {
-                    for b in (a + 1)..14 {
-                        if dot3(nbrs[a].1, nbrs[b].1) < -0.92 {
-                            lin14 += 1;
-                        }
-                    }
-                }
-                if lin14 >= 6 {
-                    phases.push(CrystalPhase::Bcc);
-                    continue;
-                }
-            }
-        }
-
-        // 3. 12-neighbor close-packed (FCC vs HCP vs Icosahedral)
-        if nbrs[11].0 / d0 <= 1.18 {
-            let mut n_180 = 0_usize;
-            let mut n_90 = 0_usize;
-            let mut n_ico = 0_usize;
-            for a in 0..12 {
-                for b in (a + 1)..12 {
-                    let c = dot3(nbrs[a].1, nbrs[b].1);
-                    if c < -0.925 {
-                        n_180 += 1;
-                    } else if c.abs() < 0.16 {
-                        n_90 += 1;
-                    } else if (-0.54..=-0.34).contains(&c) {
-                        n_ico += 1;
-                    }
-                }
-            }
-            if n_180 >= 5 && n_90 == 0 && n_ico >= 18 {
-                phases.push(CrystalPhase::Icosahedral);
-            } else if n_180 >= 5 {
-                phases.push(CrystalPhase::Fcc);
-            } else if (2..=4).contains(&n_180) && n_90 >= 6 {
-                phases.push(CrystalPhase::Hcp);
-            } else {
-                phases.push(CrystalPhase::Disordered);
-            }
-        } else {
-            phases.push(CrystalPhase::Disordered);
-        }
-    }
-
-    phases
+    classify_local_crystal_phase(cell, positions)
 }
 
 pub fn defect_role_color(role: DefectRole) -> Rgba {
@@ -1987,12 +1724,12 @@ pub fn map_observatory_colormap(
     match mode {
         ColormapMode::Species => fallback,
         ColormapMode::CrystalPhase => match (value.round() as i32).clamp(0, 5) {
-            0 => CrystalPhase::Fcc.color(),
-            1 => CrystalPhase::Hcp.color(),
-            2 => CrystalPhase::Bcc.color(),
-            3 => CrystalPhase::Icosahedral.color(),
-            4 => CrystalPhase::DiamondTetra.color(),
-            _ => CrystalPhase::Disordered.color(),
+            0 => crystal_phase_color(CrystalPhase::Fcc),
+            1 => crystal_phase_color(CrystalPhase::Hcp),
+            2 => crystal_phase_color(CrystalPhase::Bcc),
+            3 => crystal_phase_color(CrystalPhase::Icosahedral),
+            4 => crystal_phase_color(CrystalPhase::DiamondTetra),
+            _ => crystal_phase_color(CrystalPhase::Disordered),
         },
         ColormapMode::WignerSeitz => match (value.round() as i32).clamp(0, 3) {
             0 => defect_role_color(DefectRole::BulkLattice),
@@ -2216,56 +1953,17 @@ pub fn expand_periodic_supercell(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PairMeasurement {
-    pub i: usize,
-    pub j: usize,
-    pub distance_a: f64,
-    pub mic_delta: [f64; 3],
-    pub crosses_pbc: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AngleMeasurement {
-    pub a: usize,
-    pub vertex_b: usize,
-    pub c: usize,
-    pub angle_deg: f64,
-    pub arm_ba_a: f64,
-    pub arm_bc_a: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DihedralMeasurement {
-    pub a: usize,
-    pub b: usize,
-    pub c: usize,
-    pub d: usize,
-    pub dihedral_deg: f64,
-}
-
+#[inline]
 pub fn measure_pair_mic(
     cell: &lupine_atomistic::PeriodicCell,
     positions: &[[f32; 3]],
     i: usize,
     j: usize,
 ) -> Option<PairMeasurement> {
-    let &pi = positions.get(i)?;
-    let &pj = positions.get(j)?;
-    let (mic, crosses_pbc) = cell.mic_delta_f64_with_pbc(
-        [f64::from(pi[0]), f64::from(pi[1]), f64::from(pi[2])],
-        [f64::from(pj[0]), f64::from(pj[1]), f64::from(pj[2])],
-    );
-    let distance_a = (mic[0] * mic[0] + mic[1] * mic[1] + mic[2] * mic[2]).sqrt();
-    Some(PairMeasurement {
-        i,
-        j,
-        distance_a,
-        mic_delta: mic,
-        crosses_pbc,
-    })
+    measure_pair(cell, positions, i, j)
 }
 
+#[inline]
 pub fn measure_angle_mic(
     cell: &lupine_atomistic::PeriodicCell,
     positions: &[[f32; 3]],
@@ -2273,27 +1971,11 @@ pub fn measure_angle_mic(
     vertex_b: usize,
     c: usize,
 ) -> Option<AngleMeasurement> {
-    let &pa = positions.get(a)?;
-    let &pb = positions.get(vertex_b)?;
-    let &pc = positions.get(c)?;
-    let u = cell.mic_delta(pb, pa);
-    let v = cell.mic_delta(pb, pc);
-    let lu = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
-    let lv = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if lu <= 1e-12 || lv <= 1e-12 {
-        return None;
-    }
-    let cos_th = ((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (lu * lv)).clamp(-1.0, 1.0);
-    Some(AngleMeasurement {
-        a,
-        vertex_b,
-        c,
-        angle_deg: cos_th.acos().to_degrees(),
-        arm_ba_a: lu,
-        arm_bc_a: lv,
-    })
+    measure_angle(cell, positions, a, vertex_b, c)
+        .filter(|m| m.arm_ba_a > 1e-12 && m.arm_bc_a > 1e-12)
 }
 
+#[inline]
 pub fn measure_dihedral_mic(
     cell: &lupine_atomistic::PeriodicCell,
     positions: &[[f32; 3]],
@@ -2302,120 +1984,141 @@ pub fn measure_dihedral_mic(
     c: usize,
     d: usize,
 ) -> Option<DihedralMeasurement> {
-    let &pa = positions.get(a)?;
-    let &pb = positions.get(b)?;
-    let &pc = positions.get(c)?;
-    let &pd = positions.get(d)?;
-    let b1 = cell.mic_delta(pa, pb);
-    let b2 = cell.mic_delta(pb, pc);
-    let b3 = cell.mic_delta(pc, pd);
-    let l2 = (b2[0] * b2[0] + b2[1] * b2[1] + b2[2] * b2[2]).sqrt();
-    if l2 <= 1e-12 {
-        return None;
-    }
-    let b2_hat = [b2[0] / l2, b2[1] / l2, b2[2] / l2];
-    let cross64 = |u: [f64; 3], v: [f64; 3]| {
-        [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ]
-    };
-    let n1 = cross64(b1, b2);
-    let n2 = cross64(b2, b3);
-    let n1_len = (n1[0] * n1[0] + n1[1] * n1[1] + n1[2] * n1[2]).sqrt();
-    let n2_len = (n2[0] * n2[0] + n2[1] * n2[1] + n2[2] * n2[2]).sqrt();
-    if n1_len <= 1e-12 || n2_len <= 1e-12 {
-        return None;
-    }
-    let m1 = cross64(n1, b2_hat);
-    let x = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
-    let y = m1[0] * n2[0] + m1[1] * n2[1] + m1[2] * n2[2];
-    Some(DihedralMeasurement {
-        a,
-        b,
-        c,
-        d,
-        dihedral_deg: y.atan2(x).to_degrees(),
-    })
+    measure_dihedral(cell, positions, a, b, c, d)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RdfCurve {
-    pub r_centers_a: Vec<f64>,
-    pub g_total: Vec<f64>,
-    pub running_cn: Vec<f64>,
-    pub first_peak_r_a: f64,
-    pub first_peak_g: f64,
-    pub zbl_floor_a: f64,
-}
-
-/// Compute radial distribution function `g(r)` under 27-image triclinic MIC with periodic shell density normalization.
+/// Compute radial distribution function `g(r)` delegated to
+/// [`lupine_atomistic::metrology::compute_rdf`].
+#[inline]
 pub fn compute_rdf_curve(
     cell: &lupine_atomistic::PeriodicCell,
+    atomic_numbers: &[u8],
     positions: &[[f32; 3]],
     r_max_a: f64,
     n_bins: usize,
 ) -> RdfCurve {
-    let bins = n_bins.clamp(8, 256);
-    let r_max = r_max_a.clamp(2.5, 10.0);
-    let dr = r_max / (bins as f64);
-    let r_centers_a: Vec<f64> = (0..bins).map(|k| (k as f64 + 0.5) * dr).collect();
-    let n = positions.len();
-    if n < 2 {
-        return RdfCurve {
-            r_centers_a,
-            g_total: vec![0.0; bins],
-            running_cn: vec![0.0; bins],
-            first_peak_r_a: 0.0,
-            first_peak_g: 0.0,
-            zbl_floor_a: 0.95,
-        };
+    compute_rdf(
+        cell,
+        atomic_numbers,
+        positions,
+        r_max_a.clamp(2.5, 10.0),
+        n_bins.clamp(8, 256),
+    )
+}
+
+/// Peak height `g(r_1)` within the first coordination shell (`r <= 4.2 Å`).
+#[inline]
+pub fn rdf_first_peak_g(rdf: &RdfCurve) -> f64 {
+    rdf.r_centers_a
+        .iter()
+        .zip(rdf.g_total.iter())
+        .filter(|&(&r, &g)| r <= 4.2 && g.is_finite())
+        .map(|(_, &g)| g)
+        .fold(0.0_f64, f64::max)
+}
+
+/// Build a 3D Marching-Tetrahedra volumetric isosurface mesh for `CalmEnvelope`, `T4Cloud`, or
+/// time-integrated `IonPercolation` via [`lupine_atomistic::isosurface`].
+#[allow(clippy::too_many_arguments)]
+pub fn extract_observatory_isosurface_mesh(
+    mode: IsosurfaceMode,
+    iso_level: f32,
+    archive: Option<&LptrajArchive>,
+    pcell: &lupine_atomistic::PeriodicCell,
+    atomic_numbers: &[u8],
+    positions: &[[f32; 3]],
+    calm_gammas: &[f32],
+    t4_dfs: &[[f32; 3]],
+    dims: [usize; 3],
+) -> IsosurfaceMesh {
+    let n = atomic_numbers.len().min(positions.len());
+    if mode == IsosurfaceMode::Off || n == 0 {
+        return IsosurfaceMesh::default();
     }
-
-    let mut counts = vec![0.0_f64; bins];
-    cell.for_each_pair_within_cutoff(positions, r_max, |_, _, dist_a, _, _| {
-        if dist_a > 1e-6 && dist_a < r_max {
-            let b = ((dist_a / dr).floor() as usize).min(bins - 1);
-            counts[b] += 2.0; // both i->j and j->i
+    match mode {
+        IsosurfaceMode::Off => IsosurfaceMesh::default(),
+        IsosurfaceMode::CalmEnvelope => {
+            let weights: Vec<f32> = (0..n)
+                .map(|i| calm_gammas.get(i).copied().unwrap_or(0.0))
+                .collect();
+            let grid = splat_atom_scalar_field(pcell, &positions[..n], &weights, dims, 0.85);
+            extract_isosurface_marching_tetrahedra(pcell, &grid, iso_level.max(0.25))
         }
-    });
-
-    let vol = if cell.volume_a3 > 1.0 {
-        cell.volume_a3
-    } else {
-        (4.0 / 3.0) * std::f64::consts::PI * r_max.powi(3)
-    };
-    let rho = (n as f64) / vol;
-    let mut g_total = Vec::with_capacity(bins);
-    let mut running_cn = Vec::with_capacity(bins);
-    let mut cum_neighbors = 0.0_f64;
-    let mut first_peak_r_a = 0.0_f64;
-    let mut first_peak_g = 0.0_f64;
-
-    for (k, &c) in counts.iter().enumerate() {
-        let r_lo = (k as f64) * dr;
-        let r_hi = r_lo + dr;
-        let shell_vol = (4.0 / 3.0) * std::f64::consts::PI * (r_hi.powi(3) - r_lo.powi(3));
-        let avg_neighbors = c / (n as f64);
-        cum_neighbors += avg_neighbors;
-        let ideal = (rho * shell_vol).max(1e-12);
-        let g = avg_neighbors / ideal;
-        if g > first_peak_g && r_centers_a[k] <= 4.2 {
-            first_peak_g = g;
-            first_peak_r_a = r_centers_a[k];
+        IsosurfaceMode::T4Cloud => {
+            let mut peak_t4 = 0.0_f32;
+            let raw_mags: Vec<f32> = (0..n)
+                .map(|i| {
+                    let df = t4_dfs.get(i).copied().unwrap_or([0.0; 3]);
+                    let m = (df[0] * df[0] + df[1] * df[1] + df[2] * df[2]).sqrt();
+                    peak_t4 = peak_t4.max(m);
+                    m
+                })
+                .collect();
+            if peak_t4 <= 1e-6 {
+                return IsosurfaceMesh::default();
+            }
+            let weights: Vec<f32> = raw_mags.into_iter().map(|m| (m / peak_t4) * 2.0).collect();
+            let grid = splat_atom_scalar_field(pcell, &positions[..n], &weights, dims, 0.85);
+            extract_isosurface_marching_tetrahedra(
+                pcell,
+                &grid,
+                (iso_level * 0.45).clamp(0.20, 1.60),
+            )
         }
-        g_total.push(g);
-        running_cn.push(cum_neighbors);
-    }
-
-    RdfCurve {
-        r_centers_a,
-        g_total,
-        running_cn,
-        first_peak_r_a,
-        first_peak_g,
-        zbl_floor_a: 0.95,
+        IsosurfaceMode::IonPercolation => {
+            let mut mobile_mask: Vec<bool> = atomic_numbers[..n]
+                .iter()
+                .map(|&z| matches!(z, 1 | 3 | 9 | 11))
+                .collect();
+            if let Some(arch) = archive {
+                let frames = &arch.inner.active_frames;
+                if !frames.is_empty() {
+                    if !mobile_mask.iter().any(|&b| b) {
+                        let first_pos = arch.inner.resolved_keyframe_positions(frames, 0);
+                        let last_pos = arch
+                            .inner
+                            .resolved_keyframe_positions(frames, frames.len() - 1);
+                        let mut ranked: Vec<(f32, usize)> =
+                            (0..n.min(first_pos.len()).min(last_pos.len()))
+                                .map(|i| (dist3(first_pos[i], last_pos[i]), i))
+                                .collect();
+                        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                        for (_, idx) in ranked.into_iter().take(10) {
+                            mobile_mask[idx] = true;
+                        }
+                    }
+                    let stride = (frames.len() / 16).max(1);
+                    let mut owned_frames: Vec<(lupine_atomistic::PeriodicCell, Vec<[f32; 3]>)> =
+                        Vec::new();
+                    let mut kf_idx = 0_usize;
+                    while kf_idx < frames.len() {
+                        let kf_cell = frames[kf_idx].cell.unwrap_or(arch.cell0);
+                        let kf_pos = arch.inner.resolved_keyframe_positions(frames, kf_idx);
+                        let fc = build_periodic_cell(Some(&kf_cell), arch.header.pbc_mask, &kf_pos);
+                        owned_frames.push((fc, kf_pos));
+                        kf_idx += stride;
+                    }
+                    let frame_refs: Vec<(&lupine_atomistic::PeriodicCell, &[[f32; 3]])> =
+                        owned_frames
+                            .iter()
+                            .map(|(c, pts)| (c, pts.as_slice()))
+                            .collect();
+                    let grid = splat_ion_percolation_density(&frame_refs, &mobile_mask, dims, 0.78);
+                    let peak = grid.max_value();
+                    if peak <= 1e-5 {
+                        return IsosurfaceMesh::default();
+                    }
+                    let level = (peak * (iso_level * 0.22).clamp(0.14, 0.72)).max(0.08);
+                    return extract_isosurface_marching_tetrahedra(pcell, &grid, level);
+                }
+            }
+            if !mobile_mask.iter().any(|&b| b) {
+                mobile_mask.fill(true);
+            }
+            let single = [(pcell, &positions[..n])];
+            let grid = splat_ion_percolation_density(&single, &mobile_mask, dims, 0.78);
+            extract_isosurface_marching_tetrahedra(pcell, &grid, 0.35)
+        }
     }
 }
 
@@ -3761,7 +3464,7 @@ mod tests {
         let phases_fcc = classify_crystal_phases(&cu_cell, &cu_pos);
         assert!(phases_fcc.iter().all(|&p| p == CrystalPhase::Fcc));
 
-        let rdf = compute_rdf_curve(&cu_cell, &cu_pos, 5.5, 64);
+        let rdf = compute_rdf_curve(&cu_cell, &cu_z, &cu_pos, 5.5, 64);
         assert!((rdf.first_peak_r_a - 2.556).abs() < 0.14);
 
         // 2. 3x3x3 BCC Fe supercell (54 atoms, a = 2.866 A): create <110> split dumbbell at site 0
@@ -3810,12 +3513,26 @@ mod tests {
             [0.2, 2.0, 6.5], // 90 deg dihedral
         ];
         let pair_m = measure_pair_mic(&skew_cell, &metro_pts, 0, 1).expect("pair");
-        assert!(pair_m.crosses_pbc);
+        assert_ne!(pair_m.image_shift, [0, 0, 0]);
         assert!((pair_m.distance_a - 0.5).abs() < 1e-5);
         let ang_m = measure_angle_mic(&skew_cell, &metro_pts, 1, 0, 2).expect("angle");
         assert!((ang_m.angle_deg - 90.0).abs() < 1e-4);
         let dih_m = measure_dihedral_mic(&skew_cell, &metro_pts, 1, 0, 2, 3).expect("dihedral");
         assert!((dih_m.dihedral_deg.abs() - 90.0).abs() < 1e-4);
+
+        let calm_weights = vec![2.4_f32; 4];
+        let iso_mesh = extract_observatory_isosurface_mesh(
+            IsosurfaceMode::CalmEnvelope,
+            1.1,
+            None,
+            &skew_cell,
+            &[3, 15, 16, 17],
+            &metro_pts,
+            &calm_weights,
+            &[],
+            [12, 12, 12],
+        );
+        assert!(!iso_mesh.triangles.is_empty());
 
         // 4. Hermite MIC fractional-step unwrapping across periodic boundary (x: 9.8 -> 0.2 in L = 10.0)
         let sha = "10e054f19a025e70cc3a716900112233445566778899aabbccddeeff00112233";

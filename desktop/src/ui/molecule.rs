@@ -20,17 +20,18 @@ use crate::{
     desk::{Desk, Series},
     geometry::CurvaturePrecision,
     molecule::{
-        BulkFilterMode, CALM_GAMMA_LOCK_THRESHOLD, CLOSE_CONTACT_CHORD_THRESHOLD_A, CameraPreset,
-        ClipHklMode, ClosestMicContact, ColormapMode, CrystalPhase, DefectRole, DualArmSnapshot,
-        IsosurfaceMode, LptrajArchive, LupiSceneSource, MetalShearScene, PeriodicBond,
-        ProjectedPoint, RedactedInvariantSnapshot, ResolvedSimulatorTrajectory, SelectedAtomHud,
-        StageCompareMode, StageProjector, SupercellMode, UNIT_CELL_EDGES, VacancySite,
-        analyze_wigner_seitz, arcball_drag_quat, auto_stage_compare_mode, build_periodic_cell,
-        classify_crystal_phases, compute_histogram_16, compute_rdf_curve, defect_role_color, dist3,
-        dot3, element_info, encode_base64, encode_lupi_live_deep_link, expand_periodic_supercell,
+        BulkFilterMode, CALM_GAMMA_LOCK_THRESHOLD, CLOSE_CONTACT_CHORD_THRESHOLD_A,
+        CRYSTAL_PHASES_ALL, CameraPreset, ClipHklMode, ClosestMicContact, ColormapMode, DefectRole,
+        DualArmSnapshot, IsosurfaceMode, LptrajArchive, LupiSceneSource, MetalShearScene,
+        PeriodicBond, ProjectedPoint, RedactedInvariantSnapshot, ResolvedSimulatorTrajectory,
+        SelectedAtomHud, StageCompareMode, StageProjector, SupercellMode, UNIT_CELL_EDGES,
+        VacancySite, analyze_wigner_seitz, arcball_drag_quat, auto_stage_compare_mode,
+        build_periodic_cell, classify_crystal_phases, compute_histogram_16, compute_rdf_curve,
+        crystal_phase_color, defect_role_color, dist3, dot3, element_info, encode_base64,
+        encode_lupi_live_deep_link, expand_periodic_supercell, extract_observatory_isosurface_mesh,
         map_observatory_colormap, measure_angle_mic, measure_dihedral_mic, measure_pair_mic,
-        quat_rotate_vec3, resolve_simulator_trajectory, sample_ion_percolation_waypoints,
-        unit_cell_vertices,
+        quat_rotate_vec3, rdf_first_peak_g, resolve_simulator_trajectory,
+        sample_ion_percolation_waypoints, unit_cell_vertices,
     },
     simulator::{LiteraturePreset, SimulatorComparison, SimulatorSourceKind},
 };
@@ -963,7 +964,11 @@ fn metrology_and_rdf_hud(desk: Desk, mol: MoleculeUiState) -> AnyElement {
             if measured.len() >= 2
                 && let Some(pm) = measure_pair_mic(&pcell, &snap.active_pos, measured[0], measured[1])
             {
-                let pbc_tag = if pm.crosses_pbc { " (MIC PBC)" } else { "" };
+                let pbc_tag = if pm.image_shift != [0, 0, 0] {
+                    " (MIC PBC)"
+                } else {
+                    ""
+                };
                 parts.push(format!(
                     "r({}–{}) = {:.3} Å{pbc_tag}",
                     atom_tag(pm.i),
@@ -1008,7 +1013,7 @@ fn metrology_and_rdf_hud(desk: Desk, mol: MoleculeUiState) -> AnyElement {
                 )));
             }
             if show_rdf {
-                let rdf = compute_rdf_curve(&pcell, &snap.active_pos, 5.8, 48);
+                let rdf = compute_rdf_curve(&pcell, &snap.atomic_numbers, &snap.active_pos, 5.8, 48);
                 let cn_at_35 = rdf
                     .r_centers_a
                     .iter()
@@ -1017,53 +1022,55 @@ fn metrology_and_rdf_hud(desk: Desk, mol: MoleculeUiState) -> AnyElement {
                     .map_or(0.0, |(_, &cn)| cn);
                 parts.push(format!(
                     "g(r) r₁ = {:.2} Å (peak {:.1} · CN ≤ 3.3Å: {:.1} · ZBL floor {:.2} Å)",
-                    rdf.first_peak_r_a, rdf.first_peak_g, cn_at_35, rdf.zbl_floor_a
+                    rdf.first_peak_r_a,
+                    rdf_first_peak_g(&rdf),
+                    cn_at_35,
+                    rdf.zbl_floor_a
                 ));
             }
             (!parts.is_empty()).then(|| parts.join("   ·   "))
         })?;
 
         Some(
-            row()
-                .justify_between()
-                .flex_wrap()
-                .gap(px(8.0))
+            view()
+                .gap(px(3.5))
                 .bg(rgb(0x0e3439))
                 .border_1()
                 .border_color(AQUA.alpha(0.65))
                 .rounded(px(8.0))
                 .px(px(11.0))
-                .py(px(5.5))
+                .py(px(6.0))
                 .child(
                     row()
-                        .gap(px(8.0))
+                        .justify_between()
                         .flex_wrap()
+                        .gap(px(8.0))
                         .child(caption("METROLOGY & g(r)", AQUA))
-                        .child(body(summary, 11.8, ON_NIGHT).tabular_nums()),
+                        .child(
+                            row()
+                                .gap(px(6.0))
+                                .child((!measured.is_empty()).then(|| {
+                                    press("Clear measured atoms", move || {
+                                        mol.measured_atoms.set(Vec::new())
+                                    })
+                                    .px(px(6.5))
+                                    .py(px(2.0))
+                                    .rounded(px(5.0))
+                                    .hover(|s| s.bg(rgb(0x1b4c51)))
+                                    .child(strong(
+                                        "Clear tuple ×",
+                                        11.0,
+                                        FAINT,
+                                    ))
+                                }))
+                                .child(body(
+                                    "Shift+Click atoms for r_ij / θ_ijk / φ_ijkl",
+                                    11.0,
+                                    FAINT,
+                                )),
+                        ),
                 )
-                .child(
-                    row()
-                        .gap(px(6.0))
-                        .child((!measured.is_empty()).then(|| {
-                            press("Clear measured atoms", move || {
-                                mol.measured_atoms.set(Vec::new())
-                            })
-                            .px(px(6.5))
-                            .py(px(2.0))
-                            .rounded(px(5.0))
-                            .hover(|s| s.bg(rgb(0x1b4c51)))
-                            .child(strong(
-                                "Clear tuple ×",
-                                11.0,
-                                FAINT,
-                            ))
-                        }))
-                        .child(body(
-                            "Shift+Click atoms for r_ij / θ_ijk / φ_ijkl",
-                            11.0,
-                            FAINT,
-                        )),
-                ),
+                .child(body(summary, 11.8, ON_NIGHT).tabular_nums()),
         )
     })
 }
@@ -2647,6 +2654,77 @@ fn draw_25d_contour_envelopes(
     }
 }
 
+fn draw_projected_isosurface_mesh(
+    mut p: Painter,
+    proj: StageProjector,
+    mode: IsosurfaceMode,
+    mesh: &crate::molecule::IsosurfaceMesh,
+    clip_plane: Option<([f32; 3], f32, f32)>,
+) -> Painter {
+    if mode == IsosurfaceMode::Off || mesh.triangles.is_empty() {
+        return p;
+    }
+    let base_col = match mode {
+        IsosurfaceMode::CalmEnvelope => APRICOT,
+        IsosurfaceMode::T4Cloud => rgb(0xf57d15),
+        IsosurfaceMode::IonPercolation => AQUA,
+        IsosurfaceMode::Off => return p,
+    };
+    let mut facets: Vec<(f32, [ProjectedPoint; 3], f32)> =
+        Vec::with_capacity(mesh.triangles.len().min(480));
+    let stride = (mesh.triangles.len() / 480).max(1);
+    for tri in mesh.triangles.iter().step_by(stride) {
+        let (Some(&v0), Some(&v1), Some(&v2)) = (
+            mesh.vertices.get(tri[0] as usize),
+            mesh.vertices.get(tri[1] as usize),
+            mesh.vertices.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        let cx = (v0[0] + v1[0] + v2[0]) / 3.0;
+        let cy = (v0[1] + v1[1] + v2[1]) / 3.0;
+        let cz = (v0[2] + v1[2] + v2[2]) / 3.0;
+        if let Some((n_hat, d_plane, slab)) = clip_plane {
+            let sd = dot3([cx, cy, cz], n_hat) - d_plane;
+            if sd > 0.10 || (slab > 0.0 && sd < -(slab + 0.10)) {
+                continue;
+            }
+        }
+        let nrm = mesh
+            .normals
+            .get(tri[0] as usize)
+            .copied()
+            .unwrap_or([0.0, 0.0, 1.0]);
+        let cam_n = quat_rotate_vec3(proj.camera_quat, nrm);
+        let fresnel = (1.0 - cam_n[2].abs()).clamp(0.15, 1.0);
+        let p0 = proj.project(v0);
+        let p1 = proj.project(v1);
+        let p2 = proj.project(v2);
+        let avg_depth = (p0.depth + p1.depth + p2.depth) / 3.0;
+        facets.push((avg_depth, [p0, p1, p2], fresnel));
+    }
+    facets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, [p0, p1, p2], fresnel) in facets {
+        p = p
+            .fill_color(base_col.alpha(0.05 + 0.11 * fresnel))
+            .begin_path()
+            .move_to(p0.x, p0.y)
+            .line_to(p1.x, p1.y)
+            .line_to(p2.x, p2.y)
+            .close_path()
+            .fill()
+            .stroke_color(base_col.alpha(0.14 + 0.22 * fresnel))
+            .line_width(0.65)
+            .begin_path()
+            .move_to(p0.x, p0.y)
+            .line_to(p1.x, p1.y)
+            .line_to(p2.x, p2.y)
+            .close_path()
+            .stroke();
+    }
+    p
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_observatory_pane(
     mut p: Painter,
@@ -2721,7 +2799,7 @@ fn draw_observatory_pane(
         }
     };
 
-    // 0. 2.5D Projected Contour Envelopes (CALM γ / |ΔF_T4| / Ion Percolation)
+    // 0. 2.5D Projected Contour Envelopes & Marching-Tetrahedra Mesh (CALM γ / |ΔF_T4| / Ion Percolation)
     p = draw_25d_contour_envelopes(
         p,
         proj,
@@ -2733,6 +2811,20 @@ fn draw_observatory_pane(
         obs.percolation_tracks,
         obs.clip_plane,
     );
+    if !dragging && isosurface_mode != IsosurfaceMode::Off && n <= 512 {
+        let iso_mesh = extract_observatory_isosurface_mesh(
+            isosurface_mode,
+            isosurface_level,
+            None,
+            &obs.pcell,
+            &atomic_numbers[..n],
+            &positions[..n],
+            calm_gammas.unwrap_or(&[]),
+            t4_vectors.unwrap_or(&[]),
+            [14, 14, 14],
+        );
+        p = draw_projected_isosurface_mesh(p, proj, isosurface_mode, &iso_mesh, obs.clip_plane);
+    }
 
     let projected: Vec<ProjectedPoint> =
         positions[..n].iter().map(|&pt| proj.project(pt)).collect();
@@ -3402,10 +3494,10 @@ fn draw_colorbar_hud(
     match mode {
         ColormapMode::CrystalPhase => {
             let sw_w = (card_w - 18.0) / 6.0;
-            for (k, ph) in CrystalPhase::ALL.into_iter().enumerate() {
+            for (k, ph) in CRYSTAL_PHASES_ALL.into_iter().enumerate() {
                 let sx = bx + 9.0 + (k as f32) * sw_w;
                 p = p
-                    .fill_color(ph.color())
+                    .fill_color(crystal_phase_color(ph))
                     .fill_rect(sx, by + 23.0, sw_w - 2.0, 12.0)
                     .font("600 8.5px system-ui")
                     .fill_color(ON_NIGHT)
@@ -3490,13 +3582,14 @@ fn draw_rdf_inset_hud(
     w: f32,
     h: f32,
     pcell: &lupine_atomistic::PeriodicCell,
+    atomic_numbers: &[u8],
     positions: &[[f32; 3]],
     r_min_opt: Option<f32>,
 ) -> Painter {
     if w < 250.0 || h < 150.0 || positions.len() < 2 {
         return p;
     }
-    let rdf = compute_rdf_curve(pcell, positions, 5.8, 44);
+    let rdf = compute_rdf_curve(pcell, atomic_numbers, positions, 5.8, 44);
     let box_w = 196.0_f32;
     let box_h = 84.0_f32;
     let bx = 54.0_f32;
@@ -3520,10 +3613,11 @@ fn draw_rdf_inset_hud(
     let y_base = by + box_h - 17.0;
     let plot_h = 44.0_f32;
     let r_max = 5.8_f32;
-    let peak_g = rdf.first_peak_g.max(1.5) as f32;
+    let peak_g = rdf_first_peak_g(&rdf).max(1.5) as f32;
 
-    // ZBL 0.95 A nuclear-overlap floor marker
-    let xzbl = x0 + (x1 - x0) * (0.95 / r_max);
+    // Species-aware ZBL nuclear-overlap floor marker
+    let zbl_a = (rdf.zbl_floor_a as f32).clamp(0.40, 2.20);
+    let xzbl = x0 + (x1 - x0) * (zbl_a / r_max);
     p = p
         .stroke_color(RUST.alpha(0.85))
         .line_width(1.2)
@@ -3568,6 +3662,7 @@ fn draw_rdf_inset_hud(
     p = p.stroke_color(AQUA).line_width(1.8).stroke();
 
     let hdr = format!("LIVE g(r) RDF · r₁ = {:.2} Å", rdf.first_peak_r_a);
+    let zbl_lbl = format!("{zbl_a:.2}Å ZBL");
     p.font("600 9.6px system-ui")
         .fill_color(LIME)
         .text_align(TextAlign::Left)
@@ -3575,7 +3670,7 @@ fn draw_rdf_inset_hud(
         .fill_text(&hdr, bx + 9.0, by + 11.0)
         .font("500 8.8px system-ui")
         .fill_color(FAINT)
-        .fill_text("0.95Å ZBL", xzbl + 2.0, by + box_h - 8.0)
+        .fill_text(&zbl_lbl, xzbl + 2.0, by + box_h - 8.0)
         .text_align(TextAlign::Right)
         .fill_text("5.8 Å", x1, by + box_h - 8.0)
 }
@@ -3891,6 +3986,7 @@ fn draw_simulator_snapshot_canvas(
                     w,
                     h,
                     &obs_right.pcell,
+                    &snap.atomic_numbers,
                     &snap.active_pos,
                     snap.active_mic_contact.map(|c| c.dist_a),
                 );
@@ -3968,6 +4064,7 @@ fn draw_simulator_snapshot_canvas(
                     w,
                     h,
                     &obs.pcell,
+                    &snap.atomic_numbers,
                     &snap.active_pos,
                     mic_chord.map(|c| c.dist_a),
                 );
@@ -4403,6 +4500,7 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
                         ),
                 ),
         )
+        .child(transport_control_bar(desk))
         .child(
             view()
                 .h(px(360.0))
@@ -4413,7 +4511,6 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
                 .border_color(rgb(0x204c51))
                 .child(simulator_viewport_host(desk, mol)),
         )
-        .child(transport_control_bar(desk))
         .child(atom_info_hud(mol))
         .child(metrology_and_rdf_hud(desk, mol))
         .child(
