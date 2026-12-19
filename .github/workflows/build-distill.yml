@@ -78,6 +78,8 @@ jobs:
           cargo test --release -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl
 
       - name: Run real-LAMMPS serve-ipi integration gate
+        env:
+          LUPINE_REQUIRE_REAL_LAMMPS: "1"
         run: |
           cargo test --release -p lupine-distill --test serve_ipi_lammps_cli -- --nocapture
 
