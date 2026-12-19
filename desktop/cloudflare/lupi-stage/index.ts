@@ -30,7 +30,7 @@ import {
   fetchCachedLpt1,
   verifyLpt1InitialSha,
   type Lpt1Trajectory,
-} from './lpt1.ts';
+} from './lptraj.ts';
 import {
   buildDimerStageScene,
   buildLpt1StageScene,
@@ -2284,4 +2284,4 @@ export function registerLupiStage(player: NshPlayer): void {
 }
 
 export { installLupineGlobalFileDrop, encodeBase64Bytes, parseOnSiteLoopbackSpec, sampleLpt1HermiteAtStep };
-export { decodeLpt1, sampleLpt1AtStep, verifyLpt1InitialSha } from './lpt1.ts';
+export { decodeLpt1, sampleLpt1AtStep, verifyLpt1InitialSha } from './lptraj.ts';

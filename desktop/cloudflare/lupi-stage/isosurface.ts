@@ -13,7 +13,7 @@ import {
   pbcBitsToMask,
   type TriclinicCell,
 } from './chemistry.ts';
-import { sampleLpt1AtStep, type Lpt1Trajectory } from './lpt1.ts';
+import { sampleLpt1AtStep, type Lpt1Trajectory } from './lptraj.ts';
 import type { IsosurfaceMode } from './types.ts';
 
 export interface TriclinicVolumeGrid {

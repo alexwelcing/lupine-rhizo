@@ -57,7 +57,7 @@ import {
   type Lpt1Keyframe,
   type Lpt1Trajectory,
   type SampledLpt1Frame,
-} from './lpt1.ts';
+} from './lptraj.ts';
 import {
   PALETTE,
   type BulkFilterMode,
