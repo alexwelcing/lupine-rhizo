@@ -87,6 +87,7 @@ struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum Commands {
     /// Generate 0600-permissioned `lptenant_...` tokens and SHA-256 Worker secret JSON.
     GenTenantConfig {
@@ -571,15 +572,34 @@ enum Commands {
         #[arg(required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
-    /// Zero-Python in-flight `i-PI` UNIX/TCP socket pre-commit split router, built-in `LJ+ZBL`/`Morse+ZBL` evaluator, and bidirectional loopback WebSocket cockpit.
+    /// Pre-commit `i-PI` proxy: an `i-PI` client toward the integrator (i-PI, ASE `SocketIOCalculator`)
+    /// and an `i-PI` server toward force engines (LAMMPS `fix ipi`, CP2K `&DRIVER`, QE `--ipi`,
+    /// ASE `SocketClient`). Every `POSDATA` is checked (MIC `r_min`, CALM γ) before an engine is chosen.
+    /// With no engine flags it is a plain `i-PI` client driver using the built-in `LJ+ZBL`/`Morse+ZBL`.
+    ///
+    /// UNIX socket arguments follow i-PI/ASE/LAMMPS naming: a bare `NAME` means `/tmp/ipi_NAME`
+    /// (LAMMPS `fix 1 all ipi NAME 31415 unix` dials exactly that); a value containing `/` is a path.
     ServeIpi {
         #[command(flatten)]
         auth: AuthArgs,
-        /// UNIX domain socket path for `i-PI` simulator clients (e.g. `/tmp/lupine_ipi.sock`).
-        #[arg(long)]
-        unix: Option<PathBuf>,
-        /// TCP listen address for `i-PI` simulator clients (e.g. `127.0.0.1:31415`).
-        #[arg(long)]
+        /// Integrator's `i-PI` UNIX socket to connect to: `NAME` (-> `/tmp/ipi_NAME`, as in i-PI
+        /// `<ffsocket mode="unix"><address>NAME</address>` or ASE `SocketIOCalculator(unixsocket="NAME")`) or a path.
+        #[arg(long, value_name = "NAME|PATH")]
+        integrator_unix: Option<String>,
+        /// Integrator's `i-PI` TCP address to connect to (`HOST:PORT`).
+        #[arg(long, value_name = "HOST:PORT")]
+        integrator_tcp: Option<String>,
+        /// Seconds to keep retrying the integrator connection (start i-PI / ASE first).
+        #[arg(long, default_value_t = ipi_driver::DEFAULT_INTEGRATOR_WAIT_SECONDS)]
+        integrator_wait_seconds: u64,
+        /// Seconds to wait for an engine to connect the first time a frame is routed to it.
+        #[arg(long, default_value_t = ipi_driver::DEFAULT_ENGINE_ACCEPT_SECONDS)]
+        engine_accept_seconds: u64,
+        /// Removed: serve-ipi now connects to the integrator. Use --integrator-unix / --fast-unix.
+        #[arg(long, hide = true)]
+        unix: Option<String>,
+        /// Removed: serve-ipi now connects to the integrator. Use --integrator-tcp / --fast-tcp.
+        #[arg(long, hide = true)]
         tcp: Option<String>,
         /// Optional comma- or whitespace-separated chemical species list (e.g. `Cu,Zr` or `Cu`).
         #[arg(long)]
@@ -604,19 +624,19 @@ enum Commands {
             default_value_t = byo_trajectory::DEFAULT_MIN_PAIR_DISTANCE_A
         )]
         min_distance_a: f64,
-        /// Optional upstream fast `i-PI` evaluator UNIX domain socket.
-        #[arg(long)]
-        fast_unix: Option<PathBuf>,
-        /// Optional upstream fast `i-PI` evaluator TCP address (`HOST:PORT`).
-        #[arg(long)]
+        /// Listen here for the fast force engine (`NAME` -> `/tmp/ipi_NAME`, or a path); serve-ipi is its i-PI server.
+        #[arg(long, value_name = "NAME|PATH")]
+        fast_unix: Option<String>,
+        /// Listen here (`HOST:PORT`) for the fast force engine over TCP.
+        #[arg(long, value_name = "HOST:PORT")]
         fast_tcp: Option<String>,
-        /// Optional upstream certified FP64/DFT `i-PI` evaluator UNIX domain socket.
-        #[arg(long)]
-        certified_unix: Option<PathBuf>,
-        /// Optional upstream certified FP64/DFT `i-PI` evaluator TCP address (`HOST:PORT`).
-        #[arg(long)]
+        /// Listen here for the certified engine (DFT / FP64) that receives OOD and core-overlap frames.
+        #[arg(long, value_name = "NAME|PATH")]
+        certified_unix: Option<String>,
+        /// Listen here (`HOST:PORT`) for the certified engine over TCP.
+        #[arg(long, value_name = "HOST:PORT")]
         certified_tcp: Option<String>,
-        /// Built-in pure-Rust potential (`lj-zbl` or `morse-zbl`) used when upstream sockets are omitted.
+        /// Built-in pure-Rust potential (`lj-zbl` or `morse-zbl`) used for any lane without an engine.
         #[arg(
             long,
             value_enum,
@@ -664,7 +684,8 @@ enum Commands {
         /// Step interval between live Cloudflare checkpoints when `--stream-live` is active.
         #[arg(long, default_value_t = 5)]
         stream_every_steps: usize,
-        /// Spawn a supervised multi-rank MPI / SLURM simulator process group (`-- <CMD...>`) after binding the `i-PI` socket.
+        /// Spawn a supervised `-pgid` process group (`-- <CMD...>`, e.g. the engine) after the engine sockets are bound
+        /// and before connecting to the integrator. The child sees `LUPINE_IPI_FAST_NAME` / `_UNIX` / `_TCP_PORT` etc.
         #[arg(long, default_value_t = false)]
         spawn: bool,
         /// Grace period in seconds between `SIGTERM` and `SIGKILL` across the `-pgid` child process group.
@@ -2695,6 +2716,10 @@ async fn run_async(cli: Cli) -> Result<()> {
         }
         Commands::ServeIpi {
             auth,
+            integrator_unix,
+            integrator_tcp,
+            integrator_wait_seconds,
+            engine_accept_seconds,
             unix,
             tcp,
             species,
@@ -2725,29 +2750,41 @@ async fn run_async(cli: Cli) -> Result<()> {
             kill_grace_seconds,
             command,
         } => {
-            if spawn && command.is_empty() {
-                bail!("--spawn requires a child simulator command after `--`");
+            if unix.is_some() || tcp.is_some() {
+                bail!(
+                    "serve-ipi no longer listens for a simulator on --unix/--tcp. In i-PI the integrator \
+                     (i-PI, ASE SocketIOCalculator) is the server: point serve-ipi at it with \
+                     --integrator-unix NAME or --integrator-tcp HOST:PORT, and let engines such as \
+                     LAMMPS `fix 1 all ipi lupine 31415 unix` connect to --fast-unix lupine"
+                );
             }
-            let fast_endpoint = match (fast_unix, fast_tcp) {
-                (Some(_), Some(_)) => bail!("pass either --fast-unix or --fast-tcp, not both"),
-                #[cfg(unix)]
-                (Some(p), None) => Some(ipi_driver::IpiEndpointSpec::Unix(p)),
-                #[cfg(not(unix))]
-                (Some(_), None) => bail!("--fast-unix is only supported on Unix platforms"),
-                (None, Some(a)) => Some(ipi_driver::IpiEndpointSpec::Tcp(a)),
-                (None, None) => None,
-            };
-            let certified_endpoint = match (certified_unix, certified_tcp) {
-                (Some(_), Some(_)) => {
-                    bail!("pass either --certified-unix or --certified-tcp, not both")
-                }
-                #[cfg(unix)]
-                (Some(p), None) => Some(ipi_driver::IpiEndpointSpec::Unix(p)),
-                #[cfg(not(unix))]
-                (Some(_), None) => bail!("--certified-unix is only supported on Unix platforms"),
-                (None, Some(a)) => Some(ipi_driver::IpiEndpointSpec::Tcp(a)),
-                (None, None) => None,
-            };
+            if spawn && command.is_empty() {
+                bail!("--spawn requires a child command after `--`");
+            }
+            if !spawn && !command.is_empty() {
+                bail!("a trailing command was given without --spawn");
+            }
+            let integrator = ipi_driver::IpiEndpointSpec::from_flag_pair(
+                "integrator",
+                integrator_unix.as_deref(),
+                integrator_tcp.as_deref(),
+            )?;
+            if integrator.is_none() {
+                bail!(
+                    "serve-ipi needs --integrator-unix NAME|PATH or --integrator-tcp HOST:PORT \
+                     (the i-PI server run by i-PI or ASE SocketIOCalculator)"
+                );
+            }
+            let fast_endpoint = ipi_driver::IpiEndpointSpec::from_flag_pair(
+                "fast",
+                fast_unix.as_deref(),
+                fast_tcp.as_deref(),
+            )?;
+            let certified_endpoint = ipi_driver::IpiEndpointSpec::from_flag_pair(
+                "certified",
+                certified_unix.as_deref(),
+                certified_tcp.as_deref(),
+            )?;
 
             let mut ws_server = match on_site_ws.as_deref() {
                 Some(addr) => {
@@ -2765,8 +2802,9 @@ async fn run_async(cli: Cli) -> Result<()> {
             }
 
             let serve_cfg = ipi_driver::ServeIpiConfig {
-                unix_socket: unix,
-                tcp_addr: tcp,
+                integrator,
+                integrator_wait_seconds,
+                engine_accept_seconds,
                 species_spec: species,
                 template_path: template,
                 calm_model_path: calm_model,
@@ -3825,8 +3863,10 @@ mod tests {
         let cli_parsed = Cli::try_parse_from([
             "lupinectl",
             "serve-ipi",
-            "--unix",
-            "/tmp/lupine_ipi.sock",
+            "--integrator-unix",
+            "ipi_md",
+            "--fast-unix",
+            "lupine",
             "--species",
             "Cu,Zr",
             "--tau-refuse",
@@ -3853,6 +3893,8 @@ mod tests {
         .expect("serve-ipi CLI flags must parse cleanly");
         match cli_parsed.command {
             Commands::ServeIpi {
+                integrator_unix,
+                fast_unix,
                 calm_gamma_limit,
                 builtin_potential,
                 kill_grace_seconds,
@@ -3860,6 +3902,8 @@ mod tests {
                 command,
                 ..
             } => {
+                assert_eq!(integrator_unix.as_deref(), Some("ipi_md"));
+                assert_eq!(fast_unix.as_deref(), Some("lupine"));
                 assert!((calm_gamma_limit - 2.35).abs() < 1e-9);
                 assert_eq!(builtin_potential, ipi_driver::BuiltinIpiPotential::LjZbl);
                 assert_eq!(kill_grace_seconds, 4);
@@ -3869,80 +3913,175 @@ mod tests {
             other => panic!("expected ServeIpi, got {other:?}"),
         }
 
-        // End-to-end `serve-ipi` with `--spawn` spawning a background rank grandchild (`sleep 30`),
-        // driving 2 steps over the UNIX socket (1 safe + 1 core-overlap `zbl_shield`), and proving
-        // the spawned background grandchild is cleanly reaped with 0 orphans upon completion!
+        // Legacy role-inverted `--unix` flag must fail closed with clear topology guidance.
+        let legacy_cli = Cli::try_parse_from([
+            "lupinectl",
+            "serve-ipi",
+            "--unix",
+            "/tmp/lupine_ipi.sock",
+            "--species",
+            "Cu",
+        ])
+        .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let legacy_err = rt.block_on(run_async(legacy_cli)).unwrap_err().to_string();
+        assert!(
+            legacy_err.contains("--integrator-unix") && legacy_err.contains("--fast-unix"),
+            "unexpected legacy error: {legacy_err}"
+        );
+
+        // End-to-end `serve-ipi`:
+        // - Integrator i-PI SERVER listens on `integrator_sock` and drives 2 steps (Step 0 safe
+        //   `fast`, Step 1 core-overlap `zbl_shield` bypassing the fast engine).
+        // - `--fast-unix <bare_name>` binds `/tmp/ipi_<bare_name>` BEFORE `--spawn` starts; the
+        //   spawned shell verifies `test -S "$LUPINE_IPI_FAST_UNIX"` immediately without sleeping,
+        //   records `$LUPINE_IPI_FAST_NAME`, and spawns a `sleep 30` grandchild rank.
+        // - A stock-role engine CLIENT connects to `/tmp/ipi_<bare_name>`, reads `STATUS`, and
+        //   serves Step 0 `FORCEREADY`.
         let scratch = TestScratchDir::new("lupinectl-serve-ipi-e2e");
-        let sock_path = scratch.path.join("guard_e2e.sock");
+        let integrator_sock = scratch.path.join("integrator_e2e.sock");
+        let bare_fast = format!(
+            "lupine_cli_{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..10]
+        );
+        let fast_sock_path = PathBuf::from(format!("/tmp/ipi_{bare_fast}"));
+        let _ = fs::remove_file(&fast_sock_path);
         let relabel_dir = scratch.path.join("relabels_e2e");
         let out_json = scratch.path.join("ipi_e2e.lupine.json");
         let out_lptraj = scratch.path.join("ipi_e2e.lptraj");
         let bg_pid_path = scratch.path.join("bg_rank.pid");
+        let env_name_path = scratch.path.join("fast_name.txt");
 
-        let sock_for_client = sock_path.clone();
-        let client_thr = std::thread::spawn(move || {
+        let integrator_listener = std::os::unix::net::UnixListener::bind(&integrator_sock).unwrap();
+        let integrator_thr = std::thread::spawn(move || {
+            use std::io::Write as _;
+            let (mut conn, _) = integrator_listener.accept().unwrap();
+            let cell = [7.2_f64, 0.0, 0.0, 0.0, 7.2, 0.0, 0.0, 0.0, 7.2];
+
+            let drive_step = |s: &mut std::os::unix::net::UnixStream, pts: &[[f64; 3]]| -> String {
+                lupine_protocol::IpiHeader::Status.write_to(s).unwrap();
+                s.flush().unwrap();
+                let st = lupine_protocol::IpiHeader::read_from(s).unwrap().unwrap();
+                if st == lupine_protocol::IpiHeader::NeedInit {
+                    lupine_protocol::IpiInitPacket::from_utf8(0, r#"{"species":["Cu","Zr"]}"#)
+                        .write_message(s)
+                        .unwrap();
+                    s.flush().unwrap();
+                    lupine_protocol::IpiHeader::Status.write_to(s).unwrap();
+                    s.flush().unwrap();
+                    assert_eq!(
+                        lupine_protocol::IpiHeader::read_from(s).unwrap(),
+                        Some(lupine_protocol::IpiHeader::Ready)
+                    );
+                } else {
+                    assert_eq!(st, lupine_protocol::IpiHeader::Ready);
+                }
+                lupine_protocol::IpiPosData::from_row_major_angstrom(&cell, pts)
+                    .write_message(s)
+                    .unwrap();
+                s.flush().unwrap();
+                lupine_protocol::IpiHeader::Status.write_to(s).unwrap();
+                s.flush().unwrap();
+                assert_eq!(
+                    lupine_protocol::IpiHeader::read_from(s).unwrap(),
+                    Some(lupine_protocol::IpiHeader::HaveData)
+                );
+                lupine_protocol::IpiHeader::GetForce.write_to(s).unwrap();
+                s.flush().unwrap();
+                let fr = match lupine_protocol::IpiMessage::read_from(s).unwrap().unwrap() {
+                    lupine_protocol::IpiMessage::ForceReady(f) => f,
+                    other => panic!("unexpected {other:?}"),
+                };
+                fr.extra_json().unwrap()["routed_backend"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+
+            assert_eq!(
+                drive_step(&mut conn, &[[0.0, 0.0, 0.0], [2.60, 0.0, 0.0]]),
+                "fast"
+            );
+            assert_eq!(
+                drive_step(&mut conn, &[[0.0, 0.0, 0.0], [1.05, 0.0, 0.0]]),
+                "zbl_shield"
+            );
+            let _ = lupine_protocol::IpiHeader::Exit.write_to(&mut conn);
+            let _ = conn.flush();
+        });
+
+        let fast_sock_for_engine = fast_sock_path.clone();
+        let engine_thr = std::thread::spawn(move || {
+            use std::io::Write as _;
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                if let Ok(s) = std::os::unix::net::UnixStream::connect(&sock_for_client) {
-                    break s;
+            let mut s = loop {
+                if let Ok(conn) = std::os::unix::net::UnixStream::connect(&fast_sock_for_engine) {
+                    break conn;
                 }
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(10));
             };
-            use std::io::Write as _;
-            let cell = [7.2_f64, 0.0, 0.0, 0.0, 7.2, 0.0, 0.0, 0.0, 7.2];
-
-            // Step 0: safe 2-atom Cu-Zr (`r_min = 2.60 A` -> `fast`)
-            lupine_protocol::IpiPosData::from_row_major_angstrom(
-                &cell,
-                &[[0.0, 0.0, 0.0], [2.60, 0.0, 0.0]],
-            )
-            .write_message(&mut stream)
-            .unwrap();
-            stream.flush().unwrap();
-            lupine_protocol::IpiHeader::GetForce
-                .write_to(&mut stream)
-                .unwrap();
-            stream.flush().unwrap();
-            let fr0 = match lupine_protocol::IpiMessage::read_from(&mut stream)
-                .unwrap()
-                .unwrap()
-            {
-                lupine_protocol::IpiMessage::ForceReady(f) => f,
-                other => panic!("unexpected {other:?}"),
-            };
-            assert_eq!(fr0.extra_json().unwrap()["routed_backend"], "fast");
-
-            // Step 1: core overlap (`r_min = 1.05 A < 1.45 A` -> `zbl_shield` + 0600 `.extxyz` relabel)
-            lupine_protocol::IpiPosData::from_row_major_angstrom(
-                &cell,
-                &[[0.0, 0.0, 0.0], [1.05, 0.0, 0.0]],
-            )
-            .write_message(&mut stream)
-            .unwrap();
-            stream.flush().unwrap();
-            lupine_protocol::IpiHeader::GetForce
-                .write_to(&mut stream)
-                .unwrap();
-            stream.flush().unwrap();
-            let fr1 = match lupine_protocol::IpiMessage::read_from(&mut stream)
-                .unwrap()
-                .unwrap()
-            {
-                lupine_protocol::IpiMessage::ForceReady(f) => f,
-                other => panic!("unexpected {other:?}"),
-            };
-            assert_eq!(fr1.extra_json().unwrap()["routed_backend"], "zbl_shield");
+            let mut inited = false;
+            let mut have_data = false;
+            let mut nat = 0_usize;
+            while let Ok(Some(msg)) = lupine_protocol::IpiMessage::read_from(&mut s) {
+                match msg {
+                    lupine_protocol::IpiMessage::Status => {
+                        let rep = if have_data {
+                            lupine_protocol::IpiHeader::HaveData
+                        } else if !inited {
+                            lupine_protocol::IpiHeader::NeedInit
+                        } else {
+                            lupine_protocol::IpiHeader::Ready
+                        };
+                        rep.write_to(&mut s).unwrap();
+                        s.flush().unwrap();
+                    }
+                    lupine_protocol::IpiMessage::Init(_) => {
+                        inited = true;
+                    }
+                    lupine_protocol::IpiMessage::PosData(p) => {
+                        inited = true;
+                        nat = p.natoms();
+                        have_data = true;
+                    }
+                    lupine_protocol::IpiMessage::GetForce => {
+                        have_data = false;
+                        let forces = vec![[0.1, 0.0, 0.0]; nat];
+                        let vir = [0.0; 9];
+                        lupine_protocol::IpiForceReady::from_ev_and_angstrom(
+                            -12.5, &forces, &vir, None,
+                        )
+                        .unwrap()
+                        .write_message(&mut s)
+                        .unwrap();
+                        s.flush().unwrap();
+                    }
+                    lupine_protocol::IpiMessage::Exit => break,
+                    other => panic!("unexpected engine msg {other:?}"),
+                }
+            }
         });
 
-        let spawn_script = format!("sleep 30 & echo $! > '{}'; wait", bg_pid_path.display());
+        let spawn_script = format!(
+            "test -S \"$LUPINE_IPI_FAST_UNIX\" || exit 42; printf '%s' \"$LUPINE_IPI_FAST_NAME\" > '{}'; sleep 30 & echo $! > '{}'; wait",
+            env_name_path.display(),
+            bg_pid_path.display()
+        );
         let run_cli = Cli::try_parse_from([
             "lupinectl",
             "serve-ipi",
-            "--unix",
-            sock_path.to_str().unwrap(),
+            "--integrator-unix",
+            integrator_sock.to_str().unwrap(),
+            "--fast-unix",
+            &bare_fast,
             "--species",
             "Cu,Zr",
+            "--min-distance-a",
+            "1.45",
             "--builtin-potential",
             "lj-zbl",
             "--max-steps",
@@ -3963,12 +4102,12 @@ mod tests {
         ])
         .unwrap();
 
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
         rt.block_on(run_async(run_cli)).unwrap();
-        client_thr.join().unwrap();
+        integrator_thr.join().unwrap();
+        engine_thr.join().unwrap();
+
+        assert_eq!(fs::read_to_string(&env_name_path).unwrap(), bare_fast);
+        assert!(!fast_sock_path.exists());
 
         // Verify spawned background rank process was killed with zero orphans
         let bg_pid: u32 = fs::read_to_string(&bg_pid_path)

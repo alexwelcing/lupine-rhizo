@@ -7,6 +7,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'distill/**'
+      - 'tools/ipi_reference_server.py'
       - 'lupine-ops/**'
       - '.github/workflows/build-distill.yml'
       - 'glim-think/src/workspace/candidateOrderContracts.ts'
@@ -22,6 +23,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'distill/**'
+      - 'tools/ipi_reference_server.py'
       - 'lupine-ops/**'
       - '.github/workflows/build-distill.yml'
       - 'glim-think/src/workspace/candidateOrderContracts.ts'
@@ -61,6 +63,12 @@ jobs:
             distill/target
           key: ${{ runner.os }}-cargo-${{ hashFiles('distill/Cargo.lock') }}
 
+      - name: Install stock LAMMPS for real i-PI socket gate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lammps python3
+          env -u DISPLAY -u WAYLAND_DISPLAY HWLOC_COMPONENTS=-gl,-opencl,-cuda,-nvml OMPI_MCA_btl_vader_single_copy_mechanism=none lmp -h </dev/null | grep -w ipi
+
       - name: Paradox smoke test
         run: cargo run --release --bin distill -- detect-paradox --bcc tests/fixtures/bcc_smoke.csv
 
@@ -68,6 +76,12 @@ jobs:
         run: |
           cargo test --release -p lupine-protocol -p lupine-atomistic -p lupine-lab
           cargo test --release -p lupine-distill --bin distill --bin durable_session_worker --bin lupine-lab --bin lupinectl
+
+      - name: Run real-LAMMPS serve-ipi integration gate
+        env:
+          LUPINE_REQUIRE_REAL_LAMMPS: "1"
+        run: |
+          cargo test --release -p lupine-distill --test serve_ipi_lammps_cli -- --nocapture
 
       - name: Check formatting
         run: cargo fmt --all -- --check

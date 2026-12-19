@@ -1,7 +1,15 @@
-//! Zero-Python In-Flight `i-PI` UNIX/TCP Socket Pre-Commit Split Router (`lupinectl serve-ipi`),
-//! Built-in `LJ+ZBL` / `Morse+ZBL` Evaluators, Bidirectional Loopback WebSocket Cockpit
-//! (`LPT2` + `ipi_control` / `ipi_telemetry`), `0600` `.extxyz` DFT Relabel Snapshot Exporter,
-//! and Multi-Rank MPI / SLURM Process-Group (`-pgid`) Supervisor.
+//! `lupinectl serve-ipi`: a pre-commit `i-PI` proxy between an integrator and force engines.
+//!
+//! Toward the integrator (i-PI, ASE `SocketIOCalculator`, any `i-PI` server) it is an `i-PI`
+//! **client**: it connects, answers `STATUS`, receives `INIT` / `POSDATA` and returns
+//! `FORCEREADY`. Toward force engines (LAMMPS `fix ipi`, CP2K `&DRIVER`, Quantum ESPRESSO
+//! `--ipi`, ASE `SocketClient`) it is an `i-PI` **server**: it listens and sends `STATUS` /
+//! `INIT` / `POSDATA` / `GETFORCE`. Each `POSDATA` gets an O(N) triclinic MIC `r_min` and
+//! `.calm.json` FP64 γ check *before* an engine is chosen: peaceful frames go to the fast engine,
+//! OOD frames to the certified engine, core overlap to the certified engine or the built-in
+//! C²-switched ZBL shield. Also here: built-in `LJ+ZBL` / `Morse+ZBL` evaluators (driver mode
+//! when no engine is configured), the loopback WebSocket cockpit (`LPT2` + `ipi_control` /
+//! `ipi_telemetry`), `0600` `.extxyz` relabel snapshots, and the `-pgid` process-group supervisor.
 
 #![forbid(unsafe_code)]
 
@@ -908,8 +916,41 @@ pub fn evaluate_builtin_fast_tf32(
 }
 
 // ============================================================================
-// 4. Upstream `i-PI` Evaluator Socket Client (`--fast-*` & `--certified-*`)
+// 4. `i-PI` Socket Roles: Integrator-Facing Client + Engine-Facing Servers
 // ============================================================================
+//
+// In the `i-PI` protocol the **integrator is the server**: i-PI itself or ASE
+// `SocketIOCalculator` binds the socket and *sends* `STATUS` / `INIT` / `POSDATA` /
+// `GETFORCE`. **Force engines are clients**: LAMMPS `fix ipi`, CP2K `&DRIVER`, Quantum
+// ESPRESSO `pw.x --ipi`, ASE `SocketClient` (wrapping VASP, FHI-aims, DFTB+, ...) connect and
+// *read*. `lupinectl serve-ipi` sits between them as a pre-commit proxy:
+//
+// ```text
+//   integrator (i-PI / ASE)  <--client--  serve-ipi  --server-->  fast engine (LAMMPS, ...)
+//                                                    --server-->  certified engine (DFT, ...)
+// ```
+//
+// Toward the integrator it is an ordinary `i-PI` client driver (answers `STATUS`, receives
+// `INIT` / `POSDATA`, returns `FORCEREADY`). Toward each engine it is an ordinary `i-PI`
+// server (listens, sends `STATUS` / `INIT` / `POSDATA` / `GETFORCE`, reads `FORCEREADY`).
+
+/// Directory prefix that i-PI, ASE, LAMMPS `fix ipi`, CP2K `&DRIVER` and Quantum ESPRESSO
+/// `--ipi NAME:UNIX` all prepend to a bare UNIX socket name.
+pub const IPI_UNIX_SOCKET_PREFIX: &str = "/tmp/ipi_";
+
+/// Resolve an `i-PI` UNIX socket argument the way stock `i-PI` programs do.
+///
+/// A bare `NAME` (no `/`) maps to `/tmp/ipi_NAME`, so `--fast-unix lupine` binds exactly the
+/// path LAMMPS dials for `fix 1 all ipi lupine 31415 unix`. A value containing `/` is used as a
+/// literal filesystem path.
+pub fn ipi_unix_socket_path(name_or_path: &str) -> PathBuf {
+    let trimmed = name_or_path.trim();
+    if trimmed.contains('/') {
+        PathBuf::from(trimmed)
+    } else {
+        PathBuf::from(format!("{IPI_UNIX_SOCKET_PREFIX}{trimmed}"))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum IpiEndpointSpec {
@@ -924,6 +965,33 @@ impl IpiEndpointSpec {
             #[cfg(unix)]
             Self::Unix(p) => format!("unix:{}", p.display()),
             Self::Tcp(addr) => format!("tcp:{addr}"),
+        }
+    }
+
+    /// Build an endpoint from mutually exclusive `--<flag>-unix NAME|PATH` / `--<flag>-tcp HOST:PORT`.
+    pub fn from_flag_pair(
+        flag: &str,
+        unix: Option<&str>,
+        tcp: Option<&str>,
+    ) -> Result<Option<Self>> {
+        match (unix, tcp) {
+            (Some(_), Some(_)) => bail!("pass either --{flag}-unix or --{flag}-tcp, not both"),
+            #[cfg(unix)]
+            (Some(u), None) => {
+                if u.trim().is_empty() {
+                    bail!("--{flag}-unix needs a socket NAME or path");
+                }
+                Ok(Some(Self::Unix(ipi_unix_socket_path(u))))
+            }
+            #[cfg(not(unix))]
+            (Some(_), None) => bail!("--{flag}-unix is only supported on Unix platforms"),
+            (None, Some(t)) => {
+                if t.trim().is_empty() {
+                    bail!("--{flag}-tcp needs HOST:PORT");
+                }
+                Ok(Some(Self::Tcp(t.trim().to_string())))
+            }
+            (None, None) => Ok(None),
         }
     }
 }
@@ -962,146 +1030,232 @@ impl Write for IpiStream {
     }
 }
 
-struct UpstreamIpiClient {
-    endpoint: IpiEndpointSpec,
-    stream: Option<IpiStream>,
-    sent_init_generation: u64,
+/// Which pre-commit lane an engine-facing `i-PI` server feeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineLane {
+    Fast,
+    Certified,
 }
 
-impl UpstreamIpiClient {
-    fn new(endpoint: IpiEndpointSpec) -> Self {
-        Self {
-            endpoint,
+impl EngineLane {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Certified => "certified",
+        }
+    }
+
+    fn env_prefix(self) -> &'static str {
+        match self {
+            Self::Fast => "LUPINE_IPI_FAST",
+            Self::Certified => "LUPINE_IPI_CERTIFIED",
+        }
+    }
+}
+
+/// Fail if a `--spawn` child exited, quoting the tail of its log.
+fn ensure_spawned_child_alive(
+    supervised: &mut Option<SupervisedProcessGroup>,
+    log_dir: Option<&Path>,
+    spawn_command: &[String],
+    waiting_for: &str,
+) -> Result<()> {
+    if let Some(sup) = supervised.as_mut() {
+        if let Some(exit_st) = sup.try_wait()? {
+            let tail = log_dir
+                .and_then(|d| fs::read_to_string(d.join("spawn.log")).ok())
+                .unwrap_or_default();
+            let tail = tail.trim();
+            let tail_short: String = tail
+                .chars()
+                .rev()
+                .take(2000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            bail!(
+                "spawned command '{}' exited ({exit_st}) while serve-ipi was waiting for {waiting_for}{}",
+                spawn_command.first().map_or("", String::as_str),
+                if tail_short.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {tail_short}")
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `i-PI` **server** toward one force engine (LAMMPS `fix ipi`, CP2K, QE, ASE `SocketClient`).
+///
+/// The listener is bound before any `--spawn` child starts; the engine's connection is
+/// accepted the first time a frame is routed to this lane.
+struct EngineIpiServer {
+    lane: EngineLane,
+    listener: BoundIpiListener,
+    _cleanup: UnixSocketCleanupGuard,
+    stream: Option<IpiStream>,
+}
+
+impl EngineIpiServer {
+    fn bind(lane: EngineLane, spec: &IpiEndpointSpec) -> Result<Self> {
+        let (listener, cleanup) = BoundIpiListener::bind(spec)
+            .with_context(|| format!("binding the {} engine i-PI listener", lane.as_str()))?;
+        Ok(Self {
+            lane,
+            listener,
+            _cleanup: cleanup,
             stream: None,
-            sent_init_generation: 0,
+        })
+    }
+
+    fn label(&self) -> String {
+        format!(
+            "{} engine ({})",
+            self.lane.as_str(),
+            self.listener.display_label()
+        )
+    }
+
+    fn child_env_pairs(&self) -> Vec<(String, String)> {
+        self.listener.child_env_pairs(self.lane.env_prefix())
+    }
+
+    fn ensure_connected(
+        &mut self,
+        accept_timeout: Duration,
+        supervised: &mut Option<SupervisedProcessGroup>,
+        log_dir: Option<&Path>,
+        spawn_command: &[String],
+    ) -> Result<()> {
+        if self.stream.is_some() {
+            return Ok(());
+        }
+        let deadline = Instant::now() + accept_timeout;
+        let label = self.label();
+        loop {
+            if let Some(s) = self.listener.try_accept()? {
+                self.stream = Some(s);
+                return Ok(());
+            }
+            ensure_spawned_child_alive(
+                supervised,
+                log_dir,
+                spawn_command,
+                &format!("the {label} to connect"),
+            )?;
+            if Instant::now() >= deadline {
+                bail!(
+                    "no i-PI engine connected to the {label} within {}s; start the engine \
+                     (e.g. LAMMPS `fix ... ipi <name> <port> unix`) or raise --engine-accept-seconds",
+                    accept_timeout.as_secs()
+                );
+            }
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn ensure_connected(&mut self) -> Result<&mut IpiStream> {
-        if self.stream.is_none() {
-            let connected = match &self.endpoint {
-                #[cfg(unix)]
-                IpiEndpointSpec::Unix(path) => {
-                    let s = UnixStream::connect(path).with_context(|| {
-                        format!(
-                            "failed connecting to upstream i-PI UNIX socket '{}'",
-                            path.display()
-                        )
-                    })?;
-                    IpiStream::Unix(s)
-                }
-                IpiEndpointSpec::Tcp(addr) => {
-                    let s = TcpStream::connect(addr).with_context(|| {
-                        format!("failed connecting to upstream i-PI TCP socket '{addr}'")
-                    })?;
-                    let _ = s.set_nodelay(true);
-                    IpiStream::Tcp(s)
-                }
-            };
-            self.stream = Some(connected);
-            self.sent_init_generation = 0;
-        }
-        self.stream
-            .as_mut()
-            .ok_or_else(|| anyhow!("upstream i-PI stream disconnected"))
-    }
-
+    /// Run one full server-side exchange: `STATUS` (+`INIT`) -> `POSDATA` -> `STATUS` ->
+    /// `GETFORCE` -> read `FORCEREADY`.
     fn evaluate_posdata(
         &mut self,
         pos_data: &IpiPosData,
         init_pkt: Option<&IpiInitPacket>,
-        init_gen: u64,
     ) -> Result<IpiForceReady> {
-        let label = self.endpoint.display_label();
-        let _ = self.ensure_connected()?;
-        let need_reinit = init_gen > self.sent_init_generation;
-        let mut updated_init_gen: Option<u64> = None;
+        let label = self.label();
+        let stream = self
+            .stream
+            .as_mut()
+            .ok_or_else(|| anyhow!("{label} is not connected"))?;
 
-        let fr_res = {
-            let stream = self
-                .stream
-                .as_mut()
-                .ok_or_else(|| anyhow!("upstream i-PI stream disconnected"))?;
+        IpiHeader::Status
+            .write_to(stream)
+            .map_err(|e| anyhow!("{label} STATUS write error: {e}"))?;
+        stream.flush()?;
+        let mut status = IpiHeader::read_from(stream)
+            .map_err(|e| anyhow!("{label} STATUS read error: {e}"))?
+            .ok_or_else(|| anyhow!("{label} closed the connection on STATUS"))?;
 
-            // 1. Poll upstream STATUS
+        // In the i-PI protocol, INIT is sent ONLY when the engine client answers NEEDINIT.
+        // Stock engines such as LAMMPS `fix ipi` (without `reset`) answer READY immediately and
+        // abort if sent an unsolicited INIT packet before POSDATA.
+        if status == IpiHeader::NeedInit {
+            let fallback_init = IpiInitPacket::from_utf8(0, "{}");
+            let pkt = init_pkt.unwrap_or(&fallback_init);
+            pkt.write_message(stream)
+                .map_err(|e| anyhow!("{label} INIT write error: {e}"))?;
+            stream.flush()?;
+
             IpiHeader::Status
                 .write_to(stream)
-                .map_err(|e| anyhow!("upstream ({label}) STATUS write error: {e}"))?;
+                .map_err(|e| anyhow!("{label} post-INIT STATUS write error: {e}"))?;
             stream.flush()?;
-            let mut status = IpiHeader::read_from(stream)
-                .map_err(|e| anyhow!("upstream ({label}) STATUS read error: {e}"))?
-                .ok_or_else(|| anyhow!("upstream ({label}) closed connection on STATUS"))?;
-
-            if status == IpiHeader::NeedInit || (need_reinit && status == IpiHeader::Ready) {
-                let fallback_init = IpiInitPacket::from_utf8(0, "{}");
-                let pkt = init_pkt.unwrap_or(&fallback_init);
-                pkt.write_message(stream)
-                    .map_err(|e| anyhow!("upstream ({label}) INIT write error: {e}"))?;
-                stream.flush()?;
-                updated_init_gen = Some(init_gen.max(1));
-
-                IpiHeader::Status
-                    .write_to(stream)
-                    .map_err(|e| anyhow!("upstream ({label}) post-INIT STATUS write error: {e}"))?;
-                stream.flush()?;
-                status = IpiHeader::read_from(stream)
-                    .map_err(|e| anyhow!("upstream ({label}) post-INIT STATUS read error: {e}"))?
-                    .ok_or_else(|| anyhow!("upstream ({label}) closed after INIT"))?;
-            }
-
-            if status != IpiHeader::Ready {
-                bail!(
-                    "upstream ({label}) expected READY before POSDATA, got '{}'",
-                    status.as_str()
-                );
-            }
-
-            // 2. Send POSDATA
-            pos_data
-                .write_message(stream)
-                .map_err(|e| anyhow!("upstream ({label}) POSDATA write error: {e}"))?;
-            stream.flush()?;
-
-            // 3. Poll STATUS -> HAVEDATA
-            IpiHeader::Status
-                .write_to(stream)
-                .map_err(|e| anyhow!("upstream ({label}) post-POSDATA STATUS write error: {e}"))?;
-            stream.flush()?;
-            let have_hdr = IpiHeader::read_from(stream)
-                .map_err(|e| anyhow!("upstream ({label}) post-POSDATA STATUS read error: {e}"))?
-                .ok_or_else(|| anyhow!("upstream ({label}) closed during force evaluation"))?;
-            if have_hdr != IpiHeader::HaveData {
-                bail!(
-                    "upstream ({label}) expected HAVEDATA after POSDATA, got '{}'",
-                    have_hdr.as_str()
-                );
-            }
-
-            // 4. Request GETFORCE -> read FORCEREADY
-            IpiHeader::GetForce
-                .write_to(stream)
-                .map_err(|e| anyhow!("upstream ({label}) GETFORCE write error: {e}"))?;
-            stream.flush()?;
-            let fr_hdr = IpiHeader::read_from(stream)
-                .map_err(|e| anyhow!("upstream ({label}) FORCEREADY header read error: {e}"))?
-                .ok_or_else(|| anyhow!("upstream ({label}) closed before FORCEREADY"))?;
-            if fr_hdr != IpiHeader::ForceReady {
-                bail!(
-                    "upstream ({label}) expected FORCEREADY, got '{}'",
-                    fr_hdr.as_str()
-                );
-            }
-            IpiForceReady::read_payload(stream)
-                .map_err(|e| anyhow!("upstream ({label}) FORCEREADY payload error: {e}"))
-        };
-
-        if let Some(g) = updated_init_gen {
-            self.sent_init_generation = g;
+            status = IpiHeader::read_from(stream)
+                .map_err(|e| anyhow!("{label} post-INIT STATUS read error: {e}"))?
+                .ok_or_else(|| anyhow!("{label} closed the connection after INIT"))?;
         }
-        fr_res
+
+        if status != IpiHeader::Ready {
+            bail!(
+                "{label} answered '{}' instead of READY before POSDATA",
+                status.as_str()
+            );
+        }
+
+        pos_data
+            .write_message(stream)
+            .map_err(|e| anyhow!("{label} POSDATA write error: {e}"))?;
+        stream.flush()?;
+
+        IpiHeader::Status
+            .write_to(stream)
+            .map_err(|e| anyhow!("{label} post-POSDATA STATUS write error: {e}"))?;
+        stream.flush()?;
+        let have_hdr = IpiHeader::read_from(stream)
+            .map_err(|e| anyhow!("{label} post-POSDATA STATUS read error: {e}"))?
+            .ok_or_else(|| anyhow!("{label} closed the connection during force evaluation"))?;
+        if have_hdr != IpiHeader::HaveData {
+            bail!(
+                "{label} answered '{}' instead of HAVEDATA after POSDATA",
+                have_hdr.as_str()
+            );
+        }
+
+        IpiHeader::GetForce
+            .write_to(stream)
+            .map_err(|e| anyhow!("{label} GETFORCE write error: {e}"))?;
+        stream.flush()?;
+        let fr_hdr = IpiHeader::read_from(stream)
+            .map_err(|e| anyhow!("{label} FORCEREADY header read error: {e}"))?
+            .ok_or_else(|| anyhow!("{label} closed the connection before FORCEREADY"))?;
+        if fr_hdr != IpiHeader::ForceReady {
+            bail!(
+                "{label} answered '{}' instead of FORCEREADY",
+                fr_hdr.as_str()
+            );
+        }
+        let fr = IpiForceReady::read_payload(stream)
+            .map_err(|e| anyhow!("{label} FORCEREADY payload error: {e}"))?;
+        if fr.natoms() != pos_data.natoms() {
+            bail!(
+                "{label} returned forces for {} atoms but POSDATA carried {}",
+                fr.natoms(),
+                pos_data.natoms()
+            );
+        }
+        Ok(fr)
     }
 
+    /// Send `EXIT` to the engine (accepting a pending connection first, so an engine that
+    /// connected but was never needed is released too).
     fn shutdown_best_effort(&mut self) {
+        if self.stream.is_none() {
+            if let Ok(Some(s)) = self.listener.try_accept() {
+                self.stream = Some(s);
+            }
+        }
         if let Some(mut s) = self.stream.take() {
             let _ = IpiHeader::Exit.write_to(&mut s);
             let _ = s.flush();
@@ -1109,9 +1263,51 @@ impl UpstreamIpiClient {
     }
 }
 
-impl Drop for UpstreamIpiClient {
+impl Drop for EngineIpiServer {
     fn drop(&mut self) {
         self.shutdown_best_effort();
+    }
+}
+
+/// Connect to the integrator's `i-PI` server (i-PI, ASE `SocketIOCalculator`), retrying until
+/// it is listening or `wait` elapses.
+fn connect_to_integrator(
+    spec: &IpiEndpointSpec,
+    wait: Duration,
+    supervised: &mut Option<SupervisedProcessGroup>,
+    log_dir: Option<&Path>,
+    spawn_command: &[String],
+) -> Result<IpiStream> {
+    let deadline = Instant::now() + wait;
+    let label = spec.display_label();
+    loop {
+        let attempt: std::io::Result<IpiStream> = match spec {
+            #[cfg(unix)]
+            IpiEndpointSpec::Unix(path) => UnixStream::connect(path).map(IpiStream::Unix),
+            IpiEndpointSpec::Tcp(addr) => TcpStream::connect(addr.as_str()).map(|s| {
+                let _ = s.set_nodelay(true);
+                IpiStream::Tcp(s)
+            }),
+        };
+        match attempt {
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                ensure_spawned_child_alive(
+                    supervised,
+                    log_dir,
+                    spawn_command,
+                    &format!("the integrator at {label}"),
+                )?;
+                if Instant::now() >= deadline {
+                    bail!(
+                        "could not connect to the i-PI integrator at {label} within {}s ({e}); \
+                         start i-PI or ASE SocketIOCalculator first, or raise --integrator-wait-seconds",
+                        wait.as_secs()
+                    );
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
     }
 }
 
@@ -1773,11 +1969,21 @@ fn write_relabel_snapshot_0600(
 // 7. In-Flight `lupinectl serve-ipi` Socket Guard & Pre-Commit Split Router
 // ============================================================================
 
+/// Default seconds `serve-ipi` keeps retrying the connection to the integrator's `i-PI` server.
+pub const DEFAULT_INTEGRATOR_WAIT_SECONDS: u64 = 60;
+
+/// Default seconds `serve-ipi` waits for a force engine to connect when a frame first needs it.
+pub const DEFAULT_ENGINE_ACCEPT_SECONDS: u64 = 300;
+
 /// Configuration for `lupinectl serve-ipi`.
 #[derive(Clone, Debug)]
 pub struct ServeIpiConfig {
-    pub unix_socket: Option<PathBuf>,
-    pub tcp_addr: Option<String>,
+    /// The integrator's `i-PI` server (i-PI, ASE `SocketIOCalculator`); `serve-ipi` connects to it.
+    pub integrator: Option<IpiEndpointSpec>,
+    /// How long to keep retrying the integrator connection.
+    pub integrator_wait_seconds: u64,
+    /// How long to wait for an engine to connect the first time a frame is routed to it.
+    pub engine_accept_seconds: u64,
     pub species_spec: Option<String>,
     pub template_path: Option<PathBuf>,
     pub calm_model_path: Option<PathBuf>,
@@ -1800,8 +2006,9 @@ pub struct ServeIpiConfig {
 impl Default for ServeIpiConfig {
     fn default() -> Self {
         Self {
-            unix_socket: None,
-            tcp_addr: None,
+            integrator: None,
+            integrator_wait_seconds: DEFAULT_INTEGRATOR_WAIT_SECONDS,
+            engine_accept_seconds: DEFAULT_ENGINE_ACCEPT_SECONDS,
             species_spec: None,
             template_path: None,
             calm_model_path: None,
@@ -1866,29 +2073,20 @@ enum BoundIpiListener {
 }
 
 impl BoundIpiListener {
-    fn bind(cfg: &ServeIpiConfig) -> Result<(Self, UnixSocketCleanupGuard)> {
-        match (&cfg.unix_socket, &cfg.tcp_addr) {
-            (Some(_), Some(_)) => {
-                bail!("pass either --unix <PATH> or --tcp <HOST:PORT>, not both")
-            }
-            (None, None) => {
-                bail!("lupinectl serve-ipi requires either --unix <PATH> or --tcp <HOST:PORT>")
-            }
+    fn bind(spec: &IpiEndpointSpec) -> Result<(Self, UnixSocketCleanupGuard)> {
+        match spec {
             #[cfg(unix)]
-            (Some(sock_path), None) => {
+            IpiEndpointSpec::Unix(sock_path) => {
                 if let Some(parent) = sock_path.parent() {
                     if !parent.as_os_str().is_empty() {
                         fs::create_dir_all(parent)?;
                     }
                 }
-                if sock_path.exists() {
+                if let Ok(meta) = fs::symlink_metadata(sock_path) {
                     use std::os::unix::fs::FileTypeExt as _;
-                    let meta = fs::symlink_metadata(sock_path).with_context(|| {
-                        format!("failed inspecting existing path '{}'", sock_path.display())
-                    })?;
                     if !meta.file_type().is_socket() {
                         bail!(
-                            "refusing to overwrite non-socket file '{}' for --unix",
+                            "refusing to overwrite non-socket file '{}' for an i-PI UNIX socket",
                             sock_path.display()
                         );
                     }
@@ -1912,11 +2110,7 @@ impl BoundIpiListener {
                     },
                 ))
             }
-            #[cfg(not(unix))]
-            (Some(_), None) => {
-                bail!("UNIX domain sockets (--unix) are only supported on Unix platforms")
-            }
-            (None, Some(addr_str)) => {
+            IpiEndpointSpec::Tcp(addr_str) => {
                 let listener = TcpListener::bind(addr_str.trim()).with_context(|| {
                     format!("failed binding i-PI TCP listener '{}'", addr_str.trim())
                 })?;
@@ -1930,13 +2124,32 @@ impl BoundIpiListener {
         }
     }
 
-    fn child_env_pairs(&self) -> Vec<(&'static str, String)> {
+    fn display_label(&self) -> String {
         match self {
             #[cfg(unix)]
-            Self::Unix(_, p) => vec![("LUPINE_IPI_UNIX", p.display().to_string())],
+            Self::Unix(_, p) => format!("unix:{}", p.display()),
+            Self::Tcp(_, addr) => format!("tcp:{addr}"),
+        }
+    }
+
+    /// Environment handed to a `--spawn` child so its input deck can name the socket, e.g.
+    /// `LUPINE_IPI_FAST_NAME=lupine` for LAMMPS `fix 1 all ipi ${name} 31415 unix`.
+    fn child_env_pairs(&self, prefix: &str) -> Vec<(String, String)> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(_, p) => {
+                let full = p.display().to_string();
+                let mut out = vec![(format!("{prefix}_UNIX"), full.clone())];
+                if let Some(name) = full.strip_prefix(IPI_UNIX_SOCKET_PREFIX) {
+                    if !name.contains('/') {
+                        out.push((format!("{prefix}_NAME"), name.to_string()));
+                    }
+                }
+                out
+            }
             Self::Tcp(_, addr) => vec![
-                ("LUPINE_IPI_TCP_HOST", addr.ip().to_string()),
-                ("LUPINE_IPI_TCP_PORT", addr.port().to_string()),
+                (format!("{prefix}_TCP_HOST"), addr.ip().to_string()),
+                (format!("{prefix}_TCP_PORT"), addr.port().to_string()),
             ],
         }
     }
@@ -2029,20 +2242,20 @@ impl LiveIpiComparisonAccumulator {
             .simulator_label
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "i-pi-socket-client".to_string());
+            .unwrap_or_else(|| "i-pi-integrator".to_string());
         let model_label = cfg
             .model_label
             .clone()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| match &cfg.fast_endpoint {
-                Some(ep) => format!("Fast i-PI Evaluator ({})", ep.display_label()),
+                Some(ep) => format!("Fast i-PI engine ({})", ep.display_label()),
                 None => format!(
                     "{} (fast TF32/FP32 arm)",
                     cfg.builtin_potential.model_label()
                 ),
             });
         let second_opinion_label = match &cfg.certified_endpoint {
-            Some(ep) => format!("Certified FP64 i-PI Oracle ({})", ep.display_label()),
+            Some(ep) => format!("Certified i-PI engine ({})", ep.display_label()),
             None => format!(
                 "Certified FP64 + C2-ZBL Core Shield ({})",
                 cfg.builtin_potential.as_str()
@@ -2631,13 +2844,28 @@ where
         .map(load_calm_sidecar_file)
         .transpose()?;
 
-    // 1. Bind UNIX / TCP listener BEFORE spawning any `--spawn` simulator child process group
-    let (listener, _sock_cleanup) = BoundIpiListener::bind(cfg)?;
+    let Some(integrator_spec) = cfg.integrator.clone() else {
+        bail!(
+            "lupinectl serve-ipi needs the integrator's i-PI socket: --integrator-unix <NAME|PATH> \
+             or --integrator-tcp <HOST:PORT> (i-PI or ASE SocketIOCalculator listens there)"
+        );
+    };
 
-    let mut fast_upstream = cfg.fast_endpoint.clone().map(UpstreamIpiClient::new);
-    let mut cert_upstream = cfg.certified_endpoint.clone().map(UpstreamIpiClient::new);
+    // 1. Bind the engine-facing i-PI server sockets BEFORE spawning any `--spawn` child, so a
+    //    spawned engine (e.g. LAMMPS `fix ipi`) always finds its socket.
+    let mut fast_engine = cfg
+        .fast_endpoint
+        .as_ref()
+        .map(|spec| EngineIpiServer::bind(EngineLane::Fast, spec))
+        .transpose()?;
+    let mut cert_engine = cfg
+        .certified_endpoint
+        .as_ref()
+        .map(|spec| EngineIpiServer::bind(EngineLane::Certified, spec))
+        .transpose()?;
+    let engine_accept_timeout = Duration::from_secs(cfg.engine_accept_seconds.max(1));
 
-    // 2. Optionally spawn supervised `-pgid` child simulator tree
+    // 2. Optionally spawn supervised `-pgid` child tree (engines, or the integrator itself)
     let mut scratch_log_dir: Option<PathBuf> = None;
     let mut supervised_child: Option<SupervisedProcessGroup> = if !cfg.spawn_command.is_empty() {
         let log_dir = env::temp_dir().join(format!("lupinectl-serve-ipi-{}", uuid::Uuid::new_v4()));
@@ -2646,9 +2874,29 @@ where
         let err_f = out_f.try_clone()?;
         scratch_log_dir = Some(log_dir);
 
-        let owned_envs = listener.child_env_pairs();
-        let env_refs: Vec<(&str, &str)> =
-            owned_envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let mut owned_envs: Vec<(String, String)> = Vec::new();
+        for eng in [fast_engine.as_ref(), cert_engine.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            owned_envs.extend(eng.child_env_pairs());
+        }
+        match &integrator_spec {
+            #[cfg(unix)]
+            IpiEndpointSpec::Unix(p) => {
+                owned_envs.push((
+                    "LUPINE_IPI_INTEGRATOR_UNIX".to_string(),
+                    p.display().to_string(),
+                ));
+            }
+            IpiEndpointSpec::Tcp(a) => {
+                owned_envs.push(("LUPINE_IPI_INTEGRATOR_TCP".to_string(), a.clone()));
+            }
+        }
+        let env_refs: Vec<(&str, &str)> = owned_envs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         Some(SupervisedProcessGroup::spawn(
             &cfg.spawn_command,
             out_f,
@@ -2777,55 +3025,36 @@ where
         );
     };
 
-    // 3. Wait for simulator client connection (checking spawned child health while waiting)
-    let mut sim_stream = loop {
-        if let Some(ws) = ws_server {
-            for ctrl in ws.drain_controls() {
-                apply_control_msg(
-                    ctrl,
-                    &mut paused,
-                    &mut step_once_budget,
-                    &mut force_certified_next,
-                    &mut tau_refuse,
-                    &mut relabel_snapshots_saved,
-                    &latest_geom,
-                    steps_completed as u64,
-                    last_backend,
-                    last_gamma,
-                    last_rmin,
-                );
-            }
+    // 3. Connect to the integrator's i-PI server as an ordinary i-PI client driver
+    if let Some(ws) = ws_server {
+        for ctrl in ws.drain_controls() {
+            apply_control_msg(
+                ctrl,
+                &mut paused,
+                &mut step_once_budget,
+                &mut force_certified_next,
+                &mut tau_refuse,
+                &mut relabel_snapshots_saved,
+                &latest_geom,
+                steps_completed as u64,
+                last_backend,
+                last_gamma,
+                last_rmin,
+            );
         }
-        if let Some(s) = listener.try_accept()? {
-            break s;
-        }
-        if let Some(ref mut sup) = supervised_child {
-            if let Some(exit_st) = sup.try_wait()? {
-                let tail = scratch_log_dir
-                    .as_ref()
-                    .and_then(|d| fs::read_to_string(d.join("spawn.log")).ok())
-                    .unwrap_or_default();
-                if let Some(ref d) = scratch_log_dir {
-                    let _ = fs::remove_dir_all(d);
-                }
-                bail!(
-                    "spawned simulator command '{}' exited ({exit_st}) before connecting to i-PI socket{}",
-                    cfg.spawn_command[0],
-                    if tail.trim().is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {}", tail.trim())
-                    }
-                );
-            }
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
+    }
+    let mut sim_stream = connect_to_integrator(
+        &integrator_spec,
+        Duration::from_secs(cfg.integrator_wait_seconds.max(1)),
+        &mut supervised_child,
+        scratch_log_dir.as_deref(),
+        &cfg.spawn_command,
+    )?;
 
-    // 4. Main `i-PI` protocol loop (`STATUS` starts in `NEEDINIT` until `INIT` or `POSDATA` arrives)
+    // 4. Main `i-PI` client loop toward the integrator (`STATUS` answers `NEEDINIT` until `INIT`
+    //    or `POSDATA` arrives, `HAVEDATA` while a `FORCEREADY` is pending, else `READY`)
     let mut initialized = false;
     let mut latest_init_pkt: Option<IpiInitPacket> = None;
-    let mut init_generation = 0_u64;
     let mut init_species_z: Option<Vec<u8>> = None;
     let mut pending_force_ready: Option<IpiForceReady> = None;
     let mut prev_pos_f32_for_proxy: Vec<[f32; 3]> = Vec::new();
@@ -2875,11 +3104,13 @@ where
                     init_species_z = Some(zs);
                 }
                 latest_init_pkt = Some(pkt);
-                init_generation += 1;
                 initialized = true;
             }
             IpiMessage::PosData(pos_data) => {
                 initialized = true;
+                if pending_force_ready.is_some() {
+                    bail!("i-PI protocol error: integrator sent POSDATA before collecting the previous FORCEREADY");
+                }
 
                 // Honor live WebSocket cockpit `pause` / `step_once` before committing evaluation
                 while paused && step_once_budget == 0 {
@@ -2998,12 +3229,14 @@ where
                 // Evaluate active & passive outputs according to pre-commit route
                 let (active_eval, passive_eval, mut force_ready) = match routed_backend {
                     IpiRoutedBackend::Fast => {
-                        if let Some(ref mut up_fast) = fast_upstream {
-                            let fr = up_fast.evaluate_posdata(
-                                &pos_data,
-                                latest_init_pkt.as_ref(),
-                                init_generation,
+                        if let Some(ref mut eng) = fast_engine {
+                            eng.ensure_connected(
+                                engine_accept_timeout,
+                                &mut supervised_child,
+                                scratch_log_dir.as_deref(),
+                                &cfg.spawn_command,
                             )?;
+                            let fr = eng.evaluate_posdata(&pos_data, latest_init_pkt.as_ref())?;
                             let (e_ev, f_ev, w_ev) = fr.to_ev_and_angstrom();
                             let act = PotentialEvalOutput {
                                 energy_ev: e_ev,
@@ -3031,13 +3264,15 @@ where
                         }
                     }
                     IpiRoutedBackend::CertifiedFp64 | IpiRoutedBackend::ZblShield => {
-                        // Bypass `--fast-*` pre-commit on OOD / core overlap!
-                        let (act_out, fr) = if let Some(ref mut up_cert) = cert_upstream {
-                            let fr = up_cert.evaluate_posdata(
-                                &pos_data,
-                                latest_init_pkt.as_ref(),
-                                init_generation,
+                        // Pre-commit: the fast engine never sees an OOD / core-overlap frame.
+                        let (act_out, fr) = if let Some(ref mut eng) = cert_engine {
+                            eng.ensure_connected(
+                                engine_accept_timeout,
+                                &mut supervised_child,
+                                scratch_log_dir.as_deref(),
+                                &cfg.spawn_command,
                             )?;
+                            let fr = eng.evaluate_posdata(&pos_data, latest_init_pkt.as_ref())?;
                             let (e_ev, f_ev, w_ev) = fr.to_ev_and_angstrom();
                             (
                                 PotentialEvalOutput {
@@ -3065,8 +3300,8 @@ where
                             .map_err(|e| anyhow!("{e}"))?;
                             (cert_out, fr)
                         };
-                        // Reference unshielded fast baseline (computed locally in pure Rust so unsafe
-                        // `--fast-*` upstream sockets are NEVER touched on OOD/core-overlap geometries!)
+                        // Reference unshielded fast baseline, computed locally in pure Rust so the
+                        // `--fast-*` engine is never sent an OOD / core-overlap geometry.
                         let pas_out = evaluate_builtin_fast_tf32(
                             cfg.builtin_potential,
                             &pcell,
@@ -3197,7 +3432,7 @@ where
             }
             IpiMessage::GetForce => {
                 let Some(fr) = pending_force_ready.take() else {
-                    bail!("i-PI protocol error: client requested GETFORCE before sending POSDATA");
+                    bail!("i-PI protocol error: integrator sent GETFORCE before POSDATA");
                 };
                 fr.write_message(&mut sim_stream)
                     .map_err(|e| anyhow!("{e}"))?;
@@ -3212,21 +3447,31 @@ where
             }
             other => {
                 bail!(
-                    "unexpected i-PI client message '{}' sent to serve-ipi",
+                    "unexpected i-PI message '{}' from the integrator (serve-ipi is its client)",
                     other.header().as_str()
                 );
             }
         }
     }
 
-    // 5. Cleanly shut down upstream sockets and any `-pgid` child process group
-    if let Some(ref mut up) = fast_upstream {
-        up.shutdown_best_effort();
+    // 5. Release the integrator, send EXIT to every engine, then let a `--spawn` tree exit on
+    //    its own for a moment before tearing the `-pgid` group down.
+    drop(sim_stream);
+    if let Some(ref mut eng) = fast_engine {
+        eng.shutdown_best_effort();
     }
-    if let Some(ref mut up) = cert_upstream {
-        up.shutdown_best_effort();
+    if let Some(ref mut eng) = cert_engine {
+        eng.shutdown_best_effort();
     }
     if let Some(ref mut sup) = supervised_child {
+        let natural_deadline =
+            Instant::now() + Duration::from_secs(cfg.kill_grace_seconds.clamp(1, 5));
+        while Instant::now() < natural_deadline {
+            if sup.try_wait().ok().flatten().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
         let _ = sup.terminate_group();
     }
     if let Some(ref d) = scratch_log_dir {
@@ -3415,14 +3660,287 @@ Atoms # atomic
         );
     }
 
+    // ------------------------------------------------------------------------
+    // Minimal spec-only reference i-PI server (integrator) & client (engine)
+    // written directly from the i-PI wire specification using stdlib I/O only
+    // (no `lupine_protocol::IpiMessage`), modelled on `ipi_server_control.py`.
+    // ------------------------------------------------------------------------
+
+    const SPEC_BOHR_A: f64 = 0.529_177_210_903;
+    const SPEC_HA_EV: f64 = 27.211_386_245_988;
+
+    fn spec_send_hdr<W: Write>(w: &mut W, word: &str) -> std::io::Result<()> {
+        let mut buf = [b' '; 12];
+        let raw = word.as_bytes();
+        assert!(raw.len() <= 12);
+        buf[..raw.len()].copy_from_slice(raw);
+        w.write_all(&buf)?;
+        w.flush()
+    }
+
+    fn spec_recv_hdr<R: Read>(r: &mut R) -> std::io::Result<Option<String>> {
+        let mut buf = [0_u8; 12];
+        match r.read(&mut buf[..1])? {
+            0 => return Ok(None),
+            1 => {}
+            _ => unreachable!(),
+        }
+        r.read_exact(&mut buf[1..])?;
+        Ok(Some(
+            std::str::from_utf8(&buf)
+                .expect("ASCII i-PI header")
+                .trim()
+                .to_string(),
+        ))
+    }
+
+    fn spec_read_f64<R: Read>(r: &mut R) -> f64 {
+        let mut b = [0_u8; 8];
+        r.read_exact(&mut b).unwrap();
+        f64::from_le_bytes(b)
+    }
+
+    fn spec_read_i32<R: Read>(r: &mut R) -> i32 {
+        let mut b = [0_u8; 4];
+        r.read_exact(&mut b).unwrap();
+        i32::from_le_bytes(b)
+    }
+
+    struct SpecForceReply {
+        energy_ev: f64,
+        natoms: usize,
+        extra_json: Value,
+    }
+
+    /// Drive one integrator-side `STATUS (+INIT) -> POSDATA -> STATUS -> GETFORCE -> FORCEREADY`
+    /// exchange over an accepted stream using raw wire bytes from the i-PI specification.
+    fn spec_integrator_step<S: Read + Write>(
+        conn: &mut S,
+        cubic_box_a: f64,
+        coords_a: &[[f64; 3]],
+        init_json: &str,
+    ) -> SpecForceReply {
+        spec_send_hdr(conn, "STATUS").unwrap();
+        let mut st = spec_recv_hdr(conn).unwrap().expect("EOF on STATUS");
+        if st == "NEEDINIT" {
+            spec_send_hdr(conn, "INIT").unwrap();
+            let ib = init_json.as_bytes();
+            conn.write_all(&0_i32.to_le_bytes()).unwrap();
+            conn.write_all(&(ib.len() as i32).to_le_bytes()).unwrap();
+            conn.write_all(ib).unwrap();
+            conn.flush().unwrap();
+
+            spec_send_hdr(conn, "STATUS").unwrap();
+            st = spec_recv_hdr(conn)
+                .unwrap()
+                .expect("EOF on post-INIT STATUS");
+        }
+        assert_eq!(st, "READY", "expected READY before POSDATA");
+
+        let box_b = cubic_box_a / SPEC_BOHR_A;
+        let h = [box_b, 0.0, 0.0, 0.0, box_b, 0.0, 0.0, 0.0, box_b];
+        let hi = [
+            1.0 / box_b,
+            0.0,
+            0.0,
+            0.0,
+            1.0 / box_b,
+            0.0,
+            0.0,
+            0.0,
+            1.0 / box_b,
+        ];
+        spec_send_hdr(conn, "POSDATA").unwrap();
+        for v in h {
+            conn.write_all(&v.to_le_bytes()).unwrap();
+        }
+        for v in hi {
+            conn.write_all(&v.to_le_bytes()).unwrap();
+        }
+        conn.write_all(&(coords_a.len() as i32).to_le_bytes())
+            .unwrap();
+        for p in coords_a {
+            for &c in p {
+                conn.write_all(&(c / SPEC_BOHR_A).to_le_bytes()).unwrap();
+            }
+        }
+        conn.flush().unwrap();
+
+        spec_send_hdr(conn, "STATUS").unwrap();
+        assert_eq!(
+            spec_recv_hdr(conn).unwrap().as_deref(),
+            Some("HAVEDATA"),
+            "expected HAVEDATA after POSDATA"
+        );
+
+        spec_send_hdr(conn, "GETFORCE").unwrap();
+        assert_eq!(
+            spec_recv_hdr(conn).unwrap().as_deref(),
+            Some("FORCEREADY"),
+            "expected FORCEREADY after GETFORCE"
+        );
+
+        let energy_ha = spec_read_f64(conn);
+        let nat = spec_read_i32(conn);
+        assert_eq!(nat as usize, coords_a.len());
+        for _ in 0..(3 * (nat as usize)) {
+            let f = spec_read_f64(conn);
+            assert!(f.is_finite());
+        }
+        for _ in 0..9 {
+            let w = spec_read_f64(conn);
+            assert!(w.is_finite());
+        }
+        let nx = spec_read_i32(conn);
+        assert!(nx >= 0);
+        let mut extra = vec![0_u8; nx as usize];
+        if nx > 0 {
+            conn.read_exact(&mut extra).unwrap();
+        }
+        let extra_json: Value = if extra.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&extra).unwrap()
+        };
+        SpecForceReply {
+            energy_ev: energy_ha * SPEC_HA_EV,
+            natoms: nat as usize,
+            extra_json,
+        }
+    }
+
+    /// Stock force-engine client loop (the role LAMMPS `fix ipi`, CP2K `&DRIVER`, QE `--ipi`, and
+    /// ASE `SocketClient` play): connect to `serve-ipi`, block in `read()` waiting for server
+    /// commands, and return constant-energy forces on `GETFORCE`.
+    #[cfg(unix)]
+    fn spawn_spec_unix_engine_client(
+        sock_path: PathBuf,
+        energy_ev: f64,
+        require_init: bool,
+        counter: Arc<AtomicUsize>,
+    ) -> JoinHandle<()> {
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                if let Ok(s) = UnixStream::connect(&sock_path) {
+                    break s;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for serve-ipi engine listener {}",
+                    sock_path.display()
+                );
+                thread::sleep(Duration::from_millis(10));
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            let mut inited = !require_init;
+            let mut have_data = false;
+            let mut last_n = 0_usize;
+            while let Some(hdr) = spec_recv_hdr(&mut stream).unwrap() {
+                match hdr.as_str() {
+                    "STATUS" => {
+                        let reply = if have_data {
+                            "HAVEDATA"
+                        } else if !inited {
+                            "NEEDINIT"
+                        } else {
+                            "READY"
+                        };
+                        spec_send_hdr(&mut stream, reply).unwrap();
+                    }
+                    "INIT" => {
+                        assert!(
+                            !inited,
+                            "server violated i-PI spec by sending INIT after engine answered READY"
+                        );
+                        let _bead = spec_read_i32(&mut stream);
+                        let n = spec_read_i32(&mut stream);
+                        let mut buf = vec![0_u8; n as usize];
+                        if n > 0 {
+                            stream.read_exact(&mut buf).unwrap();
+                        }
+                        inited = true;
+                    }
+                    "POSDATA" => {
+                        for _ in 0..18 {
+                            let _ = spec_read_f64(&mut stream);
+                        }
+                        let nat = spec_read_i32(&mut stream) as usize;
+                        for _ in 0..(3 * nat) {
+                            let _ = spec_read_f64(&mut stream);
+                        }
+                        inited = true;
+                        last_n = nat;
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        have_data = true;
+                    }
+                    "GETFORCE" => {
+                        assert!(have_data, "GETFORCE before POSDATA");
+                        have_data = false;
+                        spec_send_hdr(&mut stream, "FORCEREADY").unwrap();
+                        let e_ha = energy_ev / SPEC_HA_EV;
+                        stream.write_all(&e_ha.to_le_bytes()).unwrap();
+                        stream.write_all(&(last_n as i32).to_le_bytes()).unwrap();
+                        let f_conv = SPEC_BOHR_A / SPEC_HA_EV;
+                        for _ in 0..last_n {
+                            for comp_ev_a in [0.12_f64, -0.04, 0.01] {
+                                stream
+                                    .write_all(&(comp_ev_a * f_conv).to_le_bytes())
+                                    .unwrap();
+                            }
+                        }
+                        let vir_ev = [0.5_f64, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5];
+                        for w in vir_ev {
+                            stream.write_all(&(w / SPEC_HA_EV).to_le_bytes()).unwrap();
+                        }
+                        stream.write_all(&0_i32.to_le_bytes()).unwrap();
+                        stream.flush().unwrap();
+                    }
+                    "EXIT" => break,
+                    other => panic!("unexpected server->engine header '{other}'"),
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn ipi_unix_socket_naming_matches_stock_lammps_and_ipi_prefix() {
+        assert_eq!(
+            ipi_unix_socket_path("lupine"),
+            PathBuf::from("/tmp/ipi_lupine")
+        );
+        assert_eq!(
+            ipi_unix_socket_path("  lupine_cert  "),
+            PathBuf::from("/tmp/ipi_lupine_cert")
+        );
+        assert_eq!(
+            ipi_unix_socket_path("/var/run/custom.sock"),
+            PathBuf::from("/var/run/custom.sock")
+        );
+        assert_eq!(
+            ipi_unix_socket_path("./local.sock"),
+            PathBuf::from("./local.sock")
+        );
+        assert!(IpiEndpointSpec::from_flag_pair("fast", Some("a"), Some("127.0.0.1:9")).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
-    fn precommit_split_router_routes_upstream_unix_sockets_before_forceready_and_saves_0600_extxyz()
-    {
+    fn precommit_proxy_speaks_client_to_integrator_and_server_to_engines_and_saves_0600_extxyz() {
         let scratch = TestDir::new("lupine-ipi-split-route");
-        let fast_sock = scratch.path.join("fast_eval.sock");
-        let cert_sock = scratch.path.join("cert_eval.sock");
-        let guard_sock = scratch.path.join("serve_ipi.sock");
+        let integrator_sock = scratch.path.join("integrator_srv.sock");
+        // Exercise bare `<name>` -> `/tmp/ipi_<name>` resolution on `--fast-unix` so the exact
+        // path LAMMPS `fix 1 all ipi <name> 31415 unix` dials is tested end to end!
+        let bare_fast_name = format!(
+            "lupine_ut_{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        );
+        let expected_fast_path = PathBuf::from(format!("/tmp/ipi_{bare_fast_name}"));
+        let _ = fs::remove_file(&expected_fast_path);
+        let cert_sock = scratch.path.join("cert_engine.sock");
         let relabel_dir = scratch.path.join("relabel_dft");
         let lptraj_path = scratch.path.join("ipi_live.lptraj");
 
@@ -3479,163 +3997,91 @@ Atoms # atomic
         let calm_path = scratch.path.join("cu32.calm.json");
         write_utf8_atomic_0600(&calm_path, &calm_model.to_json_pretty().unwrap()).unwrap();
 
-        // Spawn mock `--fast-unix` (returns E = -100.0 eV) and `--certified-unix` (returns E = -200.0 eV)
-        let fast_calls = Arc::new(AtomicUsize::new(0));
-        let cert_calls = Arc::new(AtomicUsize::new(0));
-
-        let spawn_mock_evaluator =
-            |sock_path: PathBuf, energy_ev: f64, counter: Arc<AtomicUsize>| -> JoinHandle<()> {
-                let listener = UnixListener::bind(&sock_path).unwrap();
-                thread::spawn(move || {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let mut inited = false;
-                    let mut have_data = false;
-                    let mut last_n = 0_usize;
-                    while let Ok(Some(msg)) = IpiMessage::read_from(&mut stream) {
-                        match msg {
-                            IpiMessage::Status => {
-                                let reply = if have_data {
-                                    IpiHeader::HaveData
-                                } else if !inited {
-                                    IpiHeader::NeedInit
-                                } else {
-                                    IpiHeader::Ready
-                                };
-                                reply.write_to(&mut stream).unwrap();
-                                stream.flush().unwrap();
-                            }
-                            IpiMessage::Init(_) => {
-                                inited = true;
-                            }
-                            IpiMessage::PosData(p) => {
-                                inited = true;
-                                last_n = p.natoms();
-                                counter.fetch_add(1, Ordering::SeqCst);
-                                have_data = true;
-                            }
-                            IpiMessage::GetForce => {
-                                have_data = false;
-                                let forces = vec![[0.12_f64, -0.04, 0.01]; last_n];
-                                let virial = [0.5_f64, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5];
-                                let fr = IpiForceReady::from_ev_and_angstrom(
-                                    energy_ev, &forces, &virial, None,
-                                )
-                                .unwrap();
-                                fr.write_message(&mut stream).unwrap();
-                                stream.flush().unwrap();
-                            }
-                            IpiMessage::Exit => break,
-                            _ => break,
-                        }
-                    }
-                })
-            };
-
-        let fast_thr = spawn_mock_evaluator(fast_sock.clone(), -100.0, Arc::clone(&fast_calls));
-        let cert_thr = spawn_mock_evaluator(cert_sock.clone(), -200.0, Arc::clone(&cert_calls));
-
-        let cfg = ServeIpiConfig {
-            unix_socket: Some(guard_sock.clone()),
-            species_spec: Some("Cu".to_string()),
-            calm_model_path: Some(calm_path),
-            tau_refuse: 2.2,
-            min_distance_a: 1.10,
-            fast_endpoint: Some(IpiEndpointSpec::Unix(fast_sock)),
-            certified_endpoint: Some(IpiEndpointSpec::Unix(cert_sock)),
-            relabel_dir: Some(relabel_dir.clone()),
-            ..ServeIpiConfig::default()
-        };
-
-        let guard_sock_client = guard_sock.clone();
+        // 1. Bind the reference i-PI SERVER (integrator role: listens, accepts serve-ipi, SENDS commands)
+        let integrator_listener = UnixListener::bind(&integrator_sock).unwrap();
         let ideal_f64: Vec<[f64; 3]> = ideal_pos
             .iter()
             .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
             .collect();
         let l_f64 = f64::from(l);
-        let cell_f64 = [l_f64, 0.0, 0.0, 0.0, l_f64, 0.0, 0.0, 0.0, l_f64];
 
-        let client_thr = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                if let Ok(s) = UnixStream::connect(&guard_sock_client) {
-                    break s;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "timed out waiting for guard_sock"
-                );
-                thread::sleep(Duration::from_millis(10));
-            };
+        let integrator_thr = thread::spawn(move || {
+            let (mut conn, _) = integrator_listener.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 
-            let send_step = |s: &mut UnixStream, coords: &[[f64; 3]]| -> IpiForceReady {
-                IpiHeader::Status.write_to(s).unwrap();
-                s.flush().unwrap();
-                let st = IpiHeader::read_from(s).unwrap().unwrap();
-                if st == IpiHeader::NeedInit {
-                    IpiInitPacket::from_utf8(0, r#"{"species":["Cu"]}"#)
-                        .write_message(s)
-                        .unwrap();
-                    s.flush().unwrap();
-                    IpiHeader::Status.write_to(s).unwrap();
-                    s.flush().unwrap();
-                    assert_eq!(IpiHeader::read_from(s).unwrap(), Some(IpiHeader::Ready));
-                } else {
-                    assert_eq!(st, IpiHeader::Ready);
-                }
-                let pos = IpiPosData::from_row_major_angstrom(&cell_f64, coords);
-                pos.write_message(s).unwrap();
-                s.flush().unwrap();
-                IpiHeader::Status.write_to(s).unwrap();
-                s.flush().unwrap();
-                assert_eq!(IpiHeader::read_from(s).unwrap(), Some(IpiHeader::HaveData));
-                IpiHeader::GetForce.write_to(s).unwrap();
-                s.flush().unwrap();
-                match IpiMessage::read_from(s).unwrap().unwrap() {
-                    IpiMessage::ForceReady(fr) => fr,
-                    other => panic!("expected ForceReady, got {other:?}"),
-                }
-            };
+            // Step 0: In-distribution equilibrium FCC Cu -> MUST route to `fast` engine (-100 eV)
+            let r0 = spec_integrator_step(&mut conn, l_f64, &ideal_f64, r#"{"species":["Cu"]}"#);
+            assert_eq!(r0.natoms, 32);
+            assert!((r0.energy_ev - (-100.0)).abs() < 1e-6);
+            assert_eq!(r0.extra_json["routed_backend"], "fast");
 
-            // Step 0: In-distribution equilibrium FCC Cu -> MUST route to `fast` (-100 eV)
-            let fr0 = send_step(&mut stream, &ideal_f64);
-            let (e0, _, _) = fr0.to_ev_and_angstrom();
-            assert!((e0 - (-100.0)).abs() < 1e-6);
-            assert_eq!(fr0.extra_json().unwrap()["routed_backend"], "fast");
-
-            // Step 1: OOD interstitial rattle (r_min ~ 1.285 A >= 1.10 A, CALM gamma >= 2.2) -> MUST route to `certified_fp64` (-200 eV)
+            // Step 1: OOD interstitial rattle (r_min ~ 1.285 A >= 1.10 A, CALM gamma >= 2.2)
+            // -> MUST route to `certified_fp64` engine (-200 eV), bypassing fast engine!
             let mut ood_pos = ideal_f64.clone();
             ood_pos[0][0] += 0.95;
             ood_pos[0][1] += 0.85;
-            let fr1 = send_step(&mut stream, &ood_pos);
-            let (e1, _, _) = fr1.to_ev_and_angstrom();
-            assert!((e1 - (-200.0)).abs() < 1e-6);
-            assert_eq!(
-                fr1.extra_json().unwrap()["routed_backend"],
-                "certified_fp64"
-            );
+            let r1 = spec_integrator_step(&mut conn, l_f64, &ood_pos, r#"{"species":["Cu"]}"#);
+            assert!((r1.energy_ev - (-200.0)).abs() < 1e-6);
+            assert_eq!(r1.extra_json["routed_backend"], "certified_fp64");
 
             // Step 2: Core overlap (r_min = 0.85 A < 1.10 A) -> MUST route to `zbl_shield` (-200 eV)
             let mut core_pos = ideal_f64.clone();
             core_pos[1] = [core_pos[0][0] + 0.85, core_pos[0][1], core_pos[0][2]];
-            let fr2 = send_step(&mut stream, &core_pos);
-            let (e2, _, _) = fr2.to_ev_and_angstrom();
-            assert!((e2 - (-200.0)).abs() < 1e-6);
-            assert_eq!(fr2.extra_json().unwrap()["routed_backend"], "zbl_shield");
+            let r2 = spec_integrator_step(&mut conn, l_f64, &core_pos, r#"{"species":["Cu"]}"#);
+            assert!((r2.energy_ev - (-200.0)).abs() < 1e-6);
+            assert_eq!(r2.extra_json["routed_backend"], "zbl_shield");
 
-            IpiHeader::Exit.write_to(&mut stream).unwrap();
-            stream.flush().unwrap();
+            let _ = spec_send_hdr(&mut conn, "EXIT");
         });
+
+        // 2. Spawn reference i-PI CLIENT engines (stock LAMMPS/CP2K/QE role: connect & READ first!)
+        let fast_calls = Arc::new(AtomicUsize::new(0));
+        let cert_calls = Arc::new(AtomicUsize::new(0));
+        // Fast engine mimics stock LAMMPS `fix ipi` without `reset` (starts directly in `READY`
+        // and aborts if sent an unsolicited `INIT`); certified engine starts in `NEEDINIT`.
+        let fast_thr = spawn_spec_unix_engine_client(
+            expected_fast_path.clone(),
+            -100.0,
+            false,
+            Arc::clone(&fast_calls),
+        );
+        let cert_thr =
+            spawn_spec_unix_engine_client(cert_sock.clone(), -200.0, true, Arc::clone(&cert_calls));
+
+        let fast_ep = IpiEndpointSpec::from_flag_pair("fast", Some(&bare_fast_name), None)
+            .unwrap()
+            .unwrap();
+        let cfg = ServeIpiConfig {
+            integrator: Some(IpiEndpointSpec::Unix(integrator_sock)),
+            integrator_wait_seconds: 5,
+            engine_accept_seconds: 5,
+            species_spec: Some("Cu".to_string()),
+            calm_model_path: Some(calm_path),
+            tau_refuse: 2.2,
+            min_distance_a: 1.10,
+            fast_endpoint: Some(fast_ep),
+            certified_endpoint: Some(IpiEndpointSpec::Unix(cert_sock)),
+            relabel_dir: Some(relabel_dir.clone()),
+            ..ServeIpiConfig::default()
+        };
 
         let out = run_serve_ipi_session(&cfg, None, Some(&lptraj_path), true, |_, doc, _| {
             assert_no_raw_coordinates(doc, "$").map_err(|e| anyhow!("{e}"))
         })
         .unwrap();
 
-        client_thr.join().unwrap();
+        integrator_thr.join().unwrap();
         fast_thr.join().unwrap();
         cert_thr.join().unwrap();
 
-        // Fast socket called ONLY on Step 0 (never touched on OOD Step 1 or Core-Overlap Step 2!)
+        // Socket cleanup guard unlinked `/tmp/ipi_<bare_fast_name>` when `run_serve_ipi_session` returned
+        assert!(
+            !expected_fast_path.exists(),
+            "temporary engine UNIX socket {} must be cleaned up",
+            expected_fast_path.display()
+        );
+
+        // Fast engine received ONLY Step 0 (never touched on OOD Step 1 or Core-Overlap Step 2!)
         assert_eq!(fast_calls.load(Ordering::SeqCst), 1);
         assert_eq!(cert_calls.load(Ordering::SeqCst), 2);
         assert_eq!(out.steps_executed, 3);
@@ -3679,14 +4125,14 @@ Atoms # atomic
     }
 
     #[test]
-    fn bidirectional_loopback_ws_steers_pause_step_once_force_certified_and_pocket_export() {
+    fn driver_mode_and_bidirectional_loopback_ws_steer_pause_step_once_and_pocket_export() {
         let scratch = TestDir::new("lupine-ipi-ws-steer");
         let relabel_dir = scratch.path.join("ws_relabels");
 
-        // Pre-bind ephemeral TCP port for `--tcp`
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        let tcp_addr = probe.local_addr().unwrap().to_string();
-        drop(probe);
+        // Bind the reference i-PI SERVER (integrator role) on loopback TCP; `serve-ipi` connects
+        // to it in driver mode (`--builtin-potential morse-zbl`, no downstream engines).
+        let integrator_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp_addr = integrator_listener.local_addr().unwrap().to_string();
 
         let det_cap = "c0ffee1234567890abcdef1234567890c0ffee1234567890abcdef1234567890";
         let mut ws = BidirectionalIpiWsServer::bind("127.0.0.1:0", Some(det_cap)).unwrap();
@@ -3705,7 +4151,9 @@ Atoms # atomic
         }
 
         let cfg = ServeIpiConfig {
-            tcp_addr: Some(tcp_addr.clone()),
+            integrator: Some(IpiEndpointSpec::Tcp(tcp_addr)),
+            integrator_wait_seconds: 5,
+            engine_accept_seconds: 5,
             species_spec: Some("Cu,Zr".to_string()),
             builtin_potential: BuiltinIpiPotential::MorseZbl,
             relabel_dir: Some(relabel_dir.clone()),
@@ -3714,17 +4162,10 @@ Atoms # atomic
             ..ServeIpiConfig::default()
         };
 
-        // Simulator client over TCP
-        let sim_thr = thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut s = loop {
-                if let Ok(conn) = TcpStream::connect(&tcp_addr) {
-                    break conn;
-                }
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(10));
-            };
-            let cell = [7.0_f64, 0.0, 0.0, 0.0, 7.0, 0.0, 0.0, 0.0, 7.0];
+        // Integrator server over TCP
+        let integrator_thr = thread::spawn(move || {
+            let (mut s, _) = integrator_listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let pts0 = [
                 [0.0_f64, 0.0, 0.0],
                 [2.65, 0.0, 0.0],
@@ -3735,23 +4176,15 @@ Atoms # atomic
             for step in 0..2 {
                 let mut pts = pts0;
                 pts[0][0] += 0.02 * (step as f64);
-                IpiPosData::from_row_major_angstrom(&cell, &pts)
-                    .write_message(&mut s)
-                    .unwrap();
-                s.flush().unwrap();
-                IpiHeader::GetForce.write_to(&mut s).unwrap();
-                s.flush().unwrap();
-                let fr = match IpiMessage::read_from(&mut s).unwrap().unwrap() {
-                    IpiMessage::ForceReady(f) => f,
-                    other => panic!("unexpected {other:?}"),
-                };
+                let rep = spec_integrator_step(&mut s, 7.0, &pts, "{}");
                 backends.push(
-                    fr.extra_json().unwrap()["routed_backend"]
+                    rep.extra_json["routed_backend"]
                         .as_str()
                         .unwrap()
                         .to_string(),
                 );
             }
+            let _ = spec_send_hdr(&mut s, "EXIT");
             backends
         });
 
@@ -3761,7 +4194,6 @@ Atoms # atomic
             ws_conn
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
-            // Browser-style `GET /?cap=...` path!
             let req = format!(
                 "GET /?cap={det_cap} HTTP/1.1\r\nHost: {ws_addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
             );
@@ -3774,7 +4206,6 @@ Atoms # atomic
             }
             assert!(String::from_utf8_lossy(&hdr).starts_with("HTTP/1.1 101 Switching Protocols"));
 
-            // Send browser `auth` handshake (ignored cleanly), `force_certified_audit`, `set_calm_threshold`, and `step_once`
             let mask = [0x37, 0xFA, 0x21, 0x3D];
             for msg in [
                 r#"{"type":"auth","cap":"ignored"}"#,
@@ -3788,7 +4219,6 @@ Atoms # atomic
             }
             ws_conn.flush().unwrap();
 
-            // Read frames until we see BOTH a `0x1` ipi_telemetry frame at step 0 (`certified_fp64`) AND a `0x2` LPT2 binary frame!
             let mut saw_step0_telem = false;
             let mut saw_lpt2 = false;
             while !(saw_step0_telem && saw_lpt2) {
@@ -3806,7 +4236,6 @@ Atoms # atomic
                 }
             }
 
-            // Now export a local spherical pocket `.extxyz` around atom 0 (`radius_a = 2.8 A` -> 3 atoms, excluding corner `[2.65, 2.65, 0]`) and resume!
             for msg in [
                 r#"{"type":"ipi_control","action":"export_relabel_extxyz","center_atom":0,"radius_a":2.8}"#,
                 r#"{"type":"ipi_control","action":"resume"}"#,
@@ -3819,14 +4248,12 @@ Atoms # atomic
         });
 
         let out = run_serve_ipi_session(&cfg, Some(&ws), None, true, |_, _, _| Ok(())).unwrap();
-        let sim_backends = sim_thr.join().unwrap();
+        let sim_backends = integrator_thr.join().unwrap();
         ws_client_thr.join().unwrap();
         ws.shutdown();
 
-        // Step 0 forced to `certified_fp64` via WS `force_certified_audit`; Step 1 ran on `fast` after `resume`!
         assert_eq!(sim_backends, vec!["certified_fp64", "fast"]);
         assert_eq!(out.steps_executed, 2);
-        // 1 automatic escalation snapshot (Step 0) + 1 manual pocket snapshot (`center_atom=0, radius_a=2.8`) = 2
         assert_eq!(out.relabel_snapshots_saved, 2);
 
         let manual_pocket = relabel_dir.join("manual_step_000000_0002.extxyz");
