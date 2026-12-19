@@ -1,16 +1,52 @@
-# Lupine Desktop
+# Lupine v1.0.0
 
-**Can two different energies look identical and still pass your tolerance?** In the bundled lithium halide study, rounding two totals to 32 bits erases a 1.179750 meV gap. The error slips under the 1.5 meV limit. Open **Inspect 1 erased gap** and switch to **Subtract first** to see how the result changes.
+**Proof-carrying 4D atomistic observatory and in-flight `i-PI` simulator guard — with zero Python required in the lab and zero raw atomic coordinates leaving on-site.**
 
-[Download 0.3.1 for Linux, Windows, macOS Universal or Cloudflare WASM](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v0.3.1) · [Interactive example (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.3.1/Lupine-0.3.1-replay.html) · [Watch the walkthrough (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Try five example pairs](desktop/research/try.csv) · [Build and verify](desktop/README.md)
+**Can two different energies look identical and still pass your tolerance?** In the bundled 1,238-pair lithium halide study, rounding two total energies to 32 bits erases a 1.179750 meV gap inside a 1.5 meV limit (`174 → 0` out-of-tolerance pairs when subtracting in `FP64` first). Lupine v1.0.0 pairs offline precision replay with real-time 4D crystallographic inspection, runtime CUDA PTX hash attestation, and pre-commit `i-PI` socket steering for stock molecular-dynamics and DFT simulators.
+
+**[Download Lupine 1.0.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.0.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/Lupine-1.0.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
 
 [![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
 
-[Data, credit and scope](desktop/research/README.md) · Tisi, Pozdnyakov and Ceriotti, Materials Cloud Archive, CC BY 4.0. Lupine paired the energies and calculated the rounding errors.
+## Zero-Python Lab Quickstart (`lupinectl`)
 
-The Native Shell application also accepts a local CSV and saves self-contained studies. Use **Dynamics lab** to check a LAMMPS or PyTorch + TensorLean environment on a fixed dimer. See the [environment guide](desktop/engines/README.md) for the exact scope. The [research branch](https://github.com/alexwelcing/lupine-rhizo/tree/main) continues separately.
+Extract `lupinectl` from [`Lupine-1.0.0-durable-tools-linux-x86_64-musl.tar.gz`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/Lupine-1.0.0-durable-tools-linux-x86_64-musl.tar.gz) (or build from `distill/`) to qualify trajectories, tail live runs, or guard unpatched simulators in flight:
 
-The Windows preview is unsigned and the Mac build is experimental. See [test results and limitations](desktop/verification/README.md#platform-status-for-020). For test reports, include the desktop version, operating system, processor architecture, steps, expected result and what happened. Exclude private simulations, local paths and credentials from public reports.
+```sh
+# 1. Qualify an offline trajectory (.extxyz, .lammpstrj, POSCAR, OUTCAR) in pure Rust
+#    Writes a coordinate-free JSON receipt and an on-site LPT2 binary trajectory (.lptraj)
+lupinectl qualify \
+  --input run.extxyz \
+  --output qualified.lupine.json \
+  --on-site-traj run.lptraj
+
+# 2. Tail a growing simulator trajectory with partial-frame protection and loopback 4D streaming
+lupinectl watch \
+  --input growing.lammpstrj \
+  --thermo log.lammps \
+  --halt-file halt.json \
+  --on-site-ws 127.0.0.1:7491
+
+# 3. Guard stock LAMMPS (`fix ipi`), CP2K, Quantum ESPRESSO, VASP, FHI-aims, DFTB+, or ASE
+#    before FORCEREADY commits, with POSIX -pgid MPI/SLURM process-group supervision
+lupinectl serve-ipi \
+  --unix /tmp/lupine_ipi.sock \
+  --species Cu,Zr \
+  --tau-refuse 2.35 \
+  --min-distance-a 1.45 \
+  --relabel-dir ./relabels \
+  --on-site-ws 127.0.0.1:7491 \
+  --spawn -- mpirun -np 4 lmp -in in.ipi
+```
+
+## Architecture Overview (`v1.0.0`)
+
+- **Shared `#![forbid(unsafe_code)]` Rust Core (`distill/crates/lupine-protocol`, `distill/crates/lupine-atomistic`, `distill/crates/lupine-lab`)**: Unified 118-element IUPAC/Cordero/ZBL table, `O(N)` skewed triclinic Minimum-Image Convention (MIC) spatial hash, `FP64`-prewhitened Cholesky `CALM γ` sidecar (`lupinectl fit-calm`), `LPT2` `250,000`-atom binary trajectory codec, and fail-closed coordinate-leak guards (`0` raw atomic coordinates leave the lab).
+- **7-Pillar 4D Atomistic Observatory (`desktop/` Native Shell + `desktop/cloudflare/lupi-stage` WebGL2 GLSL ES 3.00)**: Ray-cast sphere/cylinder impostors with native Rust `Painter` parity, analytic `[hkl]` crystallographic cross-section slicing, 27-image skewed triclinic MIC and supercells, real-time `O(N)` Wigner–Seitz defect occupancy and Stukowski adaptive CNA phase classification, **X-Ray Bulk** + 3D Marching-Tetrahedra `CALM γ` and `Li+` percolation glass isosurfaces, 8 scientific colormaps, `2`/`3`/`4`-atom MIC metrology + live $g(r)$ RDF, `120 Hz` Hermite playback, and `4× MSAA` PNG / `60 fps WebM` / `.extxyz` / `POSCAR` studio export.
+- **In-Flight `i-PI` Pre-Commit Router & `-pgid` Supervisor (`distill/src/ipi_driver.rs`)**: Evaluates skewed triclinic $r_{\min}$ and `CALM γ` on every `POSDATA` frame before `FORCEREADY` returns to the integrator—passing safe steps at full speed while routing core-overlap or out-of-distribution steps to certified `FP64` or a $C^2$-quintic-switched ZBL shield and writing `0600` `.extxyz` DFT relabel pockets.
+- **Hardware-to-Physics Proof Loop & Paired-DFT Elasticity**: Runtime CUDA PTX SHA-256 attestation against `30` `TensorLean`-audited PTX kernels (`exports/ptx-kernel-certificates.v1.json`), 4-Tier First-Principles Paired-DFT Baseline Switcher (`PAW-PBE`, `PAW-r²SCAN`, `Elk FP-LAPW`, `300 K Ultrasonic`), general $6\times 6$ Kelvin non-cubic crystal elasticity (`Ti HCP`, `ZrO₂`, `LiFePO₄`), and the 3-Domain Ambiguity & Lean-Receipt Explorer.
+
+[Data, credit and scope](desktop/research/README.md) · Tisi, Pozdnyakov and Ceriotti, Materials Cloud Archive, CC BY 4.0. Lupine paired the energies and calculated the rounding errors. See the [environment guide](desktop/engines/README.md) and [platform verification notes](desktop/verification/README.md) for exact scope and platform signatures (Windows builds are unsigned; macOS Universal `.dmg` builds are ad hoc signed without Apple notarization). For bug reports, exclude private simulations, local paths, and credentials.
 
 ---
 
@@ -22,12 +58,13 @@ verdict, failures included.
 
 ## What is here
 
-- **Scoring engines** in Rust and Python (`distill/`, `python/`).
+- **Native desktop & WebAssembly observatory** (`desktop/`).
+- **Scoring engines, `i-PI` pre-commit guard & operator CLI** in Rust and Python (`distill/`, `python/`).
 - **Benchmark runners** for the cloud and an offline cluster lane (`gcp/`, `hpc/`); the container has not yet been built on a facility cluster.
 - **Evidence:** preregistered campaigns, the claim registry and run records
   (`campaigns/`, `registry/`, `evidence/`).
-- **Lean checks** of the arithmetic behind published numbers; they do not check the
-  physics, the reference data or the pipeline (`lean-spec/`).
+- **Lean checks** of the arithmetic behind published numbers and quantized trajectory/PTX bounds; they do not check the
+  physics, the reference data or the full host pipeline (`lean-spec/`).
 - **Exports** that feed the public Library (`exports/`).
 
 ## Status
@@ -36,6 +73,7 @@ Working drafts, not peer-reviewed. Failures and abstentions are published beside
 
 ## Start here
 
+- [Lupine Science (`https://lupine.science`)](https://lupine.science): public articles, benchmarks and release walkthroughs
 - [Results](https://lupine.science/results/): what held and what did not
 - [Corrections](https://lupine.science/corrections/): what we retracted, and why
 - [Hypothesis ledger](docs/conjectures/ledger.md): every tested claim and its status

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: "Optional release tag to create/upload (e.g. desktop-v0.3.0). Leave empty for dry-run build & verify only."
+        description: "Optional release tag to create/upload (e.g. desktop-v1.0.0). Leave empty for dry-run build & verify only."
         required: false
         default: ""
         type: string
@@ -31,6 +31,11 @@ jobs:
             clang \
             musl-tools \
             zip
+
+      - name: Install Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Install Rust 1.98.1 toolchain & cross targets
         uses: dtolnay/rust-toolchain@master
@@ -238,22 +243,41 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
-          NOTES="$(cat <<EOF
-          ## Lupine Desktop ${VERSION} · Literature Scenario Presets, TorchSim + Orb 0.7.0 & Pure-Rust LAMMPS Lab
+          TITLE="Lupine ${VERSION} · Proof-Carrying 4D Atomistic Observatory & In-Flight i-PI Simulator Guard"
+          NOTES="$(cat <<'EOF'
+          ## Lupine __VERSION__ · Proof-Carrying 4D Atomistic Observatory & In-Flight i-PI Simulator Guard
 
-          - **8 Published-Literature Scenario Presets (\`Simulator plugin\` tab)**: Interactive Native Shell (Desktop + Cloudflare WebAssembly) catalog of 8 empirical side-by-side (\`Passive\` vs. \`Active\`) benchmarks grounded in peer-reviewed computational materials papers across **\`TorchSim 0.7.0 + orb-models 0.7.0\` on NVIDIA A100 GPU** (Cantor-alloy HEA monovacancy relaxation, 623-atom \`Li6PS5Cl\` argyrodite \`Li+\` saddle hyperplane convergence, 128-atom BCC Vanadium finite-strain Born-cone precision audit, and 96-atom \`32 H2O\` liquid-water symplectic NVE) and **pure-Rust \`LAMMPS\`** (\`Cu256\` knock-on recoil cascade, \`3C-SiC\` Tersoff/ZBL fusion cladding cascade, \`Si214\` Stillinger-Weber 3-body divacancy Jahn-Teller reconstruction, and \`Fe251\` BCC \`<110>\` split-interstitial dumbbell ZBL+Morse relaxation).
-          - **TorchSim + \`orb-models 0.7.0\` & Pure-Rust \`LAMMPS\` Plugins**: Problem-adaptive \`passive\` (observe-only) and \`active\` (in-flight \`TF32 -> FP64\` precision upgrades, mechanical-work & Armijo backtracking, cutoff energy continuity \`pair_modify shift yes\`, close-contact collision sub-cycling, and Born-cone gating) supervision with SHA-256 coordinate privacy (\`raw_coordinates_retained_on_site = true\`).
-          - **Cloudflare WebAssembly Edition (\`Lupine-${VERSION}-cloudflare-wasm.tar.gz\`)**: Native Shell (\`nsh-platform-web\`) Rust-to-WebAssembly build running the full Lupine Desktop ${VERSION} application directly on Cloudflare Workers Static Assets with live \`simulator-comparison-audit@v1\` and \`error-geometry-audit@v1\` Cloud GPU streaming.
-          - **Static \`x86_64-unknown-linux-musl\` Worker & Operator Tools (\`Lupine-${VERSION}-durable-tools-linux-x86_64-musl.tar.gz\`)**: Zero-Python, statically linked \`durable_session_worker\`, \`lupinectl\` (\`list-lammps-presets\`, \`attach-lammps\`, \`compare-lammps\`), and \`lupine-lab\`.
-          - **Native Cross-Platform Packages**: Verified Ubuntu/Debian \`.tar.gz\` + \`.deb\`, Windows x64 \`.zip\` + NSIS \`-setup.exe\`, and Xcode-signed macOS Universal (\`arm64\` + \`x86_64\`) \`.dmg\`.
+          - **Zero-Python `lupinectl` & In-Flight `i-PI` Pre-Commit Guard (`Lupine-__VERSION__-durable-tools-linux-x86_64-musl.tar.gz`)**: Statically linked pure-Rust operator CLI (`lupinectl`, `durable_session_worker`, `lupine-lab`) covering offline trajectory qualification (`lupinectl qualify`), live growing-file sidecar tailing (`lupinectl watch`), fail-closed `-pgid` MPI/SLURM process-group supervision (`lupinectl exec`), pure-Rust `FP64` prewhitened Cholesky OOD calibration (`lupinectl fit-calm`), side-by-side `Passive` vs. `Active` comparisons (`lupinectl compare-lammps`), and `lupinectl serve-ipi` in-flight binary UNIX/TCP socket steering for stock, unpatched `LAMMPS` (`fix ipi`), `VASP`, `CP2K`, `Quantum ESPRESSO`, `FHI-aims`, `DFTB+`, and `ASE`.
+          - **Shared `#![forbid(unsafe_code)]` Rust Crates & `LPT2` `250,000`-Atom Trajectory Engine**: Unified `lupine-protocol` and `lupine-atomistic` crates powering the `LPT2` binary trajectory codec up to `250,000` atoms per frame, `O(N)` skewed triclinic spatial hashing, capability-gated `127.0.0.1` loopback WebSocket streaming, and fail-closed coordinate privacy (`0` raw atomic coordinates ever leave on-site; `assert_no_raw_coordinates`).
+          - **7-Pillar 4D Atomistic Observatory (`lupi-stage` WebGL2 GLSL ES 3.00 + Native Rust `Painter`)**:
+            1. Analytic `[hkl]` crystallographic cross-section slicing with solid lit mineral disc caps and exact `gl_FragDepth`;
+            2. `27`-image skewed triclinic Minimum-Image Convention (MIC) wrapping and periodic supercell replication;
+            3. Real-time `O(N)` Wigner–Seitz vacancy / split-interstitial dumbbell occupancy and Stukowski adaptive Common Neighbor Analysis (`a-CNA`) crystal-phase classification;
+            4. 1-click **X-Ray Bulk** defect isolation and 3D Marching-Tetrahedra volumetric glass isosurfaces (`CALM γ` trust envelopes and time-integrated `Li+` percolation diffusion channels);
+            5. `8` scientific colormaps with live distribution histogram colorbars;
+            6. `2`/`3`/`4`-atom triclinic MIC bond, angle, and dihedral metrology plus live partial $g(r)$ Radial Distribution Function (RDF);
+            7. `120 Hz` MIC-unwrapped Hermite trajectory playback and `4× MSAA` publication PNG, `60 fps WebM`, `.extxyz`, and VASP `POSCAR` studio export.
+          - **Hardware-to-Physics Proof Loop, 4-Tier Paired-DFT & Honest Negatives**: Runtime-to-`TensorLean` CUDA PTX SHA-256 attestation (`30` audited PTX kernels: `20` verified + `10` refuted `FP32`/`int32` counterexamples), live 4-Tier First-Principles Paired-DFT Baseline Switcher (`PAW-PBE`, `PAW-r²SCAN`, `Elk FP-LAPW`, `300 K Ultrasonic`), general $6\times 6$ Kelvin non-cubic crystal elasticity (`Ti HCP`, `ZrO₂`, `LiFePO₄`), and the pre-registered 3-Domain Ambiguity & Lean-Receipt Explorer (`547` held-out cases, `0/3` promoted reported honestly as `ARCHIVE_NEGATIVE`).
+          - **Cross-Platform General Availability Packages (`SHA256SUMS`)**: Verified Linux `x86_64` `.tar.gz` + `.deb` (`lupine-desktop`), static `x86_64-unknown-linux-musl` operator tools, macOS Universal (`arm64` + `x86_64`) `.dmg`, Windows `x64` portable `.zip` + NSIS `-setup.exe`, Cloudflare WebAssembly bundle (`Lupine-__VERSION__-cloudflare-wasm.tar.gz`), and standalone offline replay (`Lupine-__VERSION__-replay.html`).
           EOF
           )"
+          NOTES="${NOTES//__VERSION__/${VERSION}}"
+          RELEASE_FLAGS=(--latest)
+          EDIT_FLAGS=(--prerelease=false --latest)
+          if [[ "${VERSION}" == 0.* ]]; then
+            RELEASE_FLAGS=(--prerelease)
+            EDIT_FLAGS=(--prerelease)
+          fi
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/collected/* --clobber
+            gh release edit "${TAG}" \
+              --title "${TITLE}" \
+              --notes "${NOTES}" \
+              "${EDIT_FLAGS[@]}"
           else
             gh release create "${TAG}" dist/collected/* \
               --target "${GITHUB_SHA}" \
-              --title "Lupine Desktop ${VERSION} · Cloud GPU & Durable Session Lab" \
+              --title "${TITLE}" \
               --notes "${NOTES}" \
-              --prerelease
+              "${RELEASE_FLAGS[@]}"
           fi
