@@ -1397,7 +1397,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                             .flex_wrap()
                             .gap(px(6.0))
                             .child(caption(
-                                "ATTACH STOCK i-PI CLIENT (PRE-COMMIT CALM γ + ZBL):",
+                                "i-PI INTEGRATOR ↔ SERVE-IPI PROXY ↔ ENGINE (PRE-COMMIT CALM γ + ZBL):",
                                 TEAL,
                             ))
                             .child(

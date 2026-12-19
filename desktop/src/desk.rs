@@ -279,33 +279,37 @@ impl IpiClientKind {
     pub fn snippet(self) -> &'static str {
         match self {
             Self::LammpsFixIpi => {
-                "# In your LAMMPS input deck (UNIX domain socket -> zero network hops):\n\
-                 fix lupine_guard all ipi /tmp/lupine_ipi.sock 31415 unix reset\n\
+                "# Upstream integrator listens on /tmp/ipi_ipi_md (i-PI ffsocket or ASE SocketIOCalculator).\n\
+                 # Downstream LAMMPS engine connects to --fast-unix lupine (/tmp/ipi_lupine):\n\
+                 fix 1 all ipi lupine 31415 unix\n\
                  run 50000\n\
-                 # (Or loopback TCP: fix lupine_guard all ipi 127.0.0.1 31415)"
+                 # (Or loopback TCP with --fast-tcp 127.0.0.1:31415: fix 1 all ipi 127.0.0.1 31415)"
             }
             Self::Cp2kDriver => {
-                "&MOTION\n  \
-                   &MD\n    \
-                     ENSEMBLE NVT\n    \
-                     STEPS 50000\n  \
-                   &END MD\n  \
+                "! CP2K engine client -> --fast-unix lupine (or --certified-unix lupine_dft):\n\
+                 &GLOBAL\n  \
+                   RUN_TYPE DRIVER\n\
+                 &END GLOBAL\n\
+                 &MOTION\n  \
                    &DRIVER\n    \
-                     HOST /tmp/lupine_ipi.sock\n    \
-                     PORT 0\n    \
+                     HOST lupine\n    \
                      UNIX .TRUE.\n  \
                    &END DRIVER\n\
                  &END MOTION"
             }
             Self::QuantumEspressoIpi => {
-                "# Launch Quantum ESPRESSO pw.x attached to lupinectl serve-ipi:\n\
-                 mpirun -np 16 pw.x --ipi /tmp/lupine_ipi.sock:UNIX -in scf_md.in\n\
-                 # (Or loopback TCP: mpirun -np 16 pw.x --ipi 127.0.0.1:31415 -in scf_md.in)"
+                "# Quantum ESPRESSO pw.x engine client -> --fast-unix lupine (/tmp/ipi_lupine):\n\
+                 mpirun -np 16 pw.x --ipi lupine:UNIX -in pw_scf.in\n\
+                 # (Or certified DFT lane --certified-unix lupine_dft: pw.x --ipi lupine_dft:UNIX)\n\
+                 # (Or loopback TCP --fast-tcp 127.0.0.1:31415: pw.x --ipi 127.0.0.1:31415)"
             }
             Self::VaspAse => {
-                "# VASP (INCAR: IBRION = 23) or ASE SocketClient -> lupinectl serve-ipi:\n\
-                 from ase.calculators.socketio import SocketClient\n\
-                 SocketClient(unixsocket=\"lupine_ipi.sock\").run(atoms, use_stress=True)"
+                "# 1. Upstream ASE integrator server (/tmp/ipi_ipi_md <- serve-ipi --integrator-unix ipi_md):\n\
+                 from ase.calculators.socketio import SocketClient, SocketIOCalculator\n\
+                 with SocketIOCalculator(unixsocket=\"ipi_md\") as calc:\n    \
+                   atoms.calc = calc  # omit --fast-* for built-in Morse+ZBL / LJ+ZBL driver mode\n\
+                 # 2. Downstream ASE / VASP (IBRION = 23) engine client (-> --fast-unix lupine, /tmp/ipi_lupine):\n\
+                 SocketClient(unixsocket=\"lupine\").run(engine_atoms, use_stress=True)"
             }
         }
     }
@@ -394,7 +398,7 @@ pub fn build_byo_lupinectl_command(mode: ByoCliMode, traj_path: &str, sim_cmd: &
                 (format!("{stem}.calm.json"), stem)
             };
             format!(
-                "lupinectl serve-ipi --unix /tmp/lupine_ipi.sock --calm-model {calm_model} \\\n  --on-site-ws 127.0.0.1:7491 --relabel-dir ./relabel_dft \\\n  --output {out_stem}.lupine.json --on-site-traj {out_stem}.lptraj"
+                "lupinectl serve-ipi --integrator-unix ipi_md --fast-unix lupine --calm-model {calm_model} \\\n  --on-site-ws 127.0.0.1:7491 --relabel-dir ./relabel_dft \\\n  --output {out_stem}.lupine.json --on-site-traj {out_stem}.lptraj"
             )
         }
     }
@@ -1458,7 +1462,7 @@ impl Desk {
         self.owner_task(async move {
             let _ = clip.await;
             self.info(format!(
-                "Copied {label} i-PI client configuration snippet to clipboard (connects directly to `lupinectl serve-ipi`)."
+                "Copied {label} i-PI snippet to clipboard (integrator -> `lupinectl serve-ipi` -> engine)."
             ));
         });
     }
@@ -2908,7 +2912,7 @@ mod tests {
         assert_eq!(ByoCliMode::ServeIpi.label(), "In-flight i-PI socket");
         let cmd_default = build_byo_lupinectl_command(ByoCliMode::ServeIpi, "", "");
         assert!(cmd_default.starts_with(
-            "lupinectl serve-ipi --unix /tmp/lupine_ipi.sock --calm-model model.calm.json"
+            "lupinectl serve-ipi --integrator-unix ipi_md --fast-unix lupine --calm-model model.calm.json"
         ));
         assert!(cmd_default.contains("--on-site-ws 127.0.0.1:7491"));
         assert!(cmd_default.contains("--output ipi_session.lupine.json"));
@@ -2919,17 +2923,20 @@ mod tests {
         assert!(cmd_custom.contains("--calm-model cu_zr_melt.calm.json"));
         assert!(cmd_custom.contains("--output cu_zr_melt.lupine.json"));
 
+        let lmp = IpiClientKind::LammpsFixIpi.snippet();
+        assert!(lmp.contains("fix 1 all ipi lupine 31415 unix"));
+        assert!(!lmp.contains("/tmp/lupine_ipi.sock"));
+
+        let cp2k = IpiClientKind::Cp2kDriver.snippet();
+        assert!(cp2k.contains("RUN_TYPE DRIVER") && cp2k.contains("HOST lupine"));
+
+        let qe = IpiClientKind::QuantumEspressoIpi.snippet();
+        assert!(qe.contains("--ipi lupine:UNIX"));
+
+        let ase = IpiClientKind::VaspAse.snippet();
         assert!(
-            IpiClientKind::LammpsFixIpi
-                .snippet()
-                .contains("fix lupine_guard all ipi")
+            ase.contains("SocketIOCalculator(unixsocket=\"ipi_md\")")
+                && ase.contains("SocketClient(unixsocket=\"lupine\")")
         );
-        assert!(IpiClientKind::Cp2kDriver.snippet().contains("&DRIVER"));
-        assert!(
-            IpiClientKind::QuantumEspressoIpi
-                .snippet()
-                .contains("--ipi")
-        );
-        assert!(IpiClientKind::VaspAse.snippet().contains("SocketClient"));
     }
 }
