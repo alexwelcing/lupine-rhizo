@@ -392,26 +392,26 @@ function ensureGlobalDropOverlay(): HTMLElement | null {
   const overlay = document.createElement('div');
   overlay.id = GLOBAL_DROP_OVERLAY_ID;
   overlay.style.cssText =
-    'position:fixed;inset:14px;z-index:99999;pointer-events:none;border-radius:14px;border:2px dashed #79e6c2;background:rgba(11,48,53,0.86);color:#f1faf5;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;backdrop-filter:blur(4px);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:center;padding:24px;box-sizing:border-box;';
+    'position:fixed;inset:14px;z-index:99999;pointer-events:none;border-radius:0;border:1px solid #6bc4e8;background:rgba(11,19,27,0.94);color:#f2f4f7;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:center;padding:24px;box-sizing:border-box;';
 
   const pill = document.createElement('div');
   pill.textContent = 'ZERO-CLOUD PURE-RUST / WASM LAB QUALIFIER';
   pill.style.cssText =
-    'padding:4px 12px;border-radius:999px;border:1px solid rgba(121,230,194,0.58);background:rgba(9,106,94,0.48);color:#79e6c2;font-size:11px;font-weight:700;letter-spacing:0.08em;';
+    'padding:4px 10px;border-radius:0;border:1px solid rgba(107,196,232,0.58);background:rgba(29,59,114,0.48);color:#6bc4e8;font-size:10.5px;font-weight:700;letter-spacing:0.09em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
 
   const headline = document.createElement('div');
   headline.textContent = 'Drop your lab trajectory, deck, or Lupine receipt';
-  headline.style.cssText = 'font-size:21px;font-weight:700;letter-spacing:-0.02em;color:#f1faf5;';
+  headline.style.cssText = 'font-size:21px;font-weight:700;letter-spacing:-0.02em;color:#f2f4f7;';
 
   const formats = document.createElement('div');
   formats.textContent =
     '.extxyz · .xyz · .lammpstrj · .dump · OUTCAR · POSCAR · XDATCAR · .lptraj · .lupine.json · .csv';
   formats.style.cssText =
-    'font-size:12.5px;font-weight:600;color:#ddf6a7;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+    'font-size:12.5px;font-weight:600;color:#e6c875;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
 
   const privacy = document.createElement('div');
   privacy.textContent = 'Parsed & SHA-256 committed locally in browser memory — 0 atomic coordinates uploaded';
-  privacy.style.cssText = 'font-size:12.5px;color:rgba(241,250,245,0.84);';
+  privacy.style.cssText = 'font-size:12.5px;color:rgba(242,244,247,0.82);';
 
   overlay.append(pill, headline, formats, privacy);
   document.body.appendChild(overlay);
@@ -541,22 +541,38 @@ function sceneTitleString(scene: LupiSceneProp | null): string {
   return 'Lupine 4D Observatory';
 }
 
+function drawCornerTicks(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  len = 4,
+): void {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(242, 244, 247, 0.48)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y + len); ctx.lineTo(x, y); ctx.lineTo(x + len, y);
+  ctx.moveTo(x + w - len, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + len);
+  ctx.moveTo(x, y + h - len); ctx.lineTo(x, y + h); ctx.lineTo(x + len, y + h);
+  ctx.moveTo(x + w - len, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - len);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawRoundedPill(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
   h: number,
-  r: number,
+  _r: number,
   fill: string,
   stroke: string,
 ): void {
   ctx.beginPath();
-  if (typeof ctx.roundRect === 'function') {
-    ctx.roundRect(x, y, w, h, r);
-  } else {
-    ctx.rect(x, y, w, h);
-  }
+  ctx.rect(x, y, w, h);
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.strokeStyle = stroke;
@@ -567,15 +583,15 @@ function drawRoundedPill(
 function toneColors(tone: HudCallout['tone']): { bg: string; border: string; text: string; dot: string } {
   switch (tone) {
     case 'aqua':
-      return { bg: 'rgba(9, 44, 49, 0.86)', border: 'rgba(121, 230, 194, 0.58)', text: '#e6fcf3', dot: PALETTE.AQUA_HEX };
+      return { bg: 'rgba(11, 19, 27, 0.92)', border: 'rgba(107, 196, 232, 0.58)', text: '#eaf4fb', dot: PALETTE.AQUA_HEX };
     case 'apricot':
-      return { bg: 'rgba(38, 28, 18, 0.86)', border: 'rgba(255, 177, 111, 0.62)', text: '#fff1e2', dot: PALETTE.APRICOT_HEX };
+      return { bg: 'rgba(24, 18, 14, 0.92)', border: 'rgba(229, 138, 84, 0.62)', text: '#fdf0e6', dot: PALETTE.APRICOT_HEX };
     case 'rust':
-      return { bg: 'rgba(54, 20, 11, 0.90)', border: 'rgba(232, 93, 42, 0.78)', text: '#ffd8c4', dot: '#ef5b2a' };
+      return { bg: 'rgba(34, 14, 11, 0.94)', border: 'rgba(182, 58, 34, 0.82)', text: '#fde2dc', dot: '#d94e34' };
     case 'lime':
-      return { bg: 'rgba(18, 44, 34, 0.86)', border: 'rgba(221, 246, 167, 0.55)', text: '#f3fce0', dot: PALETTE.LIME_HEX };
+      return { bg: 'rgba(16, 22, 30, 0.92)', border: 'rgba(230, 200, 117, 0.58)', text: '#fbf5e4', dot: PALETTE.LIME_HEX };
     default:
-      return { bg: 'rgba(11, 48, 53, 0.82)', border: 'rgba(177, 202, 199, 0.38)', text: '#d7e8e5', dot: '#83a8a4' };
+      return { bg: 'rgba(11, 19, 27, 0.90)', border: 'rgba(151, 164, 181, 0.38)', text: '#d6dde6', dot: '#7f8fa3' };
   }
 }
 
@@ -588,17 +604,18 @@ function drawRdfOverlayCard(
   h: number,
 ): void {
   ctx.save();
-  drawRoundedPill(ctx, x, y, w, h, 8, 'rgba(7, 29, 33, 0.89)', 'rgba(121, 230, 194, 0.38)');
+  drawRoundedPill(ctx, x, y, w, h, 0, 'rgba(11, 19, 27, 0.93)', 'rgba(151, 164, 181, 0.38)');
+  drawCornerTicks(ctx, x, y, w, h, 4);
 
-  ctx.font = '600 10.5px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#f1faf5';
+  ctx.fillStyle = '#f2f4f7';
   ctx.fillText('LIVE g(r) RDF', x + 9, y + 14);
 
   ctx.font = '500 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#79e6c2';
+  ctx.fillStyle = '#6bc4e8';
   const peakTxt = rdf.firstPeakRA > 0 ? `r₁=${rdf.firstPeakRA.toFixed(2)}Å` : `r_min=${rdf.rMinA.toFixed(2)}Å`;
   ctx.fillText(peakTxt, x + w - 9, y + 14);
 
@@ -651,7 +668,7 @@ function drawRdfOverlayCard(
     }
     ctx.lineTo(xOfR(rdf.rCentersA[n - 1]), yBot);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(121, 230, 194, 0.20)';
+    ctx.fillStyle = 'rgba(107, 196, 232, 0.18)';
     ctx.fill();
 
     ctx.beginPath();
@@ -661,13 +678,13 @@ function drawRdfOverlayCard(
       if (i === 0) ctx.moveTo(cx, cy);
       else ctx.lineTo(cx, cy);
     }
-    ctx.strokeStyle = '#79e6c2';
+    ctx.strokeStyle = '#6bc4e8';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
 
   // Bottom axis & legend ticks
-  ctx.strokeStyle = 'rgba(121, 230, 194, 0.30)';
+  ctx.strokeStyle = 'rgba(151, 164, 181, 0.32)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(px0, yBot);
@@ -675,13 +692,13 @@ function drawRdfOverlayCard(
   ctx.stroke();
 
   ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.fillStyle = '#9fc5be';
+  ctx.fillStyle = '#97a4b5';
   ctx.textAlign = 'left';
   ctx.fillText('0Å', px0, y + h - 4);
-  ctx.fillStyle = '#ef7b52';
+  ctx.fillStyle = '#d9583f';
   ctx.textAlign = 'center';
   ctx.fillText('ZBL', xOfR(rdf.zblFloorA), y + h - 4);
-  ctx.fillStyle = '#ffb16f';
+  ctx.fillStyle = '#e58a54';
   if (rdf.rMinA > 0) {
     const rMinTxt = `r_min ${rdf.rMinA.toFixed(2)}`;
     ctx.textAlign = 'right';
@@ -704,14 +721,15 @@ function drawPairSparklineCard(
   h: number,
 ): void {
   ctx.save();
-  drawRoundedPill(ctx, x, y, w, h, 8, 'rgba(7, 29, 33, 0.88)', 'rgba(221, 246, 167, 0.42)');
+  drawRoundedPill(ctx, x, y, w, h, 0, 'rgba(11, 19, 27, 0.92)', 'rgba(230, 200, 117, 0.45)');
+  drawCornerTicks(ctx, x, y, w, h, 4);
   ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#ddf6a7';
+  ctx.fillStyle = '#e6c875';
   ctx.fillText(`r(#${series.i},#${series.j})(t)`, x + 9, y + 13);
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#f1faf5';
+  ctx.fillStyle = '#f2f4f7';
   ctx.fillText(`${currentDistA.toFixed(3)} Å`, x + w - 9, y + 13);
 
   const px0 = x + 9, py0 = y + 18, pw = w - 18, ph = h - 27;
@@ -728,7 +746,7 @@ function drawPairSparklineCard(
     if (k === 0) ctx.moveTo(sx, sy);
     else ctx.lineTo(sx, sy);
   }
-  ctx.strokeStyle = '#79e6c2';
+  ctx.strokeStyle = '#6bc4e8';
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
@@ -736,7 +754,7 @@ function drawPairSparklineCard(
   const curY = py0 + ph - Math.max(0, Math.min(1, (currentDistA - lo) / spanV)) * ph;
   ctx.beginPath();
   ctx.arc(curX, curY, 3.0, 0, Math.PI * 2);
-  ctx.fillStyle = '#ddf6a7';
+  ctx.fillStyle = '#e6c875';
   ctx.fill();
   ctx.restore();
 }
@@ -747,7 +765,7 @@ export function createLupiStageInstance(
 ): NshComponentInstance {
   const container = document.createElement('div');
   container.style.cssText =
-    'position:relative;width:100%;height:100%;overflow:hidden;background:#0b3035;touch-action:none;user-select:none;';
+    'position:relative;width:100%;height:100%;overflow:hidden;background:#0b131b;touch-action:none;user-select:none;';
   container.setAttribute('data-lupi-stage', 'webgl2');
 
   const glCanvas = document.createElement('canvas');
@@ -762,13 +780,13 @@ export function createLupiStageInstance(
   const quickBar = document.createElement('div');
   quickBar.setAttribute('data-lupi-observatory-bar', '1');
   quickBar.style.cssText =
-    'position:absolute;top:7px;left:10px;right:10px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px;pointer-events:none;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;';
+    'position:absolute;top:7px;left:10px;right:10px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
   container.appendChild(quickBar);
 
   const ipiCard = document.createElement('div');
   ipiCard.setAttribute('data-lupi-ipi-cockpit', '1');
   ipiCard.style.cssText =
-    'position:absolute;right:10px;bottom:38px;z-index:5;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:9px;background:rgba(7,29,33,0.92);border:1px solid rgba(121,230,194,0.52);color:#f1faf5;pointer-events:auto;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,0.35);max-width:340px;';
+    'position:absolute;right:10px;bottom:38px;z-index:5;display:none;flex-direction:column;gap:5px;padding:7px 9px;border-radius:0;background:rgba(11,19,27,0.94);border:1px solid rgba(107,196,232,0.55);color:#f2f4f7;pointer-events:auto;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:340px;';
   container.appendChild(ipiCard);
 
   const stopDomEvent = (e: Event) => e.stopPropagation();
@@ -910,13 +928,13 @@ export function createLupiStageInstance(
 
   const pillCss = (active: boolean, accent: 'aqua' | 'apricot' | 'rust' = 'aqua') => {
     const border = active
-      ? (accent === 'rust' ? 'rgba(239,91,42,0.88)' : accent === 'apricot' ? 'rgba(255,177,111,0.82)' : 'rgba(121,230,194,0.82)')
-      : 'rgba(121,230,194,0.28)';
+      ? (accent === 'rust' ? 'rgba(182,58,34,0.92)' : accent === 'apricot' ? 'rgba(229,138,84,0.86)' : 'rgba(107,196,232,0.88)')
+      : 'rgba(151,164,181,0.34)';
     const bg = active
-      ? (accent === 'rust' ? 'rgba(92,24,12,0.88)' : accent === 'apricot' ? 'rgba(64,40,16,0.86)' : 'rgba(9,106,94,0.68)')
-      : 'rgba(7,31,35,0.82)';
-    const col = active ? '#f1faf5' : '#cbe3dd';
-    return `pointer-events:auto;cursor:pointer;height:21px;padding:0 7px;border-radius:999px;border:1px solid ${border};background:${bg};color:${col};font-size:10.5px;font-weight:600;line-height:19px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;outline:none;`;
+      ? (accent === 'rust' ? 'rgba(92,24,14,0.92)' : accent === 'apricot' ? 'rgba(64,38,18,0.90)' : 'rgba(29,59,114,0.84)')
+      : 'rgba(11,19,27,0.88)';
+    const col = active ? '#f2f4f7' : '#b9c5d3';
+    return `pointer-events:auto;cursor:pointer;height:21px;padding:0 7px;border-radius:0;border:1px solid ${border};background:${bg};color:${col};font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;font-weight:600;letter-spacing:0.03em;line-height:19px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;outline:none;`;
   };
 
   let syncQuickBarUi = () => {};
@@ -986,7 +1004,7 @@ export function createLupiStageInstance(
   sliceSlider.value = '0';
   sliceSlider.title = '[hkl] slice plane offset';
   sliceSlider.style.cssText =
-    'pointer-events:auto;width:52px;height:16px;margin:0 2px;accent-color:#79e6c2;cursor:ew-resize;display:none;';
+    'pointer-events:auto;width:52px;height:16px;margin:0 2px;accent-color:#6bc4e8;cursor:ew-resize;display:none;';
   for (const evName of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
     sliceSlider.addEventListener(evName, stopDomEvent);
   }
@@ -1217,15 +1235,15 @@ export function createLupiStageInstance(
 
     const title = document.createElement('span');
     title.textContent = 'i-PI PRE-COMMIT COCKPIT';
-    title.style.cssText = 'font-size:10px;font-weight:700;letter-spacing:0.07em;color:#79e6c2;';
+    title.style.cssText = 'font-size:10px;font-weight:700;letter-spacing:0.07em;color:#6bc4e8;';
 
     const routeBadge = document.createElement('span');
     const rb = ipiTelemetry.routed_backend;
     const rbLabel = rb === 'certified_fp64' ? 'CERTIFIED FP64' : rb === 'zbl_shield' ? 'ZBL SHIELD' : 'FAST EVAL';
-    const rbBg = rb === 'zbl_shield' ? 'rgba(169,71,20,0.65)' : rb === 'certified_fp64' ? 'rgba(255,177,111,0.28)' : 'rgba(9,106,94,0.55)';
-    const rbCol = rb === 'zbl_shield' ? '#ffd8c4' : rb === 'certified_fp64' ? '#ffb16f' : '#ddf6a7';
+    const rbBg = rb === 'zbl_shield' ? 'rgba(182,58,34,0.72)' : rb === 'certified_fp64' ? 'rgba(229,138,84,0.28)' : 'rgba(29,59,114,0.68)';
+    const rbCol = rb === 'zbl_shield' ? '#fde2dc' : rb === 'certified_fp64' ? '#e58a54' : '#e6c875';
     routeBadge.textContent = `${ipiTelemetry.paused ? 'PAUSED · ' : ''}${rbLabel}`;
-    routeBadge.style.cssText = `padding:1px 6px;border-radius:999px;background:${rbBg};color:${rbCol};font-size:9.5px;font-weight:700;`;
+    routeBadge.style.cssText = `padding:1px 6px;border-radius:0;border:1px solid rgba(151,164,181,0.34);background:${rbBg};color:${rbCol};font-size:9.5px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;`;
 
     hdr.append(title, routeBadge);
 
@@ -1325,7 +1343,7 @@ export function createLupiStageInstance(
       hudCtx.beginPath();
       hudCtx.moveTo(midX, topSafeY - 4);
       hudCtx.lineTo(midX, cssHeight);
-      hudCtx.strokeStyle = 'rgba(121, 230, 194, 0.34)';
+      hudCtx.strokeStyle = 'rgba(151, 164, 181, 0.36)';
       hudCtx.lineWidth = 1;
       hudCtx.stroke();
 
@@ -1333,12 +1351,10 @@ export function createLupiStageInstance(
         const tc = toneColors(tone);
         const tw = hudCtx.measureText(label).width;
         const pw = tw + 26;
-        const ph = 23;
-        drawRoundedPill(hudCtx, x, y, pw, ph, 11.5, tc.bg, tc.border);
-        hudCtx.beginPath();
-        hudCtx.arc(x + 11, y + ph * 0.5, 3.5, 0, Math.PI * 2);
+        const ph = 22;
+        drawRoundedPill(hudCtx, x, y, pw, ph, 0, tc.bg, tc.border);
         hudCtx.fillStyle = tc.dot;
-        hudCtx.fill();
+        hudCtx.fillRect(x + 8, y + ph * 0.5 - 3, 6, 6);
         hudCtx.fillStyle = tc.text;
         hudCtx.fillText(label, x + 19, y + ph * 0.5 + 0.5);
         placedBoxes.push({ x, y, w: pw, h: ph });

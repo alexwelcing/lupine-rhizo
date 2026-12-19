@@ -445,7 +445,7 @@ export class LupiGlPipeline {
     if (this.skipBackdrop) {
       gl.clearColor(0.0, 0.0, 0.0, 0.0);
     } else {
-      gl.clearColor(0.043, 0.188, 0.208, 1.0);
+      gl.clearColor(0.043, 0.075, 0.106, 1.0);
     }
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -638,7 +638,7 @@ export class LupiGlPipeline {
       if (transparentBg) {
         gl.clearColor(0.0, 0.0, 0.0, 0.0);
       } else {
-        gl.clearColor(0.043, 0.188, 0.208, 1.0);
+        gl.clearColor(0.043, 0.075, 0.106, 1.0);
       }
       gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

@@ -1,8 +1,9 @@
-//! Offline inspector for exported durable experiment runs (`dev.lupine.durable-run/v1`).
+//! Offline inspector for exported durable experiment runs (`dev.lupine.durable-run/v1`)
+//! — `GOHOME` Architectural Monograph & Mullion Standard.
 //!
-//! Displays input identity, the two parts, the mid-flight interruption and hold,
-//! the refused late submissions, the verified combined result, and local `<dff`
-//! binary replay downloads without any network dependence.
+//! Displays input identity, sharded parts, mid-flight interruption and hold,
+//! refused late submissions, verified combined result, and local `<dff` / `<dddd`
+//! binary replay downloads with 100% zero-overflow stacked datum cells.
 
 use super::*;
 use crate::{
@@ -13,30 +14,6 @@ use crate::{
     },
     simulator::RuntimePtxAttestation,
 };
-
-fn pill(label: String, good: bool) -> View {
-    let (bg, fg) = if good { (WASH, TEAL) } else { (PEACH, RUST) };
-    row()
-        .bg(bg)
-        .rounded(px(999.0))
-        .px(px(11.0))
-        .py(px(4.0))
-        .gap(px(6.0))
-        .child(good.then(|| glyph(Glyph::Check, fg, 14.0)))
-        .child(strong(label, 12.0, fg).letter_spacing(px(0.6)))
-}
-
-fn kv_row(label: &'static str, value: String, mono: bool) -> View {
-    row()
-        .justify_between()
-        .items_start()
-        .gap(px(14.0))
-        .child(body(label, 14.0, MUTED))
-        .child({
-            let t = strong(value, 13.5, INK).tabular_nums();
-            if mono { t.font_family("monospace") } else { t }
-        })
-}
 
 fn short_hash(hash: &str) -> String {
     if hash.len() > 20 {
@@ -55,25 +32,25 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
     };
     let banner_caption = match run.task_kind {
         DurableTaskKind::HalideRoundingAudit => {
-            "PIPELINE CHECK   ·   OUTSIDE MLIP RELEASE GATE   ·   OFFLINE VERIFIED"
+            "PLATE 01 · PIPELINE CHECK · OUTSIDE MLIP RELEASE GATE · OFFLINE VERIFIED"
         }
         DurableTaskKind::BoundedSimulationBatch => {
-            "SCIENTIFIC BATCH   ·   VELOCITY-VERLET <dddd   ·   OFFLINE VERIFIED"
+            "PLATE 01 · SCIENTIFIC BATCH · VELOCITY-VERLET <dddd · OFFLINE VERIFIED"
         }
         DurableTaskKind::MlipRefusalAudit => {
-            "SCIENTIFIC BATCH   ·   FP64 BARRIER & CAUSAL REFUSAL <dddd   ·   OFFLINE VERIFIED"
+            "PLATE 01 · SCIENTIFIC BATCH · FP64 BARRIER & CAUSAL REFUSAL <dddd · VERIFIED"
         }
         DurableTaskKind::ErrorGeometryAudit => {
-            "SCIENTIFIC BATCH   ·   CUBIC ERROR GEOMETRY & BORN CONE <dddd   ·   OFFLINE VERIFIED"
+            "PLATE 01 · SCIENTIFIC BATCH · CUBIC ERROR GEOMETRY & BORN CONE <dddd · VERIFIED"
         }
         DurableTaskKind::PartnerSummaryEvaluation => {
-            "PARTNER ON-SITE SUMMARY   ·   ZERO RAW COORDINATES   ·   OFFLINE VERIFIED"
+            "PLATE 01 · PARTNER ON-SITE SUMMARY · ZERO RAW COORDINATES · OFFLINE VERIFIED"
         }
         DurableTaskKind::TrajectoryArchiveStage => {
-            "SCIENTIFIC BATCH   ·   MULTIPART R2 TRAJECTORY ARCHIVE   ·   SHA-256 VERIFIED"
+            "PLATE 01 · MULTIPART R2 TRAJECTORY ARCHIVE · SHA-256 VERIFIED"
         }
         DurableTaskKind::SimulatorComparisonAudit => {
-            "SIMULATOR PLUGIN SESSION   ·   PASSIVE VS ACTIVE SIDE-BY-SIDE   ·   ZERO RAW COORDINATES"
+            "PLATE 01 · SIMULATOR PLUGIN SESSION · PASSIVE VS ACTIVE · ZERO RAW COORDINATES"
         }
     };
     let bytes_summary = match run.bundle.run.combined_byte_length {
@@ -146,7 +123,7 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                     improvement_display,
                     ..
                 }) => format!(
-                    "{simulator} ({atom_count} atoms) · Passive -> Active lift {improvement_display}"
+                    "{simulator} ({atom_count} atoms) · Passive → Active lift {improvement_display}"
                 ),
                 _ => "Side-by-side simulator plugin session verified".to_owned(),
             }
@@ -190,49 +167,53 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
         ("CPU IEEE-754 FP64".to_owned(), AQUA)
     };
 
-    view()
-        .bg(NIGHT)
-        .rounded(px(16.0))
-        .p(px(22.0))
-        .gap(px(16.0))
+    obsidian_surface()
+        .p(px(20.0))
+        .gap(px(14.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
                 .flex_wrap()
-                .gap(px(12.0))
-                .child(caption(banner_caption, LIME))
+                .gap(px(10.0))
+                .child(caption(banner_caption, LIME).min_w(px(0.0)))
                 .child(
                     row()
                         .flex_wrap()
                         .items_center()
                         .gap(px(10.0))
-                        .child(
-                            view()
-                                .bg(rgb(0x163d42))
-                                .rounded(px(99.0))
-                                .px(px(10.0))
-                                .py(px(3.0))
-                                .child(caption(ptx_badge_txt.clone(), ptx_badge_col)),
-                        )
-                        .child(strong(status_label, 13.0, if ok { AQUA } else { APRICOT })),
+                        .min_w(px(0.0))
+                        .child(night_stamp(ptx_badge_txt, ptx_badge_col))
+                        .child(strong(status_label, 12.5, if ok { AQUA } else { APRICOT })),
                 ),
         )
+        .child(view().h(px(1.0)).bg(NIGHT_MULLION).flex_none())
         .child(
             view()
-                .gap(px(18.0))
-                .when(!narrow, |v| v.flex_row())
+                .gap(px(16.0))
+                .min_w(px(0.0))
+                .when(!narrow, |v| v.flex_row().items_stretch())
                 .child(
                     view()
                         .flex_1()
+                        .min_w(px(0.0))
+                        .p(px(12.0))
+                        .bg(NIGHT_RAISED)
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
                         .gap(px(4.0))
                         .child(caption("VERIFIED OUTPUT", FAINT))
-                        .child(strong(bytes_summary, 22.0, ON_NIGHT).tabular_nums())
-                        .child(body(payload_subline, 14.0, AQUA)),
+                        .child(strong(bytes_summary, 20.0, ON_NIGHT).tabular_nums())
+                        .child(body(payload_subline, 13.0, AQUA).min_w(px(0.0))),
                 )
                 .child(
                     view()
                         .flex_1()
+                        .min_w(px(0.0))
+                        .p(px(12.0))
+                        .bg(NIGHT_RAISED)
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
                         .gap(px(4.0))
                         .child(caption("RECOVERY LIFECYCLE", FAINT))
                         .child(
@@ -243,23 +224,31 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                                     run.interrupted_holds_count,
                                     run.refused_submissions.len()
                                 ),
-                                20.0,
+                                18.5,
                                 ON_NIGHT,
                             )
                             .tabular_nums(),
                         )
-                        .child(body(
-                            format!(
-                                "{} explicit replacement authorized · 0 automatic paid retries",
-                                run.replacements_authorized_count
-                            ),
-                            14.0,
-                            FAINT,
-                        )),
+                        .child(
+                            body(
+                                format!(
+                                    "{} explicit replacement authorized · 0 automatic paid retries",
+                                    run.replacements_authorized_count
+                                ),
+                                13.0,
+                                FAINT,
+                            )
+                            .min_w(px(0.0)),
+                        ),
                 )
                 .child(
                     view()
                         .flex_1()
+                        .min_w(px(0.0))
+                        .p(px(12.0))
+                        .bg(NIGHT_RAISED)
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
                         .gap(px(4.0))
                         .child(caption("DEVICE & PTX ATTESTATION", FAINT))
                         .child(strong(
@@ -276,10 +265,10 @@ fn summary_banner(run: &VerifiedDurableRun, narrow: bool) -> View {
                             } else {
                                 "CPU IEEE-754 FP64 verified".to_owned()
                             },
-                            20.0,
+                            18.5,
                             ON_NIGHT,
                         ))
-                        .child(body(device_subline, 14.0, FAINT)),
+                        .child(body(device_subline, 13.0, FAINT).min_w(px(0.0))),
                 ),
         )
 }
@@ -323,9 +312,9 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
                 "—".to_owned()
             };
             (
-                "Discrepancies > 1.5 meV",
+                "DISCREPANCIES > 1.5 MEV",
                 disc,
-                "Erased nonzero gaps",
+                "ERASED NONZERO GAPS",
                 lost_text,
             )
         }
@@ -333,9 +322,9 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             configs,
             max_abs_drift_display,
         } => (
-            "Velocity-Verlet trajectories",
+            "VELOCITY-VERLET TRAJECTORIES",
             format!("{configs} dimers (<dddd bit-exact)"),
-            "Max |ΔE| symplectic drift",
+            "MAX |ΔE| SYMPLECTIC DRIFT",
             max_abs_drift_display.clone(),
         ),
         PartPayloadDetail::MlipRefusalAudit {
@@ -345,9 +334,9 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             max_fp32_error_display,
             max_mahalanobis_display,
         } => (
-            "Layerwise causal refusal gate",
+            "LAYERWISE CAUSAL REFUSAL GATE",
             format!("{structures} structures ({accepted} accepted · {refused_ood} OOD refused)"),
-            "Max prevented FP32 ULP drift",
+            "MAX PREVENTED FP32 ULP DRIFT",
             format!("{max_fp32_error_display} (max D = {max_mahalanobis_display})"),
         ),
         PartPayloadDetail::ErrorGeometryAudit {
@@ -357,9 +346,9 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             mean_fp64_mae_display,
             max_fp32_t4_display,
         } => (
-            "Born mechanical stability gate",
+            "BORN MECHANICAL STABILITY GATE",
             format!("{cells} cells ({born_stable} Born-stable · {born_refused} Born-refused)"),
-            "Mean FP64 MAE · Max T4 FP32 noise",
+            "MEAN FP64 MAE · MAX T4 FP32 NOISE",
             format!("{mean_fp64_mae_display} · T4 {max_fp32_t4_display}"),
         ),
         PartPayloadDetail::PartnerSummary {
@@ -371,11 +360,11 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             mean_baseline_loss_display,
             mean_policy_loss_display,
         } => (
-            "Selective policy counts",
+            "SELECTIVE POLICY COUNTS",
             format!(
                 "{evaluated_records} total ({keep_baseline} keep · {intervene} act · {abstain} abstain · {harmful_interventions} harmful)"
             ),
-            "Mean loss (baseline → policy)",
+            "MEAN LOSS (BASELINE → POLICY)",
             format!("{mean_baseline_loss_display} → {mean_policy_loss_display} (coords on-site)"),
         ),
         PartPayloadDetail::TrajectoryArchive {
@@ -383,9 +372,9 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             verified_bytes,
             delivery_mode,
         } => (
-            "Content-addressed trajectory slab",
+            "CONTENT-ADDRESSED TRAJECTORY SLAB",
             format!("{artifact_id} ({verified_bytes} B)"),
-            "Verification delivery mode",
+            "VERIFICATION DELIVERY MODE",
             delivery_mode.clone(),
         ),
         PartPayloadDetail::SimulatorComparison {
@@ -395,11 +384,11 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             improvement_display,
             interventions_count,
         } => (
-            "Attached simulator & profile",
+            "ATTACHED SIMULATOR & PROFILE",
             format!(
                 "{simulator} · {problem_profile} ({atom_count} atoms, {interventions_count} interventions)"
             ),
-            "Side-by-side improvement (Passive → Active)",
+            "SIDE-BY-SIDE IMPROVEMENT (PASSIVE → ACTIVE)",
             improvement_display.clone(),
         ),
     };
@@ -418,7 +407,7 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
             kernel_id,
             sm90_hash10,
             ..
-        }) => format!("LIVE TENSORLEAN PTX ATTESTED ({kernel_id}@sm90_{sm90_hash10})"),
+        }) => format!("LIVE TENSORLEAN PTX ATTESTED ({kernel_id} @ sm90_{sm90_hash10})"),
         Some(RuntimePtxAttestation::UnattestedLegacyOrDriverCubin) => {
             "LEGACY / UNATTESTED CUDA PTX".to_owned()
         }
@@ -435,15 +424,17 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
 
     surface()
         .flex_1()
-        .p(px(20.0))
-        .gap(px(11.0))
+        .min_w(px(0.0))
+        .p(px(18.0))
+        .gap(px(8.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
+                .flex_wrap()
                 .gap(px(10.0))
-                .child(strong(format!("Part {part_name}"), 20.0, INK))
-                .child(pill(
+                .child(strong(format!("Part {part_name}"), 19.0, INK))
+                .child(arch_stamp(
                     if part.verified {
                         format!("VERIFIED · {} ATTEMPT(S)", part.attempt_count)
                     } else {
@@ -452,33 +443,33 @@ fn part_card(desk: Desk, part: &VerifiedPartReplay) -> View {
                     part.verified,
                 )),
         )
-        .child(body(row_span, 14.0, MUTED).tabular_nums())
+        .child(body(row_span, 13.2, MUTED).tabular_nums())
         .child(line())
-        .child(kv_row(metric_a_label, metric_a_val, false))
-        .child(kv_row(metric_b_label, metric_b_val, false))
-        .child(kv_row(
-            "Accepted output SHA-256",
+        .child(datum_cell(metric_a_label, metric_a_val, false))
+        .child(datum_cell(metric_b_label, metric_b_val, false))
+        .child(datum_cell(
+            "ACCEPTED OUTPUT SHA-256",
             part.output_sha256
                 .as_deref()
-                .map(short_hash)
+                .map(fmt_sha64_lines)
                 .unwrap_or_else(|| "none (uncommitted)".into()),
             true,
         ))
-        .child(kv_row(
-            "Accepted receipt",
+        .child(datum_cell(
+            "ACCEPTED RECEIPT",
             part.accepted_receipt_id
                 .clone()
                 .unwrap_or_else(|| "none".into()),
             true,
         ))
-        .child(kv_row("Verified device", device_line, false))
-        .child(kv_row(
-            "Runtime PTX attestation",
+        .child(datum_cell("VERIFIED DEVICE", device_line, false))
+        .child(datum_cell(
+            "RUNTIME PTX ATTESTATION",
             ptx_attestation_line,
             true,
         ))
         .child(
-            row().pt(px(4.0)).justify_end().child(
+            row().pt(px(4.0)).flex_wrap().justify_end().child(
                 action(download_label, false, Some(Glyph::Save), move || {
                     desk.save_durable_part(idx)
                 })
@@ -526,10 +517,14 @@ fn attempt_row(att: &DurableAttemptEntry) -> View {
     };
 
     view()
-        .p(px(14.0))
-        .rounded(px(11.0))
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(13.0))
+        .rounded(px(0.0))
         .border_1()
-        .border_color(LINE)
+        .border_color(if good { LINE } else { RUST })
+        .border_l(px(3.0))
+        .border_l_color(if good { SAGE } else { RUST })
         .bg(if good { PAPER } else { PEACH })
         .gap(px(5.0))
         .child(
@@ -537,42 +532,58 @@ fn attempt_row(att: &DurableAttemptEntry) -> View {
                 .justify_between()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(strong(title_text, 15.0, INK))
-                .child(pill(att.status.to_uppercase(), good)),
+                .child(strong(title_text, 14.0, INK).min_w(px(0.0)))
+                .child(arch_stamp(att.status.to_uppercase(), good)),
         )
-        .child(body(outcome, 14.0, if good { TEAL } else { RUST }))
+        .child(body(outcome, 13.2, if good { SAGE } else { RUST }).min_w(px(0.0)))
         .child(
             body(
                 format!(
                     "Attempt ID {} · Revision {} · {}",
                     att.attempt_id, att.runner_revision, device_desc
                 ),
-                13.0,
+                12.4,
                 MUTED,
             )
-            .font_family("monospace"),
+            .font_family("monospace")
+            .whitespace_normal()
+            .min_w(px(0.0)),
         )
 }
 
 fn refused_row(item: &RefusedSubmission) -> View {
     view()
-        .p(px(13.0))
-        .rounded(px(10.0))
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(12.0))
+        .rounded(px(0.0))
+        .border_1()
+        .border_color(RUST)
+        .border_l(px(3.0))
+        .border_l_color(RUST)
         .bg(PEACH)
         .gap(px(4.0))
         .child(
             row()
                 .justify_between()
+                .flex_wrap()
                 .gap(px(8.0))
-                .child(strong(
-                    format!(
-                        "Decision #{} · Part {} late submission refused",
-                        item.seq, item.part_id
-                    ),
-                    14.5,
-                    RUST,
-                ))
-                .child(strong(item.reason_code.clone(), 12.5, RUST).font_family("monospace")),
+                .child(
+                    strong(
+                        format!(
+                            "Decision #{} · Part {} late submission refused",
+                            item.seq, item.part_id
+                        ),
+                        13.8,
+                        RUST,
+                    )
+                    .min_w(px(0.0)),
+                )
+                .child(
+                    strong(item.reason_code.clone(), 12.0, RUST)
+                        .font_family("monospace")
+                        .min_w(px(0.0)),
+                ),
         )
         .child(
             body(
@@ -582,10 +593,12 @@ fn refused_row(item: &RefusedSubmission) -> View {
                     item.decision,
                     item.created_at
                 ),
-                13.0,
+                12.4,
                 INK,
             )
-            .font_family("monospace"),
+            .font_family("monospace")
+            .whitespace_normal()
+            .min_w(px(0.0)),
         )
 }
 
@@ -596,19 +609,26 @@ pub fn page(desk: Desk, narrow: bool) -> View {
     let cloud_status = desk.cloud_status.get();
 
     let cloud_card = surface()
-        .p(px(21.0))
-        .gap(px(12.0))
+        .p(px(19.0))
+        .gap(px(11.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
                 .flex_wrap()
                 .gap(px(10.0))
-                .child(caption("CLOUD CONTROL PLANE & DATACENTER GPU DISPATCH", TEAL))
+                .child(caption(
+                    "BAY A · CLOUD CONTROL PLANE & DATACENTER GPU DISPATCH",
+                    TEAL,
+                ))
                 .child(
                     strong(
-                        if cloud_busy { "SYNCING LIVE…" } else { "CLOUDFLARE + COLAB GPU" },
-                        12.0,
+                        if cloud_busy {
+                            "SYNCING LIVE…"
+                        } else {
+                            "CLOUDFLARE + COLAB GPU"
+                        },
+                        11.8,
                         TEAL,
                     )
                     .font_family("monospace"),
@@ -616,21 +636,31 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         )
         .child(body(
             "Dispatch sharded GPU experiments from your browser or laptop, close your lid without interrupting active runs, attach any Colab or university SLURM CUDA node over outbound HTTPS (zero inbound firewall ports), and verify every returned <dddd IEEE-754 binary64 shard bit-for-bit in this client.",
-            14.5,
+            13.8,
             MUTED,
         ))
         .child(
             view()
+                .w_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .bg(WASH)
-                .rounded(px(10.0))
-                .px(px(14.0))
-                .py(px(10.0))
-                .child(strong(cloud_status, 13.5, INK).font_family("monospace")),
+                .rounded(px(0.0))
+                .border_1()
+                .border_color(BORDER)
+                .px(px(12.0))
+                .py(px(8.5))
+                .child(
+                    strong(cloud_status, 12.8, INK)
+                        .font_family("monospace")
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                ),
         )
         .child(
             row()
                 .flex_wrap()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .child(
                     action(
                         "Dispatch GPU Error-Geometry (165 cells)",
@@ -681,18 +711,22 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         );
 
     let identity_card = surface()
-        .p(px(21.0))
-        .gap(px(10.0))
+        .p(px(19.0))
+        .gap(px(8.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
                 .flex_wrap()
                 .gap(px(10.0))
-                .child(caption("INPUT & SPECIFICATION IDENTITY", TEAL))
+                .child(caption(
+                    "BAY B · INPUT & SPECIFICATION IDENTITY LEDGER",
+                    TEAL,
+                ))
                 .child(
                     row()
                         .gap(px(8.0))
+                        .flex_wrap()
                         .child(action(
                             "Verify offline replay",
                             true,
@@ -707,117 +741,146 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         )),
                 ),
         )
-        .child(kv_row("Run identifier", header_meta.run_id.clone(), true))
-        .child(kv_row(
-            "Allowlisted task",
-            format!(
-                "{} ({}, outside_mlip_release_gate={})",
-                header_meta.task_id, run.bundle.category, run.bundle.outside_mlip_release_gate
-            ),
-            true,
-        ))
-        .child(kv_row(
-            "Fixture & source commit",
-            format!(
-                "{} @ {}",
-                header_meta.fixture_id,
-                short_hash(&header_meta.source_commit)
-            ),
-            true,
-        ))
-        .child(kv_row(
-            "Pinned input SHA-256",
-            header_meta.input_sha256.clone(),
-            true,
-        ))
-        .child(kv_row(
-            "Immutable spec SHA-256",
-            header_meta.spec_sha256.clone(),
-            true,
-        ))
-        .child(kv_row(
-            "Combined output SHA-256",
-            header_meta
-                .combined_sha256
-                .clone()
-                .unwrap_or_else(|| "incomplete (run not finished)".into()),
-            true,
-        ))
-        .child(kv_row(
-            "Runner revision",
-            header_meta.expected_runner_revision.clone(),
-            true,
-        ))
-        .child(kv_row(
-            "Export bundle SHA-256",
-            short_hash(&run.file_sha256),
-            true,
-        ));
+        .child(line())
+        .child(
+            view()
+                .gap(px(16.0))
+                .min_w(px(0.0))
+                .when(!narrow, |v| v.flex_row().items_start())
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(datum_cell(
+                            "RUN IDENTIFIER",
+                            header_meta.run_id.clone(),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "ALLOWLISTED TASK",
+                            format!(
+                                "{} ({}, outside_mlip_release_gate={})",
+                                header_meta.task_id,
+                                run.bundle.category,
+                                run.bundle.outside_mlip_release_gate
+                            ),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "FIXTURE & SOURCE COMMIT",
+                            format!(
+                                "{} @ {}",
+                                header_meta.fixture_id,
+                                short_hash(&header_meta.source_commit)
+                            ),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "RUNNER REVISION",
+                            header_meta.expected_runner_revision.clone(),
+                            true,
+                        )),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(datum_cell(
+                            "PINNED INPUT SHA-256",
+                            header_meta.input_sha256.clone(),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "IMMUTABLE SPEC SHA-256",
+                            header_meta.spec_sha256.clone(),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "COMBINED OUTPUT SHA-256",
+                            header_meta
+                                .combined_sha256
+                                .clone()
+                                .unwrap_or_else(|| "incomplete (run not finished)".into()),
+                            true,
+                        ))
+                        .child(datum_cell(
+                            "EXPORT BUNDLE SHA-256",
+                            run.file_sha256.clone(),
+                            true,
+                        )),
+                ),
+        );
 
     let parts_row = view()
         .gap(px(18.0))
+        .min_w(px(0.0))
         .when(!narrow, |v| v.flex_row().items_stretch())
         .children(run.parts.iter().map(|part| part_card(desk, part)));
 
     let attempts_card = surface()
-        .p(px(21.0))
-        .gap(px(12.0))
+        .p(px(19.0))
+        .gap(px(11.0))
         .selectable(true)
-        .child(caption("ATTEMPTS, INTERRUPTION & REPLACEMENT", TEAL))
+        .child(caption("BAY C · ATTEMPTS, INTERRUPTION & REPLACEMENT", TEAL))
         .child(body(
             "When a compute session disappears between R2 staging and D1 commit, lease expiry places the unfinished part on an explicit hold without automatic paid retries. A fresh operator decision authorizes one replacement generation for the unfinished part only.",
-            14.5,
+            13.8,
             MUTED,
         ))
         .children(run.bundle.attempts.iter().map(attempt_row));
 
     let refusals_card = surface()
-        .p(px(21.0))
-        .gap(px(12.0))
+        .p(px(19.0))
+        .gap(px(11.0))
         .selectable(true)
-        .child(caption("REFUSED STALE & DUPLICATE SUBMISSIONS", RUST))
+        .child(caption("BAY D · REFUSED STALE & DUPLICATE SUBMISSIONS", RUST))
         .child(if run.refused_submissions.is_empty() {
             view().child(body(
                 "No stale or conflicting submissions were recorded in this run.",
-                14.5,
+                13.8,
                 MUTED,
             ))
         } else {
             view()
                 .gap(px(10.0))
+                .min_w(px(0.0))
                 .children(run.refused_submissions.iter().map(refused_row))
         })
         .child(line())
-        .child(body(
-            match run.task_kind {
-                DurableTaskKind::HalideRoundingAudit => {
-                    "Epistemic boundary: this halide rounding audit is an infrastructure pipeline check verifying durable session recovery, stale-writer fencing, and IEEE-754 packed-byte reproducibility. It is explicitly excluded from the MLIP physical accuracy release gate."
-                }
-                DurableTaskKind::BoundedSimulationBatch => {
-                    "Scientific batch verification: every verified part's packed <dddd trajectory is independently recomputed offline via deterministic IEEE-754 binary64 Velocity-Verlet integration."
-                }
-                DurableTaskKind::MlipRefusalAudit => {
-                    "MLIP refusal audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 for supercell barrier readout and prewhitened Mahalanobis causal refusal, enforcing zero barrier leakage on refused out-of-distribution structures."
-                }
-                DurableTaskKind::ErrorGeometryAudit => {
-                    "Error geometry & Born-cone audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 across finite-strain second differences, Taxonomy Type T4 single-precision rounding amplification, and cubic Born eigen-stiffness (K, C′, C₄₄) screening, enforcing zero residual leakage on the 11 mechanically unstable cells."
-                }
-                DurableTaskKind::PartnerSummaryEvaluation => {
-                    "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."
-                }
-                DurableTaskKind::TrajectoryArchiveStage => {
-                    "Multipart trajectory archive verification: every part's exact byte length and streaming SHA-256 digest are verified against the immutable dev.lupine.trajectory-stage-manifest/v1 contract; slabs >8 MiB remain content-addressed in R2 for streaming retrieval via lupinectl download-part."
-                }
-                DurableTaskKind::SimulatorComparisonAudit => {
-                    "Simulator plugin verification: both Passive (unassisted baseline) and Active (With-Lupine) arms are verified to start from the identical SHA-256 atomic structure commitment while retaining all raw atomic coordinates strictly on site."
-                }
-            },
-            14.0,
-            MUTED,
-        ));
+        .child(
+            body(
+                match run.task_kind {
+                    DurableTaskKind::HalideRoundingAudit => {
+                        "Epistemic boundary: this halide rounding audit is an infrastructure pipeline check verifying durable session recovery, stale-writer fencing, and IEEE-754 packed-byte reproducibility. It is explicitly excluded from the MLIP physical accuracy release gate."
+                    }
+                    DurableTaskKind::BoundedSimulationBatch => {
+                        "Scientific batch verification: every verified part's packed <dddd trajectory is independently recomputed offline via deterministic IEEE-754 binary64 Velocity-Verlet integration."
+                    }
+                    DurableTaskKind::MlipRefusalAudit => {
+                        "MLIP refusal audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 for supercell barrier readout and prewhitened Mahalanobis causal refusal, enforcing zero barrier leakage on refused out-of-distribution structures."
+                    }
+                    DurableTaskKind::ErrorGeometryAudit => {
+                        "Error geometry & Born-cone audit verification: every verified part's packed <dddd record is independently recomputed offline in IEEE-754 binary64 across finite-strain second differences, Taxonomy Type T4 single-precision rounding amplification, and cubic Born eigen-stiffness (K, C′, C₄₄) screening, enforcing zero residual leakage on the 11 mechanically unstable cells."
+                    }
+                    DurableTaskKind::PartnerSummaryEvaluation => {
+                        "Partner privacy boundary: raw atomic coordinates remain strictly on the partner site; this inspector verifies zero coordinate leakage and checks every part's SHA-256 structure commitment against the immutable manifest."
+                    }
+                    DurableTaskKind::TrajectoryArchiveStage => {
+                        "Multipart trajectory archive verification: every part's exact byte length and streaming SHA-256 digest are verified against the immutable dev.lupine.trajectory-stage-manifest/v1 contract; slabs >8 MiB remain content-addressed in R2 for streaming retrieval via lupinectl download-part."
+                    }
+                    DurableTaskKind::SimulatorComparisonAudit => {
+                        "Simulator plugin verification: both Passive (unassisted baseline) and Active (With-Lupine) arms are verified to start from the identical SHA-256 atomic structure commitment while retaining all raw atomic coordinates strictly on site."
+                    }
+                },
+                13.2,
+                MUTED,
+            )
+            .min_w(px(0.0)),
+        );
 
     view()
-        .gap(px(21.0))
+        .gap(px(18.0))
+        .min_w(px(0.0))
         .child(title(
             "Cloud GPU & durable run recovery",
             "Dispatch sharded GPU experiments to Cloudflare + Colab accelerators and verify every binary replay bit-for-bit.",
@@ -828,7 +891,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(parts_row)
         .child(
             view()
-                .gap(px(20.0))
+                .gap(px(18.0))
+                .min_w(px(0.0))
                 .when(!narrow, |v| v.flex_row().items_start())
                 .child(attempts_card.when(!narrow, |v| v.flex_1().min_w(px(0.0))))
                 .child(refusals_card.when(!narrow, |v| v.flex_1().min_w(px(0.0)))),
