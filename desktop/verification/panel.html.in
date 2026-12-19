@@ -7,13 +7,13 @@
 <title>Lupine · Energy gap replay</title>
 <style>
 *{box-sizing:border-box}
-:root{--paper:#f3f6f3;--ink:#112f32;--muted:#526a6b;--line:#d0dfd8;--deep:#0b3035;--gold:#ffb46f;--mint:#73e6c4;--lime:#e5f9a5;--teal:#096a5e;--rust:#a7420b}
+:root{--paper:#F3F0E8;--vellum:#FAF8F3;--ink:#12171E;--muted:#525B66;--line:#B5AEA0;--deep:#0B131B;--gold:#E58A54;--mint:#6BC4E8;--lime:#E6C875;--teal:#1D3B72;--rust:#B63A22}
 body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.48 system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 main,header>div,footer{max-width:1190px;margin:auto;padding-inline:clamp(14px,3vw,38px)}
-header{background:white;border-bottom:1px solid var(--line)}
+header{background:var(--vellum);border-bottom:1px solid var(--line)}
 header>div,.focus,.bar,nav,.spread,.metrics,.legend,.calc{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 header>div{min-height:69px;font-size:23px;font-weight:750;letter-spacing:-.04em}
-header img{width:38px;height:38px;border-radius:10px}
+header img{width:38px;height:38px;border-radius:0}
 header span{font-size:14px;font-weight:600;letter-spacing:0;margin-left:16px;color:var(--teal)}
 header small{margin-left:auto;color:var(--muted);font-size:13px;font-weight:500;letter-spacing:0}
 .spread,.bar,.calc{justify-content:space-between}
@@ -24,30 +24,30 @@ p,small{color:var(--muted)}
 main{padding-block:26px 10px}
 .spread>div>p{margin-top:5px}
 .kicker{font-size:12px;letter-spacing:.11em;font-weight:750;color:var(--muted)}
-button,select{font:inherit;font-weight:650;font-size:14px;border:1px solid #c6d7d0;border-radius:9px;padding:9px 13px;background:white;color:var(--ink);cursor:pointer;min-height:40px}
-button:hover,select:hover{border-color:var(--teal)}
-button:focus-visible,select:focus-visible,canvas:focus-visible,a:focus-visible{outline:3px solid #3988dc;outline-offset:3px}
-button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
+button,select{font:inherit;font-weight:650;font-size:14px;border:1px solid var(--line);border-radius:2px;padding:9px 13px;background:var(--vellum);color:var(--ink);cursor:pointer;min-height:40px}
+button:hover,select:hover{border-color:var(--teal);background:#E6ECF5}
+button:focus-visible,select:focus-visible,canvas:focus-visible,a:focus-visible{outline:2px solid #2E56A6;outline-offset:2px}
+button[aria-pressed=true]{color:var(--vellum);background:var(--teal);border-color:var(--teal)}
 a{color:var(--teal);text-underline-offset:3px}
 nav{margin:20px 0 16px;gap:8px}
 nav label{margin-left:auto;font-size:14px;color:var(--muted)}
 nav select{margin-left:7px;padding-right:5px}
 .grid{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(354px,1fr);gap:18px}
-.chart,.inspect{border-radius:18px;padding:21px}
-.chart{background:var(--deep);color:white;min-width:0}
-.chart button{color:#edfffb;background:#194246;border-color:transparent}
-.chart button[aria-pressed=true]{background:var(--lime);color:var(--ink)}
+.chart,.inspect{border-radius:0;padding:21px}
+.chart{background:var(--deep);color:#F2F4F7;min-width:0;border:1px solid #263648}
+.chart button{color:#F2F4F7;background:#172432;border-color:#263648}
+.chart button[aria-pressed=true]{background:var(--lime);color:var(--ink);border-color:var(--lime)}
 .chart button:hover{border-color:var(--mint)}
 .chart .bar:last-child{margin-top:12px}
-.chart p,.chart small{color:#bdd5d2;font-size:14px}
-.metrics{gap:23px;border-bottom:1px solid #305155;padding:18px 0;margin-bottom:14px;justify-content:space-between}
+.chart p,.chart small{color:#97A4B5;font-size:14px}
+.metrics{gap:23px;border-bottom:1px solid #263648;padding:18px 0;margin-bottom:14px;justify-content:space-between}
 .metrics strong{font-size:26px;line-height:1.2;display:block;letter-spacing:-.03em}
 .legend{gap:11px;justify-content:space-between}
 .legend span{font-size:14px}
 .legend b{color:var(--mint)}
 .legend .diamond{color:var(--gold)}
 canvas{display:block;width:100%;height:clamp(224px,31vh,330px);cursor:crosshair;margin-top:5px}
-.inspect{background:white;border:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
+.inspect{background:var(--vellum);border:1px solid var(--line);display:flex;flex-direction:column;gap:16px}
 .focus{gap:6px}
 .focus button{min-width:39px;font-size:19px;padding-block:5px}
 #label{font-size:15px;color:var(--teal);word-break:break-word;margin-top:3px}
@@ -56,18 +56,18 @@ canvas{display:block;width:100%;height:clamp(224px,31vh,330px);cursor:crosshair;
 .calc strong{overflow-wrap:anywhere}
 .calc:last-child{font-size:16px;margin-top:8px}
 .rows{display:grid;gap:7px}
-.result{display:grid;grid-template-columns:1fr auto;gap:3px;padding:10px;border-radius:10px;font-size:14px;background:var(--paper)}
+.result{display:grid;grid-template-columns:1fr auto;gap:3px;padding:10px;border-radius:0;border:1px solid #CFC9BC;font-size:14px;background:var(--paper)}
 .result span:nth-child(even),.result strong:nth-child(even){text-align:right}
 .result strong:nth-child(even){color:var(--teal)}
-.result.on{background:#dff3eb}
+.result.on{background:#E6ECF5;border-color:var(--teal)}
 .result.caution strong:nth-child(even){color:var(--rust)}
-.result.on.caution{background:#feebdb}
+.result.on.caution{background:#F6E7E3;border-color:var(--rust)}
 .result span{color:var(--muted);font-size:13px}
 #explain{font-size:15px}
 #proof{font-size:13px;line-height:1.35;color:var(--teal);margin-top:auto;border-top:1px solid var(--line);padding-top:14px}
 footer{font-size:13px;padding-block:10px 26px}
 footer p+p{margin-top:7px}
-#fault{color:var(--rust);background:white;padding:15px;border:1px solid var(--line);border-radius:10px}
+#fault{color:var(--rust);background:var(--vellum);padding:15px;border:1px solid var(--line);border-radius:0}
 [hidden]{display:none!important}
 @media(max-width:945px){.grid{grid-template-columns:minmax(0,1fr)}.inspect{gap:12px}.metrics strong{font-size:22px}.inspect .rows{grid-template-columns:1fr 1fr}nav label{margin-left:0}.metrics{gap:13px}}
 @media(max-width:680px){.inspect .rows{grid-template-columns:1fr}header small{display:none}header span{margin-left:auto}main{padding-block:17px 4px}main p{font-size:14px}.chart,.inspect{padding:14px}nav{margin-top:14px}button{padding-inline:10px}.legend p{width:100%}.chart .bar:last-child small{display:none}.metrics strong{font-size:20px}.metrics{padding:12px 0;gap:10px}.metrics small{font-size:12px}.chart .bar{gap:6px}.chart canvas{height:200px}.metrics>div:last-child{display:none}#reset{padding:6px 9px;font-size:13px;min-height:34px}
@@ -197,22 +197,22 @@ footer p+p{margin-top:7px}
     ctx.textAlign="right";
     for(const n of [-1,-.5,0,.5,1]){
       const v=n*range;
-      line(left,pY(v),right,pY(v),n ? "#285055" : "#6b9294");
-      ctx.fillStyle="#bdd5d2";
+      line(left,pY(v),right,pY(v),n ? "#1E2C3B" : "#3D5269");
+      ctx.fillStyle="#A7B4C4";
       ctx.fillText(v ? Number(v.toPrecision(2)).toString().replace("-","−") : "0", left-7,pY(v));
     }
     ctx.textAlign="center";
     const labels = test ? ["1","2","3","4","5"] : ["0.001","0.01","0.1","1","10","100"];
     labels.forEach((text,i) => {
       const x = pX(i/(labels.length-1));
-      line(x,top,x,bottom,"#285055");
-      ctx.fillStyle="#bdd5d2";
+      line(x,top,x,bottom,"#1E2C3B");
+      ctx.fillStyle="#A7B4C4";
       ctx.fillText(text,x,bottom+17);
     });
     ctx.fillText(test ? "Data row" : "Energy gap (eV per cell, log scale)",(left+right)/2,h-8);
     if (limit < range) {
       ctx.setLineDash([4,5]);
-      for (const t of [-limit,limit]) line(left,pY(t),right,pY(t),"#92b3b2");
+      for (const t of [-limit,limit]) line(left,pY(t),right,pY(t),"#5A6B7E");
       ctx.setLineDash([]);
     }
     points=rows.map(r => [pX(test ? (r.id-1)/4 : Math.log10(r.ref)/5),pY(r.errors[order])]);
@@ -224,19 +224,19 @@ footer p+p{margin-top:7px}
         if (flag) {
           const a=test?6:3.4;
           ctx.moveTo(x-a,y);ctx.lineTo(x,y-a);ctx.lineTo(x+a,y);ctx.lineTo(x,y+a);
-          ctx.closePath();ctx.fillStyle="#ffb46f";
-        } else {ctx.arc(x,y,test?4:1.9,0,2*Math.PI);ctx.fillStyle="#73e6c4"}
+          ctx.closePath();ctx.fillStyle="#E58A54";
+        } else {ctx.arc(x,y,test?4:1.9,0,2*Math.PI);ctx.fillStyle="#6BC4E8"}
         ctx.fill();
       }
     }
     const [x,y]=points[index];
     ctx.lineWidth=2;
-    ctx.strokeStyle="#fff";
+    ctx.strokeStyle="#F2F4F7";
     ctx.beginPath();ctx.arc(x,y,8,0,2*Math.PI);ctx.stroke();
     const sx=Math.min(Math.max(x+(x>(left+right)/2?-38:38),left+22),right-22);
     const sy=y>top+26 ? y-17 : y+17;
-    ctx.fillStyle="#0b3035";ctx.fillRect(sx-21,sy-9,42,18);
-    ctx.fillStyle="#fff";ctx.fillText("#"+row.id,sx,sy);
+    ctx.fillStyle="#0B131B";ctx.fillRect(sx-21,sy-9,42,18);
+    ctx.fillStyle="#F2F4F7";ctx.fillText("#"+row.id,sx,sy);
     graph.setAttribute("aria-label",(test?"Row ":"Frame ")+row.id+", error "+
       fmt(row.errors[order])+" millielectronvolts. Arrow keys select another pair.");
   }

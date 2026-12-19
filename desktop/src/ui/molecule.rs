@@ -332,7 +332,7 @@ pub fn build_metal_scene_json(scene: &MetalShearScene) -> Value {
     })
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[allow(dead_code)]
 pub fn build_dimer_scene_json(sample: Sample, initial_total: f64) -> Value {
     json!({
         "kind": "dimer",
@@ -717,21 +717,23 @@ fn pill(
             selected: selected(),
             ..Default::default()
         })
-        .bg(move || if selected() { LIME } else { rgb(0x163d41) })
+        .bg(move || if selected() { LIME } else { NIGHT_KEY })
+        .border_1()
+        .border_color(move || if selected() { LIME } else { NIGHT_MULLION })
         .hover(move |s| {
             s.bg(move || {
                 if selected() {
-                    rgb(0xebffc8)
+                    rgb(0xf0d68c)
                 } else {
-                    rgb(0x215156)
+                    NIGHT_KEY_HOVER
                 }
             })
         })
-        .min_h(px(28.0))
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .child(strong(label, 12.0, INK).text_color(move || if selected() { INK } else { ON_NIGHT }))
+        .min_h(px(26.0))
+        .px(px(9.0))
+        .py(px(3.5))
+        .rounded(px(1.0))
+        .child(strong(label, 11.5, INK).text_color(move || if selected() { INK } else { ON_NIGHT }))
 }
 
 fn alert_pill(
@@ -744,21 +746,29 @@ fn alert_pill(
             selected: selected(),
             ..Default::default()
         })
-        .bg(move || if selected() { APRICOT } else { rgb(0x2a3538) })
+        .bg(move || if selected() { APRICOT } else { NIGHT_KEY })
+        .border_1()
+        .border_color(move || {
+            if selected() {
+                APRICOT
+            } else {
+                APRICOT.alpha(0.55)
+            }
+        })
         .hover(move |s| {
             s.bg(move || {
                 if selected() {
-                    rgb(0xffc693)
+                    rgb(0xf0a06f)
                 } else {
-                    rgb(0x3a494d)
+                    NIGHT_KEY_HOVER
                 }
             })
         })
-        .min_h(px(28.0))
-        .px(px(10.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .child(strong(label, 12.0, INK).text_color(move || if selected() { INK } else { APRICOT }))
+        .min_h(px(26.0))
+        .px(px(9.0))
+        .py(px(3.5))
+        .rounded(px(1.0))
+        .child(strong(label, 11.5, INK).text_color(move || if selected() { INK } else { APRICOT }))
 }
 
 fn cam_pill(label: &'static str, mol: MoleculeUiState, preset: Option<CameraPreset>) -> View {
@@ -770,21 +780,27 @@ fn cam_pill(label: &'static str, mol: MoleculeUiState, preset: Option<CameraPres
         Some(p) => mol.apply_camera_preset(p),
         None => mol.fit_camera(),
     })
-    .bg(move || if active() { AQUA } else { rgb(0x14383c) })
+    .bg(move || if active() { TEAL } else { NIGHT_KEY })
+    .border_1()
+    .border_color(move || if active() { AQUA } else { NIGHT_MULLION })
     .hover(move |s| {
         s.bg(move || {
             if active() {
-                rgb(0x9df0d5)
+                COBALT_HOVER
             } else {
-                rgb(0x1f4c51)
+                NIGHT_KEY_HOVER
             }
         })
     })
-    .min_h(px(26.0))
-    .px(px(8.0))
-    .py(px(3.0))
-    .rounded(px(5.0))
-    .child(strong(label, 11.5, INK).text_color(move || if active() { INK } else { FAINT }))
+    .min_h(px(25.0))
+    .px(px(7.5))
+    .py(px(2.5))
+    .rounded(px(1.0))
+    .child(
+        strong(label, 11.0, ON_NIGHT)
+            .font_family("monospace")
+            .text_color(move || if active() { ON_NIGHT } else { FAINT }),
+    )
 }
 
 fn mini_pill(
@@ -797,21 +813,26 @@ fn mini_pill(
             selected: selected(),
             ..Default::default()
         })
-        .bg(move || if selected() { AQUA } else { rgb(0x133539) })
+        .bg(move || if selected() { TEAL } else { NIGHT_KEY })
+        .border_1()
+        .border_color(move || if selected() { AQUA } else { NIGHT_MULLION })
         .hover(move |s| {
             s.bg(move || {
                 if selected() {
-                    rgb(0x9df0d5)
+                    COBALT_HOVER
                 } else {
-                    rgb(0x1d4a4f)
+                    NIGHT_KEY_HOVER
                 }
             })
         })
-        .min_h(px(24.0))
-        .px(px(7.5))
-        .py(px(2.5))
-        .rounded(px(5.0))
-        .child(strong(label, 11.0, INK).text_color(move || if selected() { INK } else { ON_NIGHT }))
+        .min_h(px(23.0))
+        .px(px(7.0))
+        .py(px(2.0))
+        .rounded(px(1.0))
+        .child(
+            strong(label, 10.8, ON_NIGHT)
+                .text_color(move || if selected() { ON_NIGHT } else { FAINT }),
+        )
 }
 
 fn atom_info_hud(mol: MoleculeUiState) -> AnyElement {
@@ -838,26 +859,34 @@ fn atom_info_hud(mol: MoleculeUiState) -> AnyElement {
         let in_measure = mol.measured_atoms.with(|m| m.contains(&a_idx));
         Some(
             row()
+                .w_full()
+                .min_w(px(0.0))
                 .justify_between()
                 .flex_wrap()
                 .gap(px(8.0))
-                .bg(rgb(0x103b40))
+                .bg(NIGHT_RAISED)
                 .border_1()
                 .border_color(gamma_col)
-                .rounded(px(8.0))
+                .rounded(px(0.0))
                 .px(px(11.0))
                 .py(px(6.0))
                 .child(
                     row()
                         .gap(px(8.0))
                         .flex_wrap()
-                        .child(view().size(px(11.0)).rounded_full().bg(info.cpk_color))
+                        .min_w(px(0.0))
+                        .child(view().size(px(10.0)).rounded(px(0.0)).bg(info.cpk_color))
                         .child(strong(
                             format!("{} #{} ({})", hud.symbol, hud.atom_index + 1, info.name),
-                            12.5,
+                            12.2,
                             LIME,
                         ))
-                        .child(body(summary, 12.0, ON_NIGHT).tabular_nums()),
+                        .child(
+                            body(summary, 11.8, ON_NIGHT)
+                                .font_family("monospace")
+                                .tabular_nums()
+                                .min_w(px(0.0)),
+                        ),
                 )
                 .child(
                     row()
@@ -866,28 +895,33 @@ fn atom_info_hud(mol: MoleculeUiState) -> AnyElement {
                             press("Toggle atom in 2/3/4-atom metrology tuple", move || {
                                 mol.toggle_measured_atom(a_idx)
                             })
-                            .bg(if in_measure { AQUA } else { rgb(0x18484d) })
+                            .bg(if in_measure { TEAL } else { NIGHT_KEY })
+                            .border_1()
+                            .border_color(if in_measure { AQUA } else { NIGHT_MULLION })
                             .px(px(7.0))
                             .py(px(2.0))
-                            .rounded(px(5.0))
-                            .hover(|s| s.bg(rgb(0x235b61)))
+                            .rounded(px(1.0))
+                            .hover(|s| s.bg(NIGHT_KEY_HOVER))
                             .child(strong(
                                 if in_measure {
                                     "Measured ✓"
                                 } else {
                                     "+Measure"
                                 },
-                                11.2,
-                                if in_measure { INK } else { AQUA },
+                                11.0,
+                                if in_measure { ON_NIGHT } else { AQUA },
                             )),
                         )
                         .child(
                             press("Clear selected atom", move || mol.selected_atom.set(None))
                                 .px(px(6.0))
                                 .py(px(2.0))
-                                .rounded(px(5.0))
-                                .hover(|s| s.bg(rgb(0x1d4e53)))
-                                .child(strong("Dismiss ×", 11.5, FAINT)),
+                                .rounded(px(1.0))
+                                .border_1()
+                                .border_color(NIGHT_MULLION)
+                                .bg(NIGHT_KEY)
+                                .hover(|s| s.bg(NIGHT_KEY_HOVER))
+                                .child(strong("Dismiss ×", 11.0, FAINT)),
                         ),
                 ),
         )
@@ -1033,11 +1067,13 @@ fn metrology_and_rdf_hud(desk: Desk, mol: MoleculeUiState) -> AnyElement {
 
         Some(
             view()
+                .w_full()
+                .min_w(px(0.0))
                 .gap(px(3.5))
-                .bg(rgb(0x0e3439))
+                .bg(NIGHT_RAISED)
                 .border_1()
-                .border_color(AQUA.alpha(0.65))
-                .rounded(px(8.0))
+                .border_color(AQUA.alpha(0.55))
+                .rounded(px(0.0))
                 .px(px(11.0))
                 .py(px(6.0))
                 .child(
@@ -1049,28 +1085,37 @@ fn metrology_and_rdf_hud(desk: Desk, mol: MoleculeUiState) -> AnyElement {
                         .child(
                             row()
                                 .gap(px(6.0))
+                                .flex_wrap()
                                 .child((!measured.is_empty()).then(|| {
                                     press("Clear measured atoms", move || {
                                         mol.measured_atoms.set(Vec::new())
                                     })
                                     .px(px(6.5))
                                     .py(px(2.0))
-                                    .rounded(px(5.0))
-                                    .hover(|s| s.bg(rgb(0x1b4c51)))
+                                    .rounded(px(1.0))
+                                    .border_1()
+                                    .border_color(NIGHT_MULLION)
+                                    .bg(NIGHT_KEY)
+                                    .hover(|s| s.bg(NIGHT_KEY_HOVER))
                                     .child(strong(
                                         "Clear tuple ×",
-                                        11.0,
+                                        10.8,
                                         FAINT,
                                     ))
                                 }))
                                 .child(body(
                                     "Shift+Click atoms for r_ij / θ_ijk / φ_ijkl",
-                                    11.0,
+                                    10.8,
                                     FAINT,
                                 )),
                         ),
                 )
-                .child(body(summary, 11.8, ON_NIGHT).tabular_nums()),
+                .child(
+                    body(summary, 11.6, ON_NIGHT)
+                        .font_family("monospace")
+                        .tabular_nums()
+                        .min_w(px(0.0)),
+                ),
         )
     })
 }
@@ -1117,7 +1162,7 @@ fn transport_scrubber_canvas(desk: Desk) -> CanvasView {
 
         // Track background + filled progress bar
         p = p
-            .fill_color(rgb(0x13383c))
+            .fill_color(NIGHT_KEY)
             .fill_rect(x0, cy - 2.5, span, 5.0)
             .fill_color(AQUA)
             .fill_rect(x0, cy - 2.5, (play_x - x0).max(0.0), 5.0);
@@ -1179,18 +1224,20 @@ fn transport_control_bar(desk: Desk) -> View {
     const SPEEDS: [(&str, f64); 4] = [("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0), ("4×", 4.0)];
 
     row()
+        .w_full()
+        .min_w(px(0.0))
         .justify_between()
         .flex_wrap()
         .gap(px(8.0))
-        .bg(rgb(0x0e3338))
+        .bg(NIGHT_RAISED)
         .border_1()
-        .border_color(rgb(0x1f4c51))
-        .rounded(px(9.0))
+        .border_color(NIGHT_MULLION)
+        .rounded(px(0.0))
         .px(px(10.0))
         .py(px(6.0))
         .child(
             row()
-                .gap(px(4.5))
+                .gap(px(4.0))
                 .flex_wrap()
                 .child(mini_pill(
                     "|<",
@@ -1207,19 +1254,21 @@ fn transport_control_bar(desk: Desk) -> View {
                         desk.toggle_sim_play()
                     })
                     .bg(move || if desk.sim_playing.get() { LIME } else { TEAL })
+                    .border_1()
+                    .border_color(move || if desk.sim_playing.get() { LIME } else { AQUA })
                     .hover(move |s| {
                         s.bg(move || {
                             if desk.sim_playing.get() {
-                                rgb(0xebffc8)
+                                rgb(0xf0d68c)
                             } else {
-                                rgb(0x0c7f70)
+                                COBALT_HOVER
                             }
                         })
                     })
-                    .min_h(px(26.0))
-                    .px(px(10.5))
-                    .py(px(3.5))
-                    .rounded(px(6.0))
+                    .min_h(px(25.0))
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .rounded(px(1.0))
                     .gap(px(5.0))
                     .child(dynamic(move || {
                         let playing = desk.sim_playing.get();
@@ -1310,11 +1359,13 @@ fn observatory_control_bar(desk: Desk, mol: MoleculeUiState) -> View {
     const ISO_LEVELS: [(&str, f64); 3] = [("0.8", 0.8), ("1.2", 1.2), ("2.0", 2.0)];
 
     view()
+        .w_full()
+        .min_w(px(0.0))
         .gap(px(6.5))
-        .bg(rgb(0x0d2f34))
+        .bg(NIGHT_RAISED)
         .border_1()
-        .border_color(rgb(0x1b464b))
-        .rounded(px(9.0))
+        .border_color(NIGHT_MULLION)
+        .rounded(px(0.0))
         .px(px(10.0))
         .py(px(7.5))
         .child(
@@ -1609,9 +1660,9 @@ fn draw_stage_backdrop(mut p: Painter, left: f32, top: f32, w: f32, h: f32) -> P
         point(px(cx), px(cy)),
         px(rad.max(12.0)),
     )
-    .add_color_stop(percentage(0.0), rgb(0x113e44))
+    .add_color_stop(percentage(0.0), rgb(0x111b27))
     .add_color_stop(percentage(0.62), NIGHT)
-    .add_color_stop(percentage(1.0), rgb(0x072327));
+    .add_color_stop(percentage(1.0), rgb(0x060b10));
     p = p.fill_style(bg_grad).fill_rect(left, top, w, h);
     p
 }
@@ -1632,7 +1683,7 @@ fn draw_axis_gizmo(mut p: Painter, ox: f32, oy: f32, camera_quat: [f32; 4]) -> P
     dirs.sort_by(|a, b| a.2.total_cmp(&b.2));
 
     p = p
-        .fill_color(rgba(0x072226aa))
+        .fill_color(rgba(0x0b131bcc))
         .begin_path()
         .arc(ox, oy, 20.0, 0.0, TAU)
         .fill();
@@ -2149,7 +2200,7 @@ fn draw_neb_barrier_arch_overlay(
     p = p
         .fill_color(rgba(0x072327e6))
         .fill_rect(bx, by, box_w, box_h)
-        .stroke_color(if scale_100k { APRICOT } else { rgb(0x2d6266) })
+        .stroke_color(if scale_100k { APRICOT } else { rgb(0x3b4d63) })
         .line_width(1.2)
         .begin_path()
         .move_to(bx, by)
@@ -2405,7 +2456,7 @@ fn draw_redacted_invariant_stage(
             p = p.line_to(pr.x, pr.y);
         }
     }
-    p = p.stroke_color(rgb(0x2b5c60)).line_width(3.0).stroke();
+    p = p.stroke_color(rgb(0x3b4d63)).line_width(3.0).stroke();
 
     let gamma_frac = ((proxy.calm_gamma / 3.5) as f32).clamp(0.02, 1.0);
     let gamma_col = if proxy.calm_locked {
@@ -3468,7 +3519,7 @@ fn draw_colorbar_hud(
     p = p
         .fill_color(rgba(0x072327eb))
         .fill_rect(bx, by, card_w, card_h)
-        .stroke_color(rgb(0x2b5f63))
+        .stroke_color(rgb(0x3b4d63))
         .line_width(1.1)
         .begin_path()
         .move_to(bx, by)
@@ -3641,7 +3692,7 @@ fn draw_rdf_inset_hud(
     // g(r) = 1 ideal gas baseline
     let y_one = y_base - plot_h * (1.0 / peak_g).clamp(0.0, 1.0);
     p = p
-        .stroke_color(rgb(0x285458))
+        .stroke_color(rgb(0x36475c))
         .line_width(0.9)
         .begin_path()
         .move_to(x0, y_one)
@@ -3964,7 +4015,7 @@ fn draw_simulator_snapshot_canvas(
                 .restore();
 
             p = p
-                .stroke_color(rgb(0x3a6f73))
+                .stroke_color(rgb(0x465b75))
                 .line_width(1.5)
                 .begin_path()
                 .move_to(half_w, 0.0)
@@ -4377,22 +4428,25 @@ fn simulator_viewport_host(desk: Desk, mol: MoleculeUiState) -> AnyElement {
 }
 
 /// `360 px`-tall 4D Atomistic Observatory Theater (`Ghost Diff` · `Split Lockstep` · `Active Only`)
-/// with smooth fractional Hermite transport and full Observatory controls.
-pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
+/// with smooth fractional Hermite transport and full `GOHOME` rectilinear Observatory controls.
+pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, _narrow: bool) -> View {
     view()
-        .bg(NIGHT)
-        .rounded(px(17.0))
-        .p(px(if narrow { 13.0 } else { 17.0 }))
-        .gap(px(9.0))
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .gap(px(8.0))
         .child(
             row()
+                .w_full()
+                .min_w(px(0.0))
                 .justify_between()
+                .items_start()
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(dynamic(move || {
                     let on_site = mol.on_site_lptraj.get();
                     let spotlight = mol.ptx_spotlight.get();
-                    let (badge_txt, badge_col, atoms_prefix) =
+                    let (kicker_txt, badge_col, specimen_line) =
                         desk.simulator_comparison.with(|comp| {
                             let resolved =
                                 resolve_simulator_trajectory(comp, 0, on_site.as_deref());
@@ -4402,29 +4456,30 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
                                     archive,
                                     ..
                                 } => (
+                                    "PLATE 01 · 4D ATOMISTIC OBSERVATORY",
+                                    AQUA,
                                     format!(
-                                        "4D OBSERVATORY · {} · SHA-256 {}…",
-                                        preset.chip_label().to_uppercase(),
+                                        "{} · {} atoms · SHA-256 {}…",
+                                        preset.chip_label(),
+                                        archive.header.n_atoms,
                                         &archive.header.initial_sha256_prefix_hex()[..12]
                                     ),
-                                    AQUA,
-                                    format!("{} atoms", archive.header.n_atoms),
                                 ),
                                 ResolvedSimulatorTrajectory::OnSiteLptraj {
                                     label,
                                     archive,
                                     ..
                                 } => (
+                                    "PLATE 01 · ON-SITE LPT2 VERIFIED",
+                                    LIME,
                                     format!(
-                                        "ON-SITE LPT2 VERIFIED · {} · SHA-256 {}…",
-                                        label,
+                                        "{label} · {} atoms (local RAM) · SHA-256 {}…",
+                                        archive.header.n_atoms,
                                         &archive.header.initial_sha256_prefix_hex()[..12]
                                     ),
-                                    LIME,
-                                    format!("{} atoms · local RAM only", archive.header.n_atoms),
                                 ),
                                 ResolvedSimulatorTrajectory::RedactedInvariant(proxy) => (
-                                    "REDACTED ON-SITE GEOMETRY · EXACT INVARIANT PROXY".to_owned(),
+                                    "PLATE 01 · REDACTED INVARIANT PROXY",
                                     APRICOT,
                                     format!(
                                         "{} ({} atoms) · 0 raw coordinates",
@@ -4434,50 +4489,57 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
                             }
                         });
                     Some(
-                        row()
-                            .gap(px(10.0))
-                            .flex_wrap()
-                            .child(caption(badge_txt, badge_col))
+                        view()
+                            .flex_1()
+                            .min_w(px(210.0))
+                            .gap(px(2.5))
+                            .child(
+                                row()
+                                    .gap(px(8.0))
+                                    .flex_wrap()
+                                    .min_w(px(0.0))
+                                    .child(caption(kicker_txt, badge_col))
+                                    .child(
+                                        spotlight.map(|k| night_stamp(format!("PTX {k}"), LIME)),
+                                    ),
+                            )
                             .child(
                                 body(
                                     move || {
                                         let step = desk.selected_sim_step.get();
                                         let max_s =
                                             desk.simulator_comparison.with(|c| c.max_steps());
-                                        format!("{atoms_prefix} · Step {step} / {max_s}")
+                                        format!("{specimen_line} · Step {step} / {max_s}")
                                     },
-                                    12.5,
-                                    FAINT,
+                                    12.2,
+                                    ON_NIGHT,
                                 )
-                                .tabular_nums(),
-                            )
-                            .child(spotlight.map(|k| {
-                                view()
-                                    .bg(rgb(0x18474c))
-                                    .rounded(px(5.0))
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .child(strong(format!("PTX {k}"), 11.0, LIME))
-                            })),
+                                .font_family("monospace")
+                                .tabular_nums()
+                                .whitespace_normal()
+                                .min_w(px(0.0)),
+                            ),
                     )
                 }))
                 .child(
                     row()
-                        .gap(px(7.0))
+                        .gap(px(6.0))
                         .flex_wrap()
                         .child(
                             press("Attach local on-site .lptraj archive", move || {
                                 prompt_attach_on_site_lptraj(desk, mol)
                             })
-                            .bg(rgb(0x163d41))
-                            .hover(|s| s.bg(rgb(0x215156)))
+                            .bg(NIGHT_KEY)
+                            .border_1()
+                            .border_color(NIGHT_MULLION)
+                            .hover(|s| s.bg(NIGHT_KEY_HOVER))
                             .min_h(px(28.0))
                             .px(px(10.0))
                             .py(px(4.0))
-                            .rounded(px(6.0))
+                            .rounded(px(1.0))
                             .child(strong(
                                 "Attach .lptraj",
-                                12.0,
+                                11.8,
                                 ON_NIGHT,
                             )),
                         )
@@ -4486,15 +4548,17 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
                                 copy_lupi_live_action(desk, mol)
                             })
                             .bg(TEAL)
-                            .hover(|s| s.bg(rgb(0x0b7f71)))
+                            .border_1()
+                            .border_color(AQUA.alpha(0.6))
+                            .hover(|s| s.bg(COBALT_HOVER))
                             .min_h(px(28.0))
-                            .px(px(11.0))
+                            .px(px(10.5))
                             .py(px(4.0))
-                            .rounded(px(6.0))
-                            .child(glyph(Glyph::UpRight, ON_NIGHT, 13.5))
+                            .rounded(px(1.0))
+                            .child(glyph(Glyph::UpRight, ON_NIGHT, 13.0))
                             .child(strong(
                                 "Copy lupi.live scene",
-                                12.0,
+                                11.8,
                                 ON_NIGHT,
                             )),
                         ),
@@ -4505,10 +4569,11 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, narrow: bool) -> View {
             view()
                 .h(px(360.0))
                 .w_full()
-                .rounded(px(12.0))
+                .min_w(px(0.0))
+                .rounded(px(0.0))
                 .overflow_hidden()
                 .border_1()
-                .border_color(rgb(0x204c51))
+                .border_color(NIGHT_MULLION)
                 .child(simulator_viewport_host(desk, mol)),
         )
         .child(atom_info_hud(mol))
@@ -4697,23 +4762,16 @@ fn draw_metal_shear_canvas(
     let py1 = proj.project([0.5 * lx, ly, 0.5 * lz]);
     p = draw_arrow_2d(p, (py0.x, py0.y), (py1.x, py1.y), APRICOT, 1.8);
 
-    let dft_str = match scene.dft_r2scan_cprime_gpa {
-        Some(v) => format!("DFT-r²SCAN {v:.1} GPa"),
-        None => format!("Ref C′ {:.1} GPa", scene.ref_cprime_gpa),
-    };
-    let footer = fmt_minus(format!(
-        "FP64 C′ {:.1} GPa  ·  FP32 C′ {:.1} GPa (max T4 Δ {:.1} GPa)  ·  {dft_str}  ·  CALM γ {:.2}",
-        scene.cprime_fp64_gpa,
-        scene.cprime_fp32_gpa,
-        scene.max_t4_cprime_error_gpa,
-        scene.calm_gamma
+    let compact_hud = fmt_minus(format!(
+        "C′ {:.1} GPa · γ {:.2}",
+        scene.active_cprime_gpa, scene.calm_gamma
     ));
     p = p
-        .font("600 11.2px system-ui")
+        .font("600 10.8px monospace")
         .fill_color(ON_NIGHT)
-        .text_align(TextAlign::Center)
+        .text_align(TextAlign::Right)
         .text_baseline(TextBaseline::Middle)
-        .fill_text(&footer, w * 0.5, h - 12.5);
+        .fill_text(&compact_hud, (w - 10.0).max(52.0), h - 12.5);
 
     if scene.calm_locked {
         p = draw_calm_lock_border(p, 0.0, 0.0, w, h, scene.calm_gamma);
@@ -4846,12 +4904,10 @@ pub fn geometry_shear_stage(desk: Desk, mol: MoleculeUiState) -> View {
         ("CALM Halt γ ≥ 2.5", 0.0800, true),
     ];
 
-    view()
-        .bg(NIGHT)
-        .rounded(px(17.0))
+    obsidian_surface()
         .overflow_hidden()
-        .p(px(16.0))
-        .gap(px(10.0))
+        .p(px(14.0))
+        .gap(px(9.0))
         .child(
             row()
                 .justify_between()
@@ -4862,7 +4918,7 @@ pub fn geometry_shear_stage(desk: Desk, mol: MoleculeUiState) -> View {
                     let scene = build_active_metal_scene(desk, mol)?;
                     let afm = if scene.is_afm_b2 { " · AFM-B2" } else { "" };
                     let badge = format!(
-                        "3D C′ SHEAR & CALM SHIELD · 2×2×2 {} {}{afm}",
+                        "PLATE 02 · 3D C′ SHEAR & CALM SHIELD · 2×2×2 {} {}{afm}",
                         scene.element,
                         scene.structure.to_uppercase()
                     );
@@ -4878,7 +4934,7 @@ pub fn geometry_shear_stage(desk: Desk, mol: MoleculeUiState) -> View {
                             .min_w(px(180.0))
                             .gap(px(2.0))
                             .child(caption(badge, col))
-                            .child(body(sub, 12.0, FAINT).tabular_nums()),
+                            .child(body(sub, 11.8, FAINT).tabular_nums()),
                     )
                 }))
                 .child(
@@ -4893,12 +4949,44 @@ pub fn geometry_shear_stage(desk: Desk, mol: MoleculeUiState) -> View {
             view()
                 .h(px(250.0))
                 .w_full()
-                .rounded(px(12.0))
+                .min_w(px(0.0))
+                .rounded(px(0.0))
                 .overflow_hidden()
                 .border_1()
-                .border_color(rgb(0x204c51))
+                .border_color(NIGHT_MULLION)
                 .child(geometry_viewport_host(desk, mol)),
         )
+        .child(dynamic(move || {
+            let scene = build_active_metal_scene(desk, mol)?;
+            let dft_str = match scene.dft_r2scan_cprime_gpa {
+                Some(v) => format!("DFT-r²SCAN {v:.1} GPa"),
+                None => format!("Ref C′ {:.1} GPa", scene.ref_cprime_gpa),
+            };
+            let line_txt = fmt_minus(format!(
+                "FP64 C′ {:.1} GPa · FP32 C′ {:.1} GPa (max T4 Δ {:.1} GPa) · {dft_str} · CALM γ {:.2}",
+                scene.cprime_fp64_gpa,
+                scene.cprime_fp32_gpa,
+                scene.max_t4_cprime_error_gpa,
+                scene.calm_gamma
+            ));
+            Some(
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .bg(NIGHT_RAISED)
+                    .border_1()
+                    .border_color(NIGHT_MULLION)
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .child(
+                        body(line_txt, 11.4, ON_NIGHT)
+                            .font_family("monospace")
+                            .tabular_nums()
+                            .whitespace_normal()
+                            .min_w(px(0.0)),
+                    ),
+            )
+        }))
         .child(
             view()
                 .gap(px(6.0))
@@ -5069,28 +5157,21 @@ fn draw_lab_dimer_canvas(
     let drift_ueps = (cur.total - samples[0].total) * 1.0e6;
     let telem = fmt_minus(if energy_mode {
         format!(
-            "r = {:.5} σ  ·  ΔE = {:+.2} × 10⁻⁶ ε  ·  F_LJ = {:+.3} ε/σ",
+            "r = {:.4} σ · ΔE = {:+.2} µε · F = {:+.2} ε/σ",
             cur.separation, drift_ueps, lj_force
         )
     } else {
         format!(
-            "r = {:.5} σ ({})  ·  U = {:.4} ε  ·  K = {:.4} ε",
-            cur.separation,
-            if repulsive {
-                "repulsive r < 2¹ᐟ⁶σ"
-            } else {
-                "attractive well r > 2¹ᐟ⁶σ"
-            },
-            cur.potential,
-            cur.kinetic
+            "r = {:.4} σ · U = {:.4} ε · K = {:.4} ε",
+            cur.separation, cur.potential, cur.kinetic
         )
     });
     p = p
-        .font("600 11.5px system-ui")
+        .font("600 11px monospace")
         .fill_color(ON_NIGHT)
-        .text_align(TextAlign::Center)
+        .text_align(TextAlign::Right)
         .text_baseline(TextBaseline::Middle)
-        .fill_text(&telem, w * 0.5, h - 13.0);
+        .fill_text(&telem, (w - 12.0).max(60.0), h - 13.0);
 
     draw_axis_gizmo(p, 24.0, h - 26.0, proj.camera_quat)
 }
@@ -5228,10 +5309,11 @@ pub fn lab_dimer_stage(desk: Desk, mol: MoleculeUiState) -> View {
             view()
                 .h(px(250.0))
                 .w_full()
-                .rounded(px(12.0))
+                .min_w(px(0.0))
+                .rounded(px(0.0))
                 .overflow_hidden()
                 .border_1()
-                .border_color(rgb(0x204c51))
+                .border_color(NIGHT_MULLION)
                 .child(lab_viewport_host(desk, mol)),
         )
 }

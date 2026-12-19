@@ -12,9 +12,9 @@ use lupine_engines::Sample;
 use nsh_core::canvas::{CanvasTextAlign as Align, CanvasTextBaseline as Baseline};
 use std::f32::consts::TAU;
 
-const GRID: Rgba = rgb(0x285055);
-const GRID_ZERO: Rgba = rgb(0x538080);
-const AXIS: Rgba = rgb(0xbdd5d2);
+const GRID: Rgba = rgb(0x1e2c3b);
+const GRID_ZERO: Rgba = rgb(0x3d5269);
+const AXIS: Rgba = rgb(0xa7b4c4);
 
 fn stroke(p: Painter, a: (f32, f32), b: (f32, f32), color: Rgba, width: f32) -> Painter {
     p.stroke_color(color)
@@ -181,7 +181,7 @@ impl Scatter {
         }
         let tolerance = study.settings.tolerance_mev;
         let inside = tolerance.min(self.range);
-        p = p.fill_color(rgb(0x103e41)).fill_rect(
+        p = p.fill_color(rgb(0x122233)).fill_rect(
             self.left,
             self.y(inside),
             self.right - self.left,
@@ -247,7 +247,7 @@ impl Scatter {
         if tolerance < self.range {
             p = p.save().line_dash(&[px(4.0), px(4.0)]);
             for y in [self.y(tolerance), self.y(-tolerance)] {
-                p = stroke(p, (self.left, y), (self.right, y), rgb(0x81a9a3), 1.0);
+                p = stroke(p, (self.left, y), (self.right, y), rgb(0x617790), 1.0);
             }
             p = p.restore();
         }
@@ -392,7 +392,7 @@ fn trace(width: f32, height: f32, data: &[Sample], selected: usize, kind: Series
     }
     p = p.stroke_color(AQUA).line_width(2.5).stroke();
     let (x, y) = at(&data[selected.min(data.len() - 1)]);
-    p = stroke(p, (x, top), (x, bottom), rgb(0x7fae9e), 1.0);
+    p = stroke(p, (x, top), (x, bottom), rgb(0x5a7391), 1.0);
     ring(p, x, y, LIME)
 }
 
@@ -447,7 +447,7 @@ pub fn dimer(desk: Desk) -> CanvasView {
             p = stroke(p, (x, cy - len), (x, cy + len), GRID_ZERO, 1.0);
         }
         for x in [cx - dx, cx + dx] {
-            p = dot(p, x, cy, scale * 0.5, rgb(0x1a5556));
+            p = dot(p, x, cy, scale * 0.5, rgb(0x172b3f));
             p = p
                 .stroke_color(AQUA)
                 .line_width(1.6)
@@ -455,7 +455,7 @@ pub fn dimer(desk: Desk) -> CanvasView {
                 .arc(x, cy, scale * 0.5, 0.0, TAU)
                 .stroke();
             p = p
-                .stroke_color(rgb(0x337776))
+                .stroke_color(rgb(0x365270))
                 .line_width(1.0)
                 .begin_path()
                 .arc(x, cy, scale * 0.41, 0.0, TAU)
@@ -537,7 +537,7 @@ impl GeometryPlane {
 
         // Shade the Ribbon Confinement Zone (Rank-1 share >= 0.72).
         let x_ribbon = self.x(0.72);
-        p = p.fill_color(rgb(0x103e41)).fill_rect(
+        p = p.fill_color(rgb(0x122233)).fill_rect(
             x_ribbon,
             self.top,
             self.right - x_ribbon,
@@ -593,14 +593,14 @@ impl GeometryPlane {
             p,
             (x_ribbon, self.top),
             (x_ribbon, self.bottom),
-            rgb(0x81a9a3),
+            rgb(0x617790),
             1.0,
         );
         p = stroke(
             p,
             (x_ribbon, y_cons),
             (self.right, y_cons),
-            rgb(0x81a9a3),
+            rgb(0x617790),
             1.0,
         );
         p = p.restore();
@@ -609,7 +609,7 @@ impl GeometryPlane {
             let zone_x = (x_ribbon + self.right) * 0.5;
             p = p
                 .font("600 10.5px system-ui")
-                .fill_color(rgb(0x88b8b0))
+                .fill_color(rgb(0x8fa3ba))
                 .text_align(Align::Center)
                 .text_baseline(Baseline::Middle)
                 .fill_text("CONSENSUS RIBBON", zone_x, self.top + 12.0)

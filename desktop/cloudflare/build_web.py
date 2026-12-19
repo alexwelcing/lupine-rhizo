@@ -27,7 +27,7 @@ INDEX_HTML = """<!doctype html>
   html, body {
     margin: 0;
     height: 100%;
-    background: #f5f7f4;
+    background: #F3F0E8;
     overflow: hidden;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
@@ -40,13 +40,13 @@ INDEX_HTML = """<!doctype html>
     align-items: center;
     justify-content: center;
     gap: 10px;
-    color: #112f32;
-    background: #f5f7f4;
+    color: #12171E;
+    background: #F3F0E8;
     z-index: 10;
     transition: opacity 160ms ease;
   }
   #boot-banner strong { font-size: 16px; letter-spacing: -0.02em; }
-  #boot-banner span { font-size: 13px; color: #536969; }
+  #boot-banner span { font-size: 13px; color: #525B66; }
 </style>
 </head>
 <body>

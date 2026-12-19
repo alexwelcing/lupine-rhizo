@@ -98,7 +98,7 @@ function studioDrawOrientationTriad(
   const axes = studioExtractUnitCellAxes(cellVectors);
   const specs: Array<{ label: string; color: string; vec: [number, number, number] }> = [
     { label: 'a', color: '#ff7e57', vec: axes[0] },
-    { label: 'b', color: '#79e6c2', vec: axes[1] },
+    { label: 'b', color: '#6bc4e8', vec: axes[1] },
     { label: 'c', color: '#72b8ff', vec: axes[2] },
   ];
 
@@ -208,17 +208,17 @@ function studioDrawScaleBar(
   const cardY = bottomY - cardH;
 
   ctx.save();
-  studioRoundRect(ctx, x, cardY, cardW, cardH, 8 * scale);
-  ctx.fillStyle = 'rgba(7, 29, 33, 0.84)';
+  studioRoundRect(ctx, x, cardY, cardW, cardH, 0);
+  ctx.fillStyle = 'rgba(11, 19, 27, 0.92)';
   ctx.fill();
-  ctx.lineWidth = Math.max(1, 1.1 * scale);
-  ctx.strokeStyle = 'rgba(121, 230, 194, 0.32)';
+  ctx.lineWidth = Math.max(1, 1.0 * scale);
+  ctx.strokeStyle = 'rgba(151, 164, 181, 0.38)';
   ctx.stroke();
 
   const label = `${barAngstroms} \u00c5`;
   const fontPx = Math.round(11 * scale);
   ctx.font = `600 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-  ctx.fillStyle = '#f1faf5';
+  ctx.fillStyle = '#f2f4f7';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(label, x + cardW * 0.5, cardY + Math.round(14.5 * scale));
@@ -228,7 +228,7 @@ function studioDrawScaleBar(
   const x1 = x0 + barPx;
   const tickH = Math.round(4.2 * scale);
 
-  ctx.strokeStyle = '#79e6c2';
+  ctx.strokeStyle = '#6bc4e8';
   ctx.lineWidth = Math.max(1.6, 2.2 * scale);
   ctx.lineCap = 'butt';
   ctx.beginPath();
@@ -271,21 +271,21 @@ function studioDrawProvenanceCaption(
   const cardW = Math.min(maxWidth, Math.ceil(Math.max(wTitle, wSha) + padX * 2));
   const cardH = Math.round(padY * 2 + titlePx + shaPx + 5 * scale);
 
-  studioRoundRect(ctx, x, y, cardW, cardH, 8.5 * scale);
-  ctx.fillStyle = 'rgba(7, 29, 33, 0.86)';
+  studioRoundRect(ctx, x, y, cardW, cardH, 0);
+  ctx.fillStyle = 'rgba(11, 19, 27, 0.92)';
   ctx.fill();
-  ctx.lineWidth = Math.max(1, 1.1 * scale);
-  ctx.strokeStyle = 'rgba(121, 230, 194, 0.34)';
+  ctx.lineWidth = Math.max(1, 1.0 * scale);
+  ctx.strokeStyle = 'rgba(151, 164, 181, 0.38)';
   ctx.stroke();
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.font = `600 ${titlePx}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-  ctx.fillStyle = '#f1faf5';
+  ctx.fillStyle = '#f2f4f7';
   ctx.fillText(cleanTitle, x + padX, y + padY + titlePx * 0.85, cardW - padX * 2);
 
   ctx.font = `500 ${shaPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-  ctx.fillStyle = '#79e6c2';
+  ctx.fillStyle = '#6bc4e8';
   ctx.fillText(shaLine, x + padX, y + padY + titlePx + 4 * scale + shaPx * 0.85, cardW - padX * 2);
   ctx.restore();
 }

@@ -1,11 +1,6 @@
 //! Pure-Rust Bring-Your-Own-Experiment Lab Workbench, Universal `lupinectl` Simulator Guard,
-//! In-Flight `i-PI` Socket Pre-Commit Guard, Side-by-Side Comparison Bench, & 4D Observatory (`Lupine Desktop v1.0.0`).
-//!
-//! Empowers materials simulation laboratories to drop/open their own native trajectories
-//! and crystal structures (`.extxyz`, `.xyz`, `.lammpstrj`, `.dump`, VASP `OUTCAR`/`POSCAR`,
-//! `.lptraj`) in 100% pure Rust/WASM (`0` Python, `0` cloud coordinates), or attach
-//! zero-Python `lupinectl` (`qualify`, `watch`, `exec`, `compare-lammps`, `serve-ipi`) to live LAMMPS,
-//! VASP, CP2K, Quantum ESPRESSO, TorchSim, and custom MD simulators.
+//! In-Flight `i-PI` Socket Pre-Commit Guard, Side-by-Side Comparison Bench, & 4D Observatory
+//! — `GOHOME` Architectural Monograph & Mullion Edition (`Lupine Desktop v1.0.0`).
 
 use super::*;
 use crate::{
@@ -93,7 +88,7 @@ fn live_cloud_stream_banner(desk: Desk) -> AnyElement {
             )
         };
 
-        let mut chips_row = row().flex_wrap().items_center().gap(px(7.0));
+        let mut chips_row = row().flex_wrap().items_center().gap(px(6.0)).min_w(px(0.0));
         if !recent.is_empty() {
             chips_row = chips_row.child(caption("RECENT CLOUD CHECKPOINTS:", FAINT));
             for item in recent {
@@ -109,31 +104,30 @@ fn live_cloud_stream_banner(desk: Desk) -> AnyElement {
                     press(format!("Inspect cloud checkpoint {rid}"), move || {
                         desk.select_cloud_simulator_run(rid_click.clone())
                     })
-                    .bg(if is_active { LIME } else { rgb(0x1c4548) })
+                    .bg(if is_active { LIME } else { NIGHT_KEY })
+                    .border_1()
+                    .border_color(if is_active { LIME } else { NIGHT_MULLION })
                     .hover(|s| {
                         s.bg(if is_active {
-                            rgb(0xebffc8)
+                            rgb(0xf0d68c)
                         } else {
-                            rgb(0x26585b)
+                            NIGHT_KEY_HOVER
                         })
                     })
-                    .min_h(px(32.0))
-                    .px(px(11.0))
-                    .py(px(5.0))
-                    .rounded(px(7.0))
-                    .child(strong(
-                        short_lbl,
-                        12.5,
-                        if is_active { INK } else { ON_NIGHT },
-                    )),
+                    .min_h(px(30.0))
+                    .px(px(10.0))
+                    .py(px(4.5))
+                    .rounded(px(1.0))
+                    .child(
+                        strong(short_lbl, 12.0, if is_active { INK } else { ON_NIGHT })
+                            .font_family("monospace"),
+                    ),
                 );
             }
         }
 
         Some(
-            view()
-                .bg(NIGHT)
-                .rounded(px(14.0))
+            obsidian_surface()
                 .px(px(16.0))
                 .py(px(13.0))
                 .gap(px(9.0))
@@ -146,9 +140,11 @@ fn live_cloud_stream_banner(desk: Desk) -> AnyElement {
                         .gap(px(10.0))
                         .child(
                             view()
+                                .flex_1()
+                                .min_w(px(220.0))
                                 .gap(px(2.0))
                                 .child(caption(badge_txt, badge_col))
-                                .child(body(detail_txt, 12.5, ON_NIGHT)),
+                                .child(body(detail_txt, 12.5, ON_NIGHT).min_w(px(0.0))),
                         )
                         .child(switch(
                             if following {
@@ -171,11 +167,11 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
         if !desk.simulator_attach_open.get() {
             return None;
         }
+        let stack_cols = narrow || window().width.0 < 1200.0;
         Some(
             surface()
                 .p(px(18.0))
                 .gap(px(14.0))
-                .border_color(BORDER)
                 .selectable(true)
                 .child(
                     row()
@@ -184,14 +180,16 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                         .gap(px(10.0))
                         .child(
                             view()
+                                .flex_1()
+                                .min_w(px(240.0))
                                 .gap(px(3.0))
                                 .child(caption(
-                                    "ATTACH LUPINE TO YOUR SIMULATOR   ·   ON-SITE COORDINATE PRIVACY",
+                                    "ATTACH LUPINE TO YOUR SIMULATOR · ON-SITE COORDINATE PRIVACY",
                                     TEAL,
                                 ))
                                 .child(body(
                                     "Run in passive mode to audit numerical T4 erasure and symplectic drift without touching your trajectory, or active mode to guard precision and stability in flight. Raw atomic coordinates never leave your compute node.",
-                                    13.5,
+                                    13.2,
                                     MUTED,
                                 )),
                         )
@@ -202,12 +200,16 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                 .child(
                     view()
                         .gap(px(14.0))
-                        .when(!narrow, |v| v.flex_row().items_stretch())
+                        .min_w(px(0.0))
+                        .when(!stack_cols, |v| v.flex_row().items_stretch())
                         .child(
                             view()
                                 .flex_1()
+                                .min_w(px(0.0))
                                 .bg(PAPER)
-                                .rounded(px(12.0))
+                                .rounded(px(0.0))
+                                .border_1()
+                                .border_color(BORDER)
                                 .p(px(14.0))
                                 .gap(px(10.0))
                                 .child(
@@ -215,11 +217,14 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .justify_between()
                                         .flex_wrap()
                                         .gap(px(8.0))
-                                        .child(strong(
-                                            "1. Primary: Universal Pure-Rust lupinectl CLI (Zero Python — Any Simulator)",
-                                            14.0,
-                                            INK,
-                                        ))
+                                        .child(
+                                            strong(
+                                                "01 · Universal Pure-Rust lupinectl CLI (Zero Python — Any Simulator)",
+                                                13.5,
+                                                INK,
+                                            )
+                                            .min_w(px(0.0)),
+                                        )
                                         .child(action(
                                             "Copy lupinectl CLI",
                                             true,
@@ -228,21 +233,28 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         )),
                                 )
                                 .child(
-                                    view()
-                                        .bg(NIGHT)
-                                        .rounded(px(9.0))
-                                        .p(px(12.0))
+                                    obsidian_surface()
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .p(px(11.0))
                                         .child(
-                                            body(lammps_attach_snippet().trim(), 12.0, ON_NIGHT)
-                                                .line_height(px(17.0)),
+                                            body(lammps_attach_snippet().trim(), 11.5, ON_NIGHT)
+                                                .font_family("monospace")
+                                                .line_height(px(16.5))
+                                                .whitespace_normal()
+                                                .min_w(px(0.0)),
                                         ),
                                 ),
                         )
                         .child(
                             view()
                                 .flex_1()
+                                .min_w(px(0.0))
                                 .bg(PAPER)
-                                .rounded(px(12.0))
+                                .rounded(px(0.0))
+                                .border_1()
+                                .border_color(BORDER)
                                 .p(px(14.0))
                                 .gap(px(10.0))
                                 .child(
@@ -250,11 +262,14 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         .justify_between()
                                         .flex_wrap()
                                         .gap(px(8.0))
-                                        .child(strong(
-                                            "2. Optional Python Hook: TorchSim / ASE + Open-Weights GRACE / MACE / UPET",
-                                            14.0,
-                                            INK,
-                                        ))
+                                        .child(
+                                            strong(
+                                                "02 · Optional Python Hook: TorchSim / ASE + GRACE / MACE / UPET",
+                                                13.5,
+                                                INK,
+                                            )
+                                            .min_w(px(0.0)),
+                                        )
                                         .child(action(
                                             "Copy Python hook",
                                             false,
@@ -263,13 +278,17 @@ fn attach_drawer(desk: Desk, narrow: bool) -> AnyElement {
                                         )),
                                 )
                                 .child(
-                                    view()
-                                        .bg(NIGHT)
-                                        .rounded(px(9.0))
-                                        .p(px(12.0))
+                                    obsidian_surface()
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .p(px(11.0))
                                         .child(
-                                            body(torchsim_attach_snippet().trim(), 12.0, ON_NIGHT)
-                                                .line_height(px(17.0)),
+                                            body(torchsim_attach_snippet().trim(), 11.5, ON_NIGHT)
+                                                .font_family("monospace")
+                                                .line_height(px(16.5))
+                                                .whitespace_normal()
+                                                .min_w(px(0.0)),
                                         ),
                                 ),
                         ),
@@ -290,27 +309,22 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
             .filter(|m| !comm_only || m.commercial_permissive)
             .collect();
 
-        let mut grid = row().flex_wrap().gap(px(11.0));
+        let mut grid = row().flex_wrap().gap(px(10.0)).min_w(px(0.0));
         for spec in models {
             let mid = spec.model_id;
-            let lic_color = if spec.commercial_permissive {
-                TEAL
-            } else {
-                RUST
-            };
             let lic_tag = if spec.commercial_permissive {
                 format!("{} · COMMERCIAL-SAFE", spec.license_spdx)
             } else {
-                format!("{} · ACADEMIC NON-COMMERCIAL", spec.license_spdx)
+                format!("{} · ACADEMIC NON-COMM", spec.license_spdx)
             };
             grid = grid.child(
                 view()
-                    .min_w(px(250.0))
+                    .min_w(px(240.0))
                     .flex_1()
                     .bg(PAPER)
-                    .rounded(px(11.0))
+                    .rounded(px(0.0))
                     .border_1()
-                    .border_color(LINE)
+                    .border_color(BORDER)
                     .p(px(13.0))
                     .gap(px(6.0))
                     .child(
@@ -318,25 +332,30 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
                             .justify_between()
                             .flex_wrap()
                             .gap(px(6.0))
-                            .child(strong(spec.display_name, 13.5, INK))
-                            .child(caption(lic_tag, lic_color)),
+                            .child(strong(spec.display_name, 13.2, INK))
+                            .child(arch_stamp(lic_tag, spec.commercial_permissive)),
                     )
                     .child(body(
                         format!("{} · {}", spec.family, spec.functional),
-                        12.5,
+                        12.2,
                         INK,
                     ))
                     .child(body(
                         format!("Epistemic UQ: {}", spec.native_uq),
-                        12.0,
+                        11.8,
                         MUTED,
                     ))
                     .child(
                         row()
                             .justify_between()
+                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(caption(mid, MUTED))
+                            .child(
+                                body(mid, 11.2, MUTED)
+                                    .font_family("monospace")
+                                    .min_w(px(0.0)),
+                            )
                             .child(action("Copy CLI", false, Some(Glyph::Save), move || {
                                 desk.copy_switchboard_model_cli(mid, comm_only)
                             })),
@@ -348,7 +367,6 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
             surface()
                 .p(px(18.0))
                 .gap(px(13.0))
-                .border_color(BORDER)
                 .selectable(true)
                 .child(
                     row()
@@ -357,20 +375,23 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
                         .gap(px(10.0))
                         .child(
                             view()
+                                .flex_1()
+                                .min_w(px(240.0))
                                 .gap(px(3.0))
                                 .child(caption(
-                                    "OPEN-WEIGHTS FOUNDATION MODEL & LICENSE SWITCHBOARD   ·   ZERO CLOSED WAITLISTS",
+                                    "OPEN-WEIGHTS FOUNDATION MODEL & LICENSE SWITCHBOARD · ZERO CLOSED WAITLISTS",
                                     TEAL,
                                 ))
                                 .child(body(
                                     "Every model below ships ungated public weights. Filter to MIT / BSD-3-Clause models for commercial partner deployments, or include Academic Software Licence (ASL) checkpoints for academic r²SCAN & C++/Kokkos benchmarks.",
-                                    13.0,
+                                    12.8,
                                     MUTED,
                                 )),
                         )
                         .child(
                             row()
-                                .gap(px(8.0))
+                                .gap(px(6.0))
+                                .flex_wrap()
                                 .items_center()
                                 .child(switch(
                                     "All open weights (10)",
@@ -379,7 +400,7 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
                                     false,
                                 ))
                                 .child(switch(
-                                    "Commercial-permissive MIT / BSD-3 (5)",
+                                    "Commercial MIT / BSD-3 (5)",
                                     move || desk.simulator_commercial_only.get(),
                                     move || desk.simulator_commercial_only.set(true),
                                     false,
@@ -478,9 +499,27 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
         )
     };
 
+    let stack_4 = narrow || window().width.0 < 1200.0;
+    let stratum_bay = |kicker: &'static str, headline: String, copy: String, accent: Rgba| {
+        view()
+            .flex_1()
+            .min_w(px(0.0))
+            .bg(PAPER)
+            .rounded(px(0.0))
+            .border_1()
+            .border_color(BORDER)
+            .border_l(px(3.0))
+            .border_l_color(accent)
+            .p(px(13.0))
+            .gap(px(5.0))
+            .child(caption(kicker, accent))
+            .child(strong(headline, 13.8, INK).tabular_nums().min_w(px(0.0)))
+            .child(body(copy, 12.0, MUTED).min_w(px(0.0)))
+    };
+
     surface()
         .p(px(18.0))
-        .gap(px(14.0))
+        .gap(px(13.0))
         .selectable(true)
         .child(
             row()
@@ -490,7 +529,7 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                 .child(
                     view()
                         .flex_1()
-                        .min_w(px(320.0))
+                        .min_w(px(260.0))
                         .gap(px(3.0))
                         .child(
                             row()
@@ -499,25 +538,15 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
                                 .gap(px(8.0))
                                 .child(caption(
                                     format!(
-                                        "{arch_count}-ARCHITECTURE OPEN-WEIGHTS T4 → T2 → T1 FACTORIAL ({model_count} CUDA CHECKPOINTS)"
+                                        "STRATA 01 · {arch_count}-ARCHITECTURE OPEN-WEIGHTS T4 → T2 → T1 FACTORIAL ({model_count} CUDA CHECKPOINTS)"
                                     ),
                                     TEAL,
                                 ))
-                                .child(
-                                    view()
-                                        .bg(rgb(0xe3f1ec))
-                                        .rounded(px(99.0))
-                                        .px(px(9.0))
-                                        .py(px(2.5))
-                                        .child(caption(
-                                            "LEAN 4 KERNEL CERTIFIED · 0 SORRY",
-                                            rgb(0x0c5e4c),
-                                        )),
-                                ),
+                                .child(arch_stamp("LEAN 4 KERNEL CERTIFIED · 0 SORRY", true)),
                         )
                         .child(body(
                             "Machine-checked in LupineEvidence (OpenWeightsEpistemic & Certificates_OpenWeights_4Arch) across GRACE-2L (C++/Kokkos), MACE, PET-MAD-S v1.6.0 (BSD-3), and CHGNet v0.3.0 (BSD-3).",
-                            13.0,
+                            12.8,
                             MUTED,
                         )),
                 )
@@ -541,152 +570,137 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
         )
         .child(
             view()
-                .gap(px(12.0))
-                .when(!narrow, |v| v.flex_row().items_stretch())
-                .child(
-                    view()
-                        .flex_1()
-                        .bg(PAPER)
-                        .rounded(px(11.0))
-                        .p(px(14.0))
-                        .gap(px(5.0))
-                        .child(caption("TIER T4 · EXECUTION & V250 SHEAR LADDER", TEAL))
-                        .child(strong(
-                            format!("{fast_s} fast GPU ({fast_pct:.0}%) · {esc_s} FP64 steps"),
-                            14.5,
-                            INK,
-                        ))
-                        .child(body(
-                            format!(
-                                "Prevented {} T4 erasures here. On 250-atom BCC-V, FP32 round-first averages {v_t4_4e4:.1} GPa C' error (δ=4×10⁻⁴), triggers {v_born_fail_2e4} false Born failures at δ=2×10⁻⁴, and inverts MACE's PBE→r²SCAN stiffness sign.",
-                                comp.doc.summary.t4_erasures_prevented
-                            ),
-                            12.2,
-                            MUTED,
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .bg(PAPER)
-                        .rounded(px(11.0))
-                        .p(px(14.0))
-                        .gap(px(5.0))
-                        .child(caption("TIER T2 · 4-ARCH CANTOR HEA ALIGNMENT", TEAL))
-                        .child(strong(
-                            format!("cos(GRACE, MACE) = {cos_r2:.4} (r²SCAN) · {cos_pbe:.4} (PBE)"),
-                            14.5,
-                            INK,
-                        ))
-                        .child(body(
-                            format!(
-                                "Audited against '{}'. Across 143-atom CoCrFeMnNi in FP64, GRACE-2L, MACE, and CHGNet align >0.96 cosine inside PBE (4-family within-functional T2 RMS {t2_matrix_rms:.0} meV/Å).",
-                                comp.doc.second_opinion_label
-                            ),
-                            12.2,
-                            MUTED,
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .bg(PAPER)
-                        .rounded(px(11.0))
-                        .p(px(14.0))
-                        .gap(px(5.0))
-                        .child(caption("TIER T1 · FUNCTIONAL SHIFT & CALM γ", TEAL))
-                        .child(strong(
-                            format!("CALM γ {:.3} (HEA {calm_hea:.3}) · T1 {t1_matrix_rms:.0} meV/Å", peak_ood),
-                            14.5,
-                            INK,
-                        ))
-                        .child(body(
-                            format!(
-                                "Once T4 is stripped, PBE→r²SCAN T1 shift ({t1_matrix_rms:.0} meV/Å; GRACE 456 vs T2 232 meV/Å) dominates architecture. Shared CALM γ trichotomy gates TorchSim & pure-Rust LAMMPS `pair_style grace`."
-                            ),
-                            12.2,
-                            MUTED,
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .bg(PAPER)
-                        .rounded(px(11.0))
-                        .p(px(14.0))
-                        .gap(px(5.0))
-                        .child(caption("REGIME III · 623-ATOM Li6PS5Cl BARRIER", TEAL))
-                        .child(strong(
-                            format!("PET-MAD {pet_b64:.1} vs MACE {mace_b64:.1} meV (FP64)"),
-                            14.5,
-                            INK,
-                        ))
-                        .child(body(
-                            format!(
-                                "FP32 round-first inflates the r²SCAN barrier gap 4.6× (peak {pet_t4_mev:.2} meV = 11.7 ULPs, 11.7% 300 K hop drift), while Lean 4 flags CHGNet's softened {chgnet_b64:.1} meV saddle."
-                            ),
-                            12.2,
-                            MUTED,
-                        )),
-                ),
+                .gap(px(11.0))
+                .min_w(px(0.0))
+                .when(!stack_4, |v| v.flex_row().items_stretch())
+                .child(stratum_bay(
+                    "TIER T4 · EXECUTION & V250 SHEAR LADDER",
+                    format!("{fast_s} fast GPU ({fast_pct:.0}%) · {esc_s} FP64 steps"),
+                    format!(
+                        "Prevented {} T4 erasures here. On 250-atom BCC-V, FP32 round-first averages {v_t4_4e4:.1} GPa C′ error (δ=4×10⁻⁴), triggers {v_born_fail_2e4} false Born failures at δ=2×10⁻⁴, and inverts MACE's PBE→r²SCAN stiffness sign.",
+                        comp.doc.summary.t4_erasures_prevented
+                    ),
+                    RUST,
+                ))
+                .child(stratum_bay(
+                    "TIER T2 · 4-ARCH CANTOR HEA ALIGNMENT",
+                    format!("cos(GRACE, MACE) = {cos_r2:.4} (r²SCAN) · {cos_pbe:.4} (PBE)"),
+                    format!(
+                        "Audited against '{}'. Across 143-atom CoCrFeMnNi in FP64, GRACE-2L, MACE, and CHGNet align >0.96 cosine inside PBE (4-family within-functional T2 RMS {t2_matrix_rms:.0} meV/Å).",
+                        comp.doc.second_opinion_label
+                    ),
+                    TEAL,
+                ))
+                .child(stratum_bay(
+                    "TIER T1 · FUNCTIONAL SHIFT & CALM γ",
+                    format!("CALM γ {peak_ood:.3} (HEA {calm_hea:.3}) · T1 {t1_matrix_rms:.0} meV/Å"),
+                    format!(
+                        "Once T4 is stripped, PBE→r²SCAN T1 shift ({t1_matrix_rms:.0} meV/Å; GRACE 456 vs T2 232 meV/Å) dominates architecture. Shared CALM γ trichotomy gates TorchSim & pure-Rust LAMMPS `pair_style grace`."
+                    ),
+                    INK,
+                ))
+                .child(stratum_bay(
+                    "REGIME III · 623-ATOM Li₆PS₅Cl BARRIER",
+                    format!("PET-MAD {pet_b64:.1} vs MACE {mace_b64:.1} meV (FP64)"),
+                    format!(
+                        "FP32 round-first inflates the r²SCAN barrier gap 4.6× (peak {pet_t4_mev:.2} meV = 11.7 ULPs, 11.7% 300 K hop drift), while Lean 4 flags CHGNet's softened {chgnet_b64:.1} meV saddle."
+                    ),
+                    SAGE,
+                )),
         )
 }
 
 fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
     let ptx = comp.ptx_proof_audit();
     let sha_short = &ptx.manifest_sha256[..ptx.manifest_sha256.len().min(12)];
+    let card_min_w = if narrow { 390.0 } else { 420.0 };
 
-    let mut cards_row = view()
-        .gap(px(12.0))
-        .when(!narrow, |v| v.flex_row().items_stretch());
+    let mut cards_row = row()
+        .flex_wrap()
+        .items_stretch()
+        .w_full()
+        .gap(px(11.0))
+        .min_w(px(0.0));
 
     for badge in &ptx.active_verified_badges {
+        let phase_label = format!(
+            "VERIFIED PTX · {}",
+            badge.phase_stage.replace('_', " ").to_uppercase()
+        );
         cards_row = cards_row.child(
             view()
                 .flex_1()
+                .min_w(px(card_min_w))
                 .bg(PAPER)
-                .rounded(px(11.0))
-                .p(px(14.0))
+                .rounded(px(0.0))
+                .border_1()
+                .border_color(BORDER)
+                .p(px(13.0))
                 .gap(px(5.0))
                 .child(
                     row()
                         .justify_between()
                         .flex_wrap()
+                        .w_full()
                         .gap(px(6.0))
-                        .child(caption(
-                            format!("VERIFIED PTX · {}", badge.phase_stage.to_uppercase()),
-                            TEAL,
-                        ))
+                        .min_w(px(0.0))
                         .child(
-                            view()
-                                .bg(rgb(0xe3f1ec))
-                                .rounded(px(99.0))
-                                .px(px(8.0))
-                                .py(px(2.0))
-                                .child(caption(badge.sm90_tag.clone(), rgb(0x0c5e4c))),
-                        ),
+                            caption(phase_label, TEAL)
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .whitespace_normal(),
+                        )
+                        .child(arch_stamp(badge.sm90_tag.clone(), true)),
                 )
-                .child(strong(badge.kernel_id.clone(), 13.5, INK))
-                .child(body(badge.guarantee.clone(), 12.2, MUTED)),
+                .child(
+                    strong(badge.kernel_id.clone(), 13.0, INK)
+                        .font_family("monospace")
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                )
+                .child(
+                    body(badge.guarantee.clone(), 12.0, MUTED)
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                ),
         );
     }
 
     cards_row = cards_row.child(
         view()
             .flex_1()
+            .min_w(px(card_min_w))
             .bg(PAPER)
-            .rounded(px(11.0))
-            .p(px(14.0))
+            .rounded(px(0.0))
+            .border_1()
+            .border_color(BORDER)
+            .p(px(13.0))
             .gap(px(5.0))
-            .child(caption("64-BIT EDGE-STRIDE & BUGDISPROOF GUARD", TEAL))
-            .child(strong(ptx.stride_family_label.clone(), 13.5, INK))
-            .child(body(ptx.int64_stride_status.clone(), 12.2, INK))
-            .child(body(ptx.prevented_refuted_hazards.join(" · "), 11.8, MUTED)),
+            .child(
+                caption("64-BIT EDGE-STRIDE & BUGDISPROOF GUARD", TEAL)
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+            )
+            .child(
+                strong(ptx.stride_family_label.clone(), 13.0, INK)
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+            )
+            .child(
+                body(ptx.int64_stride_status.clone(), 12.0, INK)
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+            )
+            .child(
+                body(ptx.prevented_refuted_hazards.join(" · "), 11.6, MUTED)
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+            ),
     );
 
     surface()
         .p(px(18.0))
-        .gap(px(14.0))
+        .gap(px(13.0))
         .selectable(true)
         .child(
             row()
@@ -696,7 +710,7 @@ fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
                 .child(
                     view()
                         .flex_1()
-                        .min_w(px(320.0))
+                        .min_w(px(260.0))
                         .gap(px(3.0))
                         .child(
                             row()
@@ -705,26 +719,19 @@ fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
                                 .gap(px(8.0))
                                 .child(caption(
                                     format!(
-                                        "TENSORLEAN NVIDIA HOPPER sm_90 PTX PROOF LEDGER   ·   {} VERIFIED_PTX · {} REFUTED ({} KERNELS)",
+                                        "PLATE 03 · TENSORLEAN HOPPER sm_90 PTX LEDGER · {} VERIFIED_PTX · {} REFUTED ({} KERNELS)",
                                         ptx.verified_count, ptx.refuted_count, ptx.total_kernels
                                     ),
                                     TEAL,
                                 ))
-                                .child(
-                                    view()
-                                        .bg(rgb(0xe3f1ec))
-                                        .rounded(px(99.0))
-                                        .px(px(9.0))
-                                        .py(px(2.5))
-                                        .child(caption(
-                                            format!("0 SORRY · {} · SHA-256 {sha_short}…", ptx.lean_toolchain),
-                                            rgb(0x0c5e4c),
-                                        )),
-                                ),
+                                .child(arch_stamp(
+                                    format!("0 SORRY · {} · SHA-256 {sha_short}…", ptx.lean_toolchain),
+                                    true,
+                                )),
                         )
                         .child(body(
                             "Compiled CUDA PTX assembly verified end-to-end across symbolic thread-block launches in TensorLean (arXiv:2612.05654v1) and bridged into LupineEvidence.Certificates_TensorLeanPhase1Ptx.",
-                            13.0,
+                            12.8,
                             MUTED,
                         )),
                 ),
@@ -765,42 +772,28 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
     let has_prov_badges =
         arm_prov.is_some() || ood_prov.is_some() || ptx_prov.is_some() || virial_top.is_some();
     let prov_strip = has_prov_badges.then(|| {
-        let mut strip = row().flex_wrap().items_center().gap(px(8.0));
-        let mk_chip = |txt: String, verified: bool| {
-            view()
-                .bg(if verified {
-                    rgb(0x16494e)
-                } else {
-                    rgb(0x3a2e1f)
-                })
-                .rounded(px(99.0))
-                .px(px(10.0))
-                .py(px(3.5))
-                .child(caption(txt, if verified { LIME } else { APRICOT }))
-        };
+        let mut strip = row().flex_wrap().items_center().gap(px(7.0)).min_w(px(0.0));
         if let Some((lbl, ok)) = arm_prov {
-            strip = strip.child(mk_chip(lbl.to_owned(), ok));
+            strip = strip.child(night_stamp(lbl.to_owned(), if ok { LIME } else { APRICOT }));
         }
         if let Some((lbl, ok)) = ood_prov {
-            strip = strip.child(mk_chip(lbl.to_owned(), ok));
+            strip = strip.child(night_stamp(lbl.to_owned(), if ok { LIME } else { APRICOT }));
         }
         if let Some((lbl, ok)) = ptx_prov {
-            strip = strip.child(mk_chip(lbl, ok));
+            strip = strip.child(night_stamp(lbl, if ok { LIME } else { APRICOT }));
         }
         if let Some(vm) = virial_top {
-            strip = strip.child(mk_chip(
+            strip = strip.child(night_stamp(
                 format!("VIRIAL STRESS MARGIN: {vm:.1} GPa"),
-                vm > 0.0,
+                if vm > 0.0 { AQUA } else { APRICOT },
             ));
         }
         strip
     });
 
-    view()
-        .bg(NIGHT)
-        .rounded(px(17.0))
-        .p(px(20.0))
-        .gap(px(15.0))
+    obsidian_surface()
+        .p(px(19.0))
+        .gap(px(14.0))
         .selectable(true)
         .child(
             row()
@@ -809,138 +802,197 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                 .gap(px(10.0))
                 .child(
                     view()
+                        .flex_1()
+                        .min_w(px(240.0))
                         .gap(px(3.0))
-                        .child(caption(comp.source_kind.badge(), AQUA))
-                        .child(strong(comp.doc.problem_title.clone(), 20.0, ON_NIGHT))
-                        .child(body(
-                            format!(
-                                "{} · {} ({} atoms) · {} · {}",
-                                comp.profile_display(),
-                                comp.doc.system_formula,
-                                comp.doc.atom_count,
-                                comp.doc.model_label,
-                                comp.doc.hardware_label
-                            ),
-                            13.5,
-                            FAINT,
-                        )),
+                        .child(caption(
+                            format!("PLATE 02 · {}", comp.source_kind.badge()),
+                            AQUA,
+                        ))
+                        .child(strong(comp.doc.problem_title.clone(), 19.5, ON_NIGHT))
+                        .child(
+                            body(
+                                format!(
+                                    "{} · {} ({} atoms) · {} · {}",
+                                    comp.profile_display(),
+                                    comp.doc.system_formula,
+                                    comp.doc.atom_count,
+                                    comp.doc.model_label,
+                                    comp.doc.hardware_label
+                                ),
+                                13.0,
+                                FAINT,
+                            )
+                            .min_w(px(0.0)),
+                        ),
                 )
                 .child(
                     view()
-                        .bg(rgb(0x144146))
-                        .rounded(px(9.0))
+                        .bg(NIGHT_RAISED)
+                        .rounded(px(0.0))
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
                         .px(px(12.0))
                         .py(px(8.0))
                         .gap(px(2.0))
                         .child(caption("IDENTICAL INITIAL STATE SHA-256", LIME))
-                        .child(body(
-                            format!("{init_short}… · 0 raw coordinates"),
-                            12.5,
-                            ON_NIGHT,
-                        )),
+                        .child(
+                            body(
+                                format!("{init_short}… · 0 raw coordinates"),
+                                12.2,
+                                ON_NIGHT,
+                            )
+                            .font_family("monospace"),
+                        ),
                 ),
         )
         .child(prov_strip)
         .child(
             view()
                 .gap(px(12.0))
+                .min_w(px(0.0))
                 .when(!narrow, |v| v.flex_row().items_stretch())
                 .child(
                     view()
                         .flex_1()
-                        .bg(rgb(0x133b40))
-                        .rounded(px(12.0))
-                        .p(px(15.0))
+                        .min_w(px(0.0))
+                        .bg(NIGHT_RAISED)
+                        .rounded(px(0.0))
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
+                        .border_l(px(3.0))
+                        .border_l_color(APRICOT)
+                        .p(px(14.0))
                         .gap(px(5.0))
                         .child(caption(
-                            format!("BASELINE (PASSIVE)   ·   {passive_badge}"),
+                            format!("BASELINE (PASSIVE) · {passive_badge}"),
                             APRICOT,
                         ))
-                        .child(strong(
-                            format!("{} {unit}", fmt_metric(p.final_primary_metric)),
-                            25.0,
-                            APRICOT,
-                        ))
-                        .child(body(
-                            format!(
-                                "{} steps · {} T4 step erasures · {:.1} meV cumulative defect",
-                                p.steps_executed, p.t4_erased_step_count, p.cumulative_work_defect_mev
-                            ),
-                            13.0,
-                            ON_NIGHT,
-                        ))
-                        .child(body(p.precision_policy.clone(), 12.5, FAINT)),
+                        .child(
+                            strong(
+                                format!("{} {unit}", fmt_metric(p.final_primary_metric)),
+                                23.5,
+                                APRICOT,
+                            )
+                            .tabular_nums(),
+                        )
+                        .child(
+                            body(
+                                format!(
+                                    "{} steps · {} T4 step erasures · {:.1} meV cumulative defect",
+                                    p.steps_executed,
+                                    p.t4_erased_step_count,
+                                    p.cumulative_work_defect_mev
+                                ),
+                                12.8,
+                                ON_NIGHT,
+                            )
+                            .min_w(px(0.0)),
+                        )
+                        .child(body(p.precision_policy.clone(), 12.2, FAINT).min_w(px(0.0))),
                 )
                 .child(
                     view()
                         .flex_1()
-                        .bg(rgb(0x174a4f))
-                        .rounded(px(12.0))
-                        .p(px(15.0))
+                        .min_w(px(0.0))
+                        .bg(NIGHT_RAISED)
+                        .rounded(px(0.0))
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
+                        .border_l(px(3.0))
+                        .border_l_color(LIME)
+                        .p(px(14.0))
                         .gap(px(5.0))
                         .child(caption("SIDE-BY-SIDE LUPINE IMPROVEMENT", LIME))
-                        .child(strong(
-                            format!("{:.2}× better {}", s.primary_improvement_ratio, comp.doc.primary_metric_label),
-                            23.0,
-                            LIME,
-                        ))
-                        .child(body(
-                            format!(
-                                "{:.1}× work/ΔH defect cut · {} T4 erasures prevented · {} harmful",
-                                s.work_defect_reduction_ratio,
-                                s.t4_erasures_prevented,
-                                s.harmful_interventions
-                            ),
-                            13.0,
-                            ON_NIGHT,
-                        ))
-                        .child(body(
-                            format!(
-                                "Target {} {} {unit} · Second opinion: {}",
-                                if comp.doc.lower_is_better { "≤" } else { ">" },
-                                fmt_metric(comp.doc.target_threshold),
-                                comp.doc.second_opinion_label
-                            ),
-                            12.5,
-                            FAINT,
-                        )),
+                        .child(
+                            strong(
+                                format!(
+                                    "{:.2}× better {}",
+                                    s.primary_improvement_ratio, comp.doc.primary_metric_label
+                                ),
+                                22.0,
+                                LIME,
+                            )
+                            .tabular_nums(),
+                        )
+                        .child(
+                            body(
+                                format!(
+                                    "{:.1}× work/ΔH defect cut · {} T4 erasures prevented · {} harmful",
+                                    s.work_defect_reduction_ratio,
+                                    s.t4_erasures_prevented,
+                                    s.harmful_interventions
+                                ),
+                                12.8,
+                                ON_NIGHT,
+                            )
+                            .min_w(px(0.0)),
+                        )
+                        .child(
+                            body(
+                                format!(
+                                    "Target {} {} {unit} · Second opinion: {}",
+                                    if comp.doc.lower_is_better { "≤" } else { ">" },
+                                    fmt_metric(comp.doc.target_threshold),
+                                    comp.doc.second_opinion_label
+                                ),
+                                12.2,
+                                FAINT,
+                            )
+                            .min_w(px(0.0)),
+                        ),
                 )
                 .child(
                     view()
                         .flex_1()
-                        .bg(rgb(0x133b40))
-                        .rounded(px(12.0))
-                        .p(px(15.0))
+                        .min_w(px(0.0))
+                        .bg(NIGHT_RAISED)
+                        .rounded(px(0.0))
+                        .border_1()
+                        .border_color(NIGHT_MULLION)
+                        .border_l(px(3.0))
+                        .border_l_color(AQUA)
+                        .p(px(14.0))
                         .gap(px(5.0))
                         .child(caption(
-                            format!("WITH LUPINE (ACTIVE)   ·   {active_badge}"),
+                            format!("WITH LUPINE (ACTIVE) · {active_badge}"),
                             AQUA,
                         ))
-                        .child(strong(
-                            format!("{} {unit}", fmt_metric(a.final_primary_metric)),
-                            25.0,
-                            AQUA,
-                        ))
-                        .child(body(
-                            format!(
-                                "{} steps ({} saved) · {} T4 erasures · {:.1} meV cumulative defect",
-                                a.steps_executed,
-                                s.steps_saved,
-                                a.t4_erased_step_count,
-                                a.cumulative_work_defect_mev
-                            ),
-                            13.0,
-                            ON_NIGHT,
-                        ))
-                        .child(body(a.precision_policy.clone(), 12.5, FAINT)),
+                        .child(
+                            strong(
+                                format!("{} {unit}", fmt_metric(a.final_primary_metric)),
+                                23.5,
+                                AQUA,
+                            )
+                            .tabular_nums(),
+                        )
+                        .child(
+                            body(
+                                format!(
+                                    "{} steps ({} saved) · {} T4 erasures · {:.1} meV cumulative defect",
+                                    a.steps_executed,
+                                    s.steps_saved,
+                                    a.t4_erased_step_count,
+                                    a.cumulative_work_defect_mev
+                                ),
+                                12.8,
+                                ON_NIGHT,
+                            )
+                            .min_w(px(0.0)),
+                        )
+                        .child(body(a.precision_policy.clone(), 12.2, FAINT).min_w(px(0.0))),
                 ),
         )
         .child(
             view()
-                .bg(rgb(0x11383d))
-                .rounded(px(11.0))
-                .px(px(14.0))
-                .py(px(10.0))
+                .w_full()
+                .min_w(px(0.0))
+                .bg(NIGHT_RAISED)
+                .rounded(px(0.0))
+                .border_1()
+                .border_color(NIGHT_MULLION)
+                .px(px(13.0))
+                .py(px(9.5))
                 .gap(px(3.0))
                 .child(
                     row()
@@ -949,14 +1001,19 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                         .gap(px(8.0))
                         .child(caption(
                             format!(
-                                "TENSORLEAN sm_90 PTX ASSEMBLY CERTIFIED   ·   {} VERIFIED_PTX · {} REFUTED · 0 SORRY",
+                                "TENSORLEAN sm_90 PTX ASSEMBLY CERTIFIED · {} VERIFIED_PTX · {} REFUTED · 0 SORRY",
                                 ptx.verified_count, ptx.refuted_count
                             ),
                             LIME,
                         ))
-                        .child(caption(ptx.int64_stride_status, AQUA)),
+                        .child(caption(ptx.int64_stride_status, AQUA).min_w(px(0.0))),
                 )
-                .child(body(ptx_chip_line, 12.2, ON_NIGHT)),
+                .child(
+                    body(ptx_chip_line, 11.8, ON_NIGHT)
+                        .font_family("monospace")
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                ),
         )
         .child(comp.doc.paper_citation.as_ref().map(|citation| {
             let cat = comp
@@ -967,10 +1024,14 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
             let doi = comp.doc.paper_doi_or_arxiv.as_deref().unwrap_or("");
             let summary = comp.doc.scientific_summary.as_deref().unwrap_or("");
             view()
-                .bg(rgb(0x113338))
-                .rounded(px(11.0))
-                .px(px(14.0))
-                .py(px(11.0))
+                .w_full()
+                .min_w(px(0.0))
+                .bg(NIGHT_RAISED)
+                .rounded(px(0.0))
+                .border_1()
+                .border_color(NIGHT_MULLION)
+                .px(px(13.0))
+                .py(px(10.0))
                 .gap(px(4.0))
                 .child(
                     row()
@@ -978,25 +1039,44 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
                         .flex_wrap()
                         .gap(px(8.0))
                         .child(caption(
-                            format!("PUBLISHED LITERATURE SCENARIO   ·   {}", cat.to_uppercase()),
+                            format!("PUBLISHED LITERATURE SCENARIO · {}", cat.to_uppercase()),
                             AQUA,
                         ))
                         .child((!doi.is_empty()).then(|| caption(doi.to_owned(), LIME))),
                 )
-                .child(strong(citation.clone(), 13.5, ON_NIGHT))
-                .child((!summary.is_empty()).then(|| body(summary.to_owned(), 12.5, FAINT)))
+                .child(strong(citation.clone(), 13.2, ON_NIGHT).min_w(px(0.0)))
+                .child((!summary.is_empty()).then(|| body(summary.to_owned(), 12.2, FAINT).min_w(px(0.0))))
         }))
 }
 
 fn kv_pair(k: &'static str, passive_v: String, active_v: String) -> View {
     row()
+        .w_full()
+        .min_w(px(0.0))
         .justify_between()
-        .py(px(4.0))
-        .gap(px(8.0))
-        .child(body(k, 13.0, MUTED).flex_1())
-        .child(strong(passive_v, 13.0, RUST))
-        .child(body("→", 12.5, MUTED))
-        .child(strong(active_v, 13.0, TEAL))
+        .flex_wrap()
+        .py(px(4.5))
+        .gap(px(6.0))
+        .border_b_1()
+        .border_b_color(LINE)
+        .child(body(k, 12.5, MUTED).min_w(px(120.0)))
+        .child(
+            row()
+                .gap(px(6.0))
+                .flex_wrap()
+                .min_w(px(0.0))
+                .child(
+                    strong(passive_v, 12.5, RUST)
+                        .font_family("monospace")
+                        .tabular_nums(),
+                )
+                .child(body("→", 12.0, MUTED))
+                .child(
+                    strong(active_v, 12.5, TEAL)
+                        .font_family("monospace")
+                        .tabular_nums(),
+                ),
+        )
 }
 
 fn intervention_card(desk: Desk, iv: SimulatorIntervention, selected_step: usize) -> View {
@@ -1009,27 +1089,31 @@ fn intervention_card(desk: Desk, iv: SimulatorIntervention, selected_step: usize
     .flex_col()
     .items_start()
     .w_full()
+    .min_w(px(0.0))
     .bg(if is_sel { WASH } else { PAPER })
-    .rounded(px(11.0))
+    .rounded(px(0.0))
     .border_1()
     .border_color(if is_sel { TEAL } else { LINE })
-    .p(px(12.0))
-    .gap(px(4.0))
+    .border_l(px(2.5))
+    .border_l_color(if is_sel { TEAL } else { BORDER })
+    .p(px(11.0))
+    .gap(px(3.5))
     .hover(|s| s.bg(WASH))
     .child(
         row()
             .w_full()
+            .min_w(px(0.0))
             .justify_between()
             .flex_wrap()
             .gap(px(6.0))
             .child(caption(
-                format!("STEP {}   ·   TAXONOMY {}", iv.step, iv.taxonomy),
+                format!("STEP {} · TAXONOMY {}", iv.step, iv.taxonomy),
                 TEAL,
             ))
-            .child(strong(iv.kind, 12.5, INK)),
+            .child(strong(iv.kind, 12.0, INK).font_family("monospace")),
     )
-    .child(body(format!("Trigger: {}", iv.trigger_summary), 12.5, INK))
-    .child(body(format!("Action: {}", iv.action_taken), 12.5, MUTED))
+    .child(body(format!("Trigger: {}", iv.trigger_summary), 12.2, INK).min_w(px(0.0)))
+    .child(body(format!("Action: {}", iv.action_taken), 12.0, MUTED).min_w(px(0.0)))
 }
 
 fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
@@ -1048,10 +1132,8 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
     let active_action = af.action.clone();
 
     let mut card = surface()
-        .flex_1()
-        .min_w(px(330.0))
-        .p(px(19.0))
-        .gap(px(11.0))
+        .p(px(18.0))
+        .gap(px(9.0))
         .selectable(true)
         .child(
             row()
@@ -1059,18 +1141,24 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(caption(
-                    format!("STEP {clamped} SIDE-BY-SIDE INSPECTOR   ·   PASSIVE → ACTIVE"),
+                    format!("BAY D · STEP {clamped} INSPECTOR (PASSIVE → ACTIVE)"),
                     TEAL,
                 ))
                 .child(
                     row()
                         .gap(px(4.0))
-                        .child(symbol("Previous step", Glyph::Back, move || {
-                            desk.step_sim_frame(-1)
-                        }))
-                        .child(symbol("Next step", Glyph::Forward, move || {
-                            desk.step_sim_frame(1)
-                        })),
+                        .child(
+                            symbol("Previous step", Glyph::Back, move || {
+                                desk.step_sim_frame(-1)
+                            })
+                            .border_1()
+                            .border_color(BORDER),
+                        )
+                        .child(
+                            symbol("Next step", Glyph::Forward, move || desk.step_sim_frame(1))
+                                .border_1()
+                                .border_color(BORDER),
+                        ),
                 ),
         )
         .child(kv_pair(
@@ -1083,7 +1171,6 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
             format!("{} {unit}", fmt_metric(p_prim)),
             format!("{} {unit}", fmt_metric(a_prim)),
         ))
-        .child(line())
         .child(kv_pair(
             "T4 FP32 step erasure",
             format!("{:.3} meV", pf.t4_erasure_mev),
@@ -1121,14 +1208,12 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
         .child(kv_pair(
             match comp.doc.ood_source {
                 Some(crate::simulator::OodSourceKind::CorderoZblContactProxy) => {
-                    "OOD (Cordero/ZBL contact proxy)"
+                    "OOD (Cordero/ZBL proxy)"
                 }
                 Some(crate::simulator::OodSourceKind::PrewhitenedCalmSidecar) => {
-                    "OOD (Prewhitened CALM sidecar γ)"
+                    "OOD (CALM sidecar γ)"
                 }
-                Some(crate::simulator::OodSourceKind::NativeGraceCalm) => {
-                    "OOD (Native GRACE CALM γ)"
-                }
+                Some(crate::simulator::OodSourceKind::NativeGraceCalm) => "OOD (Native GRACE γ)",
                 None => "OOD / 2nd-opinion score",
             },
             format!("{:.3}", pf.ood_score),
@@ -1141,20 +1226,30 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
         ))
         .child(
             view()
+                .w_full()
+                .min_w(px(0.0))
                 .bg(PAPER)
-                .rounded(px(9.0))
+                .rounded(px(0.0))
+                .border_1()
+                .border_color(LINE)
                 .p(px(10.0))
-                .gap(px(3.0))
-                .child(body(
-                    format!("Passive hazards at step {}: {passive_flags}", pf.step),
-                    12.5,
-                    if pf.flags.is_empty() { MUTED } else { RUST },
-                ))
-                .child(body(
-                    format!("Active plugin action at step {}: {active_action}", af.step),
-                    12.5,
-                    TEAL,
-                )),
+                .gap(px(3.5))
+                .child(
+                    body(
+                        format!("Passive hazards at step {}: {passive_flags}", pf.step),
+                        12.0,
+                        if pf.flags.is_empty() { MUTED } else { RUST },
+                    )
+                    .min_w(px(0.0)),
+                )
+                .child(
+                    body(
+                        format!("Active plugin action at step {}: {active_action}", af.step),
+                        12.0,
+                        TEAL,
+                    )
+                    .min_w(px(0.0)),
+                ),
         )
         .child(line())
         .child(caption(
@@ -1168,7 +1263,7 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
     if comp.doc.active_run.interventions.is_empty() {
         card = card.child(body(
             "No intervention required — trajectory remained inside all T4, Born, and close-contact bounds.",
-            13.0,
+            12.5,
             MUTED,
         ));
     } else {
@@ -1181,44 +1276,45 @@ fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
 
 fn format_badge(tag: &'static str) -> View {
     view()
-        .bg(WASH)
+        .bg(PAPER_WASH)
         .border_1()
         .border_color(BORDER)
-        .rounded(px(6.0))
-        .px(px(8.0))
-        .py(px(3.0))
-        .child(strong(tag, 11.5, TEAL))
+        .rounded(px(0.0))
+        .px(px(7.5))
+        .py(px(2.5))
+        .child(strong(tag, 10.8, INK).font_family("monospace"))
 }
 
 fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
     let path_focus = signal(false);
     let cmd_focus = signal(false);
     let ws_focus = signal(false);
+    let stack_3 = narrow || window().width.0 < 1240.0;
 
     let lane_1 = view()
         .flex_1()
-        .min_w(px(260.0))
+        .min_w(px(0.0))
         .bg(PAPER)
-        .rounded(px(13.0))
+        .rounded(px(0.0))
         .border_1()
         .border_color(BORDER)
-        .p(px(15.0))
-        .gap(px(10.0))
-        .child(caption("1 · DROP OR OPEN YOUR LAB TRAJECTORY", TEAL))
+        .p(px(14.0))
+        .gap(px(9.0))
+        .child(caption("BAY A · DROP OR OPEN YOUR LAB TRAJECTORY", TEAL))
         .child(strong(
             "Instant pure-Rust 3D & T4/CALM qualification",
-            15.0,
+            14.5,
             INK,
         ))
         .child(body(
             "Drag any trajectory or crystal structure anywhere onto this window, or browse from disk. Parsed locally in Rust/WASM — 0 atomic coordinates ever leave your machine.",
-            12.5,
+            12.3,
             MUTED,
         ))
         .child(
             row()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap(px(7.0))
                 .child(
                     action(
                         "Open trajectory or deck…",
@@ -1241,7 +1337,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
         .child(
             row()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap(px(7.0))
                 .child(action(
                     "Try sample lab .extxyz",
                     false,
@@ -1258,22 +1354,22 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
 
     let lane_2 = view()
         .flex_1()
-        .min_w(px(280.0))
+        .min_w(px(0.0))
         .bg(PAPER)
-        .rounded(px(13.0))
+        .rounded(px(0.0))
         .border_1()
         .border_color(BORDER)
-        .p(px(15.0))
-        .gap(px(9.0))
+        .p(px(14.0))
+        .gap(px(8.5))
         .selectable(true)
         .child(caption(
-            "2 · ZERO-PYTHON LUPINECTL CLI (ANY SIMULATOR)",
+            "BAY B · ZERO-PYTHON LUPINECTL CLI & SERVE-IPI",
             TEAL,
         ))
         .child(
             row()
                 .flex_wrap()
-                .gap(px(6.0))
+                .gap(px(5.0))
                 .children(ByoCliMode::ALL.map(|m| {
                     switch(
                         m.label(),
@@ -1302,6 +1398,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
             row()
                 .flex_wrap()
                 .gap(px(7.0))
+                .min_w(px(0.0))
                 .child(
                     input()
                         .value(move || desk.byo_cli_path.get())
@@ -1318,14 +1415,14 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                         .on_focus(move || path_focus.set(true))
                         .on_blur(move || path_focus.set(false))
                         .on_change(move |v: &str| desk.byo_cli_path.set(v.to_owned()))
-                        .text_size(px(13.0))
+                        .text_size(px(12.8))
                         .text_color(INK)
                         .bg(PANEL)
                         .px(px(10.0))
-                        .h(px(36.0))
+                        .h(px(34.0))
                         .flex_1()
-                        .min_w(px(150.0))
-                        .rounded(px(7.0))
+                        .min_w(px(140.0))
+                        .rounded(px(1.5))
                         .border_1()
                         .border_color(move || if path_focus.get() { FOCUS } else { BORDER })
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
@@ -1343,14 +1440,14 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                             .on_focus(move || cmd_focus.set(true))
                             .on_blur(move || cmd_focus.set(false))
                             .on_change(move |v: &str| desk.byo_cli_cmd.set(v.to_owned()))
-                            .text_size(px(13.0))
+                            .text_size(px(12.8))
                             .text_color(INK)
                             .bg(PANEL)
                             .px(px(10.0))
-                            .h(px(36.0))
+                            .h(px(34.0))
                             .flex_1()
-                            .min_w(px(160.0))
-                            .rounded(px(7.0))
+                            .min_w(px(140.0))
+                            .rounded(px(1.5))
                             .border_1()
                             .border_color(move || if cmd_focus.get() { FOCUS } else { BORDER })
                             .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
@@ -1358,11 +1455,12 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                 })),
         )
         .child(
-            view()
-                .bg(NIGHT)
-                .rounded(px(8.0))
-                .px(px(11.0))
-                .py(px(9.0))
+            obsidian_surface()
+                .w_full()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .px(px(10.0))
+                .py(px(8.5))
                 .child(
                     body(
                         move || {
@@ -1372,10 +1470,13 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                                 &desk.byo_cli_cmd.get(),
                             )
                         },
-                        11.5,
+                        11.2,
                         ON_NIGHT,
                     )
-                    .line_height(px(16.0)),
+                    .font_family("monospace")
+                    .line_height(px(15.8))
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
                 ),
         )
         .child(dynamic(move || {
@@ -1385,10 +1486,12 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
             let active_client = desk.ipi_client_kind.get();
             Some(
                 view()
+                    .w_full()
+                    .min_w(px(0.0))
                     .bg(PANEL)
                     .border_1()
                     .border_color(TEAL)
-                    .rounded(px(10.0))
+                    .rounded(px(0.0))
                     .p(px(10.0))
                     .gap(px(7.0))
                     .child(
@@ -1396,58 +1499,68 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                             .justify_between()
                             .flex_wrap()
                             .gap(px(6.0))
-                            .child(caption(
-                                "i-PI INTEGRATOR ↔ SERVE-IPI PROXY ↔ ENGINE (PRE-COMMIT CALM γ + ZBL):",
-                                TEAL,
-                            ))
+                            .child(
+                                caption("i-PI INTEGRATOR ↔ SERVE-IPI PROXY ↔ ENGINE:", TEAL)
+                                    .min_w(px(0.0)),
+                            )
                             .child(
                                 press(
                                     format!("Copy {} snippet", active_client.label()),
                                     move || desk.copy_ipi_client_snippet(active_client),
                                 )
                                 .bg(TEAL)
-                                .hover(|s| s.bg(rgb(0x07584e)))
-                                .min_h(px(26.0))
-                                .px(px(9.0))
-                                .py(px(3.0))
-                                .rounded(px(6.0))
-                                .child(glyph(Glyph::Save, ON_NIGHT, 13.0))
+                                .border_1()
+                                .border_color(TEAL)
+                                .hover(|s| s.bg(COBALT_HOVER))
+                                .min_h(px(25.0))
+                                .px(px(8.5))
+                                .py(px(2.5))
+                                .rounded(px(1.0))
+                                .child(glyph(Glyph::Save, PANEL, 12.5))
                                 .child(strong(
                                     format!("Copy {}", active_client.label()),
-                                    11.5,
-                                    ON_NIGHT,
+                                    11.2,
+                                    PANEL,
                                 )),
                             ),
                     )
                     .child(
                         row()
                             .flex_wrap()
-                            .gap(px(5.0))
+                            .gap(px(4.5))
                             .children(IpiClientKind::ALL.map(|ck| {
                                 press(ck.label(), move || desk.ipi_client_kind.set(ck))
                                     .bg(move || {
                                         if desk.ipi_client_kind.get() == ck {
                                             TEAL
                                         } else {
-                                            WASH
+                                            PAPER_WASH
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(move || {
+                                        if desk.ipi_client_kind.get() == ck {
+                                            TEAL
+                                        } else {
+                                            BORDER
                                         }
                                     })
                                     .hover(move |s| {
                                         s.bg(move || {
                                             if desk.ipi_client_kind.get() == ck {
-                                                rgb(0x07584e)
+                                                COBALT_HOVER
                                             } else {
-                                                rgb(0xd0ebe1)
+                                                WASH
                                             }
                                         })
                                     })
-                                    .min_h(px(25.0))
-                                    .px(px(8.5))
-                                    .py(px(3.0))
-                                    .rounded(px(6.0))
-                                    .child(strong(ck.label(), 11.2, INK).text_color(move || {
+                                    .min_h(px(24.0))
+                                    .px(px(8.0))
+                                    .py(px(2.5))
+                                    .rounded(px(1.0))
+                                    .child(strong(ck.label(), 11.0, INK).text_color(move || {
                                         if desk.ipi_client_kind.get() == ck {
-                                            ON_NIGHT
+                                            PANEL
                                         } else {
                                             INK
                                         }
@@ -1455,12 +1568,19 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                             })),
                     )
                     .child(
-                        view()
-                            .bg(NIGHT)
-                            .rounded(px(7.0))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .child(body(active_client.snippet(), 11.2, AQUA).line_height(px(15.5))),
+                        obsidian_surface()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .px(px(9.5))
+                            .py(px(7.5))
+                            .child(
+                                body(active_client.snippet(), 11.0, AQUA)
+                                    .font_family("monospace")
+                                    .line_height(px(15.2))
+                                    .whitespace_normal()
+                                    .min_w(px(0.0)),
+                            ),
                     ),
             )
         }))
@@ -1468,7 +1588,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
             row()
                 .justify_between()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap(px(7.0))
                 .child(action(
                     "Copy pure-Rust lupinectl",
                     true,
@@ -1476,7 +1596,7 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                     move || desk.copy_byo_lupinectl_command(),
                 ))
                 .child(action(
-                    "CLI & optional Python hook",
+                    "CLI & Python hook",
                     false,
                     Some(Glyph::Down),
                     move || {
@@ -1488,25 +1608,27 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
 
     let lane_3 = view()
         .flex_1()
-        .min_w(px(260.0))
+        .min_w(px(0.0))
         .bg(PAPER)
-        .rounded(px(13.0))
+        .rounded(px(0.0))
         .border_1()
         .border_color(BORDER)
-        .p(px(15.0))
-        .gap(px(9.0))
+        .p(px(14.0))
+        .gap(px(8.5))
         .child(caption(
-            "3 · LIVE 127.0.0.1 3D STREAM & CLOUD RECEIPTS",
+            "BAY C · LIVE 127.0.0.1 3D STREAM & CLOUD RECEIPTS",
             TEAL,
         ))
         .child(body(
             "Running lupinectl serve-ipi, watch, exec, or compare-lammps locally? Paste its loopback token to watch & steer atoms live in 3D (0 cloud bytes), or sync Cloudflare receipts.",
-            12.5,
+            12.3,
             MUTED,
         ))
         .child(
             row()
-                .gap(px(7.0))
+                .gap(px(6.5))
+                .flex_wrap()
+                .min_w(px(0.0))
                 .child(
                     input()
                         .value(move || desk.byo_ws_input.get())
@@ -1517,14 +1639,14 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                         .on_blur(move || ws_focus.set(false))
                         .on_change(move |v: &str| desk.byo_ws_input.set(v.to_owned()))
                         .on_submit(move |_: &str| desk.connect_byo_loopback_ws())
-                        .text_size(px(12.5))
+                        .text_size(px(12.2))
                         .text_color(INK)
                         .bg(PANEL)
-                        .px(px(10.0))
-                        .h(px(36.0))
+                        .px(px(9.5))
+                        .h(px(34.0))
                         .flex_1()
-                        .min_w(px(0.0))
-                        .rounded(px(7.0))
+                        .min_w(px(130.0))
+                        .rounded(px(1.5))
                         .border_1()
                         .border_color(move || if ws_focus.get() { FOCUS } else { BORDER })
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(FOCUS)),
@@ -1540,12 +1662,12 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
             desk.molecule_ui
                 .on_site_status
                 .get()
-                .map(|msg| body(msg, 12.0, TEAL))
+                .map(|msg| body(msg, 11.8, TEAL).min_w(px(0.0)))
         }))
         .child(
             row()
                 .flex_wrap()
-                .gap(px(7.0))
+                .gap(px(6.5))
                 .child(
                     action(
                         "Sync cloud receipt",
@@ -1571,8 +1693,9 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
 
     surface()
         .p(px(18.0))
-        .gap(px(14.0))
-        .border_color(TEAL)
+        .gap(px(13.0))
+        .border_t(px(2.5))
+        .border_t_color(TEAL)
         .child(
             row()
                 .justify_between()
@@ -1580,21 +1703,24 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
                 .gap(px(10.0))
                 .child(
                     view()
+                        .flex_1()
+                        .min_w(px(260.0))
                         .gap(px(2.0))
                         .child(caption(
-                            "START WITH YOUR OWN LAB EXPERIMENT   ·   100% PURE RUST / WASM   ·   ZERO PYTHON",
+                            "START WITH YOUR OWN LAB EXPERIMENT · 100% PURE RUST / WASM · ZERO PYTHON",
                             TEAL,
                         ))
                         .child(body(
                             "Supports LAMMPS, VASP, CP2K, Quantum ESPRESSO, TorchSim, MACE, GRACE, and custom MD trajectories — no Python required.",
-                            13.0,
+                            12.8,
                             MUTED,
                         )),
                 )
                 .child(
                     row()
                         .flex_wrap()
-                        .gap(px(6.0))
+                        .min_w(px(0.0))
+                        .gap(px(5.0))
                         .child(format_badge("i-PI UNIX/TCP"))
                         .child(format_badge(".extxyz / .xyz"))
                         .child(format_badge(".lammpstrj / .dump"))
@@ -1605,8 +1731,9 @@ fn byo_lab_workbench_card(desk: Desk, narrow: bool) -> View {
         )
         .child(
             view()
-                .gap(px(13.0))
-                .when(!narrow, |v| v.flex_row().items_stretch())
+                .gap(px(12.0))
+                .min_w(px(0.0))
+                .when(!stack_3, |v| v.flex_row().items_stretch())
                 .child(lane_1)
                 .child(lane_2)
                 .child(lane_3),
@@ -1627,65 +1754,57 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
         } else {
             "Kinematic force proxy"
         };
-        let mut stride_row = row().flex_wrap().items_center().gap(px(7.0));
+        let mut stride_row = row().flex_wrap().items_center().gap(px(6.5)).min_w(px(0.0));
         stride_row = stride_row.child(
             view()
                 .bg(PANEL)
                 .border_1()
                 .border_color(BORDER)
-                .rounded(px(6.0))
-                .px(px(9.0))
-                .py(px(3.5))
-                .child(strong(
-                    format!(
-                        "FP32 ULP @ E_tot: {:.3} meV · {} · {}",
-                        meta.fp32_ulp_at_etot_mev, energy_lbl, force_lbl
-                    ),
-                    11.5,
-                    INK,
-                )),
+                .rounded(px(0.0))
+                .px(px(8.5))
+                .py(px(3.0))
+                .min_w(px(0.0))
+                .child(
+                    strong(
+                        format!(
+                            "FP32 ULP @ E_tot: {:.3} meV · {} · {}",
+                            meta.fp32_ulp_at_etot_mev, energy_lbl, force_lbl
+                        ),
+                        11.2,
+                        INK,
+                    )
+                    .font_family("monospace")
+                    .min_w(px(0.0)),
+                ),
         );
         for chk in &meta.int64_stride_checks {
-            let (bg, fg, txt) = if chk.overflows_int32 {
-                (
-                    PEACH,
-                    RUST,
-                    format!(
-                        "⚠ {} overflows int32 (> {} atoms → int64 required)",
-                        chk.model_family, chk.int32_atom_ceiling
-                    ),
+            let txt = if chk.overflows_int32 {
+                format!(
+                    "⚠ {} overflows int32 (> {} atoms → int64 required)",
+                    chk.model_family, chk.int32_atom_ceiling
                 )
             } else {
-                (
-                    PANEL,
-                    TEAL,
-                    format!(
-                        "✓ {} int32 safe (≤ {} atoms)",
-                        chk.model_family, chk.int32_atom_ceiling
-                    ),
+                format!(
+                    "{} int32 safe (≤ {} atoms)",
+                    chk.model_family, chk.int32_atom_ceiling
                 )
             };
-            stride_row = stride_row.child(
-                view()
-                    .bg(bg)
-                    .border_1()
-                    .border_color(BORDER)
-                    .rounded(px(6.0))
-                    .px(px(9.0))
-                    .py(px(3.5))
-                    .child(strong(txt, 11.5, fg)),
-            );
+            stride_row = stride_row.child(arch_stamp(txt, !chk.overflows_int32));
         }
 
         Some(
             view()
+                .w_full()
+                .min_w(px(0.0))
                 .bg(WASH)
                 .border_1()
                 .border_color(TEAL)
-                .rounded(px(14.0))
+                .border_l(px(3.0))
+                .border_l_color(TEAL)
+                .rounded(px(0.0))
                 .overflow_hidden()
-                .p(px(15.0))
-                .gap(px(9.0))
+                .p(px(14.0))
+                .gap(px(8.5))
                 .selectable(true)
                 .child(
                     row()
@@ -1695,7 +1814,7 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
                         .gap(px(10.0))
                         .child(caption(
                             format!(
-                                "YOUR QUALIFIED LAB EXPERIMENT   ·   {}   ·   {} ATOMS ({})",
+                                "QUALIFIED LAB SPECIMEN · {} · {} ATOMS ({})",
                                 meta.format_label.to_uppercase(),
                                 comp.doc.atom_count,
                                 comp.doc.system_formula
@@ -1705,7 +1824,8 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
                         .child(
                             row()
                                 .flex_wrap()
-                                .gap(px(8.0))
+                                .min_w(px(0.0))
+                                .gap(px(7.0))
                                 .child(action(
                                     "Save .lupine.json receipt",
                                     true,
@@ -1726,11 +1846,14 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
                                 )),
                         ),
                 )
-                .child(strong(
-                    format!("{} — {}", meta.filename, meta.diagnosis_headline),
-                    13.5,
-                    INK,
-                ))
+                .child(
+                    strong(
+                        format!("{} — {}", meta.filename, meta.diagnosis_headline),
+                        13.2,
+                        INK,
+                    )
+                    .min_w(px(0.0)),
+                )
                 .child(stride_row),
         )
     })
@@ -1739,36 +1862,43 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
 fn reference_examples_bar(desk: Desk) -> View {
     surface()
         .px(px(16.0))
-        .py(px(12.0))
-        .gap(px(11.0))
+        .py(px(11.0))
+        .gap(px(10.0))
         .child(
             row()
                 .justify_between()
                 .flex_wrap()
                 .gap(px(10.0))
-                .child(dynamic(move || {
-                    let comp = desk.simulator_comparison.get();
-                    Some(
-                        row()
-                            .flex_wrap()
-                            .gap(px(8.0))
-                            .child(caption("REFERENCE EXAMPLES & OPEN-WEIGHTS:", TEAL))
-                            .child(body(
-                                format!(
-                                    "Viewing {} ({} atoms · {})",
-                                    comp.doc.problem_title,
-                                    comp.doc.atom_count,
-                                    comp.source_kind.badge()
-                                ),
+                .min_w(px(0.0))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(240.0))
+                        .gap(px(2.5))
+                        .child(caption("SPECIMEN INDEX & OPEN-WEIGHTS", TEAL))
+                        .child(
+                            body(
+                                move || {
+                                    let comp = desk.simulator_comparison.get();
+                                    format!(
+                                        "Viewing {} ({} atoms · {})",
+                                        comp.doc.problem_title,
+                                        comp.doc.atom_count,
+                                        comp.source_kind.badge()
+                                    )
+                                },
                                 12.5,
                                 MUTED,
-                            )),
-                    )
-                }))
+                            )
+                            .whitespace_normal()
+                            .min_w(px(0.0)),
+                        ),
+                )
                 .child(
                     row()
                         .flex_wrap()
-                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .gap(px(7.0))
                         .child(switch(
                             "Reference examples (8)",
                             move || desk.simulator_presets_open.get(),
@@ -1810,15 +1940,16 @@ fn reference_examples_bar(desk: Desk) -> View {
             }
             Some(
                 view()
-                    .gap(px(9.0))
-                    .pt(px(4.0))
+                    .gap(px(8.0))
+                    .pt(px(6.0))
                     .border_t_1()
                     .border_color(LINE)
+                    .min_w(px(0.0))
                     .child(
                         row()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .child(caption("TORCHSIM + OPEN-WEIGHTS (GRACE / MACE):", TEAL))
                             .children(LiteraturePreset::TORCHSIM.map(|preset| {
                                 switch(
@@ -1838,7 +1969,7 @@ fn reference_examples_bar(desk: Desk) -> View {
                         row()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .child(caption("PURE-RUST LAMMPS SIDECAR:", TEAL))
                             .children(LiteraturePreset::LAMMPS.map(|preset| {
                                 switch(
@@ -1859,18 +1990,22 @@ fn reference_examples_bar(desk: Desk) -> View {
 }
 
 pub fn page(desk: Desk, narrow: bool) -> View {
+    let stack_stage = narrow || window().width.0 < 1220.0;
+
     // Keep `plot_card` (and `<lupi-stage>` WebGL2 canvas) mounted persistently across step
     // scrubbing, 60-120 Hz Hermite animation, and preset switches — ZERO DOM/WebGL2 remounts!
     let plot_card =
-        view()
+        obsidian_surface()
             .flex_1()
-            .min_w(px(if narrow { 280.0 } else { 540.0 }))
-            .bg(NIGHT)
-            .rounded(px(17.0))
-            .p(px(20.0))
-            .gap(px(14.0))
-            .child(molecule::simulator_stage(desk, desk.molecule_ui, narrow))
-            .child(view().h(px(1.0)).bg(rgb(0x224c51)).flex_none())
+            .min_w(px(0.0))
+            .p(px(if stack_stage { 14.0 } else { 18.0 }))
+            .gap(px(12.0))
+            .child(molecule::simulator_stage(
+                desk,
+                desk.molecule_ui,
+                stack_stage,
+            ))
+            .child(view().h(px(1.0)).bg(NIGHT_MULLION).flex_none())
             .child(
                 row()
                     .justify_between()
@@ -1878,7 +2013,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     .gap(px(10.0))
                     .child(dynamic(move || {
                         let comp = desk.simulator_comparison.get();
-                        Some(row().flex_wrap().gap(px(7.0)).children(
+                        Some(row().flex_wrap().gap(px(6.0)).children(
                             SimulatorTraceMetric::ALL.map(|m| {
                                 let lbl = m.tab_label(&comp);
                                 switch(
@@ -1896,19 +2031,19 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                             .gap(px(14.0))
                             .child(
                                 row()
-                                    .gap(px(6.0))
+                                    .gap(px(5.5))
                                     .child(legend_dot(APRICOT, false))
-                                    .child(body("Baseline (Passive)", 12.5, ON_NIGHT)),
+                                    .child(body("Baseline (Passive)", 12.2, ON_NIGHT)),
                             )
                             .child(
                                 row()
-                                    .gap(px(6.0))
+                                    .gap(px(5.5))
                                     .child(legend_dot(AQUA, false))
-                                    .child(body("With Lupine (Active)", 12.5, ON_NIGHT)),
+                                    .child(body("With Lupine (Active)", 12.2, ON_NIGHT)),
                             )
-                            .child(row().gap(px(6.0)).child(legend_dot(LIME, true)).child(body(
+                            .child(row().gap(px(5.5)).child(legend_dot(LIME, true)).child(body(
                                 "Lupine intervention",
-                                12.5,
+                                12.2,
                                 ON_NIGHT,
                             ))),
                     ),
@@ -1919,19 +2054,22 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     .justify_between()
                     .flex_wrap()
                     .gap(px(10.0))
-                    .child(body(
-                        move || {
-                            let comp = desk.simulator_comparison.get();
-                            let active_metric = desk.simulator_metric.get();
-                            format!(
-                                "Click plot or use ←/→ to scrub steps · viewing {} ({})",
-                                active_metric.tab_label(&comp),
-                                active_metric.unit(&comp)
-                            )
-                        },
-                        12.5,
-                        FAINT,
-                    ))
+                    .child(
+                        body(
+                            move || {
+                                let comp = desk.simulator_comparison.get();
+                                let active_metric = desk.simulator_metric.get();
+                                format!(
+                                    "Click plot or use ←/→ to scrub steps · viewing {} ({})",
+                                    active_metric.tab_label(&comp),
+                                    active_metric.unit(&comp)
+                                )
+                            },
+                            12.2,
+                            FAINT,
+                        )
+                        .min_w(px(0.0)),
+                    )
                     .child(dynamic(move || {
                         let comp = desk.simulator_comparison.get();
                         let first_iv_step =
@@ -1939,7 +2077,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         let final_step = comp.max_steps();
                         Some(
                             row()
-                                .gap(px(7.0))
+                                .flex_wrap()
+                                .gap(px(6.0))
                                 .child(switch(
                                     "Step 0 (initial)",
                                     move || desk.selected_sim_step.get() == 0,
@@ -1965,7 +2104,8 @@ pub fn page(desk: Desk, narrow: bool) -> View {
             );
 
     view()
-        .gap(px(19.0))
+        .gap(px(18.0))
+        .min_w(px(0.0))
         .child(title(
             "Bring your own experiment & simulator guard",
             "Qualify your lab's native trajectories in pure Rust (0 Python, 0 cloud coordinates), or attach lupinectl (including in-flight i-PI socket pre-commit guard) to live LAMMPS, VASP, CP2K, Quantum ESPRESSO, TorchSim, and custom MD runs.",
@@ -1978,20 +2118,27 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .child(
             view()
                 .gap(px(18.0))
+                .min_w(px(0.0))
                 .child(
                     view()
                         .gap(px(18.0))
-                        .when(!narrow, |v| v.flex_row().items_start())
+                        .min_w(px(0.0))
+                        .when(!stack_stage, |v| v.flex_row().items_start())
                         .child(plot_card)
                         .child(dynamic(move || {
                             let comp = desk.simulator_comparison.get();
                             let step = desk.selected_sim_step.get();
-                            Some(step_inspector(desk, &comp, step))
+                            let insp = step_inspector(desk, &comp, step);
+                            Some(if stack_stage {
+                                insp.w_full().min_w(px(0.0))
+                            } else {
+                                insp.w(move || px((window().width.0 * 0.295).clamp(360.0, 425.0)))
+                            })
                         })),
                 )
                 .child(dynamic(move || {
                     let comp = desk.simulator_comparison.get();
-                    Some(impact_banner(&comp, narrow))
+                    Some(impact_banner(&comp, stack_stage))
                 }))
                 .child(live_cloud_stream_banner(desk))
                 .child(dynamic(move || {
@@ -2007,12 +2154,18 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         .p(px(16.0))
                         .gap(px(5.0))
                         .selectable(true)
-                        .child(caption("PROBLEM-ADAPTIVE INVARIANTS & EPISTEMIC BOUNDARY", TEAL))
-                        .child(body(
-                            "Lupine adapts its active guards to the simulation protocol: structural relaxations enforce mechanical-work consistency, close-contact backtracking, and FP64/high-precision switching when T4 step erasure stalls f_max; microcanonical NVE dynamics enforce symplectic total-energy conservation and sub-cycled collision dt clamping; elastic strain scans enforce the 4ε/(V₀δ²) finite-strain rounding bound and Born eigen-cone admissibility. Active intervention eliminates T4 numerical/integration corruption and flags OOD disagreement, while DFT reference functional error (T1) remains bounded separately via second-opinion and Error-Geometry ribbon diagnostics.",
-                            13.5,
-                            MUTED,
-                        )),
+                        .child(caption(
+                            "COLOPHON · PROBLEM-ADAPTIVE INVARIANTS & EPISTEMIC BOUNDARY",
+                            TEAL,
+                        ))
+                        .child(
+                            body(
+                                "Lupine adapts its active guards to the simulation protocol: structural relaxations enforce mechanical-work consistency, close-contact backtracking, and FP64/high-precision switching when T4 step erasure stalls f_max; microcanonical NVE dynamics enforce symplectic total-energy conservation and sub-cycled collision dt clamping; elastic strain scans enforce the 4ε/(V₀δ²) finite-strain rounding bound and Born eigen-cone admissibility. Active intervention eliminates T4 numerical/integration corruption and flags OOD disagreement, while DFT reference functional error (T1) remains bounded separately via second-opinion and Error-Geometry ribbon diagnostics.",
+                                13.0,
+                                MUTED,
+                            )
+                            .min_w(px(0.0)),
+                        ),
                 ),
         )
 }

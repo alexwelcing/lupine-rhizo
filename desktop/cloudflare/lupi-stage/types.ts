@@ -186,21 +186,21 @@ export interface ColorbarSpec {
 }
 
 export const PALETTE = {
-  NIGHT_HEX: '#0b3035',
-  ON_NIGHT_HEX: '#f1faf5',
-  TEAL_HEX: '#096a5e',
-  AQUA_HEX: '#79e6c2',
-  APRICOT_HEX: '#ffb16f',
-  RUST_HEX: '#a94714',
-  LIME_HEX: '#ddf6a7',
-  CELL_SLATE_HEX: '#538080',
-  AQUA: [0x79 / 255, 0xe6 / 255, 0xc2 / 255] as const,
-  APRICOT: [0xff / 255, 0xb1 / 255, 0x6f / 255] as const,
-  RUST: [0xa9 / 255, 0x47 / 255, 0x14 / 255] as const,
-  TEAL: [0x09 / 255, 0x6a / 255, 0x5e / 255] as const,
-  LIME: [0xdd / 255, 0xf6 / 255, 0xa7 / 255] as const,
-  CELL_SLATE: [0x53 / 255, 0x80 / 255, 0x80 / 255] as const,
-  ON_NIGHT: [0xf1 / 255, 0xfa / 255, 0xf5 / 255] as const,
+  NIGHT_HEX: '#0b131b',
+  ON_NIGHT_HEX: '#f2f4f7',
+  TEAL_HEX: '#1d3b72',
+  AQUA_HEX: '#6bc4e8',
+  APRICOT_HEX: '#e58a54',
+  RUST_HEX: '#b63a22',
+  LIME_HEX: '#e6c875',
+  CELL_SLATE_HEX: '#5a6b7e',
+  AQUA: [0x6b / 255, 0xc4 / 255, 0xe8 / 255] as const,
+  APRICOT: [0xe5 / 255, 0x8a / 255, 0x54 / 255] as const,
+  RUST: [0xb6 / 255, 0x3a / 255, 0x22 / 255] as const,
+  TEAL: [0x1d / 255, 0x3b / 255, 0x72 / 255] as const,
+  LIME: [0xe6 / 255, 0xc8 / 255, 0x75 / 255] as const,
+  CELL_SLATE: [0x5a / 255, 0x6b / 255, 0x7e / 255] as const,
+  ON_NIGHT: [0xf2 / 255, 0xf4 / 255, 0xf7 / 255] as const,
 };
 
 export const DEFAULT_STAGE_STATE: LupiStateProp = {

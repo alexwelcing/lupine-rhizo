@@ -217,13 +217,13 @@ out vec4 fragColor;
 void main() {
   vec2 c = v_uv - vec2(0.5, 0.54);
   float r2 = dot(c, c);
-  vec3 center = vec3(0.058, 0.228, 0.254); // luminous deep oceanic teal #0f3a41
-  vec3 mid    = vec3(0.043, 0.188, 0.208); // NIGHT #0b3035
-  vec3 edge   = vec3(0.022, 0.102, 0.118); // deep studio slate #061a1e
+  vec3 center = vec3(0.068, 0.108, 0.155); // obsidian mineral core #111b27
+  vec3 mid    = vec3(0.043, 0.075, 0.106); // GOHOME Obsidian #0b131b
+  vec3 edge   = vec3(0.024, 0.042, 0.062); // archival dark plate #060b10
   vec3 col = mix(center, mid, smoothstep(0.0, 0.34, r2));
   col = mix(col, edge, smoothstep(0.22, 0.78, r2));
   // Subtle overhead studio ambient sheen
-  col += vec3(0.015, 0.048, 0.045) * smoothstep(0.35, 1.0, v_uv.y);
+  col += vec3(0.014, 0.026, 0.046) * smoothstep(0.35, 1.0, v_uv.y);
   fragColor = vec4(col, 1.0);
 }
 `;

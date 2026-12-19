@@ -260,23 +260,34 @@ export function drawColorbarHud(
 
   ctx.save();
 
-  // 1. Rounded dark-glass card
-  cmapRoundRectPath(ctx, x, y, width, height, 9 * s);
-  ctx.fillStyle = 'rgba(7, 29, 33, 0.88)';
+  // 1. Sharp rectilinear obsidian specimen plaque + corner field-note L-ticks
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.fillStyle = 'rgba(11, 19, 27, 0.93)';
   ctx.fill();
-  ctx.lineWidth = Math.max(1, 1.1 * s);
-  ctx.strokeStyle = 'rgba(121, 230, 194, 0.34)';
+  ctx.lineWidth = Math.max(1, 1.0 * s);
+  ctx.strokeStyle = 'rgba(151, 164, 181, 0.38)';
+  ctx.stroke();
+
+  const tick = Math.round(4.5 * s);
+  ctx.strokeStyle = 'rgba(242, 244, 247, 0.52)';
+  ctx.lineWidth = Math.max(1, 1.0 * s);
+  ctx.beginPath();
+  ctx.moveTo(x, y + tick); ctx.lineTo(x, y); ctx.lineTo(x + tick, y);
+  ctx.moveTo(x + width - tick, y); ctx.lineTo(x + width, y); ctx.lineTo(x + width, y + tick);
+  ctx.moveTo(x, y + height - tick); ctx.lineTo(x, y + height); ctx.lineTo(x + tick, y + height);
+  ctx.moveTo(x + width - tick, y + height); ctx.lineTo(x + width, y + height); ctx.lineTo(x + width, y + height - tick);
   ctx.stroke();
 
   // 2. Title & unit row
-  const titleFontPx = Math.round(11 * s);
+  const titleFontPx = Math.round(10.5 * s);
   const subFontPx = Math.round(9.5 * s);
   const headerY = y + padY + titleFontPx * 0.82;
-  ctx.font = `600 ${titleFontPx}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ctx.font = `600 ${titleFontPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#f1faf5';
-  const labelStr = opts.label || opts.mode;
+  ctx.fillStyle = '#f2f4f7';
+  const labelStr = (opts.label || opts.mode).toUpperCase();
   const labelW = ctx.measureText(labelStr).width;
   ctx.fillText(labelStr, innerX, headerY);
 
@@ -284,7 +295,7 @@ export function drawColorbarHud(
     ctx.font = `500 ${subFontPx}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
     if (labelW + ctx.measureText(opts.unit).width + 8 * s <= innerW) {
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#8ec7bd';
+      ctx.fillStyle = '#97a4b5';
       ctx.fillText(opts.unit, innerX + innerW, headerY);
     }
   }
@@ -349,10 +360,10 @@ export function drawColorbarHud(
       const rgb = isPhase ? phaseIndexToRgb(k) : defectRoleToRgb(k);
       const sx = innerX + k * catW + gap * 0.5;
       const sw = Math.max(2, catW - gap);
-      cmapRoundRectPath(ctx, sx, barY, sw, barH, 2.2 * s);
+      cmapRoundRectPath(ctx, sx, barY, sw, barH, 0);
       ctx.fillStyle = cmapRgbCss(rgb, 1);
       ctx.fill();
-      ctx.fillStyle = '#d7ece6';
+      ctx.fillStyle = '#d3dbe5';
       ctx.textAlign = 'center';
       ctx.fillText(labels[k], sx + sw * 0.5, tickY);
     }
@@ -371,15 +382,15 @@ export function drawColorbarHud(
       );
       grad.addColorStop(u, cmapRgbCss(rgb, 1));
     }
-    cmapRoundRectPath(ctx, innerX, barY, innerW, barH, 3 * s);
+    cmapRoundRectPath(ctx, innerX, barY, innerW, barH, 0);
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.lineWidth = Math.max(0.8, 0.9 * s);
-    ctx.strokeStyle = 'rgba(241, 250, 245, 0.25)';
+    ctx.strokeStyle = 'rgba(242, 244, 247, 0.28)';
     ctx.stroke();
 
     // Min / Max ticks
-    ctx.fillStyle = '#cfe6e0';
+    ctx.fillStyle = '#b9c5d3';
     ctx.textAlign = 'left';
     ctx.fillText(cmapFormatTick(lo), innerX, tickY);
     ctx.textAlign = 'right';
@@ -395,7 +406,7 @@ export function drawColorbarHud(
       const uTau = cmapClamp01((opts.threshold - lo) / (hi - lo));
       const tx = innerX + uTau * innerW;
 
-      ctx.strokeStyle = '#ffb16f';
+      ctx.strokeStyle = '#e58a54';
       ctx.lineWidth = Math.max(1.2, 1.5 * s);
       ctx.beginPath();
       ctx.moveTo(tx, Math.min(barY - 2 * s, histTop + Math.max(0, histH * 0.15)));
@@ -404,7 +415,7 @@ export function drawColorbarHud(
 
       // Crisp downward pointer triangle above bar
       const tri = 3.2 * s;
-      ctx.fillStyle = '#ffb16f';
+      ctx.fillStyle = '#e58a54';
       ctx.beginPath();
       ctx.moveTo(tx, barY + 0.5 * s);
       ctx.lineTo(tx - tri, barY - tri * 1.25);
@@ -420,7 +431,7 @@ export function drawColorbarHud(
       if (minTx <= maxTx) {
         const lx = Math.max(minTx, Math.min(maxTx, tx));
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffb16f';
+        ctx.fillStyle = '#e58a54';
         ctx.fillText(tauText, lx, tickY);
       }
     }
