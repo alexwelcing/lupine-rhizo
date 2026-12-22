@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: "Optional release tag to create/upload (e.g. desktop-v1.0.0). Leave empty for dry-run build & verify only."
+        description: "Optional release tag to create/upload (e.g. desktop-v1.1.0). Leave empty for dry-run build & verify only."
         required: false
         default: ""
         type: string
