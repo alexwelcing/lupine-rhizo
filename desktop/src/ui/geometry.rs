@@ -12,11 +12,13 @@
 //! 4. Save offline-verifiable `.lupine.json` reports or dispatch datasets to `.rn.f64`
 //!    Cloud CUDA PTX GPUs with bit-exact client verification.
 
+#[path = "disc_matrix.rs"]
+mod disc_matrix;
+
 use super::*;
 use crate::geometry::{
-    CurvaturePrecision, ElementGeometryRow, EvaluatedCell, FourTierDftDecomposition,
-    GEOM_OFFSETS_EV, GeometryCohort, GeometryGauge, GeometryReferenceAnchor, GeometrySourceKind,
-    STRAIN_DELTAS,
+    CurvaturePrecision, ElementGeometryRow, EvaluatedCell, GEOM_OFFSETS_EV, GeometryCohort,
+    GeometryGauge, GeometryReferenceAnchor, GeometrySourceKind, STRAIN_DELTAS,
 };
 
 fn fmt_signed(v: f64, decimals: usize) -> String {
@@ -54,203 +56,6 @@ fn marker_icon(color: Rgba, diamond: bool) -> CanvasView {
         }
     })
     .size(px(12.0))
-}
-
-fn guide_step(num: &'static str, heading: &'static str, detail: &'static str) -> View {
-    view()
-        .flex_1()
-        .min_w(px(220.0))
-        .bg(PAPER)
-        .rounded(px(0.0))
-        .border_1()
-        .border_color(BORDER)
-        .border_t(px(2.5))
-        .border_t_color(TEAL)
-        .p(px(13.0))
-        .gap(px(4.0))
-        .child(caption(format!("STEP {num}"), TEAL))
-        .child(strong(heading, 13.5, INK))
-        .child(
-            body(detail, 12.6, MUTED)
-                .line_height(px(18.0))
-                .min_w(px(0.0)),
-        )
-}
-
-fn lab_workflow_guide(desk: Desk, narrow: bool) -> AnyElement {
-    dynamic(move || {
-        if !desk.geometry_guide_open.get() {
-            return None;
-        }
-        let template_label = if cfg!(target_arch = "wasm32") {
-            "Copy cubic CSV template"
-        } else {
-            "Save cubic CSV template"
-        };
-        let kelvin_label = if cfg!(target_arch = "wasm32") {
-            "Download 6×6 Kelvin CSV template"
-        } else {
-            "Save 6×6 Kelvin CSV template"
-        };
-        Some(
-            surface()
-                .p(px(17.0))
-                .gap(px(12.0))
-                .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(10.0))
-                        .child(
-                            view()
-                                .gap(px(2.0))
-                                .flex_1()
-                                .min_w(px(240.0))
-                                .child(caption(
-                                    "PARTNER LAB WORKFLOW · CUBIC & 6×6 KELVIN ANISOTROPIC",
-                                    TEAL,
-                                ))
-                                .child(body(
-                                    "Diagnose why candidate MLIPs disagree across cubic and non-cubic crystals before committing MD or active-learning compute.",
-                                    13.2,
-                                    MUTED,
-                                )),
-                        )
-                        .child(
-                            row()
-                                .gap(px(8.0))
-                                .flex_wrap()
-                                .child(action(
-                                    template_label,
-                                    false,
-                                    Some(Glyph::Save),
-                                    move || desk.save_geometry_template(),
-                                ))
-                                .child(action(
-                                    kelvin_label,
-                                    false,
-                                    Some(Glyph::Save),
-                                    move || desk.save_kelvin_template(),
-                                ))
-                                .child(symbol("Hide workflow guide", Glyph::Close, move || {
-                                    desk.geometry_guide_open.set(false)
-                                })),
-                        ),
-                )
-                .child(
-                    view()
-                        .gap(px(12.0))
-                        .min_w(px(0.0))
-                        .when(!narrow, |v| v.flex_row().items_stretch())
-                        .child(guide_step(
-                            "01",
-                            "Load cubic or 6×6 Kelvin stiffness CSVs",
-                            "Import cubic (C₁₁, C₁₂, C₄₄) or non-cubic (hcp, tetragonal, orthorhombic, monoclinic, triclinic C₁₁..C₆₆) stiffnesses in GPa — or load the bundled Ti / ZrO₂ / LiFePO₄ 6×6 example below.",
-                        ))
-                        .child(guide_step(
-                            "02",
-                            "Screen Mouhat–Coudert Born stability & T4 noise",
-                            "Refused checkpoints (min λ_m(K₆ₓ₆) ≤ 0) risk lattice collapse in MD. Toggle '32-bit round-first' and adjust Strain δ to check float32 second-difference corruption.",
-                        ))
-                        .child(guide_step(
-                            "03",
-                            "Switch 4-Tier Paired-DFT baselines & ribbons",
-                            "On the 15-metal benchmark, switch live between 300 K ultrasonic experiment, 0 K GPAW PAW-PBE, 0 K GPAW PAW-r²SCAN, and 0 K Elk FP-LAPW all-electron anchors.",
-                        )),
-                ),
-        )
-    })
-}
-
-fn factorial_header_readout(desk: Desk) -> View {
-    surface()
-        .px(px(14.0))
-        .py(px(10.0))
-        .gap(px(3.0))
-        .child(caption(
-            "FACTORIAL CLUSTERING · FUNCTIONAL VS ARCHITECTURE",
-            MUTED,
-        ))
-        .child(dynamic(move || {
-            let avail = desk.geometry_study.with(|g| g.factorial.available);
-            if avail {
-                Some(
-                    row()
-                        .gap(px(10.0))
-                        .items_baseline()
-                        .flex_wrap()
-                        .child(
-                            strong(
-                                move || {
-                                    desk.geometry_study.with(|g| {
-                                        format!(
-                                            "S_func {}",
-                                            fmt_signed(g.factorial.s_functional, 3)
-                                        )
-                                    })
-                                },
-                                22.0,
-                                TEAL,
-                            )
-                            .line_height(px(28.0))
-                            .tabular_nums(),
-                        )
-                        .child(body("vs", 14.0, MUTED))
-                        .child(
-                            strong(
-                                move || {
-                                    desk.geometry_study.with(|g| {
-                                        format!(
-                                            "S_arch {}",
-                                            fmt_signed(g.factorial.s_architecture, 3)
-                                        )
-                                    })
-                                },
-                                22.0,
-                                RUST,
-                            )
-                            .line_height(px(28.0))
-                            .tabular_nums(),
-                        ),
-                )
-            } else {
-                Some(
-                    row()
-                        .gap(px(8.0))
-                        .child(strong("Single-functional cohort", 17.0, INK)),
-                )
-            }
-        }))
-        .child(
-            row()
-                .gap(px(10.0))
-                .flex_wrap()
-                .child(
-                    body(
-                        move || desk.geometry_study.with(|g| g.factorial.label.clone()),
-                        12.2,
-                        MUTED,
-                    )
-                    .tabular_nums()
-                    .min_w(px(0.0)),
-                )
-                .child(when(
-                    move || !desk.geometry_guide_open.get(),
-                    move || {
-                        press("Show partner lab workflow guide", move || {
-                            desk.geometry_guide_open.set(true)
-                        })
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(1.0))
-                        .border_1()
-                        .border_color(BORDER)
-                        .bg(WASH)
-                        .hover(|s| s.bg(PAPER_WASH))
-                        .child(strong("How to use →", 12.0, TEAL))
-                    },
-                )),
-        )
 }
 
 fn decoupling_card(desk: Desk) -> View {
@@ -526,172 +331,6 @@ fn decoupling_card(desk: Desk) -> View {
                     ),
                 ),
         )
-}
-
-fn dft_tier_pill(tier: &'static str, title_txt: &'static str, val: String, accent: Rgba) -> View {
-    view()
-        .flex_1()
-        .min_w(px(160.0))
-        .bg(PAPER)
-        .rounded(px(0.0))
-        .border_1()
-        .border_color(BORDER)
-        .border_l(px(3.0))
-        .border_l_color(accent)
-        .p(px(11.0))
-        .gap(px(3.0))
-        .child(caption(tier, accent))
-        .child(strong(val, 16.0, INK).tabular_nums())
-        .child(body(title_txt, 11.8, MUTED).min_w(px(0.0)))
-}
-
-fn four_tier_dft_card(desk: Desk) -> AnyElement {
-    dynamic(move || {
-        let row_sel = selected_row(desk);
-        let dft: FourTierDftDecomposition = row_sel.four_tier_dft?;
-        let anchor_label = desk
-            .geometry_study
-            .with(|g| g.settings.reference_anchor.label());
-        let ae_summary = match (
-            dft.ae_fplapw_minus_paw_cprime_gpa,
-            dft.ae_fplapw_minus_paw_c44_gpa,
-        ) {
-            (Some(dcp), Some(dc44)) => format!(
-                "Elk FP-LAPW AE − GPAW PAW: ΔC′ = {} GPa, ΔC₄₄ = {} GPa (all-electron verified)",
-                fmt_signed(dcp, 2),
-                fmt_signed(dc44, 2)
-            ),
-            _ => "All-electron Elk FP-LAPW subset covers {Al, Cu, Au, V, Mo}; GPAW PAW-PBE & PAW-r²SCAN cover all 15 metals."
-                .to_owned(),
-        };
-        let kgrid_txt = format!(
-            "{}×{}×{} Monkhorst–Pack · {} · |m| = {:.2} μ_B (PBE {:.2}, r²SCAN {:.2})",
-            dft.kgrid[0],
-            dft.kgrid[1],
-            dft.kgrid[2],
-            dft.spin_protocol,
-            dft.converged_magmom_mu_b,
-            dft.pbe_magmom_mu_b,
-            dft.r2scan_magmom_mu_b
-        );
-
-        Some(
-            surface()
-                .p(px(18.0))
-                .gap(px(10.0))
-                .selectable(true)
-                .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .child(caption(
-                            format!(
-                                "STRATA 01 · 4-TIER FIRST-PRINCIPLES DFT ATTRIBUTION · {}",
-                                dft.element
-                            ),
-                            TEAL,
-                        ))
-                        .child(strong(format!("Active baseline: {anchor_label}"), 12.2, MUTED)),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .items_stretch()
-                        .child(dft_tier_pill(
-                            "TIER T4 · FP32 STRAIN NOISE",
-                            "Finite-strain 4ε/(V₀δ²) ceiling",
-                            format!("{:.2} GPa", dft.t4_fp32_error_gpa),
-                            RUST,
-                        ))
-                        .child(dft_tier_pill(
-                            "TIER T2 · MLIP VS MATCHED DFT",
-                            "Mean |C_MLIP − C_DFT(functional)|",
-                            format!("{:.2} GPa", dft.mlip_vs_matched_dft_gpa),
-                            TEAL,
-                        ))
-                        .child(dft_tier_pill(
-                            "TIER T1 · XC SHIFT (PBE → r²SCAN)",
-                            "0 K GPAW PAW ΔC mean shift",
-                            format!("{} GPa", fmt_signed(dft.dft_xc_shift_pbe_to_r2scan_gpa, 2)),
-                            INK,
-                        ))
-                        .child(dft_tier_pill(
-                            "0 K r²SCAN → 300 K ULTRASONIC",
-                            "Thermal / anharmonic + ZPE offset",
-                            format!("{} GPa", fmt_signed(dft.dft_r2scan_to_exp_offset_gpa, 2)),
-                            MUTED,
-                        )),
-                )
-                .child(
-                    body(
-                        format!(
-                            "0 K PAW-PBE C=({:.1}, {:.1}, {:.1}) C′={:.1} GPa   ·   0 K PAW-r²SCAN C=({:.1}, {:.1}, {:.1}) C′={:.1} GPa   ·   300 K Exp C′={:.1} GPa",
-                            dft.pbe_c11_gpa,
-                            dft.pbe_c12_gpa,
-                            dft.pbe_c44_gpa,
-                            dft.pbe_cprime_gpa,
-                            dft.r2scan_c11_gpa,
-                            dft.r2scan_c12_gpa,
-                            dft.r2scan_c44_gpa,
-                            dft.r2scan_cprime_gpa,
-                            dft.exp_cprime_gpa
-                        ),
-                        12.2,
-                        INK,
-                    )
-                    .tabular_nums()
-                    .min_w(px(0.0)),
-                )
-                .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(8.0))
-                        .child(body(kgrid_txt, 12.2, MUTED).tabular_nums().min_w(px(0.0)))
-                        .child(strong(ae_summary, 12.2, TEAL).tabular_nums().min_w(px(0.0))),
-                )
-                .child(dft.spin_jump_note.map(|note| {
-                    view()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .bg(PEACH)
-                        .rounded(px(0.0))
-                        .border_1()
-                        .border_color(RUST)
-                        .border_l(px(3.0))
-                        .border_l_color(RUST)
-                        .px(px(11.0))
-                        .py(px(7.5))
-                        .child(
-                            strong(format!("Spin-state bifurcation: {note}"), 12.2, RUST)
-                                .min_w(px(0.0)),
-                        )
-                }))
-                .child(dft.coarse_kgrid_note.map(|note| {
-                    view()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .bg(WASH)
-                        .rounded(px(0.0))
-                        .border_1()
-                        .border_color(TEAL)
-                        .border_l(px(3.0))
-                        .border_l_color(TEAL)
-                        .px(px(11.0))
-                        .py(px(7.5))
-                        .child(
-                            strong(
-                                format!("Fermi-surface / Kohn k-mesh resolution: {note}"),
-                                12.2,
-                                TEAL,
-                            )
-                            .min_w(px(0.0)),
-                        )
-                })),
-        )
-    })
 }
 
 fn stepper(
@@ -1196,104 +835,120 @@ fn inspector(desk: Desk) -> View {
         }))
 }
 
-pub fn page(desk: Desk, narrow: bool) -> View {
-    let cloud_busy = desk.cloud_busy.get();
-    let stack_cols = narrow || window().width.0 < 1220.0;
-    let left_col = view()
-        .gap(px(13.0))
-        .min_w(px(0.0))
-        .child(decoupling_card(desk))
-        .child(four_tier_dft_card(desk))
-        .child(controls(desk));
-
+/// Your own CSV, and the earlier benchmark the app still carries: opened on request.
+fn own_data(desk: Desk, stacked: bool, open: Signal<bool>) -> View {
+    let bundled = move || desk.geometry_study.with(|g| g.is_bundled_165());
     view()
-        .gap(px(18.0))
+        .gap(px(14.0))
+        .min_w(px(0.0))
+        .child(
+            surface()
+                .p(px(13.0))
+                .gap(px(9.0))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(9.0))
+                        .child(
+                            strong("Your own crystals and models", 14.0, INK).pr(px(6.0)),
+                        )
+                        .child(action(
+                            if cfg!(target_arch = "wasm32") {
+                                "Copy cubic CSV template"
+                            } else {
+                                "Save cubic CSV template"
+                            },
+                            false,
+                            Some(Glyph::Save),
+                            move || desk.save_geometry_template(),
+                        ))
+                        .child(action(
+                            if cfg!(target_arch = "wasm32") {
+                                "Download 6×6 CSV template"
+                            } else {
+                                "Save 6×6 CSV template"
+                            },
+                            false,
+                            Some(Glyph::Save),
+                            move || desk.save_kelvin_template(),
+                        ))
+                        .child(link("Open a made-up example", move || {
+                            desk.load_geometry_preset(true);
+                        }))
+                        .child(when(bundled, move || {
+                            press("Show or hide the earlier 165-cell benchmark", move || {
+                                open.set(!open.get_untracked())
+                            })
+                            .min_h(px(32.0))
+                            .px(px(6.0))
+                            .hover(|s| s.bg(WASH))
+                            .child(strong(
+                                move || {
+                                    if open.get() {
+                                        "Hide the earlier 165-cell benchmark"
+                                    } else {
+                                        "Show the earlier 165-cell benchmark"
+                                    }
+                                },
+                                13.5,
+                                TEAL,
+                            ))
+                        })),
+                )
+                .child(
+                    body(
+                        "Fill in a template and drop the file anywhere on the window. The template rows are placeholders, not measurements.",
+                        12.4,
+                        MUTED,
+                    )
+                    .min_w(px(0.0)),
+                ),
+        )
+        .child(dynamic(move || {
+            (!bundled() || open.get()).then(|| study(desk, stacked).into_element())
+        }))
+}
+
+/// The analysis of a loaded CSV, or of the earlier benchmark.
+fn study(desk: Desk, stacked: bool) -> View {
+    let cloud_busy = desk.cloud_busy.get();
+    view()
+        .gap(px(14.0))
         .min_w(px(0.0))
         .child(
             view()
                 .gap(px(14.0))
                 .min_w(px(0.0))
-                .when(!stack_cols, |v| v.flex_row().items_end().justify_between())
+                .when(!stacked, |v| v.flex_row().items_start())
                 .child(
-                    title(
-                        move || {
-                            desk.geometry_study.with(|g| match g.source_kind {
-                                GeometrySourceKind::BundledBenchmark165 => "Elastic error geometry",
-                                GeometrySourceKind::LabExample12 => {
-                                    "Lab fine-tuning example (3 phases × 4 MLIPs)"
-                                }
-                                GeometrySourceKind::CustomLabCsv => {
-                                    if g.has_anisotropic_kelvin() {
-                                        "6×6 Kelvin anisotropic crystal error geometry"
-                                    } else {
-                                        "Your lab's elastic error geometry"
-                                    }
-                                }
-                            })
-                        },
-                        move || {
-                            desk.geometry_study.with(|g| match g.source_kind {
-                                GeometrySourceKind::BundledBenchmark165 => format!(
-                                    "Ribbon confinement versus sign consensus across {} cubic metals × 11 foundation MLIPs ({}).",
-                                    g.elements.len(),
-                                    g.settings.reference_anchor.label()
-                                ),
-                                GeometrySourceKind::LabExample12 => {
-                                    "Compare consensus bias (LiCl), Born refusal & sign decoupling (VCrTi), and multi-axis error (CuAu)."
-                                        .to_owned()
-                                }
-                                GeometrySourceKind::CustomLabCsv => {
-                                    let kind = if g.has_anisotropic_kelvin() {
-                                        "6×6 Kelvin anisotropic"
-                                    } else {
-                                        "cubic"
-                                    };
-                                    format!(
-                                        "Evaluating {} imported predictions across {} {kind} phases (Save study embeds your CSV).",
-                                        g.total_cells,
-                                        g.elements.len()
-                                    )
-                                }
-                            })
-                        },
-                    )
-                    .when(!stack_cols, |v| v.flex_1()),
+                    view()
+                        .gap(px(13.0))
+                        .min_w(px(0.0))
+                        .when(!stacked, |v| v.flex_1())
+                        .child(decoupling_card(desk))
+                        .child(controls(desk)),
                 )
-                .child(factorial_header_readout(desk)),
-        )
-        .child(lab_workflow_guide(desk, stack_cols))
-        .child(
-            view()
-                .gap(px(18.0))
-                .min_w(px(0.0))
-                .when(!stack_cols, |v| v.flex_row().items_start())
-                .child(left_col.when(!stack_cols, |v| v.flex_1().min_w(px(0.0))))
-                .child(inspector(desk).when(!stack_cols, |v| {
-                    v.w(move || px((window().width.0 * 0.34).clamp(365.0, 445.0)))
-                })),
+                .child(inspector(desk).when(!stacked, |v| v.w(px(372.0)).flex_none())),
         )
         .child(
-            view()
-                .border_t_1()
-                .border_color(BORDER)
-                .pt(px(11.0))
-                .gap(px(9.0))
-                .w_full()
+            row()
+                .gap(px(10.0))
+                .flex_wrap()
                 .min_w(px(0.0))
                 .child(
                     body(
                         move || {
                             desk.geometry_study.with(|g| match g.source_kind {
                                 GeometrySourceKind::BundledBenchmark165 => {
-                                    "15 cubic metals × 11 foundation MLIPs (4-tier DFT anchor) · BornConeFiniteStrain.lean · CC BY 4.0"
+                                    "15 metals × 11 models, energies in 32-bit, fitted over larger strains · CC BY 4.0"
                                         .to_owned()
                                 }
                                 GeometrySourceKind::LabExample12 => {
-                                    "Partner-lab fine-tuning example (12 cells) · Replace with your own CSV via 'Open trajectory / run…'"
+                                    "Made-up example, 12 cells. Drop your own CSV on the window to replace it."
                                         .to_owned()
                                 }
                                 GeometrySourceKind::CustomLabCsv => format!(
-                                    "Custom lab CSV ({} cells, SHA-256 {}…) · Saved studies verify offline",
+                                    "Your CSV, {} cells, SHA-256 {}…",
                                     g.total_cells,
                                     &g.input_sha256[..12]
                                 ),
@@ -1302,72 +957,55 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         12.8,
                         MUTED,
                     )
-                    .whitespace_normal()
                     .min_w(px(0.0)),
                 )
+                .child(when(
+                    move || !desk.geometry_study.with(|g| g.is_bundled_165()),
+                    move || {
+                        link("Back to the matrix", move || {
+                            desk.load_geometry_preset(false)
+                        })
+                    },
+                ))
+                .child(action(
+                    "Verify geometry",
+                    false,
+                    Some(Glyph::Check),
+                    move || desk.verify_geometry(),
+                ))
                 .child(
-                    row()
-                        .gap(px(10.0))
-                        .flex_wrap()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .child(
-                            when(
-                                move || desk.geometry_study.with(|g| g.is_bundled_165()),
-                                move || {
-                                    link("Try lab fine-tuning example", move || {
-                                        desk.load_geometry_preset(true)
-                                    })
-                                },
-                            )
-                            .otherwise(move || {
-                                link("15-metal benchmark (165 cells)", move || {
-                                    desk.load_geometry_preset(false)
-                                })
-                            }),
-                        )
-                        .child(link(
-                            "Load 6×6 non-cubic crystal example (Ti / ZrO₂ / LiFePO₄)",
-                            move || desk.load_kelvin_6x6_example(),
-                        ))
-                        .child(link("3-domain ambiguity & Lean receipts", move || {
-                            desk.go(Page::Ambiguity)
-                        }))
-                        .child(action(
-                            "Verify geometry",
-                            false,
-                            Some(Glyph::Check),
-                            move || desk.verify_geometry(),
-                        ))
-                        .child(
-                            press(
-                                move || {
-                                    desk.geometry_study.with(|g| {
-                                        format!("Dispatch {}-cell GPU audit", g.total_cells)
-                                    })
-                                },
-                                move || desk.dispatch_active_geometry_gpu(),
-                            )
-                            .bg(TEAL)
-                            .rounded(px(1.5))
-                            .border_1()
-                            .border_color(TEAL)
-                            .min_h(px(36.0))
-                            .px(px(13.0))
-                            .py(px(6.5))
-                            .hover(|s| s.bg(COBALT_HOVER))
-                            .when(cloud_busy, |v| v.opacity(0.55))
-                            .child(glyph(Glyph::Play, PANEL, 15.5))
-                            .child(strong(
-                                move || {
-                                    desk.geometry_study.with(|g| {
-                                        format!("Dispatch {}-cell GPU audit", g.total_cells)
-                                    })
-                                },
-                                13.2,
-                                PANEL,
-                            )),
-                        ),
+                    press("Dispatch GPU audit", move || {
+                        desk.dispatch_active_geometry_gpu()
+                    })
+                    .bg(TEAL)
+                    .rounded(px(1.5))
+                    .min_h(px(36.0))
+                    .px(px(13.0))
+                    .hover(|s| s.bg(COBALT_HOVER))
+                    .when(cloud_busy, |v| v.opacity(0.55))
+                    .child(glyph(Glyph::Play, PANEL, 15.5))
+                    .child(strong(
+                        move || {
+                            desk.geometry_study
+                                .with(|g| format!("Dispatch {}-cell GPU audit", g.total_cells))
+                        },
+                        13.2,
+                        PANEL,
+                    )),
                 ),
         )
+}
+
+pub fn page(desk: Desk, narrow: bool) -> View {
+    let stacked = narrow || window().width.0 < 1220.0;
+    let open = signal(false);
+    view()
+        .gap(px(14.0))
+        .min_w(px(0.0))
+        .child(dynamic(move || {
+            desk.geometry_study
+                .with(|g| g.is_bundled_165())
+                .then(|| disc_matrix::view_of(desk, stacked).into_element())
+        }))
+        .child(own_data(desk, stacked, open))
 }

@@ -10,6 +10,7 @@ mod exact;
 pub mod geometry;
 pub mod molecule;
 mod record;
+pub mod response;
 pub mod simulator;
 mod study;
 mod ui;

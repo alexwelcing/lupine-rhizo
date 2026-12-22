@@ -32,7 +32,7 @@ def summary(atoms, curve, settled=None) -> dict:
                frequencies_thz=curve.frequencies_thz().tolist() if len(atoms) > 1 else [],
                symmetry_error=curve.symmetry_error, independent=curve.independent)
     if settled:
-        row.update(energy=settled.energy, pressure_gpa=settled.pressure_gpa, steps=settled.steps)
+        row.update(energy=settled.energy, pressure_gpa=settled.pressure_gpa, steps=settled.steps, extra=settled.extra)
     return row
 
 

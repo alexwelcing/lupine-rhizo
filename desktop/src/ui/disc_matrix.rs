@@ -1,0 +1,1073 @@
+//! The elastic matrix: one disc for every model and crystal, and why the chosen one is wrong.
+//!
+//! Reading a disc: its colour is the overall error (blue too soft, red too stiff, gold right).
+//! Its outline is the same error by direction, against the thin ring that marks no error.
+
+use super::*;
+use crate::response::{
+    Atlas, Cell, Level, Material, Model, Property, Split, Verdict, atlas, functional_label,
+    percent, signed,
+};
+use nsh_core::canvas::{CanvasTextAlign as Align, CanvasTextBaseline as Baseline};
+use std::cell::Cell as Slot;
+use std::f32::consts::{PI, TAU};
+
+const RIGHT: Rgba = rgb(0xe3cd8b);
+const SOFT_PALE: Rgba = rgb(0xb9d8e6);
+const SOFT: Rgba = rgb(0x17648d);
+const STIFF_PALE: Rgba = rgb(0xf0bea3);
+const STIFF: Rgba = rgb(0xa92f19);
+
+#[derive(Clone, Copy, PartialEq)]
+struct Choice {
+    property: usize,
+    level: Level,
+    model: usize,
+    /// A crystal the 15-metal study does not know, kept until another metal is stepped to.
+    beyond: Option<(usize, usize)>,
+}
+
+thread_local! {
+    /// The choice outlives the page, which is rebuilt when the window or the lens changes.
+    static LAST: Slot<Choice> = const {
+        Slot::new(Choice { property: 0, level: Level::Experiment, model: 0, beyond: None })
+    };
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    desk: Desk,
+    choice: Signal<Choice>,
+}
+
+impl State {
+    fn new(desk: Desk) -> Self {
+        Self {
+            desk,
+            choice: signal(LAST.get()),
+        }
+    }
+
+    fn change(self, f: impl FnOnce(&mut Choice)) {
+        let mut next = self.choice.get_untracked();
+        f(&mut next);
+        LAST.set(next);
+        self.choice.set(next);
+    }
+
+    fn property(self) -> &'static Property {
+        &atlas().properties[self.choice.get().property]
+    }
+
+    fn model(self) -> &'static Model {
+        &atlas().models[self.choice.get().model]
+    }
+
+    fn material_index(self) -> usize {
+        let at = self.desk.selected_element.get();
+        if let Some((m, from)) = self.choice.get().beyond
+            && from == at
+        {
+            return m;
+        }
+        self.desk.geometry_study.with(|g| {
+            g.elements
+                .get(at)
+                .and_then(|e| atlas().materials.iter().position(|m| m.key == e.element))
+                .unwrap_or(0)
+        })
+    }
+
+    fn material(self) -> &'static Material {
+        &atlas().materials[self.material_index()]
+    }
+
+    fn choose(self, model: usize, material: usize) {
+        let key = &atlas().materials[material].key;
+        let known = self
+            .desk
+            .geometry_study
+            .with_untracked(|g| g.index_of_element(key));
+        if let Some(i) = known {
+            self.desk.selected_element.set(i);
+        }
+        let from = self.desk.selected_element.get_untracked();
+        self.change(|c| {
+            c.model = model;
+            c.beyond = known.is_none().then_some((material, from));
+        });
+    }
+
+    fn cell(self) -> Cell {
+        atlas().cell(
+            self.model(),
+            &self.material().key,
+            &self.property().key,
+            self.choice.get().level,
+        )
+    }
+}
+
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    Rgba {
+        r: l(a.r, b.r),
+        g: l(a.g, b.g),
+        b: l(a.b, b.b),
+        a: 1.0,
+    }
+}
+
+fn tint(error: f64, close: f64) -> Rgba {
+    if error.abs() <= close {
+        return RIGHT;
+    }
+    let t = ((error.abs() - close) / 0.35).clamp(0.0, 1.0) as f32;
+    if error > 0.0 {
+        mix(STIFF_PALE, STIFF, t)
+    } else {
+        mix(SOFT_PALE, SOFT, t)
+    }
+}
+
+fn words(p: Painter, s: &str, x: f32, y: f32, align: Align, size: u32, color: Rgba) -> Painter {
+    p.font(&format!("600 {size}px system-ui"))
+        .fill_color(color)
+        .text_align(align)
+        .text_baseline(Baseline::Middle)
+        .fill_text(s, x, y)
+}
+
+fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Points> {
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+}
+
+/// Outline of a disc whose radius grows where the model is too stiff and shrinks where too soft.
+fn outline(mut p: Painter, x: f32, y: f32, ring: f32, around: &[f64]) -> Painter {
+    p = p.begin_path();
+    let n = around.len() * 2;
+    for i in 0..n {
+        let e = around[i % around.len()] as f32;
+        let r = ring * (1.0 + e * 1.15).clamp(0.22, 1.62);
+        let t = i as f32 / n as f32 * TAU;
+        let (px, py) = (x + r * t.sin(), y - r * t.cos());
+        p = if i == 0 {
+            p.move_to(px, py)
+        } else {
+            p.line_to(px, py)
+        };
+    }
+    p.close_path()
+}
+
+fn disc(mut p: Painter, cell: &Cell, x: f32, y: f32, ring: f32) -> Painter {
+    match &cell.verdict {
+        Verdict::Error(e) => {
+            p = p.fill_color(tint(*e, cell.close()));
+            p = if cell.around.is_empty() {
+                let r = ring * (1.0 + *e as f32 * 1.15).clamp(0.22, 1.62);
+                p.begin_path().arc(x, y, r, 0.0, TAU).fill()
+            } else {
+                outline(p, x, y, ring, &cell.around).fill()
+            };
+            p.stroke_color(INK.alpha(0.55))
+                .line_width(0.9)
+                .begin_path()
+                .arc(x, y, ring, 0.0, TAU)
+                .stroke()
+        }
+        Verdict::FallsApart => {
+            let d = ring * 0.70;
+            p.stroke_color(RUST)
+                .line_width(1.8)
+                .begin_path()
+                .arc(x, y, ring, 0.0, TAU)
+                .stroke()
+                .begin_path()
+                .move_to(x - d, y + d)
+                .line_to(x + d, y - d)
+                .stroke()
+        }
+        Verdict::Unsettled(_) => {
+            p = p.stroke_color(BORDER).line_width(0.9);
+            for k in [-0.5_f32, 0.0, 0.5] {
+                let h = ring * (1.0 - k * k).sqrt() * 0.707;
+                let c = ring * k * 0.707;
+                p = p
+                    .begin_path()
+                    .move_to(x + c - h, y + c + h)
+                    .line_to(x + c + h, y + c - h)
+                    .stroke();
+            }
+            p.begin_path().arc(x, y, ring, 0.0, TAU).stroke()
+        }
+        Verdict::Missing(_) => p
+            .fill_color(BORDER)
+            .begin_path()
+            .arc(x, y, 1.6, 0.0, TAU)
+            .fill(),
+    }
+}
+
+/// Where every disc goes, for a given width.
+struct Layout {
+    left: f32,
+    top: f32,
+    step: f32,
+    columns: Vec<f32>,
+    rows: Vec<f32>,
+    groups: Vec<(f32, String)>,
+    right: f32,
+    height: f32,
+}
+
+const TYPICAL: f32 = 58.0;
+
+impl Layout {
+    fn new(a: &Atlas, width: f32) -> Self {
+        let gap = |m: &Material, last: &Material| m.metal_block() != last.metal_block();
+        let gaps = a.materials.windows(2).filter(|w| gap(&w[1], &w[0])).count() as f32;
+        let left = if width < 620.0 { 118.0 } else { 144.0 };
+        let step = ((width - left - TYPICAL - gaps * 10.0) / a.materials.len() as f32)
+            .clamp(20.0, 44.0)
+            .floor();
+        let mut x = left;
+        let mut columns = Vec::new();
+        for (i, m) in a.materials.iter().enumerate() {
+            if i > 0 && gap(m, &a.materials[i - 1]) {
+                x += 10.0;
+            }
+            columns.push(x + step / 2.0);
+            x += step;
+        }
+        let high = step.min(35.0);
+        let mut y = 40.0;
+        let mut rows = Vec::new();
+        let mut groups = Vec::new();
+        for functional in ["PBE", "r2SCAN"] {
+            groups.push((
+                y + 9.0,
+                format!("Trained on {}", functional_label(functional)),
+            ));
+            y += 20.0;
+            for m in &a.models {
+                if m.functional == functional {
+                    rows.push(y + high / 2.0);
+                    y += high;
+                }
+            }
+            y += 6.0;
+        }
+        Self {
+            left,
+            top: 40.0,
+            step: high,
+            columns,
+            rows,
+            groups,
+            right: x,
+            height: y,
+        }
+    }
+
+    /// Model indices in the order they are drawn.
+    fn order(a: &Atlas) -> Vec<usize> {
+        let of = |f: &str| {
+            a.models
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.functional == f)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
+        [of("PBE"), of("r2SCAN")].concat()
+    }
+
+    fn nearest(at: &[f32], v: f32) -> usize {
+        (0..at.len())
+            .min_by(|&a, &b| (at[a] - v).abs().total_cmp(&(at[b] - v).abs()))
+            .unwrap_or(0)
+    }
+}
+
+impl Material {
+    fn metal_block(&self) -> &'static str {
+        match (self.metal, self.structure.as_str()) {
+            (true, "fcc") => "fcc metals",
+            (true, "bcc") => "bcc metals",
+            _ => "beyond",
+        }
+    }
+}
+
+/// The middle size of error over the cells that can be judged.
+fn typical(a: &Atlas, model: &Model, property: &str, level: Level) -> Option<f64> {
+    let mut e: Vec<f64> = a
+        .materials
+        .iter()
+        .filter_map(|m| match a.cell(model, &m.key, property, level).verdict {
+            Verdict::Error(e) => Some(e.abs()),
+            _ => None,
+        })
+        .collect();
+    e.sort_by(f64::total_cmp);
+    (!e.is_empty()).then(|| e[e.len() / 2])
+}
+
+fn matrix(s: State) -> CanvasView {
+    let area = signal(760.0_f32);
+    canvas(move || {
+        let a = atlas();
+        let at = Layout::new(a, area.get());
+        let c = s.choice.get();
+        let property = &s.property().key;
+        let chosen = s.material_index();
+        let mut p = Painter::new();
+        let mut last = "";
+        for (i, m) in a.materials.iter().enumerate() {
+            let x = at.columns[i];
+            let on = i == chosen;
+            if on {
+                p = p.fill_color(WASH).fill_rect(
+                    px(x - at.step / 2.0),
+                    px(at.top - 21.0),
+                    px(at.step),
+                    px(at.height - at.top + 18.0),
+                );
+            }
+            if m.metal_block() != last {
+                last = m.metal_block();
+                p = words(p, last, x - at.step / 2.0, 8.0, Align::Left, 11, MUTED);
+            }
+            p = words(
+                p,
+                &m.key,
+                x,
+                at.top - 10.0,
+                Align::Center,
+                if at.step < 26.0 { 11 } else { 13 },
+                if on { TEAL } else { INK },
+            );
+        }
+        p = words(
+            p,
+            "typical",
+            at.right + TYPICAL - 6.0,
+            at.top - 10.0,
+            Align::Right,
+            11,
+            MUTED,
+        );
+        for (y, text) in &at.groups {
+            p = words(p, text, 0.0, *y, Align::Left, 11, MUTED);
+            p = p
+                .fill_color(LINE)
+                .fill_rect(px(at.left), px(*y), px(at.right - at.left), px(1.0));
+        }
+        for (row, &model) in Layout::order(a).iter().enumerate() {
+            let y = at.rows[row];
+            let m = &a.models[model];
+            let on = model == c.model;
+            p = words(
+                p,
+                m.label.trim_end_matches(" PBE").trim_end_matches(" r2SCAN"),
+                at.left - 10.0,
+                y,
+                Align::Right,
+                12,
+                if on { TEAL } else { INK },
+            );
+            for (i, material) in a.materials.iter().enumerate() {
+                let cell = a.cell(m, &material.key, property, c.level);
+                p = disc(p, &cell, at.columns[i], y, at.step * 0.29);
+                if on && i == chosen {
+                    p = p.stroke_color(TEAL).line_width(2.0).stroke_rect(bounds(
+                        at.columns[i] - at.step / 2.0,
+                        y - at.step / 2.0,
+                        at.step,
+                        at.step,
+                    ));
+                }
+            }
+            if let Some(t) = typical(a, m, property, c.level) {
+                p = words(
+                    p,
+                    &percent(t),
+                    at.right + TYPICAL - 6.0,
+                    y,
+                    Align::Right,
+                    12,
+                    if on { TEAL } else { MUTED },
+                );
+            }
+        }
+        p
+    })
+    .w_full()
+    .h(move || px(Layout::new(atlas(), area.get()).height))
+    .on_layout(move |b: &Bounds<Points>| area.set(b.size.width.0))
+    .cursor(Cursor::Pointer)
+    .role(AccessibilityRole::Adjustable)
+    .label(move || {
+        format!(
+            "{} of {} in {}. {}",
+            s.property().label,
+            s.material().label,
+            s.model().label,
+            why(s)
+        )
+    })
+    .on_press(move |e: &PressEvent| {
+        if e.clicks == 0 {
+            s.desk.step_element(1);
+            return;
+        }
+        let a = atlas();
+        let at = Layout::new(a, area.get_untracked());
+        let row = Layout::nearest(&at.rows, e.position.y.0);
+        let model = if e.position.y.0 < at.top {
+            s.choice.get_untracked().model
+        } else {
+            Layout::order(a)[row]
+        };
+        let column = if e.position.x.0 < at.left {
+            s.material_index()
+        } else {
+            Layout::nearest(&at.columns, e.position.x.0)
+        };
+        s.choose(model, column);
+    })
+}
+
+fn why(s: State) -> String {
+    atlas().why(
+        s.model(),
+        &s.material().key,
+        &s.property().key,
+        s.choice.get().level,
+    )
+}
+
+fn key_item(draw: impl Fn(Painter) -> Painter + 'static, label: impl Into<String>) -> View {
+    row()
+        .gap(px(6.0))
+        .child(canvas(move || draw(Painter::new())).size(px(20.0)))
+        .child(body(label.into(), 12.2, MUTED))
+}
+
+/// A cell with nothing but a verdict, for the key.
+fn sample(verdict: Verdict) -> Cell {
+    Cell {
+        verdict,
+        split: None,
+        components: Vec::new(),
+        around: Vec::new(),
+        spread: 0.0,
+    }
+}
+
+fn key(s: State) -> AnyElement {
+    dynamic(move || {
+        let property = s.property();
+        Some(
+            row()
+                .flex_wrap()
+                .gap(px(14.0))
+                .child(key_item(
+                    move |p| disc(p, &sample(Verdict::Error(-0.35)), 10.0, 10.0, 7.0),
+                    property.low.clone(),
+                ))
+                .child(key_item(
+                    move |p| disc(p, &sample(Verdict::Error(0.0)), 10.0, 10.0, 7.0),
+                    "right",
+                ))
+                .child(key_item(
+                    move |p| disc(p, &sample(Verdict::Error(0.3)), 10.0, 10.0, 6.0),
+                    property.high.clone(),
+                ))
+                .child(key_item(
+                    move |p| disc(p, &sample(Verdict::FallsApart), 10.0, 10.0, 7.0),
+                    "crystal falls apart",
+                ))
+                .child(key_item(
+                    move |p| {
+                        disc(
+                            p,
+                            &sample(Verdict::Unsettled(String::new())),
+                            10.0,
+                            10.0,
+                            7.0,
+                        )
+                    },
+                    "reference not settled",
+                )),
+        )
+    })
+}
+
+fn choices(s: State) -> View {
+    let group = |name: &'static str| {
+        row()
+            .flex_wrap()
+            .gap(px(4.0))
+            .child(strong(name, 12.6, MUTED).pr(px(5.0)))
+    };
+    row()
+        .flex_wrap()
+        .gap(px(18.0))
+        .child(
+            group("Property").children(atlas().properties.iter().enumerate().map(|(i, p)| {
+                switch(
+                    p.label.as_str(),
+                    move || s.choice.get().property == i,
+                    move || s.change(|c| c.property = i),
+                    false,
+                )
+            })),
+        )
+        .child(group("Compared with").children(Level::ALL.map(|level| {
+            switch(
+                level.label(),
+                move || s.choice.get().level == level,
+                move || {
+                    use crate::geometry::GeometryReferenceAnchor as Anchor;
+                    s.change(|c| c.level = level);
+                    let anchor = match level {
+                        Level::Experiment => Some(Anchor::UltrasonicExp300K),
+                        Level::Pbe => Some(Anchor::GpawPawPbe0K),
+                        Level::R2Scan => Some(Anchor::GpawPawR2Scan0K),
+                        Level::OwnFunctional => None,
+                    };
+                    if let Some(anchor) = anchor {
+                        s.desk.configure_geometry(|g| g.reference_anchor = anchor);
+                    }
+                },
+                false,
+            )
+        })))
+}
+
+/// The disc at reading size, with the directions named.
+fn rose(s: State) -> CanvasView {
+    canvas(move || {
+        let cell = s.cell();
+        let (x, y, ring) = (92.0, 88.0, 46.0);
+        let mut p = Painter::new();
+        if cell.around.is_empty() {
+            return disc(p, &cell, x, y, ring);
+        }
+        for r in [0.5_f32, 1.5] {
+            p = p
+                .stroke_color(LINE)
+                .line_width(1.0)
+                .begin_path()
+                .arc(x, y, ring * (1.0 + (r - 1.0) * 1.15), 0.0, TAU)
+                .stroke();
+        }
+        p = disc(p, &cell, x, y, ring);
+        let hex = s.material().structure == "hcp";
+        let names: &[(&str, f32)] = if hex {
+            &[("c", 0.0), ("a", PI / 2.0)]
+        } else {
+            &[("[001]", 0.0), ("[111]", 0.9553), ("[110]", PI / 2.0)]
+        };
+        for (name, t) in names {
+            let (dx, dy) = (t.sin(), -t.cos());
+            p = p
+                .stroke_color(INK.alpha(0.35))
+                .line_width(1.0)
+                .begin_path()
+                .move_to(x, y)
+                .line_to(x + dx * ring * 1.6, y + dy * ring * 1.6)
+                .stroke();
+            let align = if *t == 0.0 {
+                Align::Center
+            } else {
+                Align::Left
+            };
+            p = words(
+                p,
+                name,
+                x + dx * ring * 1.68,
+                y + dy * ring * 1.72,
+                align,
+                11,
+                MUTED,
+            );
+        }
+        p
+    })
+    .w(px(205.0))
+    .h(px(172.0))
+    .flex_none()
+}
+
+/// The parts of the error laid end to end, so they visibly add up to the total.
+fn parts(s: State) -> CanvasView {
+    let wide = signal(300.0_f32);
+    canvas(move || {
+        let cell = s.cell();
+        let Some(split) = cell.split else {
+            return Painter::new();
+        };
+        let Split {
+            total,
+            functional,
+            size,
+            response,
+        } = split;
+        let name = functional_label(&s.model().functional);
+        let mut bars: Vec<(String, f64, f64)> = Vec::new();
+        if let (Some(f), Some(z), Some(r)) = (functional, size, response) {
+            if s.choice.get().level != Level::OwnFunctional {
+                bars.push((format!("{name} itself"), 0.0, f));
+            }
+            bars.push(("Model's wrong size".into(), f, f + z));
+            bars.push(("Model's own answer".into(), f + z, f + z + r));
+        }
+        bars.push(("Total".into(), 0.0, total));
+        let label = 128.0;
+        let room = (wide.get() - label - 44.0).max(60.0);
+        let lo = bars.iter().map(|b| b.1.min(b.2)).fold(-0.05, f64::min);
+        let hi = bars.iter().map(|b| b.1.max(b.2)).fold(0.05, f64::max);
+        let at = |v: f64| label + 4.0 + ((v - lo) / (hi - lo)) as f32 * room;
+        let close = cell.close();
+        let tall = bars.len() as f32 * 25.0;
+        let (l, r) = (at((-close).max(lo)), at(close.min(hi)));
+        let mut p = Painter::new().fill_color(RIGHT.alpha(0.42)).fill_rect(
+            px(l),
+            px(0.0),
+            px(r - l),
+            px(tall),
+        );
+        for (i, (text, from, to)) in bars.iter().enumerate() {
+            let y = i as f32 * 25.0 + 12.5;
+            let last = i + 1 == bars.len();
+            p = words(
+                p,
+                text,
+                0.0,
+                y,
+                Align::Left,
+                12,
+                if last { INK } else { MUTED },
+            );
+            let v = to - from;
+            let (x0, x1) = (at(*from).min(at(*to)), at(*from).max(at(*to)));
+            let color = if v > 0.0 { STIFF } else { SOFT };
+            p = p
+                .fill_color(if last { color } else { color.alpha(0.62) })
+                .fill_rect(px(x0), px(y - 7.0), px((x1 - x0).max(1.5)), px(14.0));
+            p = words(p, &signed(v), x1 + 6.0, y, Align::Left, 12, INK);
+        }
+        p.fill_color(INK)
+            .fill_rect(px(at(0.0) - 0.5), px(0.0), px(1.0), px(tall))
+    })
+    .w_full()
+    .h(move || {
+        let split = s.cell().split;
+        let n = match split {
+            None => 0,
+            Some(x) if x.response.is_none() => 1,
+            Some(_) if s.choice.get().level == Level::OwnFunctional => 3,
+            Some(_) => 4,
+        };
+        px(n as f32 * 25.0)
+    })
+    .on_layout(move |b: &Bounds<Points>| wide.set(b.size.width.0))
+}
+
+fn small(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        match c.to_digit(10) {
+            Some(d) if name.starts_with('C') => {
+                out.push(char::from_u32('₀' as u32 + d).unwrap_or(c))
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn number(v: f64) -> String {
+    let places = if v.abs() < 20.0 { 2 } else { 0 };
+    format!("{v:.places$}").replace('-', "−")
+}
+
+fn table(s: State) -> AnyElement {
+    dynamic(move || {
+        let cell = s.cell();
+        if cell.components.is_empty() {
+            return None;
+        }
+        let judged = !matches!(cell.verdict, Verdict::Unsettled(_));
+        let line_of = |a: String, b: String, c: String, d: String, color: Rgba, tone: Rgba| {
+            row()
+                .w_full()
+                .gap(px(8.0))
+                .child(strong(a, 12.6, color).w(px(46.0)))
+                .child(strong(b, 12.6, color).flex_1().text_right().tabular_nums())
+                .child(
+                    strong(c, 12.6, color)
+                        .w(px(108.0))
+                        .text_right()
+                        .tabular_nums(),
+                )
+                .child(
+                    strong(d, 12.6, tone)
+                        .w(px(54.0))
+                        .text_right()
+                        .tabular_nums(),
+                )
+        };
+        Some(
+            view()
+                .w_full()
+                .gap(px(3.0))
+                .child(line_of(
+                    s.property().unit.clone(),
+                    "Model".into(),
+                    s.choice.get().level.label().replace("Its own ", "Its "),
+                    "Error".into(),
+                    MUTED,
+                    MUTED,
+                ))
+                .child(line())
+                .children(cell.components.iter().map(|c| {
+                    let e = c.split.total / c.reference.abs().max(1e-9);
+                    let near = c.split.total.abs() <= c.spread.max(0.05 * c.reference.abs());
+                    line_of(
+                        small(&c.name),
+                        number(c.value),
+                        if c.spread > 0.0 {
+                            format!("{} ± {}", number(c.reference), number(c.spread))
+                        } else {
+                            number(c.reference)
+                        },
+                        if judged { signed(e) } else { "–".into() },
+                        INK,
+                        if near || !judged {
+                            MUTED
+                        } else if e > 0.0 {
+                            STIFF
+                        } else {
+                            SOFT
+                        },
+                    )
+                })),
+        )
+    })
+}
+
+/// The whole 6×6 table: which entries symmetry ties together, and how each one is wrong.
+fn six_by_six(s: State) -> AnyElement {
+    dynamic(move || {
+        let c = s.choice.get();
+        let (material, property, model) = (s.material(), s.property(), s.model());
+        let level = match c.level {
+            Level::Experiment => "experiment",
+            Level::Pbe => "PBE",
+            Level::R2Scan => "r2SCAN",
+            Level::OwnFunctional => &model.functional,
+        };
+        let a = atlas();
+        let mine = a
+            .prediction(&model.key, &material.key, &property.key)?
+            .own
+            .as_ref()?
+            .grid
+            .as_ref()?;
+        let r = a.reference(&material.key, &property.key, level)?;
+        let theirs = r.grid.as_ref()?;
+        let settled = r.settled;
+        let step = 38.0;
+        Some(
+            view()
+                .gap(px(6.0))
+                .min_w(px(0.0))
+                .child(strong("All 36 entries", 13.0, INK))
+                .child(
+                    canvas(move || {
+                        let mut p = Painter::new();
+                        let largest = theirs.iter().fold(1.0_f64, |m, v| m.max(v.abs()));
+                        for i in 0..6 {
+                            for j in 0..6 {
+                                let (x, y) = (j as f32 * step, i as f32 * step);
+                                let (a, b) = (mine[i * 6 + j], theirs[i * 6 + j]);
+                                if b.abs() < 0.01 * largest {
+                                    p = p
+                                        .fill_color(LINE)
+                                        .begin_path()
+                                        .arc(x + step / 2.0, y + step / 2.0, 1.8, 0.0, TAU)
+                                        .fill();
+                                    continue;
+                                }
+                                let e = a / b - 1.0;
+                                let color = if settled { tint(e, 0.05) } else { PAPER_WASH };
+                                p = p.fill_color(color).fill_rect(
+                                    px(x + 1.0),
+                                    px(y + 1.0),
+                                    px(step - 2.0),
+                                    px(step - 2.0),
+                                );
+                                let dark = settled && e.abs() > 0.24;
+                                p = words(
+                                    p,
+                                    &number(a.round()).replace(".00", ""),
+                                    x + step / 2.0,
+                                    y + step / 2.0,
+                                    Align::Center,
+                                    12,
+                                    if dark { PANEL } else { INK },
+                                );
+                            }
+                        }
+                        p
+                    })
+                    .size(px(step * 6.0)),
+                )
+                .child(body(
+                    "The model's stiffness in GPa, coloured by its error. Dots are zero by symmetry.",
+                    12.0,
+                    MUTED,
+                )),
+        )
+    })
+}
+
+/// How far the numbers themselves can be trusted.
+fn footing(s: State) -> AnyElement {
+    dynamic(move || {
+        let c = s.choice.get();
+        let (material, property, model) = (s.material(), s.property(), s.model());
+        let a = atlas();
+        let p = a.prediction(&model.key, &material.key, &property.key)?;
+        let largest = |v: &Option<std::collections::BTreeMap<String, f64>>| {
+            v.as_ref()
+                .map(|v| v.values().fold(0.0_f64, |m, x| m.max(x.abs())))
+        };
+        let mut lines = Vec::new();
+        let mut arithmetic = Vec::new();
+        if let Some(v) = largest(&p.fp32) {
+            arithmetic.push(format!(
+                "32-bit arithmetic moves it by {v:.2} {}",
+                property.unit
+            ));
+        }
+        if let Some(v) = largest(&p.step) {
+            arithmetic.push(format!("a shorter strain step by {v:.2} {}", property.unit));
+        }
+        if !arithmetic.is_empty() {
+            lines.push(format!("Numerical error: {}.", arithmetic.join(", ")));
+        }
+        let level = match c.level {
+            Level::Experiment => "experiment",
+            Level::Pbe => "PBE",
+            Level::R2Scan => "r2SCAN",
+            Level::OwnFunctional => &model.functional,
+        };
+        if let Some(r) = a.reference(&material.key, &property.key, level) {
+            lines.push(format!("Reference: {} ({}).", r.source, r.note));
+        }
+        Some(
+            view().gap(px(5.0)).min_w(px(0.0)).children(
+                lines
+                    .into_iter()
+                    .map(|l| body(l, 12.2, MUTED).min_w(px(0.0))),
+            ),
+        )
+    })
+}
+
+fn panel(s: State) -> View {
+    surface()
+        .p(px(18.0))
+        .gap(px(13.0))
+        .selectable(true)
+        .child(
+            view()
+                .gap(px(2.0))
+                .min_w(px(0.0))
+                .child(
+                    strong(
+                        move || format!("{} in {}", s.material().label, s.model().label),
+                        20.0,
+                        INK,
+                    )
+                    .role(AccessibilityRole::Header)
+                    .min_w(px(0.0)),
+                )
+                .child(body(
+                    move || {
+                        let m = s.model();
+                        format!(
+                            "{} · trained on {}, computed with {}",
+                            s.material().structure,
+                            m.data,
+                            functional_label(&m.functional)
+                        )
+                    },
+                    12.6,
+                    MUTED,
+                )),
+        )
+        .child(body(move || why(s), 15.0, INK).min_w(px(0.0)))
+        .child(parts(s))
+        .child(rose(s))
+        .child(table(s))
+        .child(six_by_six(s))
+        .child(line())
+        .child(footing(s))
+}
+
+/// For every model: its error against experiment, and against the functional it was trained on.
+fn two_yardsticks(s: State) -> View {
+    let wide = signal(700.0_f32);
+    let rows = move || {
+        let a = atlas();
+        let property = &s.property().key;
+        Layout::order(a)
+            .into_iter()
+            .filter_map(|i| {
+                let m = &a.models[i];
+                let (mut e, mut f, mut n) = (0.0, 0.0, 0);
+                for x in a.materials.iter().filter(|x| x.metal) {
+                    let one = a.cell(m, &x.key, property, Level::Experiment);
+                    let two = a.cell(m, &x.key, property, Level::OwnFunctional);
+                    let judged = |c: &Cell| {
+                        !matches!(c.verdict, Verdict::Unsettled(_) | Verdict::Missing(_))
+                    };
+                    if judged(&one) && judged(&two) {
+                        for (p, q) in one.components.iter().zip(&two.components) {
+                            e += p.split.total.abs();
+                            f += q.split.total.abs();
+                            n += 1;
+                        }
+                    }
+                }
+                (n > 0).then(|| (m, e / f64::from(n), f / f64::from(n)))
+            })
+            .collect::<Vec<_>>()
+    };
+    let heading = move || {
+        let r = rows();
+        let nearer = r.iter().filter(|(_, e, f)| f < e).count();
+        format!(
+            "Held against their own functional, {nearer} of {} models look better and {} look worse",
+            r.len(),
+            r.len() - nearer
+        )
+    };
+    surface()
+        .p(px(16.0))
+        .gap(px(10.0))
+        .child(strong(heading, 15.0, INK).min_w(px(0.0)))
+        .child(
+            canvas(move || {
+                let r = rows();
+                let left = 150.0;
+                let room = (wide.get() - left - 118.0).max(80.0);
+                let top = r
+                    .iter()
+                    .flat_map(|x| [x.1, x.2])
+                    .fold(1e-6_f64, f64::max);
+                let at = |v: f64| left + (v / top) as f32 * room;
+                let mut p = Painter::new();
+                for (i, (m, e, f)) in r.iter().enumerate() {
+                    let y = i as f32 * 21.0 + 11.0;
+                    let better = f < e;
+                    let color = if better { SAGE } else { RUST };
+                    p = words(p, &m.label.replace("r2SCAN", "r²SCAN"), left - 12.0, y, Align::Right, 12, INK);
+                    p = p
+                        .fill_color(LINE)
+                        .fill_rect(px(left), px(y), px(room), px(1.0))
+                        .fill_color(color)
+                        .fill_rect(
+                            px(at(e.min(*f))),
+                            px(y - 1.0),
+                            px((at(e.max(*f)) - at(e.min(*f))).max(1.0)),
+                            px(3.0),
+                        )
+                        .fill_color(PANEL)
+                        .stroke_color(INK)
+                        .line_width(1.4)
+                        .begin_path()
+                        .arc(at(*e), y + 0.5, 4.2, 0.0, TAU)
+                        .fill()
+                        .begin_path()
+                        .arc(at(*e), y + 0.5, 4.2, 0.0, TAU)
+                        .stroke()
+                        .fill_color(color)
+                        .begin_path()
+                        .arc(at(*f), y + 0.5, 4.8, 0.0, TAU)
+                        .fill();
+                    p = words(
+                        p,
+                        &format!("{} → {}", number(*e), number(*f)),
+                        left + room + 110.0,
+                        y,
+                        Align::Right,
+                        12,
+                        color,
+                    );
+                }
+                p
+            })
+            .w_full()
+            .h(move || px(rows().len() as f32 * 21.0 + 2.0))
+            .on_layout(move |b: &Bounds<Points>| wide.set(b.size.width.0)),
+        )
+        .child(body(
+            move || {
+                format!(
+                    "Average size of error over the metals, in {}. Open circle: against experiment. Filled: against the functional the model was trained on. Only metals settled at both levels count.",
+                    s.property().unit
+                )
+            },
+            12.2,
+            MUTED,
+        ).min_w(px(0.0)))
+}
+
+/// The matrix, the reason panel beside or below it, and the re-referencing comparison.
+pub fn view_of(desk: Desk, stacked: bool) -> View {
+    let s = State::new(desk);
+    let left = view()
+        .gap(px(14.0))
+        .min_w(px(0.0))
+        .child(
+            surface()
+                .p(px(16.0))
+                .gap(px(12.0))
+                .child(key(s))
+                .child(matrix(s))
+                .child(
+                    body(
+                        "The thin ring marks no error. Where the shape bulges past it the model is too high along that direction, where it falls short too low. Up is [001], right is [110].",
+                        12.2,
+                        MUTED,
+                    )
+                    .min_w(px(0.0)),
+                ),
+        )
+        .child(two_yardsticks(s));
+    let right = view()
+        .gap(px(14.0))
+        .min_w(px(0.0))
+        .child(panel(s))
+        .child(dynamic(move || {
+            let known = desk
+                .geometry_study
+                .with(|g| g.index_of_element(&s.material().key).is_some());
+            known.then(|| molecule::geometry_shear_stage(desk, desk.molecule_ui).into_element())
+        }));
+    view().gap(px(14.0)).min_w(px(0.0)).child(choices(s)).child(
+        view()
+            .gap(px(14.0))
+            .min_w(px(0.0))
+            .when(!stacked, |v| v.flex_row().items_start())
+            .child(left.when(!stacked, |v| v.flex_1()))
+            .child(right.when(!stacked, |v| v.w(px(372.0)).flex_none())),
+    )
+}

@@ -70,10 +70,15 @@ def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delt
             g = np.concatenate([sym.kelvin_vector((back + back.T) / 2), g[6:]])
             grads[j] = free.T @ g
         pressure = float(np.trace(points[0].stress) / 3)
-        strain_ok = np.abs(points[0].stress).max() < pressure_tol
-        fmax = float(np.linalg.norm(points[0].forces, axis=1).max())
-        if strain_ok and fmax < force_tol:
-            return Settled(atoms, points[0].energy, pressure, fmax, step, dict(points[0].extra))
+        # Judge rest only along directions symmetry leaves free. What a symmetric crystal should not
+        # show at all (a model that is not rotation-exact does) is reported, not chased.
+        pull = free @ grads[0]
+        stress_left = float(np.abs(pull[:6]).max() / atoms.get_volume() * EV_A3_TO_GPA)
+        force_left = float(np.abs(pull[6:]).max())
+        if stress_left < pressure_tol and force_left < force_tol:
+            rest = gradient(atoms, points[0]) - pull
+            extra = dict(points[0].extra, forbidden_stress_gpa=float(np.abs(rest[:6]).max() / atoms.get_volume() * EV_A3_TO_GPA))
+            return Settled(atoms, points[0].energy, pressure, force_left, step, extra)
         hessian = np.array([(grads[1 + 2 * i] - grads[2 + 2 * i]) / (2 * scale[i]) for i in range(k)]).T
         hessian = (hessian + hessian.T) / 2
         values, vectors = np.linalg.eigh(hessian)
@@ -157,10 +162,20 @@ def bend(atoms, surface, strain=True, displacement=True, strain_step=0.005, move
                 v = np.zeros(size)
                 v[a] = sign * factor * steps[a]
                 moves.append(v)
-    structures = [perturb(atoms, m) for m in moves]
-    points = surface.evaluate_many(structures)
-    grads = [gradient(s, p) for s, p in zip(structures, points)]
-    energies = [p.energy for p in points]
+    # Where the crystal's own symmetry turns +shear into -shear, one calculation answers for both.
+    image = {}
+    for i, v in enumerate(moves):
+        for j in range(i):
+            if j not in image and np.abs(v + moves[j]).max() < 1e-12 and np.abs(v).max() > 0:
+                turn = next((d for d in reps if np.abs(d @ moves[j] - v).max() < 1e-9), None)
+                if turn is not None:
+                    image[i] = (j, turn)
+    todo = [i for i in range(len(moves)) if i not in image]
+    structures = [perturb(atoms, moves[i]) for i in todo]
+    points = dict(zip(todo, surface.evaluate_many(structures)))
+    pulls = {i: gradient(s, points[i]) for i, s in zip(todo, structures)}
+    grads = [pulls[i] if i in pulls else image[i][1] @ pulls[image[i][0]] for i in range(len(moves))]
+    energies = [points[i if i in points else image[i][0]].energy for i in range(len(moves))]
     near, far, second = [], [], []
     per = 4 if two_steps else 2
     for i, a in enumerate(axes):
