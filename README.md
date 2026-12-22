@@ -1,16 +1,16 @@
-# Lupine v1.0.0
+# Lupine v1.1.0
 
 **Proof-carrying 4D atomistic observatory and in-flight `i-PI` pre-commit proxy — with zero Python required in the Lupine daemon and zero raw atomic coordinates leaving on-site.**
 
-**Can two different energies look identical and still pass your tolerance?** In the bundled 1,238-pair lithium halide study, rounding two total energies to 32 bits erases a 1.179750 meV gap inside a 1.5 meV limit (`174 → 0` out-of-tolerance pairs when subtracting in `FP64` first). Lupine v1.0.0 pairs offline precision replay with real-time 4D crystallographic inspection, runtime CUDA PTX hash attestation, pure-Rust trajectory qualification, and pre-commit `i-PI` socket routing between an `i-PI` integrator (`i-PI` or ASE `SocketIOCalculator`) and stock `i-PI` force engines.
+**Can two different energies look identical and still pass your tolerance?** In the bundled 1,238-pair lithium halide study, rounding two total energies to 32 bits erases a 1.179750 meV gap inside a 1.5 meV limit (`174 → 0` out-of-tolerance pairs when subtracting in `FP64` first). Lupine v1.1.0 pairs offline precision replay with real-time 4D crystallographic inspection, runtime CUDA PTX hash attestation, pure-Rust trajectory qualification, and pre-commit `i-PI` socket routing between an `i-PI` integrator (`i-PI` or ASE `SocketIOCalculator`) and stock `i-PI` force engines.
 
-**[Download Lupine 1.0.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.0.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/Lupine-1.0.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
+**[Download Lupine 1.1.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
 
 [![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
 
 ## Zero-Python Lab Quickstart (`lupinectl`)
 
-Extract `lupinectl` from [`Lupine-1.0.0-durable-tools-linux-x86_64-musl.tar.gz`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/Lupine-1.0.0-durable-tools-linux-x86_64-musl.tar.gz) (or build from `distill/`) to qualify trajectories, tail live runs, or interpose a pre-commit `i-PI` proxy between an integrator and a force engine:
+Extract `lupinectl` from [`Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz) (or build from `distill/`) to qualify trajectories, tail live runs, or interpose a pre-commit `i-PI` proxy between an integrator and a force engine:
 
 ```sh
 # 1. Qualify an offline trajectory (.extxyz, .lammpstrj, POSCAR, OUTCAR) in pure Rust
@@ -42,7 +42,7 @@ lupinectl serve-ipi \
   --spawn -- mpirun -np 4 lmp -in in.ipi
 ```
 
-## Architecture Overview (`v1.0.0`)
+## Architecture Overview (`v1.1.0`)
 
 - **Shared `#![forbid(unsafe_code)]` Rust Core (`distill/crates/lupine-protocol`, `distill/crates/lupine-atomistic`, `distill/crates/lupine-lab`)**: Unified 118-element IUPAC/Cordero/ZBL table, `O(N)` skewed triclinic Minimum-Image Convention (MIC) spatial hash, `FP64`-prewhitened Cholesky `CALM γ` sidecar (`lupinectl fit-calm`), `LPT2` `250,000`-atom binary trajectory codec, and fail-closed coordinate-leak guards (`0` raw atomic coordinates leave the lab).
 - **7-Pillar 4D Atomistic Observatory (`desktop/` Native Shell + `desktop/cloudflare/lupi-stage` WebGL2 GLSL ES 3.00)**: Ray-cast sphere/cylinder impostors with native Rust `Painter` parity, analytic `[hkl]` crystallographic cross-section slicing, 27-image skewed triclinic MIC and supercells, real-time `O(N)` Wigner–Seitz defect occupancy and Stukowski adaptive CNA phase classification, **X-Ray Bulk** + 3D Marching-Tetrahedra `CALM γ` and `Li+` percolation glass isosurfaces, 8 scientific colormaps, `2`/`3`/`4`-atom MIC metrology + live $g(r)$ RDF, `120 Hz` Hermite playback, and `4× MSAA` PNG / `60 fps WebM` / `.extxyz` / `POSCAR` studio export.
