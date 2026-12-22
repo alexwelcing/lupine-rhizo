@@ -472,6 +472,16 @@ fn sample(verdict: Verdict) -> Cell {
     }
 }
 
+/// Only a stiffness differs from one direction to the next, and only it can fail outright.
+fn has_directions(property: &Property) -> bool {
+    atlas()
+        .predictions
+        .values()
+        .flat_map(|m| m.values())
+        .filter_map(|p| p.get(&property.key)?.own.as_ref())
+        .any(|r| r.profile.is_some())
+}
+
 fn key(s: State) -> AnyElement {
     dynamic(move || {
         let property = s.property();
@@ -491,10 +501,12 @@ fn key(s: State) -> AnyElement {
                     move |p| disc(p, &sample(Verdict::Error(0.3)), 10.0, 10.0, 6.0),
                     property.high.clone(),
                 ))
-                .child(key_item(
-                    move |p| disc(p, &sample(Verdict::FallsApart), 10.0, 10.0, 7.0),
-                    "crystal falls apart",
-                ))
+                .children(has_directions(property).then(|| {
+                    key_item(
+                        move |p| disc(p, &sample(Verdict::FallsApart), 10.0, 10.0, 7.0),
+                        "crystal falls apart",
+                    )
+                }))
                 .child(key_item(
                     move |p| {
                         disc(
@@ -684,6 +696,11 @@ fn parts(s: State) -> CanvasView {
 }
 
 fn small(name: &str) -> String {
+    match name {
+        "L" => return "along".into(),
+        "T" => return "across".into(),
+        _ => {}
+    }
     let mut out = String::new();
     for c in name.chars() {
         match c.to_digit(10) {
@@ -1042,19 +1059,22 @@ fn two_yardsticks(s: State) -> View {
 }
 
 /// How to read a disc, until the reader has had enough of it.
-fn reading(desk: Desk) -> View {
-    let open = desk.geometry_guide_open;
+fn reading(s: State) -> View {
+    let open = s.desk.geometry_guide_open;
     view()
         .items_start()
         .gap(px(2.0))
         .min_w(px(0.0))
-        .child(when(move || open.get(), || {
+        .child(dynamic(move || {
+            let directional = has_directions(s.property());
+            open.get().then(|| {
             body(
-                "The thin ring marks no error. Where the shape bulges past it the model is too high along that direction, where it falls short too low. Up is [001], right is [110]; for titanium up is c, right is a.",
+                if directional { "The thin ring marks no error. Where the shape bulges past it the model is too high along that direction, where it falls short too low. Up is [001], right is [110]; for titanium up is c, right is a." } else { "The thin ring marks no error. A disc larger than its ring is too high, a smaller one too low, by as much as it differs." },
                 12.2,
                 MUTED,
             )
             .min_w(px(0.0))
+            })
         }))
         .child(dynamic(move || {
             let label = if open.get() { "Got it" } else { "How to read a disc" };
@@ -1074,7 +1094,7 @@ pub fn view_of(desk: Desk, stacked: bool) -> View {
                 .gap(px(12.0))
                 .child(key(s))
                 .child(matrix(s))
-                .child(reading(desk)),
+                .child(reading(s)),
         )
         .child(dynamic(move || {
             (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element())
