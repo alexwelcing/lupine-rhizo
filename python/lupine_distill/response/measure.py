@@ -34,12 +34,15 @@ class Settled:
     max_force: float
     steps: int
     extra: dict = field(default_factory=dict)
+    hessian: np.ndarray | None = None  # along the free directions only, in eV
 
 
-def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delta=0.006) -> Settled:
+def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delta=0.006, hessian=None) -> Settled:
     """Find the stationary point without lowering the crystal's symmetry.
 
     Newton steps in the symmetry-invariant subspace only: one number for a cubic metal, two for hcp.
+    ``hessian`` from a cheaper setting saves the side steps: it only steers the search, and the
+    crystal is still judged at rest by its own stress and forces.
     """
     for step in range(max_steps):
         reps = sym.representation(atoms)
@@ -56,8 +59,9 @@ def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delt
         k = free.shape[1]
         moves = [np.zeros(6 + 3 * n)]
         scale = [delta if np.abs(v[:6]).max() > 1e-8 else 0.01 for v in free.T]
-        for i in range(k):
-            moves += [free[:, i] * scale[i], -free[:, i] * scale[i]]
+        if hessian is None:
+            for i in range(k):
+                moves += [free[:, i] * scale[i], -free[:, i] * scale[i]]
         structures = [perturb(atoms, m) for m in moves]
         points = surface.evaluate_many(structures)
         grads = np.array([free.T @ gradient(s, p) for s, p in zip(structures, points)])
@@ -69,6 +73,8 @@ def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delt
             back = np.linalg.solve(stretch, tau)
             g = np.concatenate([sym.kelvin_vector((back + back.T) / 2), g[6:]])
             grads[j] = free.T @ g
+        if hessian is None:
+            curve = np.array([(grads[1 + 2 * i] - grads[2 + 2 * i]) / (2 * scale[i]) for i in range(k)]).T
         pressure = float(np.trace(points[0].stress) / 3)
         # Judge rest only along directions symmetry leaves free. What a symmetric crystal should not
         # show at all (a model that is not rotation-exact does) is reported, not chased.
@@ -78,10 +84,10 @@ def settle(atoms, surface, pressure_tol=0.02, force_tol=1e-3, max_steps=12, delt
         if stress_left < pressure_tol and force_left < force_tol:
             rest = gradient(atoms, points[0]) - pull
             extra = dict(points[0].extra, forbidden_stress_gpa=float(np.abs(rest[:6]).max() / atoms.get_volume() * EV_A3_TO_GPA))
-            return Settled(atoms, points[0].energy, pressure, force_left, step, extra)
-        hessian = np.array([(grads[1 + 2 * i] - grads[2 + 2 * i]) / (2 * scale[i]) for i in range(k)]).T
-        hessian = (hessian + hessian.T) / 2
-        values, vectors = np.linalg.eigh(hessian)
+            return Settled(atoms, points[0].energy, pressure, force_left, step, extra,
+                           hessian if hessian is not None else free @ curve @ free.T)
+        known = curve if hessian is None else free.T @ hessian @ free
+        values, vectors = np.linalg.eigh((known + known.T) / 2)
         values = np.maximum(np.abs(values), 1e-3 * np.abs(values).max())
         move = -vectors @ ((vectors.T @ grads[0]) / values)
         full = free @ move

@@ -43,6 +43,8 @@ class Literature:
         self.other = json.loads(other.read_text()) if other.is_file() else []
 
         self.all_electron = {r["material"]: r for r in json.loads((folder / "all_electron_pbe.json").read_text())["rows"]}
+        shear = folder / "all_electron_shear.json"
+        self.shear = {r["material"]: r["stiffness_gpa"] for r in json.loads(shear.read_text())["rows"]} if shear.is_file() else {}
 
     def stiffness(self, material, level):
         """Every published set at this level, as {component: value} dictionaries."""
@@ -191,6 +193,7 @@ def reference(prop, material, needs, dft, lit):
         if vals:
             out["experiment"] = dict(values=vals, spread=spread, settled=True, source=src, note="neutron or light scattering")
 
+    mesh_shift = {}
     for xc, rows in measured(dft, material, needs).items():
         if needs == "cell+rival":
             # Only meshes at which both shapes were run, so that the two energies share their settings.
@@ -204,8 +207,16 @@ def reference(prop, material, needs, dft, lit):
         if len(rows) > 1:
             other = prop.read(pose(rows[1][1]), rows[1][1])
             spread = {k: abs(value[k] - other.get(k, np.nan)) for k in value}
-        elif min(best["config"]["grid"]) == 1 or best["config"]["degauss"] == 0 or material == "Ti":
-            spread = {k: 0.02 * abs(v) for k, v in value.items()}  # gap or hcp cell: one mesh, checked against print only
+            mesh_shift = {k: spread[k] / max(abs(value[k]), 1e-9) for k in value}
+        elif xc == "r2SCAN" and mesh_shift:
+            # Mesh error comes from the shape of the Fermi surface, which the two functionals nearly share.
+            spread = {k: mesh_shift.get(k, np.nan) * abs(v) for k, v in value.items()}
+        checked = lit.shear.get(material) if xc == "PBE" and prop.key == "stiffness" else None
+        if checked:
+            # The two codes' gap in C' and C44 is an error of the pseudopotential; the bulk part is checked separately.
+            gap = {k: abs(checked["espresso"][k] - checked["elk"][k]) for k in ("C'", "C44")}
+            gap = {"C11": gap["C'"] * 4 / 3, "C12": gap["C'"] * 2 / 3, "C44": gap["C44"]}
+            spread = None if spread is None else {k: max(v, gap[k]) for k, v in spread.items()}
         published = [s for s, _, _ in lit.stiffness(material, xc)] if prop.key == "stiffness" else []
         if prop.key == "bulk":
             published = [{"B": b} for b in lit.bulk(material, xc)]
@@ -223,8 +234,14 @@ def reference(prop, material, needs, dft, lit):
             ok = False
             per = moment / len(best["symbols"]) if moment else None
             reasons.insert(0, "r²SCAN over-magnetises chromium" + (f" ({per:.1f} µB per atom; about 0.5 measured)" if per else ""))
-        out[xc] = dict(values=value, spread=spread or {}, settled=ok, source=f"Quantum ESPRESSO, SG15, {level} mesh {'×'.join(map(str, best['config']['grid']))}",
-                       note="; ".join(reasons) if reasons else ("agrees with all-electron codes" if exact else "agrees with published values" if published else "converged; nothing published to compare"))
+        if xc == "r2SCAN" and len(rows) == 1 and mesh_shift:
+            borrowed = "; mesh error taken from PBE"
+        else:
+            borrowed = ""
+        out[xc] = dict(values=value, spread=spread or {}, settled=ok, source=f"Quantum ESPRESSO, {dict(sg15='SG15', dojo='PseudoDojo')[best['config']['pseudo']]} potentials, {'×'.join(map(str, best['config']['grid']))} mesh",
+                       note="; ".join(reasons) if reasons else ("agrees with all-electron codes" if exact else "agrees with published values" if published else "converged; nothing published to compare") + borrowed)
+        if checked:
+            out[xc]["note"] += f"; an all-electron code moves C44 by {gap['C44']:.1f} GPa and C11 by {gap['C11']:.1f}"
         out[xc].update(face(prop, structure_of(material), best, value))
         if len(rows) > 1 and out[xc]["headline"]:
             out[xc]["headline_spread"] = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])

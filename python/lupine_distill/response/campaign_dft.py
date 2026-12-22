@@ -40,29 +40,51 @@ def record(job, setting, settled, curve, surface) -> dict:
         symmetry_error=curve.symmetry_error, evaluations=curve.evaluations)
 
 
+def _from_record(atoms, old):
+    atoms = atoms.copy()
+    atoms.set_cell(old["cell"], scale_atoms=True)
+    atoms.set_scaled_positions(old["scaled"])
+    h = np.array(old.get("hessian") or np.zeros((6, 6)))
+    return atoms, h if np.abs(h[:6, :6]).max() > 0 else None
+
+
+def _from_small_cell(atoms, old):
+    """A doubled cell rests at the volume of the small one, and answers pressure just as it does."""
+    atoms = atoms.copy()
+    n = len(atoms)
+    atoms.set_cell(np.asarray(atoms.cell) * (old["volume"] / len(old["symbols"]) * n / atoms.get_volume()) ** (1 / 3), scale_atoms=True)
+    w = symmetry.KELVIN_WEIGHT
+    h = np.zeros((6 + 3 * n,) * 2)
+    h[:6, :6] = np.array(old["stiffness_gpa"]) * np.outer(w, w) * atoms.get_volume() / measure.EV_A3_TO_GPA
+    return atoms, h
+
+
 def run(job, home, out, cores):
     name = "-".join(str(job[k]) for k in ("material", "magnetic", "tag") if job.get(k))
     atoms = crystal(job["material"], job.get("magnetic", "none"), job.get("cell", "primitive"))
-    settled = None
-    for i, s in enumerate(job["settings"]):
+    guess = None
+    start = out / f"{name}-PBE-coarse.json"
+    if start.is_file():  # any other setting is a small correction to this one
+        atoms, guess = _from_record(atoms, json.loads(start.read_text()))
+    for s in job["settings"]:
         path = out / f"{name}-{s['name']}.json"
         if path.is_file():
-            old = json.loads(path.read_text())
-            atoms = atoms.copy()
-            atoms.set_cell(old["cell"], scale_atoms=True)
-            atoms.set_scaled_positions(old["scaled"])
+            atoms, guess = _from_record(atoms, json.loads(path.read_text()))
             continue
+        small = out / f"{job['material']}-{job.get('magnetic', 'none')}-{s['name']}.json"
+        if job.get("cell") == "zone-boundary" and small.is_file():
+            atoms, guess = _from_small_cell(atoms, json.loads(small.read_text()))
         t = time.time()
         surf = EspressoSurface(home, out / "points", cores, xc=s["xc"], pseudo=s["pseudo"], ecut=s["ecut"],
                                grid=s.get("grid") or grid_for(atoms, s["spacing"]), degauss=s["degauss"],
                                procs=s.get("procs", 4), beta=s.get("beta", 0.4))
-        settled = measure.settle(atoms, surf, pressure_tol=s.get("pressure_tol", 0.1))
-        atoms = settled.atoms
+        settled = measure.settle(atoms, surf, pressure_tol=s.get("pressure_tol", 0.1), hessian=guess)
+        atoms, guess = settled.atoms, settled.hessian
         if job.get("rest_only"):
             row = dict(material=job["material"], magnetic=job.get("magnetic", "none"), code="espresso", setting=s,
                        config=surf.cfg, cell=np.asarray(atoms.cell).tolist(), scaled=atoms.get_scaled_positions().tolist(),
                        symbols=atoms.get_chemical_symbols(), volume=atoms.get_volume(), energy=settled.energy,
-                       pressure_gpa=settled.pressure_gpa, state=settled.extra)
+                       pressure_gpa=settled.pressure_gpa, state=settled.extra, hessian=settled.hessian.tolist())
             path.write_text(json.dumps(row))
             print(f"DONE {name} {s['name']} V={atoms.get_volume():.3f} E={settled.energy:.5f} m={settled.extra.get('absolute_moment')}", flush=True)
             continue

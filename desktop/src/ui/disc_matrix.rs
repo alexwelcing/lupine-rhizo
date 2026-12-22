@@ -714,7 +714,16 @@ fn small(name: &str) -> String {
 }
 
 fn number(v: f64) -> String {
-    let places = if v.abs() < 20.0 { 2 } else { 0 };
+    beside(v, v)
+}
+
+/// `v` with as many decimals as suit `scale`, so that a value and its uncertainty line up.
+fn beside(v: f64, scale: f64) -> String {
+    let places = match scale.abs() {
+        x if x < 20.0 => 2,
+        x if x < 100.0 => 1,
+        _ => 0,
+    };
     format!("{v:.places$}").replace('-', "−")
 }
 
@@ -762,9 +771,13 @@ fn table(s: State) -> AnyElement {
                     let near = c.split.total.abs() <= c.spread.max(0.05 * c.reference.abs());
                     line_of(
                         small(&c.name),
-                        number(c.value),
+                        beside(c.value, c.reference),
                         if c.spread > 0.0 {
-                            format!("{} ± {}", number(c.reference), number(c.spread))
+                            format!(
+                                "{} ± {}",
+                                number(c.reference),
+                                beside(c.spread, c.reference)
+                            )
                         } else {
                             number(c.reference)
                         },
@@ -837,7 +850,7 @@ fn six_by_six(s: State) -> AnyElement {
                                 let dark = settled && e.abs() > 0.24;
                                 p = words(
                                     p,
-                                    &number(a.round()).replace(".00", ""),
+                                    &format!("{a:.0}").replace('-', "−"),
                                     x + step / 2.0,
                                     y + step / 2.0,
                                     Align::Center,
@@ -906,7 +919,7 @@ fn footing(s: State) -> AnyElement {
     })
 }
 
-fn panel(s: State) -> View {
+fn panel(s: State, stacked: bool) -> View {
     surface()
         .p(px(18.0))
         .gap(px(13.0))
@@ -940,9 +953,27 @@ fn panel(s: State) -> View {
         )
         .child(body(move || why(s), 15.0, INK).min_w(px(0.0)))
         .child(parts(s))
-        .child(rose(s))
-        .child(table(s))
-        .child(six_by_six(s))
+        .child(if stacked {
+            row()
+                .flex_wrap()
+                .items_start()
+                .gap(px(34.0))
+                .child(
+                    view()
+                        .w(px(360.0))
+                        .gap(px(13.0))
+                        .child(rose(s))
+                        .child(table(s)),
+                )
+                .child(six_by_six(s))
+        } else {
+            view()
+                .gap(px(13.0))
+                .min_w(px(0.0))
+                .child(rose(s))
+                .child(table(s))
+                .child(six_by_six(s))
+        })
         .child(line())
         .child(footing(s))
 }
@@ -1032,7 +1063,7 @@ fn two_yardsticks(s: State) -> View {
                         .fill();
                     p = words(
                         p,
-                        &format!("{} → {}", number(*e), number(*f)),
+                        &format!("{} → {}", beside(*e, top), beside(*f, top)),
                         left + room + 110.0,
                         y,
                         Align::Right,
@@ -1082,39 +1113,62 @@ fn reading(s: State) -> View {
         }))
 }
 
+/// In a narrow window the reasons sit below the matrix, so the chosen cell is answered above it too.
+fn answer(s: State) -> View {
+    view()
+        .gap(px(2.0))
+        .min_w(px(0.0))
+        .child(
+            strong(
+                move || format!("{} in {}", s.material().label, s.model().label),
+                16.0,
+                INK,
+            )
+            .min_w(px(0.0)),
+        )
+        .child(body(move || why(s), 13.6, INK).min_w(px(0.0)))
+}
+
 /// The matrix, the reason panel beside or below it, and the re-referencing comparison.
 pub fn view_of(desk: Desk, stacked: bool) -> View {
     let s = State::new(desk);
-    let left = view()
-        .gap(px(14.0))
-        .min_w(px(0.0))
-        .child(
-            surface()
-                .p(px(16.0))
-                .gap(px(12.0))
-                .child(key(s))
-                .child(matrix(s))
-                .child(reading(s)),
+    let discs = surface()
+        .p(px(16.0))
+        .gap(px(12.0))
+        .when(stacked, |v| v.child(answer(s)).child(line()))
+        .child(key(s))
+        .child(matrix(s))
+        .child(reading(s));
+    let yardsticks =
+        dynamic(move || (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element()));
+    let stage = dynamic(move || {
+        let known = desk
+            .geometry_study
+            .with(|g| g.index_of_element(&s.material().key).is_some());
+        known.then(|| molecule::geometry_shear_stage(desk, desk.molecule_ui).into_element())
+    });
+    let column = || view().gap(px(14.0)).min_w(px(0.0));
+    let page = column().child(choices(s));
+    if stacked {
+        page.child(discs)
+            .child(panel(s, true))
+            .child(yardsticks)
+            .child(stage)
+    } else {
+        page.child(
+            view()
+                .gap(px(14.0))
+                .min_w(px(0.0))
+                .flex_row()
+                .items_start()
+                .child(column().flex_1().child(discs).child(yardsticks))
+                .child(
+                    column()
+                        .w(px(372.0))
+                        .flex_none()
+                        .child(panel(s, false))
+                        .child(stage),
+                ),
         )
-        .child(dynamic(move || {
-            (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element())
-        }));
-    let right = view()
-        .gap(px(14.0))
-        .min_w(px(0.0))
-        .child(panel(s))
-        .child(dynamic(move || {
-            let known = desk
-                .geometry_study
-                .with(|g| g.index_of_element(&s.material().key).is_some());
-            known.then(|| molecule::geometry_shear_stage(desk, desk.molecule_ui).into_element())
-        }));
-    view().gap(px(14.0)).min_w(px(0.0)).child(choices(s)).child(
-        view()
-            .gap(px(14.0))
-            .min_w(px(0.0))
-            .when(!stacked, |v| v.flex_row().items_start())
-            .child(left.when(!stacked, |v| v.flex_1()))
-            .child(right.when(!stacked, |v| v.w(px(372.0)).flex_none())),
-    )
+    }
 }

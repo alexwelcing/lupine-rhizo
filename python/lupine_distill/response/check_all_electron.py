@@ -25,10 +25,10 @@ from .espresso import BOHR, Cores, EspressoSurface
 HARTREE = 27.211386245988
 RADIUS = dict(Al=2.4, Cu=2.2, Ag=2.45, Au=2.5, Pt=2.4, Pd=2.4, V=2.25, Nb=2.4, Mo=2.35, Ta=2.4, W=2.4, Pb=2.8)
 CUTOFF = dict(Al=80, Cu=100, Ag=60, Au=80, Pt=80, Pd=100, V=80, Nb=80, Mo=60, Ta=60, W=60, Pb=60)
-MESH, DEGAUSS_RY, D = 20, 0.01, 0.02
+MESH, DEGAUSS_RY = 20, 0.01
 
 
-def shapes(name):
+def shapes(name, D):
     """The crystal at rest, and under the two volume-keeping shears of a cubic crystal."""
     rest = crystal(name)
     z = 1 / (1 - D * D)
@@ -39,7 +39,7 @@ def shapes(name):
         yield label, atoms
 
 
-def elk(name, atoms, work: Path, species: str, threads: int) -> float:
+def elk(name, atoms, work: Path, species: str, threads: int, rgkmax: float) -> float:
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     cell = "\n".join("  " + " ".join(f"{v / BOHR:.12f}" for v in row) for row in np.asarray(atoms.cell))
@@ -68,10 +68,10 @@ rmtall
   {RADIUS[name]}
 
 rgkmax
-  8.5
+  {rgkmax}
 
 gmaxvr
-  18.0
+  {2.12 * rgkmax:.2f}
 
 lmaxapw
   10
@@ -113,6 +113,9 @@ def main():
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--species", default="/usr/share/elk-lapw/species")
+    p.add_argument("--strain", type=float, default=0.02)
+    p.add_argument("--rgkmax", type=float, default=8.5)
+    p.add_argument("--ecut", type=float)
     p.add_argument("--cores", type=int, default=12)
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -122,21 +125,21 @@ def main():
         path = a.out / f"{name}.json"
         if path.is_file():
             return
-        qe = EspressoSurface(a.home, a.out / "points", cores, xc="PBE", pseudo="sg15", ecut=CUTOFF[name],
+        qe = EspressoSurface(a.home, a.out / "points", cores, xc="PBE", pseudo="sg15", ecut=a.ecut or CUTOFF[name],
                              grid=(MESH,) * 3, degauss=DEGAUSS_RY, smearing="fd", procs=4)
         energy = dict(espresso={}, elk={})
-        for label, atoms in shapes(name):
+        for label, atoms in shapes(name, a.strain):
             energy["espresso"][label] = qe.one(atoms).energy
             cores.take(4)
             try:
-                energy["elk"][label] = elk(name, atoms, a.out / "work" / f"{name}-{label.strip(chr(39))}", a.species, 4)
+                energy["elk"][label] = elk(name, atoms, a.out / "work" / f"{name}-{label.strip(chr(39))}", a.species, 4, a.rgkmax)
             finally:
                 cores.give(4)
         volume = crystal(name).get_volume()
-        c = {code: {k: (e[k] - e["rest"]) / (2 * D * D * volume) * 160.21766208 for k in ("C'", "C44")}
+        c = {code: {k: (e[k] - e["rest"]) / (2 * a.strain**2 * volume) * 160.21766208 for k in ("C'", "C44")}
              for code, e in energy.items()}
         path.write_text(json.dumps(dict(material=name, structure="fcc" if name in FCC else "bcc", mesh=MESH,
-                                        fermi_ry=DEGAUSS_RY, strain=D, energies_ev=energy, stiffness_gpa=c)))
+                                        fermi_ry=DEGAUSS_RY, strain=a.strain, rgkmax=a.rgkmax, ecut=a.ecut or CUTOFF[name], energies_ev=energy, stiffness_gpa=c)))
         print("DONE", name, {k: {x: round(float(v), 1) for x, v in s.items()} for k, s in c.items()}, flush=True)
 
     with ThreadPoolExecutor(max(1, a.cores // 4)) as pool:
