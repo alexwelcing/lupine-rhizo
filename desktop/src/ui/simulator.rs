@@ -1,6 +1,6 @@
 //! Pure-Rust Bring-Your-Own-Experiment Lab Workbench, Universal `lupinectl` Simulator Guard,
 //! In-Flight `i-PI` Socket Pre-Commit Guard, Side-by-Side Comparison Bench, & 4D Observatory
-//! — `GOHOME` Architectural Monograph & Mullion Edition (`Lupine Desktop v1.0.0`).
+//! — `GOHOME` Architectural Atrium & Mullion Edition (`Lupine Desktop v1.1.0`).
 
 use super::*;
 use crate::{
@@ -11,7 +11,10 @@ use crate::{
         bundled_open_weights_epistemic_study, lammps_attach_snippet, torchsim_attach_snippet,
     },
 };
-use nsh_core::element::input;
+use nsh_core::{
+    canvas::{CanvasTextAlign, CanvasTextBaseline},
+    element::input,
+};
 
 fn fmt_metric(v: f64) -> String {
     let s = if v == 0.0 {
@@ -415,6 +418,7 @@ fn open_weights_switchboard_drawer(desk: Desk) -> AnyElement {
     })
 }
 
+#[allow(dead_code)]
 fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: bool) -> View {
     let (fast_s, esc_s, fast_pct) = comp.pareto_step_split();
     let peak_ood = comp.peak_calm_or_ood_score();
@@ -610,6 +614,7 @@ fn epistemic_decomposition_card(desk: Desk, comp: &SimulatorComparison, narrow: 
         )
 }
 
+#[allow(dead_code)]
 fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
     let ptx = comp.ptx_proof_audit();
     let sha_short = &ptx.manifest_sha256[..ptx.manifest_sha256.len().min(12)];
@@ -739,6 +744,7 @@ fn ptx_proof_ledger_card(comp: &SimulatorComparison, narrow: bool) -> View {
         .child(cards_row)
 }
 
+#[allow(dead_code)]
 fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
     let p = &comp.doc.passive_run;
     let a = &comp.doc.active_run;
@@ -1049,6 +1055,7 @@ fn impact_banner(comp: &SimulatorComparison, narrow: bool) -> View {
         }))
 }
 
+#[allow(dead_code)]
 fn kv_pair(k: &'static str, passive_v: String, active_v: String) -> View {
     row()
         .w_full()
@@ -1116,6 +1123,7 @@ fn intervention_card(desk: Desk, iv: SimulatorIntervention, selected_step: usize
     .child(body(format!("Action: {}", iv.action_taken), 12.0, MUTED).min_w(px(0.0)))
 }
 
+#[allow(dead_code)]
 fn step_inspector(desk: Desk, comp: &SimulatorComparison, step: usize) -> View {
     let clamped = step.min(comp.max_steps());
     let pf = comp.passive_frame_at_or_before(clamped);
@@ -1754,42 +1762,40 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
         } else {
             "Kinematic force proxy"
         };
-        let mut stride_row = row().flex_wrap().items_center().gap(px(6.5)).min_w(px(0.0));
-        stride_row = stride_row.child(
-            view()
-                .bg(PANEL)
-                .border_1()
-                .border_color(BORDER)
-                .rounded(px(0.0))
-                .px(px(8.5))
-                .py(px(3.0))
-                .min_w(px(0.0))
-                .child(
-                    strong(
-                        format!(
-                            "FP32 ULP @ E_tot: {:.3} meV · {} · {}",
-                            meta.fp32_ulp_at_etot_mev, energy_lbl, force_lbl
-                        ),
-                        11.2,
-                        INK,
-                    )
-                    .font_family("monospace")
-                    .min_w(px(0.0)),
-                ),
-        );
+        let mut stride_col = view().w_full().min_w(px(0.0)).gap(px(4.0));
         for chk in &meta.int64_stride_checks {
             let txt = if chk.overflows_int32 {
                 format!(
-                    "⚠ {} overflows int32 (> {} atoms → int64 required)",
+                    "⚠ {} overflows int32 (> {} atoms → int64)",
                     chk.model_family, chk.int32_atom_ceiling
                 )
             } else {
                 format!(
-                    "{} int32 safe (≤ {} atoms)",
+                    "✓ {} int32 safe (≤ {} atoms)",
                     chk.model_family, chk.int32_atom_ceiling
                 )
             };
-            stride_row = stride_row.child(arch_stamp(txt, !chk.overflows_int32));
+            let (bg, border, fg) = if chk.overflows_int32 {
+                (PEACH, RUST, RUST)
+            } else {
+                (SAGE_WASH, SAGE, SAGE)
+            };
+            stride_col = stride_col.child(
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .px(px(7.0))
+                    .py(px(3.0))
+                    .child(
+                        strong(txt, 10.6, fg)
+                            .font_family("monospace")
+                            .whitespace_normal()
+                            .min_w(px(0.0)),
+                    ),
+            );
         }
 
         Some(
@@ -1803,62 +1809,63 @@ fn active_byo_banner(desk: Desk) -> AnyElement {
                 .border_l_color(TEAL)
                 .rounded(px(0.0))
                 .overflow_hidden()
-                .p(px(14.0))
-                .gap(px(8.5))
+                .p(px(12.0))
+                .gap(px(6.5))
                 .selectable(true)
-                .child(
-                    row()
-                        .justify_between()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(caption(
-                            format!(
-                                "QUALIFIED LAB SPECIMEN · {} · {} ATOMS ({})",
-                                meta.format_label.to_uppercase(),
-                                comp.doc.atom_count,
-                                comp.doc.system_formula
-                            ),
-                            TEAL,
-                        ))
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .min_w(px(0.0))
-                                .gap(px(7.0))
-                                .child(action(
-                                    "Save .lupine.json receipt",
-                                    true,
-                                    Some(Glyph::Save),
-                                    move || desk.save(),
-                                ))
-                                .child(action(
-                                    "Save .lptraj 3D archive",
-                                    false,
-                                    Some(Glyph::Save),
-                                    move || desk.save_active_on_site_lptraj(),
-                                ))
-                                .child(action(
-                                    "Copy tailored lupinectl",
-                                    false,
-                                    Some(Glyph::UpRight),
-                                    move || desk.copy_recommended_byo_command(),
-                                )),
-                        ),
-                )
+                .child(caption("QUALIFIED LAB SPECIMEN", TEAL).min_w(px(0.0)))
+                .child(datum_cell(
+                    "FORMAT & COMPOSITION",
+                    format!(
+                        "{} · {} atoms ({})",
+                        meta.format_label, comp.doc.atom_count, comp.doc.system_formula
+                    ),
+                    false,
+                ))
                 .child(
                     strong(
                         format!("{} — {}", meta.filename, meta.diagnosis_headline),
-                        13.2,
+                        12.0,
                         INK,
                     )
+                    .whitespace_normal()
                     .min_w(px(0.0)),
                 )
-                .child(stride_row),
+                .child(datum_cell(
+                    "FP32 ULP & CHANNELS",
+                    format!(
+                        "{:.3} meV @ E_tot · {energy_lbl} · {force_lbl}",
+                        meta.fp32_ulp_at_etot_mev
+                    ),
+                    true,
+                ))
+                .child(stride_col)
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex_wrap()
+                        .gap(px(5.0))
+                        .child(action("Save receipt", true, Some(Glyph::Save), move || {
+                            desk.save()
+                        }))
+                        .child(action(
+                            "Save .lptraj",
+                            false,
+                            Some(Glyph::Save),
+                            move || desk.save_active_on_site_lptraj(),
+                        ))
+                        .child(action(
+                            "Copy lupinectl",
+                            false,
+                            Some(Glyph::UpRight),
+                            move || desk.copy_recommended_byo_command(),
+                        )),
+                ),
         )
     })
 }
 
+#[allow(dead_code)]
 fn reference_examples_bar(desk: Desk) -> View {
     surface()
         .px(px(16.0))
@@ -1989,6 +1996,7 @@ fn reference_examples_bar(desk: Desk) -> View {
         }))
 }
 
+#[allow(dead_code)]
 pub fn page(desk: Desk, narrow: bool) -> View {
     let stack_stage = narrow || window().width.0 < 1220.0;
 
@@ -2168,4 +2176,794 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                         ),
                 ),
         )
+}
+
+// ─── Lupine v1.1.0 Full-Viewport Atrium Drawers, Flush Spark-Trace & Marginalia ────────
+
+/// On-demand slide-down drawer (`0px` on boot) anchored beneath Zone 2 for switching
+/// across the 8 bundled trajectories and 10 open-weights foundation models.
+pub fn specimens_slide_drawer(desk: Desk) -> AnyElement {
+    dynamic(move || {
+        if !desk.simulator_presets_open.get() {
+            return None;
+        }
+        let sw_open = desk.simulator_switchboard_open.get();
+        let inner = view()
+            .w_full()
+            .min_w(px(0.0))
+            .px(px(16.0))
+            .py(px(10.0))
+            .gap(px(8.0))
+            .child(
+                row()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(caption("SPECIMEN CATALOG & OPEN-WEIGHTS SWITCHBOARD", TEAL))
+                    .child(
+                        row()
+                            .gap(px(6.0))
+                            .flex_wrap()
+                            .min_w(px(0.0))
+                            .child(switch(
+                                "Open-weights models (10)",
+                                move || desk.simulator_switchboard_open.get(),
+                                move || {
+                                    desk.simulator_switchboard_open.update(|v| {
+                                        *v = !*v;
+                                    });
+                                },
+                                false,
+                            ))
+                            .child((!cfg!(target_arch = "wasm32")).then(|| {
+                                action(
+                                    "Run preset in local LAMMPS",
+                                    false,
+                                    Some(Glyph::Play),
+                                    move || desk.run_live_local_lammps_side_by_side(),
+                                )
+                                .disabled(move || desk.simulator_lammps_busy.get())
+                            }))
+                            .child(action(
+                                "Copy preset CLI",
+                                false,
+                                Some(Glyph::Save),
+                                move || desk.copy_active_preset_cli_command(),
+                            ))
+                            .child(symbol("Close specimens drawer", Glyph::Close, move || {
+                                desk.simulator_presets_open.set(false)
+                            })),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(caption("TORCHSIM + GRACE / MACE:", MUTED))
+                    .children(LiteraturePreset::TORCHSIM.map(|preset| {
+                        switch(
+                            preset.chip_label(),
+                            move || {
+                                desk.simulator_comparison.with(|c| {
+                                    c.source_kind == SimulatorSourceKind::BundledPreset(preset)
+                                })
+                            },
+                            move || desk.load_literature_preset(preset),
+                            false,
+                        )
+                    })),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(caption("PURE-RUST LAMMPS SIDECAR:", MUTED))
+                    .children(LiteraturePreset::LAMMPS.map(|preset| {
+                        switch(
+                            preset.chip_label(),
+                            move || {
+                                desk.simulator_comparison.with(|c| {
+                                    c.source_kind == SimulatorSourceKind::BundledPreset(preset)
+                                })
+                            },
+                            move || desk.load_literature_preset(preset),
+                            false,
+                        )
+                    })),
+            )
+            .child(open_weights_switchboard_drawer(desk));
+
+        Some(if sw_open {
+            view()
+                .flex_none()
+                .w_full()
+                .min_w(px(0.0))
+                .h(px(280.0))
+                .bg(PANEL)
+                .border_b_1()
+                .border_color(BORDER)
+                .overflow_hidden()
+                .child(scroll().flex_1().min_h(px(0.0)).w_full().child(inner))
+        } else {
+            view()
+                .flex_none()
+                .w_full()
+                .min_w(px(0.0))
+                .bg(PANEL)
+                .border_b_1()
+                .border_color(BORDER)
+                .child(inner)
+        })
+    })
+}
+
+/// On-demand slide-down drawer (`0px` on boot) housing the 3-bay Maison-de-Verre
+/// `BYOE Drop`, `lupinectl` / `In-flight i-PI socket` protocol builder, and loopback `127.0.0.1` stream.
+pub fn byo_slide_drawer(desk: Desk, narrow: bool) -> AnyElement {
+    dynamic(move || {
+        if !desk.byo_drawer_open.get() {
+            return None;
+        }
+        Some(
+            view()
+                .flex_none()
+                .w_full()
+                .min_w(px(0.0))
+                .h(px(300.0))
+                .bg(PAPER_WASH)
+                .border_b_1()
+                .border_color(TEAL)
+                .overflow_hidden()
+                .child(
+                    scroll().flex_1().min_h(px(0.0)).w_full().child(
+                        view()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .p(px(12.0))
+                            .gap(px(10.0))
+                            .child(
+                                row()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap(px(8.0))
+                                    .child(caption(
+                                        "INTAKE DRAWER · PURE-RUST BYOE QUALIFICATION & IN-FLIGHT i-PI PRE-COMMIT PROXY",
+                                        TEAL,
+                                    ))
+                                    .child(symbol(
+                                        "Close BYOE & serve-ipi drawer",
+                                        Glyph::Close,
+                                        move || desk.byo_drawer_open.set(false),
+                                    )),
+                            )
+                            .child(byo_lab_workbench_card(desk, narrow))
+                            .child(attach_drawer(desk, narrow)),
+                    ),
+                ),
+        )
+    })
+}
+
+/// `115 px`-tall synchronized dual-arm spark-trace docked flush along the bottom mullion of Zone 3.
+fn atrium_spark_trace(desk: Desk) -> CanvasView {
+    let size_sig = signal((0.0_f32, 0.0_f32));
+    let scrubbing = signal(false);
+
+    let step_at_px = move |x: f32| {
+        let (w, _) = size_sig.get_untracked();
+        let left = 56.0_f32;
+        let right = (w - 14.0).max(left + 12.0);
+        let frac = ((x - left) / (right - left)).clamp(0.0, 1.0);
+        let max_s = desk.simulator_comparison.with_untracked(|c| c.max_steps());
+        let st = ((f64::from(frac) * (max_s as f64)).round() as usize).min(max_s);
+        desk.sim_playing.set(false);
+        desk.selected_sim_step.set(st);
+    };
+
+    canvas(move || {
+        let (w, h) = size_sig.get();
+        let mut p = Painter::new();
+        if w < 100.0 || h < 50.0 {
+            return p;
+        }
+        let metric = desk.simulator_metric.get();
+        let selected_step = desk.selected_sim_step.get();
+
+        desk.simulator_comparison.with(|comp| {
+            let max_step = comp.max_steps().max(1);
+            let log_scale = metric == SimulatorTraceMetric::Primary
+                && comp.doc.primary_metric_key == "f_max_ev_per_a";
+
+            let map_v = |raw: f64| -> f64 {
+                if log_scale {
+                    raw.max(1e-7).log10()
+                } else {
+                    raw
+                }
+            };
+
+            let mut v_min = f64::INFINITY;
+            let mut v_max = f64::NEG_INFINITY;
+            for f in comp
+                .doc
+                .passive_run
+                .frames
+                .iter()
+                .chain(comp.doc.active_run.frames.iter())
+            {
+                let v = map_v(metric.value(comp, f));
+                v_min = v_min.min(v);
+                v_max = v_max.max(v);
+            }
+            if metric == SimulatorTraceMetric::Primary && comp.doc.target_threshold > 0.0 {
+                let tv = map_v(comp.doc.target_threshold);
+                v_min = v_min.min(tv);
+                v_max = v_max.max(tv);
+            }
+            if !v_min.is_finite() || !v_max.is_finite() {
+                v_min = 0.0;
+                v_max = 1.0;
+            }
+            let span = (v_max - v_min).max(1e-6);
+            let y_min = v_min - 0.08 * span;
+            let y_max = v_max + 0.10 * span;
+
+            let left = 56.0_f32;
+            let right = (w - 14.0).max(left + 12.0);
+            let top = 9.0_f32;
+            let bottom = (h - 18.0).max(top + 16.0);
+
+            let x_of = |st: usize| -> f32 {
+                left + (right - left) * ((st.min(max_step) as f32) / (max_step as f32))
+            };
+            let y_of = |raw: f64| -> f32 {
+                let v = map_v(raw);
+                let frac = ((v - y_min) / (y_max - y_min).max(1e-9)).clamp(0.0, 1.0) as f32;
+                bottom - (bottom - top) * frac
+            };
+            let fmt_tick = |mv: f64| -> String {
+                let val = if log_scale { 10.0_f64.powf(mv) } else { mv };
+                if val == 0.0 {
+                    "0".into()
+                } else if val.abs() >= 10.0 {
+                    format!("{val:.1}")
+                } else if val.abs() >= 0.01 {
+                    format!("{val:.3}")
+                } else {
+                    format!("{val:.1e}")
+                }
+            };
+
+            // Horizontal rules (0%, 50%, 100%)
+            for i in 0..=2 {
+                let frac = (i as f64) * 0.5;
+                let mv = y_min + (y_max - y_min) * frac;
+                let py = bottom - (bottom - top) * (frac as f32);
+                p = p
+                    .stroke_color(rgb(0x1e2c3b))
+                    .line_width(1.0)
+                    .begin_path()
+                    .move_to(left, py)
+                    .line_to(right, py)
+                    .stroke()
+                    .font("500 10.5px monospace")
+                    .fill_color(FAINT)
+                    .text_align(CanvasTextAlign::Right)
+                    .text_baseline(CanvasTextBaseline::Middle)
+                    .fill_text(&fmt_tick(mv), left - 7.0, py);
+            }
+
+            // Step ticks
+            for i in 0..=4 {
+                let st = (max_step * i) / 4;
+                let px_x = x_of(st);
+                let align = if i == 0 {
+                    CanvasTextAlign::Left
+                } else if i == 4 {
+                    CanvasTextAlign::Right
+                } else {
+                    CanvasTextAlign::Center
+                };
+                p = p
+                    .font("500 10.2px monospace")
+                    .fill_color(FAINT)
+                    .text_align(align)
+                    .text_baseline(CanvasTextBaseline::Middle)
+                    .fill_text(&format!("s{st}"), px_x, bottom + 10.0);
+            }
+
+            // Target threshold rule
+            if metric == SimulatorTraceMetric::Primary && comp.doc.target_threshold > 0.0 {
+                let ty = y_of(comp.doc.target_threshold);
+                if (top..=bottom).contains(&ty) {
+                    p = p
+                        .stroke_color(LIME.alpha(0.75))
+                        .line_width(1.1)
+                        .begin_path()
+                        .move_to(left, ty)
+                        .line_to(right, ty)
+                        .stroke();
+                }
+            }
+
+            // Passive polyline (APRICOT)
+            if let Some(first) = comp.doc.passive_run.frames.first() {
+                let mut path = p
+                    .stroke_color(APRICOT)
+                    .line_width(1.9)
+                    .begin_path()
+                    .move_to(x_of(first.step), y_of(metric.value(comp, first)));
+                for f in comp.doc.passive_run.frames.iter().skip(1) {
+                    path = path.line_to(x_of(f.step), y_of(metric.value(comp, f)));
+                }
+                p = path.stroke();
+            }
+
+            // Active polyline (AQUA)
+            if let Some(first) = comp.doc.active_run.frames.first() {
+                let mut path = p
+                    .stroke_color(AQUA)
+                    .line_width(2.3)
+                    .begin_path()
+                    .move_to(x_of(first.step), y_of(metric.value(comp, first)));
+                for f in comp.doc.active_run.frames.iter().skip(1) {
+                    path = path.line_to(x_of(f.step), y_of(metric.value(comp, f)));
+                }
+                p = path.stroke();
+            }
+
+            // Active intervention diamond markers
+            for iv in &comp.doc.active_run.interventions {
+                let f = comp.active_frame_at_or_before(iv.step);
+                let ix = x_of(iv.step);
+                let iy = y_of(metric.value(comp, f));
+                p = p
+                    .fill_color(LIME)
+                    .begin_path()
+                    .move_to(ix, iy - 4.8)
+                    .line_to(ix + 4.8, iy)
+                    .line_to(ix, iy + 4.8)
+                    .line_to(ix - 4.8, iy)
+                    .close_path()
+                    .fill();
+            }
+
+            // Synchronized cursor & rings
+            let clamped = selected_step.min(max_step);
+            let cx = x_of(clamped);
+            let pf = comp.passive_frame_at_or_before(clamped);
+            let af = comp.active_frame_at_or_before(clamped);
+            let py_p = y_of(metric.value(comp, pf));
+            let py_a = y_of(metric.value(comp, af));
+            p = p
+                .stroke_color(rgb(0x4a607a))
+                .line_width(1.1)
+                .begin_path()
+                .move_to(cx, top)
+                .line_to(cx, bottom)
+                .stroke();
+            for (cy, col) in [(py_p, APRICOT), (py_a, AQUA)] {
+                p = p
+                    .fill_color(NIGHT)
+                    .begin_path()
+                    .arc(cx, cy, 5.2, 0.0, std::f32::consts::TAU)
+                    .fill()
+                    .fill_color(col)
+                    .begin_path()
+                    .arc(cx, cy, 2.8, 0.0, std::f32::consts::TAU)
+                    .fill()
+                    .stroke_color(ON_NIGHT)
+                    .line_width(1.4)
+                    .begin_path()
+                    .arc(cx, cy, 5.2, 0.0, std::f32::consts::TAU)
+                    .stroke();
+            }
+            p
+        })
+    })
+    .h(px(104.0))
+    .w_full()
+    .min_w(px(0.0))
+    .flex_none()
+    .cursor(Cursor::Crosshair)
+    .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
+    .role(AccessibilityRole::Adjustable)
+    .label("Synchronized 104px dual-arm simulation spark-trace")
+    .on_layout(move |b: &Bounds<Points>| size_sig.set((b.size.width.0, b.size.height.0)))
+    .on_press_down(move |e: &PressEvent| {
+        scrubbing.set(true);
+        step_at_px(e.position.x.0);
+    })
+    .on_mouse_move(move |e: &MouseEvent| {
+        if !scrubbing.get_untracked() {
+            return;
+        }
+        if e.pressed_button.is_none() && e.pressure <= 0.0 {
+            scrubbing.set(false);
+            return;
+        }
+        step_at_px(e.position.x.0);
+    })
+    .on_press_up(move |_: &PressEvent| {
+        scrubbing.set(false);
+    })
+}
+
+/// Full-viewport Atrium **Zone 3** Center Hero Specimen Aperture (`I · OBSERVATORY`):
+/// mounts `<lupi-stage>` 100% above the fold on boot with the `115px` spark-trace flush below.
+pub fn atrium_center_bay(desk: Desk, viewport_locked: bool) -> View {
+    obsidian_surface()
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(8.0))
+        .gap(px(5.0))
+        .when(viewport_locked, |v| {
+            v.flex_1().h_full().min_h(px(0.0)).overflow_hidden()
+        })
+        .child(molecule::observatory_atrium_stage(desk, desk.molecule_ui))
+        .child(view().h(px(1.0)).bg(NIGHT_MULLION).flex_none())
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_none()
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(dynamic(move || {
+                    let comp = desk.simulator_comparison.get();
+                    Some(row().flex_wrap().min_w(px(0.0)).gap(px(4.0)).children(
+                        SimulatorTraceMetric::ALL.map(|m| {
+                            let lbl = m.tab_label(&comp);
+                            switch(
+                                lbl,
+                                move || desk.simulator_metric.get() == m,
+                                move || desk.simulator_metric.set(m),
+                                true,
+                            )
+                        }),
+                    ))
+                }))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .gap(px(10.0))
+                        .child(
+                            row()
+                                .gap(px(4.5))
+                                .child(legend_dot(APRICOT, false))
+                                .child(body("Passive", 11.4, ON_NIGHT)),
+                        )
+                        .child(
+                            row()
+                                .gap(px(4.5))
+                                .child(legend_dot(AQUA, false))
+                                .child(body("With Lupine", 11.4, ON_NIGHT)),
+                        )
+                        .child(
+                            row()
+                                .gap(px(4.5))
+                                .child(legend_dot(LIME, true))
+                                .child(body("Guard", 11.4, ON_NIGHT)),
+                        ),
+                ),
+        )
+        .child(atrium_spark_trace(desk))
+}
+
+/// 2-line stacked `SMALL-CAPS KICKER` above `PASSIVE → ACTIVE` monospace cell (zero horizontal overflow).
+fn atrium_compare_cell(kicker: &'static str, passive_v: String, active_v: String) -> View {
+    view()
+        .w_full()
+        .min_w(px(0.0))
+        .py(px(4.5))
+        .gap(px(1.5))
+        .border_b_1()
+        .border_b_color(LINE)
+        .child(caption(kicker, MUTED).min_w(px(0.0)))
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(
+                    strong(passive_v, 12.2, RUST)
+                        .font_family("monospace")
+                        .tabular_nums()
+                        .min_w(px(0.0)),
+                )
+                .child(body("→", 11.5, MUTED))
+                .child(
+                    strong(active_v, 12.2, TEAL)
+                        .font_family("monospace")
+                        .tabular_nums()
+                        .min_w(px(0.0)),
+                ),
+        )
+}
+
+fn byo_protocol_marginalia_slip(desk: Desk) -> View {
+    surface()
+        .p(px(12.0))
+        .gap(px(7.0))
+        .border_t(px(2.5))
+        .border_t_color(TEAL)
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(caption("BYOE & IN-FLIGHT i-PI PROTOCOL", TEAL))
+                .child(arch_stamp("0 PYTHON · 0 CLOUD COORDS", true)),
+        )
+        .child(
+            body(
+                "Drop any .extxyz, .lammpstrj, POSCAR/OUTCAR, or .lptraj onto this window, or attach lupinectl serve-ipi.",
+                11.8,
+                MUTED,
+            )
+            .whitespace_normal()
+            .min_w(px(0.0)),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .flex_wrap()
+                .gap(px(5.0))
+                .child(action(
+                    "Open file…",
+                    true,
+                    Some(Glyph::Open),
+                    move || desk.open_study(),
+                ))
+                .child(action(
+                    "Try sample .extxyz",
+                    false,
+                    Some(Glyph::Play),
+                    move || desk.load_sample_lab_extxyz(),
+                ))
+                .child(switch(
+                    "In-flight i-PI socket",
+                    move || {
+                        desk.byo_drawer_open.get()
+                            && desk.byo_cli_mode.get() == ByoCliMode::ServeIpi
+                    },
+                    move || {
+                        let already = desk.byo_drawer_open.get_untracked()
+                            && desk.byo_cli_mode.get_untracked() == ByoCliMode::ServeIpi;
+                        desk.byo_cli_mode.set(ByoCliMode::ServeIpi);
+                        desk.byo_drawer_open.set(!already);
+                    },
+                    false,
+                )),
+        )
+}
+
+/// Full-viewport Atrium **Zone 4** Right Architectural Marginalia & Datum Column (`356px` clamped).
+pub fn atrium_right_marginalia(desk: Desk) -> View {
+    view()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(10.0))
+        .child(active_byo_banner(desk))
+        .child(byo_protocol_marginalia_slip(desk))
+        .child(dynamic(move || {
+            let comp = desk.simulator_comparison.get();
+            let step = desk.selected_sim_step.get();
+            let clamped = step.min(comp.max_steps());
+            let pf = comp.passive_frame_at_or_before(clamped);
+            let af = comp.active_frame_at_or_before(clamped);
+            let unit = &comp.doc.primary_metric_unit;
+            let p_prim = SimulatorTraceMetric::Primary.value(&comp, pf);
+            let a_prim = SimulatorTraceMetric::Primary.value(&comp, af);
+            let first_iv = comp.doc.active_run.interventions.first().map(|iv| iv.step);
+            let final_step = comp.max_steps();
+
+            let mut insp = surface()
+                .p(px(12.0))
+                .gap(px(6.0))
+                .selectable(true)
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(6.0))
+                        .child(caption(
+                            format!("STEP {clamped} DATUM (PASSIVE → ACTIVE)"),
+                            TEAL,
+                        ))
+                        .child(
+                            row()
+                                .gap(px(4.0))
+                                .child(
+                                    symbol("Previous step", Glyph::Back, move || {
+                                        desk.step_sim_frame(-1)
+                                    })
+                                    .border_1()
+                                    .border_color(BORDER),
+                                )
+                                .child(
+                                    symbol("Next step", Glyph::Forward, move || {
+                                        desk.step_sim_frame(1)
+                                    })
+                                    .border_1()
+                                    .border_color(BORDER),
+                                ),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex_wrap()
+                        .gap(px(4.5))
+                        .child(switch(
+                            "Step 0",
+                            move || desk.selected_sim_step.get() == 0,
+                            move || desk.jump_sim_step(0),
+                            false,
+                        ))
+                        .child(first_iv.map(|iv_s| {
+                            switch(
+                                "1st Guard",
+                                move || desk.selected_sim_step.get() == iv_s,
+                                move || desk.jump_sim_step(iv_s),
+                                false,
+                            )
+                        }))
+                        .child(switch(
+                            "Final",
+                            move || desk.selected_sim_step.get() == final_step,
+                            move || desk.jump_sim_step(final_step),
+                            false,
+                        )),
+                )
+                .child(atrium_compare_cell(
+                    match comp.doc.primary_metric_key.as_str() {
+                        "f_max_ev_per_a" => "MAX FORCE F_MAX",
+                        "abs_energy_drift_mev_per_atom" => "SYMPLECTIC |ΔE| / N",
+                        "born_min_eigen_gpa" => "BORN MIN EIGEN",
+                        _ => "PRIMARY METRIC",
+                    },
+                    format!("{} {unit}", fmt_metric(p_prim)),
+                    format!("{} {unit}", fmt_metric(a_prim)),
+                ))
+                .child(atrium_compare_cell(
+                    "T4 FP32 STEP ERASURE",
+                    format!("{:.3} meV", pf.t4_erasure_mev),
+                    format!("{:.3} meV", af.t4_erasure_mev),
+                ))
+                .child(atrium_compare_cell(
+                    "WORK / ΔH STEP DEFECT",
+                    format!("{:.3} meV", pf.work_defect_mev),
+                    format!("{:.3} meV", af.work_defect_mev),
+                ))
+                .child(atrium_compare_cell(
+                    "MIN PAIR DISTANCE R_MIN",
+                    format!("{:.3} Å", pf.r_min_a),
+                    format!("{:.3} Å", af.r_min_a),
+                ))
+                .child(atrium_compare_cell(
+                    "BORN SHEAR & CALM / OOD",
+                    format!("{:.1} GPa · γ {:.2}", pf.born_min_eigen_gpa, pf.ood_score),
+                    format!("{:.1} GPa · γ {:.2}", af.born_min_eigen_gpa, af.ood_score),
+                ))
+                .child(datum_cell(
+                    "ACTIVE ON-SITE SHA-256",
+                    af.structure_commitment_sha256.clone(),
+                    true,
+                ))
+                .child(caption(
+                    format!(
+                        "RUNTIME T4 / T2 INTERVENTIONS ({})",
+                        comp.doc.active_run.interventions.len()
+                    ),
+                    TEAL,
+                ));
+
+            if comp.doc.active_run.interventions.is_empty() {
+                insp = insp.child(
+                    body(
+                        "0 interventions triggered (invariants held on every step).",
+                        11.8,
+                        MUTED,
+                    )
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+                );
+            } else {
+                for iv in &comp.doc.active_run.interventions {
+                    insp = insp.child(intervention_card(desk, iv.clone(), clamped));
+                }
+            }
+            Some(insp)
+        }))
+        .child(molecule::metrology_marginalia_slip(desk, desk.molecule_ui))
+        .child(dynamic(move || {
+            let comp = desk.simulator_comparison.get();
+            let s = &comp.doc.summary;
+            let ptx = comp.ptx_proof_audit();
+            let kernel_list: Vec<String> = ptx
+                .active_verified_badges
+                .iter()
+                .map(|b| format!("{} ({})", b.kernel_id, b.sm90_tag))
+                .collect();
+            Some(
+                surface()
+                    .p(px(12.0))
+                    .gap(px(5.0))
+                    .selectable(true)
+                    .child(caption("OUTCOME & VERIFIED PTX SLIP", TEAL))
+                    .child(datum_cell(
+                        "LUPINE IMPROVEMENT",
+                        format!(
+                            "{:.2}× {} · {} T4 erasures prevented",
+                            s.primary_improvement_ratio,
+                            comp.doc.primary_metric_label,
+                            s.t4_erasures_prevented
+                        ),
+                        false,
+                    ))
+                    .child(datum_cell(
+                        "TENSORLEAN PTX & 64-BIT STRIDE",
+                        format!(
+                            "{}/{} VERIFIED_PTX ({} refuted) · {}",
+                            ptx.verified_count,
+                            ptx.total_kernels,
+                            ptx.refuted_count,
+                            ptx.int64_stride_status
+                        ),
+                        false,
+                    ))
+                    .child(
+                        body(kernel_list.join(" · "), 11.0, MUTED)
+                            .font_family("monospace")
+                            .whitespace_normal()
+                            .min_w(px(0.0)),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex_wrap()
+                            .gap(px(5.0))
+                            .child(action(
+                                "Verify offline",
+                                false,
+                                Some(Glyph::Check),
+                                move || desk.verify_simulator_comparison(),
+                            ))
+                            .child(
+                                action("Sync cloud", false, Some(Glyph::Reset), move || {
+                                    desk.sync_latest_cloud_simulator_session()
+                                })
+                                .disabled(move || desk.cloud_busy.get()),
+                            )
+                            .child(switch(
+                                "Live (2s)",
+                                move || desk.simulator_live_follow.get(),
+                                move || desk.toggle_live_follow_cloud(),
+                                false,
+                            )),
+                    ),
+            )
+        }))
+        .child(live_cloud_stream_banner(desk))
 }

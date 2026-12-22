@@ -110,7 +110,59 @@ Each slice branches from `origin/feat/v110-nsh-spatial-architecture` (`feat/v110
 
 ---
 
-## 5. Verification Checklist for Every Slice
+## 5. Step-by-Step Onboarding Guide for `Slice B` & `Slice C`
+
+`Slice A` (the 4-Zone Atrium shell, Left Scale Spine, Top `38px` Datum Bar, collapsible `Specimens` & `BYOE / serve-ipi` drawers, above-the-fold `<lupi-stage>` Observatory, and `02 · LOCAL Ar₂ ENGINE` atrium bay) is already live on `origin/feat/v110-nsh-spatial-architecture`.
+
+Follow the exact steps below to develop `Slice B` or `Slice C` in an isolated git worktree with zero merge conflicts.
+
+### Step 1 — Fetch & Create an Isolated Slice Worktree
+
+```sh
+git fetch origin feat/v110-nsh-spatial-architecture
+
+# For Slice B (Spatial Lens II · ELASTIC MATRIX):
+git worktree add -b feat/v110-slice-b ../lupine-v110-slice-b origin/feat/v110-nsh-spatial-architecture
+
+# For Slice C (Spatial Lenses III · PRECISION & PTX and IV · LEDGER & PROOFS):
+git worktree add -b feat/v110-slice-c ../lupine-v110-slice-c origin/feat/v110-nsh-spatial-architecture
+```
+
+### Step 2 — Respect Strict File-Ownership Boundaries
+
+- **Never touch in any slice**: `paper/tms2027-proceedings/*`, `config/lean_build_evidence.json`, `desktop/research/recovered-run.lupine.json`, `desktop/engines/data/tensorlean.sha256`, `desktop/src/ui/charts.rs`, or `Slice A` files (`desktop/src/desk.rs`, `desktop/src/ui/{mod,simulator,molecule,lab}.rs`).
+- **`Slice B` Exclusive Files**:
+  - Edit **only** `desktop/src/ui/geometry.rs` (plus an optional new file `desktop/src/ui/disc_matrix.rs` loaded directly inside `geometry.rs` via `#[path = "disc_matrix.rs"] mod disc_matrix;` so `desktop/src/ui/mod.rs` stays untouched).
+  - **Visual & Scientific Targets for `Slice B` (`II · ELASTIC MATRIX`)**:
+    1. Remove the redundant legacy top marketing `title(...)` banner and expanded 3-step onboarding card so the analytical plates sit immediately at the top of the Atrium bay (keep CSV template download/copy actions in a compact `1px`-ruled header strip).
+    2. Build the **Small-Multiples Crystal Error-Field Disc Matrix** (`CanvasView`) reading `desk.geometry_study` (`study.elements: Vec<ElementGeometryRow>` and `row.cells: Vec<EvaluatedCell>`):
+       - Render the `15 metals × 11 foundation MLIPs` grid (and automatically adapt to `3 non-cubic crystals × 4 MLIPs` when `study.has_anisotropic_kelvin()` or `LabExample12` is active) on warm archival rag/vellum ground (`PAPER` `#F3F0E8` / `PANEL` `#FAF8F3`).
+       - Inside each `(model, crystal)` disc, encode directional stiffness residuals (`cell.residual_vec` / `(ΔC₁₁, ΔC₁₂, ΔC₄₄)`) as radial lobes using Cerulean (`AQUA` `#6BC4E8` / `#2B7FA3`) for softening, Parchment Gold (`LIME` `#E6C875` / `#D9AF45`) for consensus within tolerance, and Terracotta / Nitsche Vermilion (`APRICOT` `#E58A54` / `RUST` `#B63A22`) for stiffening or high residual, framed by a `1px` `INK` (`#12171E`) ring. Mark Born-unstable checkpoints (`!cell.tier1_born_stable || !cell.voigt_born_stable`) with a crisp `RUST` refusal ring/slash.
+       - Highlight the active crystal column (`desk.selected_element.get()`) with a `TEAL` (`#1D3B72`) frame and allow clicking any crystal column/disc to select `desk.selected_element.set(idx)`.
+    3. Pair the Disc Matrix cleanly with the 4-Tier Paired-DFT Baseline Switcher (`300 K Ultrasonic`, `0 K GPAW PAW-PBE`, `0 K GPAW PAW-r²SCAN`, `0 K Elk FP-LAPW AE`), `charts::error_geometry(desk)`, `kelvin_spectrum_stage`, and `molecule::geometry_shear_stage(desk, desk.molecule_ui)` with `0` horizontal or box overflows at `1600×1050`, `1280×900`, and `1024×800`.
+- **`Slice C` Exclusive Files**:
+  - Edit **only** `desktop/src/ui/precision.rs`, `desktop/src/ui/ambiguity.rs`, `desktop/src/ui/recovery.rs`, and `desktop/src/ui/methods.rs`.
+  - **Visual & Scientific Targets for `Slice C`**:
+    1. **`III · PRECISION & PTX` (`desktop/src/ui/precision.rs`)**:
+       - Replace the legacy top marketing `title(...)` header with a compact Atrium plate header.
+       - Build a **Logarithmic IEEE-754 Energy-Scale Ruler** (`CanvasView`, `10⁻⁷ meV` to `10³ meV` on `NIGHT` `#0B131B` with `+` registration ticks and decade callout tabs) marking `FP64` reference precision (`~10⁻⁷ meV`), peak `Subtract first` error (`1.78×10⁻³ meV`), `Frame #24` erased gap (`1.18 meV`), strict `±1.5 meV` tolerance gate (`RUST` `#B63A22` rule), peak halide `Round first` error (`6.46 meV`), `10⁵`-atom `FP32` ULP (`65.6 meV`), and `349 meV` barrier inflation—plus a live marker tracking the selected pair's `|error_mev|` from `desk.analysis`.
+       - Below the scatter spectrum (`charts::precision_scatter` / `plot(desk)`), add a compact **`TensorLean` PTX Kernel Verification & 64-Bit Stride Ledger** reading `crate::simulator::bundled_ptx_certificate_manifest()` dynamically (`manifest.kernels` verified vs. refuted counterexamples and `manifest.foundation_int32_stride_thresholds`—never hardcode theorem count integers!).
+    2. **`IV · LEDGER & PROOFS` (`desktop/src/ui/{ambiguity,recovery,methods}.rs`)**:
+       - Note that `ui/mod.rs` already pins the `LEDGER INDEX` 3-part switcher (`01 · FALSIFICATION (547 CASES)` | `02 · DURABLE GPU RUNS` | `03 · COLOPHON & SOURCES`) directly above the workspace bay!
+       - Tighten `ambiguity.rs`, `recovery.rs`, and `methods.rs` into unified archival monograph spreads (removing redundant top `title(...)` headers, using `datum_cell` and `fmt_sha64_lines` for all digests/telemetry, and updating `methods.rs` keyboard shortcut notes for `Ctrl+1..7` and the 4 Spatial Scale Lenses) with `0` overflows across `1600×1050`, `1280×900`, and `1024×800`.
+
+### Step 3 — Verify & Open Slice PR Against `feat/v110-nsh-spatial-architecture`
+
+Run the full checklist in §6 below, confirm `git status -s` touches only your slice's owned files, and open your PR targeting **`feat/v110-nsh-spatial-architecture`** (not `main`):
+
+```sh
+git push -u origin feat/v110-slice-b   # or feat/v110-slice-c
+gh pr create --base feat/v110-nsh-spatial-architecture --head feat/v110-slice-b
+```
+
+---
+
+## 6. Verification Checklist for Every Slice
 
 Before opening or merging a slice PR into `feat/v110-nsh-spatial-architecture`:
 

@@ -1,7 +1,7 @@
-//! Native Shell views — `GOHOME` Architectural Monograph & Bluebonnet Edition (`Lupine v1.0.0`).
+//! Native Shell views — `GOHOME` 4-Zone Spatial Atrium & Bluebonnet Edition (`Lupine v1.1.0`).
 //! Shared controls give keyboard focus, selected state, and accessible names to the same
-//! elements that handle pointer input, governed by continuous `1px` structural mullions
-//! and zero-overflow Taffy flex invariants.
+//! elements that handle pointer input, governed by continuous `1px` structural mullions,
+//! above-the-fold 4D specimen visibility, and zero-overflow Taffy flex invariants.
 
 mod ambiguity;
 mod charts;
@@ -13,7 +13,7 @@ mod precision;
 mod recovery;
 mod simulator;
 
-use crate::desk::{Desk, Page};
+use crate::desk::{Desk, Page, SpatialLens};
 use nsh_core::{element::ImageSrc, prelude::*};
 
 // ─── Canonical GOHOME Archival Print & Bluebonnet Material Tokens ────────────
@@ -153,11 +153,16 @@ fn datum_cell(label: &'static str, value: String, mono: bool) -> View {
         .child(val_el)
 }
 
-fn brand() -> Svg {
+fn brand_sized(sz: f32) -> Svg {
     svg(ImageSrc::svg_markup(include_str!(
         "../../assets/lupine.svg"
     )))
-    .size(px(36.0))
+    .size(px(sz))
+}
+
+#[allow(dead_code)]
+fn brand() -> Svg {
+    brand_sized(32.0)
 }
 
 #[derive(Clone, Copy)]
@@ -315,107 +320,611 @@ fn switch(
         )
 }
 
-fn tabs(desk: Desk, compact: bool) -> View {
-    let base = row()
-        .role(AccessibilityRole::Tablist)
-        .label("Workspace")
-        .gap(px(if compact { 6.0 } else { 12.0 }))
-        .children(Page::ALL.map(move |page| {
-            let active = move || desk.page.get() == page;
-            press(page.name(), move || desk.go(page))
-                .role(AccessibilityRole::Tab)
-                .accessibility_state(move || AccessibilityState {
-                    selected: active(),
-                    ..Default::default()
-                })
-                .h(px(if compact { 38.0 } else { 62.0 }))
-                .px(px(6.0))
-                .hover(|s| s.bg(PAPER))
-                .border_b(px(2.5))
-                .border_b_color(move || if active() { TEAL } else { PANEL })
-                .child(
-                    strong(page.name(), if compact { 13.2 } else { 14.0 }, INK)
-                        .text_color(move || if active() { TEAL } else { MUTED }),
-                )
-        }));
-    if compact {
-        base.flex_wrap()
-            .min_w(px(0.0))
-            .border_t_1()
-            .border_t_color(LINE)
-    } else {
-        base
-    }
-}
-
-fn header(desk: Desk, compact: bool) -> View {
-    let disabled = move || {
-        desk.file_busy.get() || (desk.page.get() == Page::Lab && desk.slot().result.get().is_none())
-    };
-    let name = move || match desk.page.get() {
+fn save_label_for_page(page: Page) -> &'static str {
+    match page {
         Page::Simulator => "Save comparison",
         Page::Ambiguity => "Save receipt",
         Page::Lab | Page::Recovery => "Save run",
         Page::Study | Page::Geometry | Page::Methods => "Save study",
-    };
-    view()
-        .bg(PANEL)
-        .flex_none()
-        .border_b_1()
-        .border_color(BORDER)
-        .px(px(if compact { 18.0 } else { 32.0 }))
+    }
+}
+
+fn active_specimen_datum_text(desk: Desk) -> String {
+    match desk.page.get() {
+        Page::Simulator => {
+            let comp = desk.simulator_comparison.get();
+            let step = desk.selected_sim_step.get();
+            let sha = &comp.doc.initial_structure_commitment_sha256;
+            let sha_short = &sha[..sha.len().min(12)];
+            if let Some(meta) = desk.active_byo_summary.get() {
+                format!(
+                    "BYOE · {} · {} atoms ({}) · SHA-256 {sha_short}…",
+                    meta.filename, comp.doc.atom_count, comp.doc.system_formula
+                )
+            } else {
+                format!(
+                    "{} · {} atoms · Step {}/{} · SHA-256 {sha_short}…",
+                    comp.doc.system_formula,
+                    comp.doc.atom_count,
+                    step,
+                    comp.max_steps()
+                )
+            }
+        }
+        Page::Lab => desk.with_samples(|data| {
+            let s = data.get(desk.step.get()).copied();
+            match s {
+                Some(cur) => format!(
+                    "Ar₂ Symplectic NVE · Step {}/400 · r = {:.4} σ · H = {:.5} ε",
+                    cur.step, cur.separation, cur.total
+                )
+                .replace('-', "−"),
+                None => "Ar₂ Symplectic NVE · 2 atoms".to_owned(),
+            }
+        }),
+        Page::Geometry => desk.geometry_study.with(|g| {
+            let idx = desk
+                .selected_element
+                .get()
+                .min(g.elements.len().saturating_sub(1));
+            let el = g
+                .elements
+                .get(idx)
+                .map(|r| format!("{} ({})", r.element, r.structure.to_uppercase()))
+                .unwrap_or_else(|| "Elastic matrix".into());
+            format!(
+                "{el} · {}/{} Born-stable · {} · SHA-256 {}…",
+                g.born_stable_cells,
+                g.active_cohort_cells,
+                g.settings.reference_anchor.label(),
+                &g.input_sha256[..g.input_sha256.len().min(12)]
+            )
+        }),
+        Page::Study => desk.analysis.with(|s| {
+            format!(
+                "{} energy pairs · {} → {} outside {:.1} meV · SHA-256 {}…",
+                s.rows.len(),
+                s.round_first.outside_tolerance,
+                s.subtract_first.outside_tolerance,
+                s.settings.tolerance_mev,
+                &s.output_sha256[..s.output_sha256.len().min(12)]
+            )
+        }),
+        Page::Ambiguity => desk.ambiguity_campaign.with(|c| {
+            format!(
+                "{} held-out cases · {}/{} promoted · 0.00 CCU/hr teardown · SHA-256 {}…",
+                c.total_held_out_cases,
+                c.promoted_domains_count,
+                c.domains.len(),
+                &c.file_sha256[..c.file_sha256.len().min(12)]
+            )
+        }),
+        Page::Recovery => desk.durable_run.with(|r| {
+            format!(
+                "Durable run {} · {} parts verified · SHA-256 {}…",
+                r.bundle.run.run_id,
+                r.parts.len(),
+                &r.file_sha256[..r.file_sha256.len().min(12)]
+            )
+        }),
+        Page::Methods => format!(
+            "Lupine {} · Native Shell 0.9.0 · Tisi et al. Materials Cloud CC BY 4.0",
+            env!("CARGO_PKG_VERSION")
+        ),
+    }
+}
+
+fn sub_spine_link(desk: Desk, target: Page, code: &'static str, title: &'static str) -> View {
+    let active = move || desk.page.get() == target;
+    press(format!("{code} {title}"), move || desk.go(target))
+        .role(AccessibilityRole::Tab)
+        .accessibility_state(move || AccessibilityState {
+            selected: active(),
+            ..Default::default()
+        })
+        .w_full()
+        .min_w(px(0.0))
+        .justify_start()
+        .pl(px(18.0))
+        .pr(px(8.0))
+        .py(px(4.5))
+        .gap(px(6.0))
+        .rounded(px(0.0))
+        .bg(move || if active() { PANEL } else { PAPER })
+        .border_l(px(2.0))
+        .border_l_color(move || if active() { TEAL } else { LINE })
+        .hover(|s| s.bg(WASH))
         .child(
-            row()
-                .h(px(if compact { 56.0 } else { 62.0 }))
-                .gap(px(if compact { 10.0 } else { 20.0 }))
+            strong(code, 10.2, TEAL)
+                .font_family("monospace")
+                .text_color(move || if active() { TEAL } else { MUTED }),
+        )
+        .child(
+            strong(title, 11.4, INK)
+                .min_w(px(0.0))
+                .text_color(move || if active() { INK } else { MUTED }),
+        )
+}
+
+/// Zone 1 — Left Architectural Physical-Scale & Lens Spine (`176px` desktop / `52px` compact rail).
+fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
+    let save_disabled = move || {
+        desk.file_busy.get() || (desk.page.get() == Page::Lab && desk.slot().result.get().is_none())
+    };
+    let save_name = move || save_label_for_page(desk.page.get());
+
+    let seal = if compact_rail {
+        view()
+            .w_full()
+            .items_center()
+            .py(px(8.0))
+            .gap(px(2.0))
+            .border_b_1()
+            .border_b_color(BORDER)
+            .child(brand_sized(26.0))
+            .child(
+                strong("v1.1", 9.6, MUTED)
+                    .font_family("monospace")
+                    .tabular_nums(),
+            )
+    } else {
+        row()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(9.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .border_b_1()
+            .border_b_color(BORDER)
+            .child(brand_sized(29.0))
+            .child(
+                view()
+                    .min_w(px(0.0))
+                    .gap(px(0.5))
+                    .child(strong("LUPINE", 15.5, INK).letter_spacing(px(0.6)))
+                    .child(
+                        strong("EDITION 1.1 · B17", 9.4, MUTED)
+                            .font_family("monospace")
+                            .letter_spacing(px(0.5)),
+                    ),
+            )
+    };
+
+    let mut lenses_col = view()
+        .w_full()
+        .min_w(px(0.0))
+        .role(AccessibilityRole::Tablist)
+        .label("Spatial Scale Lenses");
+
+    for lens in SpatialLens::ALL {
+        let is_active = move || desk.page.get().spatial_lens() == lens;
+        if compact_rail {
+            lenses_col = lenses_col.child(
+                press(
+                    format!(
+                        "{} · {} ({})",
+                        lens.roman(),
+                        lens.title(),
+                        lens.scale_ruler()
+                    ),
+                    move || desk.go_lens(lens),
+                )
+                .role(AccessibilityRole::Tab)
+                .accessibility_state(move || AccessibilityState {
+                    selected: is_active(),
+                    ..Default::default()
+                })
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .min_h(px(48.0))
+                .py(px(5.0))
+                .gap(px(1.5))
+                .rounded(px(0.0))
+                .bg(move || if is_active() { WASH } else { PANEL })
+                .border_b_1()
+                .border_b_color(LINE)
+                .border_l(px(3.0))
+                .border_l_color(move || if is_active() { RUST } else { PANEL })
+                .hover(|s| s.bg(WASH))
                 .child(
-                    row()
-                        .gap(px(10.0))
-                        .child(brand())
+                    strong(lens.roman(), 12.2, INK)
+                        .text_color(move || if is_active() { TEAL } else { INK }),
+                )
+                .child(
+                    strong(lens.rail_code(), 9.0, MUTED)
+                        .font_family("monospace")
+                        .text_color(move || if is_active() { TEAL } else { MUTED }),
+                ),
+            );
+        } else {
+            lenses_col = lenses_col
+                .child(
+                    view()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .px(px(11.0))
+                        .pt(px(7.0))
+                        .pb(px(2.0))
+                        .bg(PAPER)
+                        .border_b_1()
+                        .border_b_color(LINE)
                         .child(
-                            view()
-                                .gap(px(0.0))
-                                .child(strong("Lupine", 21.0, INK).letter_spacing(px(-0.65)))
-                                .child(caption("SPECIMEN DESK · v1.0", MUTED)),
+                            strong(format!("┼ {}", lens.scale_ruler()), 9.3, MUTED)
+                                .font_family("monospace")
+                                .letter_spacing(px(0.4))
+                                .min_w(px(0.0)),
                         ),
                 )
-                .child((!compact).then(|| tabs(desk, false)))
-                .child(view().flex_1().min_w(px(0.0)))
                 .child(
-                    row()
-                        .gap(px(8.0))
-                        .child(
-                            action(
-                                if compact {
-                                    "Open…"
-                                } else {
-                                    "Open trajectory / run…"
-                                },
-                                false,
-                                Some(Glyph::Open),
-                                move || desk.open_study(),
-                            )
-                            .label(
-                                "Open an atomistic trajectory (.extxyz, .lammpstrj, OUTCAR, .lptraj), LAMMPS deck, study, or durable run",
-                            )
-                            .disabled(move || desk.file_busy.get()),
-                        )
-                        .child(
-                            press(name, move || desk.save())
-                                .disabled(disabled)
-                                .bg(INK)
-                                .rounded(px(1.5))
-                                .border_1()
-                                .border_color(INK)
-                                .min_h(px(36.0))
-                                .px(px(13.0))
-                                .hover(|s| s.bg(TEAL).border_color(TEAL))
-                                .child(glyph(Glyph::Save, PANEL, 15.5))
-                                .child(strong(name, 13.2, PANEL)),
+                    press(format!("{} · {}", lens.roman(), lens.title()), move || {
+                        desk.go_lens(lens)
+                    })
+                    .role(AccessibilityRole::Tab)
+                    .accessibility_state(move || AccessibilityState {
+                        selected: is_active(),
+                        ..Default::default()
+                    })
+                    .w_full()
+                    .min_w(px(0.0))
+                    .justify_start()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .gap(px(6.0))
+                    .rounded(px(0.0))
+                    .bg(move || if is_active() { WASH } else { PANEL })
+                    .border_b_1()
+                    .border_b_color(BORDER)
+                    .border_l(px(3.0))
+                    .border_l_color(move || if is_active() { RUST } else { PANEL })
+                    .hover(|s| s.bg(WASH))
+                    .child(
+                        strong(format!("{} · {}", lens.roman(), lens.title()), 11.5, INK)
+                            .letter_spacing(px(0.45))
+                            .min_w(px(0.0))
+                            .text_color(move || if is_active() { TEAL } else { INK }),
+                    ),
+                )
+                .child(dynamic(move || {
+                    if desk.page.get().spatial_lens() != lens {
+                        return None;
+                    }
+                    match lens {
+                        SpatialLens::Observatory => Some(
+                            view()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .border_b_1()
+                                .border_b_color(BORDER)
+                                .child(sub_spine_link(desk, Page::Simulator, "01", "Live 4D Stage"))
+                                .child(sub_spine_link(desk, Page::Lab, "02", "Ar₂ Engine")),
                         ),
+                        SpatialLens::LedgerProofs => Some(
+                            view()
+                                .w_full()
+                                .min_w(px(0.0))
+                                .border_b_1()
+                                .border_b_color(BORDER)
+                                .child(sub_spine_link(desk, Page::Ambiguity, "01", "Falsification"))
+                                .child(sub_spine_link(desk, Page::Recovery, "02", "Durable Runs"))
+                                .child(sub_spine_link(desk, Page::Methods, "03", "Colophon")),
+                        ),
+                        SpatialLens::ElasticMatrix | SpatialLens::PrecisionPtx => None,
+                    }
+                }));
+        }
+    }
+
+    let footer = if compact_rail {
+        view()
+            .w_full()
+            .items_center()
+            .p(px(6.0))
+            .gap(px(6.0))
+            .border_t_1()
+            .border_t_color(BORDER)
+            .child(
+                press("Open trajectory or study", move || desk.open_study())
+                    .disabled(move || desk.file_busy.get())
+                    .size(px(36.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(BORDER)
+                    .bg(PAPER)
+                    .hover(|s| s.bg(WASH))
+                    .child(glyph(Glyph::Open, INK, 15.5)),
+            )
+            .child(
+                press(save_name, move || desk.save())
+                    .disabled(save_disabled)
+                    .size(px(36.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(INK)
+                    .bg(INK)
+                    .hover(|s| s.bg(TEAL).border_color(TEAL))
+                    .child(glyph(Glyph::Save, PANEL, 15.5)),
+            )
+    } else {
+        view()
+            .w_full()
+            .min_w(px(0.0))
+            .p(px(10.0))
+            .gap(px(6.0))
+            .border_t_1()
+            .border_t_color(BORDER)
+            .child(
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .bg(SAGE_WASH)
+                    .border_1()
+                    .border_color(SAGE)
+                    .px(px(7.0))
+                    .py(px(4.0))
+                    .gap(px(1.0))
+                    .child(
+                        strong("0 CLOUD COORDS", 9.6, SAGE)
+                            .font_family("monospace")
+                            .letter_spacing(px(0.4)),
+                    )
+                    .child(
+                        strong("20/30 PTX · LEAN 4", 9.4, SAGE)
+                            .font_family("monospace")
+                            .letter_spacing(px(0.35)),
+                    ),
+            )
+            .child(
+                press("Open trajectory, CSV, or study", move || desk.open_study())
+                    .disabled(move || desk.file_busy.get())
+                    .w_full()
+                    .min_w(px(0.0))
+                    .min_h(px(32.0))
+                    .px(px(8.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(BORDER)
+                    .bg(PAPER)
+                    .hover(|s| s.bg(WASH))
+                    .child(glyph(Glyph::Open, INK, 14.0))
+                    .child(strong("Open / Drop…", 12.0, INK)),
+            )
+            .child(
+                press(save_name, move || desk.save())
+                    .disabled(save_disabled)
+                    .w_full()
+                    .min_w(px(0.0))
+                    .min_h(px(32.0))
+                    .px(px(8.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(INK)
+                    .bg(INK)
+                    .hover(|s| s.bg(TEAL).border_color(TEAL))
+                    .child(glyph(Glyph::Save, PANEL, 14.0))
+                    .child(strong(save_name, 12.0, PANEL)),
+            )
+    };
+
+    view()
+        .w(px(if compact_rail { 52.0 } else { 176.0 }))
+        .h_full()
+        .flex_none()
+        .bg(PANEL)
+        .border_r_1()
+        .border_color(BORDER)
+        .justify_between()
+        .overflow_hidden()
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(view().w_full().min_w(px(0.0)).child(seal).child(lenses_col)),
+        )
+        .child(footer)
+}
+
+/// Zone 2 — Top `38px` Precision Datum & Intake Bar.
+fn zone2_top_datum_bar(desk: Desk, show_ws_stamp: bool) -> View {
+    row()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(38.0))
+        .flex_none()
+        .bg(PANEL)
+        .border_b_1()
+        .border_color(BORDER)
+        .px(px(12.0))
+        .py(px(4.0))
+        .justify_between()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(
+            row()
+                .flex_1()
+                .min_w(px(180.0))
+                .gap(px(7.0))
+                .child(
+                    strong(move || desk.page.get().spatial_lens().roman(), 10.8, PANEL)
+                        .bg(TEAL)
+                        .px(px(5.5))
+                        .py(px(1.5)),
+                )
+                .child(
+                    body(move || active_specimen_datum_text(desk), 11.8, INK)
+                        .font_family("monospace")
+                        .tabular_nums()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .whitespace_normal(),
                 ),
         )
-        .child(compact.then(|| tabs(desk, true)))
+        .child(
+            row()
+                .gap(px(6.0))
+                .flex_wrap()
+                .min_w(px(0.0))
+                .child(
+                    press("Toggle specimens & presets catalog", move || {
+                        if desk.page.get_untracked() != Page::Simulator {
+                            desk.go(Page::Simulator);
+                            desk.simulator_presets_open.set(true);
+                        } else {
+                            desk.simulator_presets_open.update(|v| *v = !*v);
+                        }
+                        if desk.simulator_presets_open.get_untracked() {
+                            desk.byo_drawer_open.set(false);
+                        }
+                    })
+                    .accessibility_state(move || AccessibilityState {
+                        expanded: Some(desk.simulator_presets_open.get()),
+                        ..Default::default()
+                    })
+                    .min_h(px(28.0))
+                    .px(px(9.5))
+                    .py(px(3.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(move || {
+                        if desk.simulator_presets_open.get() {
+                            TEAL
+                        } else {
+                            BORDER
+                        }
+                    })
+                    .bg(move || {
+                        if desk.simulator_presets_open.get() {
+                            TEAL
+                        } else {
+                            PAPER_WASH
+                        }
+                    })
+                    .hover(move |s| {
+                        s.bg(move || {
+                            if desk.simulator_presets_open.get() {
+                                COBALT_HOVER
+                            } else {
+                                WASH
+                            }
+                        })
+                    })
+                    .child(strong("Specimens ▾", 11.6, INK).text_color(move || {
+                        if desk.simulator_presets_open.get() {
+                            PANEL
+                        } else {
+                            INK
+                        }
+                    })),
+                )
+                .child(
+                    press(
+                        "Toggle BYOE drop & lupinectl / serve-ipi drawer",
+                        move || {
+                            if desk.page.get_untracked() != Page::Simulator {
+                                desk.go(Page::Simulator);
+                                desk.byo_drawer_open.set(true);
+                            } else {
+                                desk.byo_drawer_open.update(|v| *v = !*v);
+                            }
+                            if desk.byo_drawer_open.get_untracked() {
+                                desk.simulator_presets_open.set(false);
+                            }
+                        },
+                    )
+                    .accessibility_state(move || AccessibilityState {
+                        expanded: Some(desk.byo_drawer_open.get()),
+                        ..Default::default()
+                    })
+                    .min_h(px(28.0))
+                    .px(px(9.5))
+                    .py(px(3.0))
+                    .rounded(px(0.0))
+                    .border_1()
+                    .border_color(move || {
+                        if desk.byo_drawer_open.get() {
+                            TEAL
+                        } else {
+                            BORDER
+                        }
+                    })
+                    .bg(move || {
+                        if desk.byo_drawer_open.get() {
+                            TEAL
+                        } else {
+                            PAPER_WASH
+                        }
+                    })
+                    .hover(move |s| {
+                        s.bg(move || {
+                            if desk.byo_drawer_open.get() {
+                                COBALT_HOVER
+                            } else {
+                                WASH
+                            }
+                        })
+                    })
+                    .child(strong("BYOE / serve-ipi ▾", 11.6, INK).text_color(move || {
+                        if desk.byo_drawer_open.get() {
+                            PANEL
+                        } else {
+                            INK
+                        }
+                    })),
+                )
+                .child(show_ws_stamp.then(|| {
+                    dynamic(move || {
+                        let ws_live =
+                            desk.molecule_ui.on_site_status.get().is_some_and(|s| {
+                                s.contains("127.0.0.1") || s.contains("WebSocket")
+                            });
+                        Some(if ws_live {
+                            arch_stamp("● 127.0.0.1 WS LIVE", true)
+                        } else {
+                            row()
+                                .bg(PAPER)
+                                .border_1()
+                                .border_color(LINE)
+                                .px(px(7.5))
+                                .py(px(3.0))
+                                .child(
+                                    strong("127.0.0.1 · 0 CLOUD BYTES", 10.4, MUTED)
+                                        .font_family("monospace"),
+                                )
+                        })
+                    })
+                })),
+        )
+}
+
+/// Top 3-part sub-lens index bar for `IV · LEDGER & PROOFS` (`01 FALSIFICATION | 02 DURABLE RUNS | 03 COLOPHON`).
+fn ledger_sub_index_bar(desk: Desk) -> View {
+    const ITEMS: [(&str, Page); 3] = [
+        ("01 · FALSIFICATION (547 CASES)", Page::Ambiguity),
+        ("02 · DURABLE GPU RUNS", Page::Recovery),
+        ("03 · COLOPHON & SOURCES", Page::Methods),
+    ];
+    row()
+        .w_full()
+        .min_w(px(0.0))
+        .flex_none()
+        .flex_wrap()
+        .bg(PANEL)
+        .border_b_1()
+        .border_color(BORDER)
+        .px(px(14.0))
+        .py(px(5.0))
+        .gap(px(6.0))
+        .child(caption("LEDGER INDEX:", MUTED))
+        .children(ITEMS.map(move |(lbl, target)| {
+            switch(
+                lbl,
+                move || desk.page.get() == target,
+                move || desk.go(target),
+                false,
+            )
+        }))
 }
 
 fn banner(desk: Desk) -> AnyElement {
@@ -428,16 +937,19 @@ fn banner(desk: Desk) -> AnyElement {
             };
             row()
                 .flex_none()
+                .w_full()
+                .min_w(px(0.0))
                 .gap(px(12.0))
                 .bg(bg)
                 .border_b_1()
                 .border_b_color(border)
-                .px(px(24.0))
-                .py(px(6.0))
+                .px(px(16.0))
+                .py(px(5.0))
                 .child(
-                    body(notice, 13.5, fg)
+                    body(notice, 12.8, fg)
                         .flex_1()
                         .min_w(px(0.0))
+                        .whitespace_normal()
                         .role(AccessibilityRole::Alert),
                 )
                 .child(symbol("Dismiss message", Glyph::Close, move || {
@@ -455,46 +967,230 @@ fn title(name: impl IntoReactive<SharedString>, note: impl IntoReactive<SharedSt
         .border_b_1()
         .border_b_color(BORDER)
         .child(
-            strong(name, 30.0, INK)
-                .line_height(px(37.0))
-                .letter_spacing(px(-0.8))
+            strong(name, 26.0, INK)
+                .line_height(px(32.0))
+                .letter_spacing(px(-0.65))
                 .role(AccessibilityRole::Header),
         )
-        .child(body(note, 15.0, MUTED))
+        .child(body(note, 14.0, MUTED).min_w(px(0.0)))
 }
 
 pub fn root(desk: Desk) -> View {
-    let compact = computed(|| window().width.0 < 1500.0);
-    let narrow = computed(|| window().width.0 < 1180.0);
+    let viewport_locked = computed(|| window().width.0 >= 900.0 && window().height.0 >= 620.0);
+    let compact_rail = computed(|| window().width.0 < 1150.0);
+    let show_ws_stamp = computed(|| window().width.0 >= 1120.0);
+    let right_col_wide = computed(|| window().width.0 >= 1260.0);
+    let inner_narrow = computed(|| {
+        let w = window().width.0;
+        let spine = if w < 900.0 {
+            0.0
+        } else if w < 1150.0 {
+            52.0
+        } else {
+            176.0
+        };
+        (w - spine) < 1140.0
+    });
+
     view()
         .flex_1()
+        .size_full()
         .bg(PAPER)
+        .overflow_hidden()
         .on_file_drop(move |ev: &FileDropEvent| desk.handle_native_file_drop(ev))
-        .child(dynamic(move || header(desk, compact.get())))
-        .child(banner(desk))
         .child(dynamic(move || {
-            let narrow = narrow.get();
+            let locked = viewport_locked.get();
+            let rail = compact_rail.get();
+            let ws_badge = show_ws_stamp.get();
+            let narrow = inner_narrow.get();
+            let wide_marg = right_col_wide.get();
             let page = desk.page.get();
-            let content = match page {
-                Page::Simulator => simulator::page(desk, narrow),
-                Page::Study => precision::page(desk, narrow),
-                Page::Geometry => geometry::page(desk, narrow),
-                Page::Ambiguity => ambiguity::page(desk, narrow),
-                Page::Recovery => recovery::page(desk, narrow),
-                Page::Lab => lab::page(desk, narrow),
-                Page::Methods => methods::page(desk, narrow),
+
+            if !locked {
+                // Responsive vertical scroll fallback below 900px mobile / ultra-short heights
+                return view()
+                    .flex_1()
+                    .size_full()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(zone2_top_datum_bar(desk, false))
+                    .child(
+                        row()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex_none()
+                            .flex_wrap()
+                            .bg(PANEL)
+                            .border_b_1()
+                            .border_color(BORDER)
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .gap(px(4.0))
+                            .children(SpatialLens::ALL.map(move |lens| {
+                                switch(
+                                    lens.title(),
+                                    move || desk.page.get().spatial_lens() == lens,
+                                    move || desk.go_lens(lens),
+                                    false,
+                                )
+                            })),
+                    )
+                    .child(banner(desk))
+                    .child(simulator::specimens_slide_drawer(desk))
+                    .child(simulator::byo_slide_drawer(desk, true))
+                    .child(
+                        (page.spatial_lens() == SpatialLens::LedgerProofs)
+                            .then(|| ledger_sub_index_bar(desk)),
+                    )
+                    .child(
+                        scroll()
+                            .key(format!("mobile-{page:?}"))
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .child(
+                                view()
+                                    .w_full()
+                                    .min_w(px(0.0))
+                                    .p(px(12.0))
+                                    .gap(px(12.0))
+                                    .child(match page {
+                                        Page::Simulator => view()
+                                            .w_full()
+                                            .min_w(px(0.0))
+                                            .gap(px(12.0))
+                                            .child(simulator::atrium_center_bay(desk, false))
+                                            .child(simulator::atrium_right_marginalia(desk)),
+                                        Page::Lab => view()
+                                            .w_full()
+                                            .min_w(px(0.0))
+                                            .gap(px(12.0))
+                                            .child(lab::atrium_center_bay(desk, false))
+                                            .child(lab::atrium_right_marginalia(desk)),
+                                        Page::Geometry => geometry::page(desk, true),
+                                        Page::Study => precision::page(desk, true),
+                                        Page::Ambiguity => ambiguity::page(desk, true),
+                                        Page::Recovery => recovery::page(desk, true),
+                                        Page::Methods => methods::page(desk, true),
+                                    }),
+                            ),
+                    );
+            }
+
+            let workspace = match page {
+                Page::Simulator | Page::Lab => {
+                    let center = if page == Page::Simulator {
+                        simulator::atrium_center_bay(desk, true)
+                    } else {
+                        lab::atrium_center_bay(desk, true)
+                    };
+                    let marginalia = if page == Page::Simulator {
+                        simulator::atrium_right_marginalia(desk)
+                    } else {
+                        lab::atrium_right_marginalia(desk)
+                    };
+                    let marg_w = if wide_marg { 356.0 } else { 312.0 };
+                    row()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .min_w(px(0.0))
+                        .items_stretch()
+                        .overflow_hidden()
+                        .child(
+                            view()
+                                .flex_1()
+                                .h_full()
+                                .min_h(px(0.0))
+                                .min_w(px(0.0))
+                                .p(px(7.0))
+                                .bg(PAPER)
+                                .overflow_hidden()
+                                .child(center),
+                        )
+                        .child(
+                            view()
+                                .w(px(marg_w))
+                                .h_full()
+                                .min_h(px(0.0))
+                                .flex_none()
+                                .bg(PANEL)
+                                .border_l_1()
+                                .border_color(BORDER)
+                                .overflow_hidden()
+                                .child(
+                                    scroll()
+                                        .key(format!("marg-{page:?}"))
+                                        .flex_1()
+                                        .min_h(px(0.0))
+                                        .w_full()
+                                        .child(
+                                            view()
+                                                .w_full()
+                                                .min_w(px(0.0))
+                                                .p(px(11.0))
+                                                .child(marginalia),
+                                        ),
+                                ),
+                        )
+                }
+                Page::Geometry | Page::Study | Page::Ambiguity | Page::Recovery | Page::Methods => {
+                    let content = match page {
+                        Page::Geometry => geometry::page(desk, narrow),
+                        Page::Study => precision::page(desk, narrow),
+                        Page::Ambiguity => ambiguity::page(desk, narrow),
+                        Page::Recovery => recovery::page(desk, narrow),
+                        Page::Methods => methods::page(desk, narrow),
+                        Page::Simulator | Page::Lab => unreachable!(),
+                    };
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(
+                            (page.spatial_lens() == SpatialLens::LedgerProofs)
+                                .then(|| ledger_sub_index_bar(desk)),
+                        )
+                        .child(
+                            scroll()
+                                .key(format!("atrium-{page:?}"))
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .w_full()
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .min_w(px(0.0))
+                                        .items_center()
+                                        .px(px(if narrow { 16.0 } else { 24.0 }))
+                                        .py(px(16.0))
+                                        .child(content.w_full().max_w(px(1420.0)).min_w(px(0.0))),
+                                ),
+                        )
+                }
             };
-            scroll()
-                .key(format!("{page:?}"))
+
+            row()
                 .flex_1()
-                .min_h(px(0.0))
+                .size_full()
+                .min_w(px(0.0))
+                .items_stretch()
+                .overflow_hidden()
+                .child(zone1_scale_spine(desk, rail))
                 .child(
                     view()
-                        .items_center()
-                        .px(px(if narrow { 18.0 } else { 32.0 }))
-                        .pt(px(22.0))
-                        .pb(px(32.0))
-                        .child(content.w_full().max_w(px(1440.0)).min_w(px(0.0))),
+                        .flex_1()
+                        .h_full()
+                        .min_h(px(0.0))
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(zone2_top_datum_bar(desk, ws_badge))
+                        .child(banner(desk))
+                        .child(simulator::specimens_slide_drawer(desk))
+                        .child(simulator::byo_slide_drawer(desk, narrow))
+                        .child(workspace),
                 )
         }))
 }

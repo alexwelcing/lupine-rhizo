@@ -4429,6 +4429,7 @@ fn simulator_viewport_host(desk: Desk, mol: MoleculeUiState) -> AnyElement {
 
 /// `360 px`-tall 4D Atomistic Observatory Theater (`Ghost Diff` · `Split Lockstep` · `Active Only`)
 /// with smooth fractional Hermite transport and full `GOHOME` rectilinear Observatory controls.
+#[allow(dead_code)]
 pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, _narrow: bool) -> View {
     view()
         .w_full()
@@ -4660,6 +4661,361 @@ pub fn simulator_stage(desk: Desk, mol: MoleculeUiState, _narrow: bool) -> View 
                 ),
         )
         .child(observatory_control_bar(desk, mol))
+}
+
+fn sub_lens_pill(
+    label: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+    action: impl Fn() + 'static,
+) -> View {
+    press(label, action)
+        .accessibility_state(move || AccessibilityState {
+            selected: selected(),
+            ..Default::default()
+        })
+        .bg(move || if selected() { LIME } else { NIGHT_KEY })
+        .border_1()
+        .border_color(move || if selected() { LIME } else { NIGHT_MULLION })
+        .hover(move |s| {
+            s.bg(move || {
+                if selected() {
+                    rgb(0xf0d68c)
+                } else {
+                    NIGHT_KEY_HOVER
+                }
+            })
+        })
+        .min_h(px(26.0))
+        .px(px(9.0))
+        .py(px(3.0))
+        .rounded(px(0.0))
+        .child(
+            strong(label, 11.2, INK)
+                .letter_spacing(px(0.5))
+                .text_color(move || if selected() { INK } else { ON_NIGHT }),
+        )
+}
+
+/// Full-viewport Atrium **Zone 3** 4D Atomistic Observatory Stage (`Lupine v1.1.0`):
+/// expands `<lupi-stage>` via `.flex_1().min_h(px(460.0))` so the 3D crystal is 100%
+/// visible above the fold immediately on boot.
+pub fn observatory_atrium_stage(desk: Desk, mol: MoleculeUiState) -> View {
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .gap(px(5.0))
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(
+                    row()
+                        .gap(px(4.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(sub_lens_pill(
+                            "01 · LIVE 4D STAGE",
+                            move || desk.page.get() == crate::desk::Page::Simulator,
+                            move || desk.go(crate::desk::Page::Simulator),
+                        ))
+                        .child(sub_lens_pill(
+                            "02 · LOCAL Ar₂ ENGINE",
+                            move || desk.page.get() == crate::desk::Page::Lab,
+                            move || desk.go(crate::desk::Page::Lab),
+                        ))
+                        .child(dynamic(move || {
+                            let spotlight = mol.ptx_spotlight.get();
+                            spotlight.map(|k| night_stamp(format!("PTX {k}"), LIME))
+                        })),
+                )
+                .child(
+                    row()
+                        .gap(px(5.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(
+                            press("Attach local on-site .lptraj archive", move || {
+                                prompt_attach_on_site_lptraj(desk, mol)
+                            })
+                            .bg(NIGHT_KEY)
+                            .border_1()
+                            .border_color(NIGHT_MULLION)
+                            .hover(|s| s.bg(NIGHT_KEY_HOVER))
+                            .min_h(px(26.0))
+                            .px(px(9.0))
+                            .py(px(3.0))
+                            .rounded(px(0.0))
+                            .child(strong(
+                                "Attach .lptraj",
+                                11.4,
+                                ON_NIGHT,
+                            )),
+                        )
+                        .child(
+                            press("Copy lupi.live scene", move || {
+                                copy_lupi_live_action(desk, mol)
+                            })
+                            .bg(TEAL)
+                            .border_1()
+                            .border_color(AQUA.alpha(0.6))
+                            .hover(|s| s.bg(COBALT_HOVER))
+                            .min_h(px(26.0))
+                            .px(px(9.5))
+                            .py(px(3.0))
+                            .rounded(px(0.0))
+                            .child(glyph(Glyph::UpRight, ON_NIGHT, 12.5))
+                            .child(strong(
+                                "Copy scene",
+                                11.4,
+                                ON_NIGHT,
+                            )),
+                        ),
+                ),
+        )
+        .child(transport_control_bar(desk))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(468.0))
+                .w_full()
+                .min_w(px(0.0))
+                .rounded(px(0.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(NIGHT_MULLION)
+                .child(simulator_viewport_host(desk, mol)),
+        )
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(row().gap(px(4.0)).flex_wrap().min_w(px(0.0)).children(
+                    StageCompareMode::ALL.map(move |m| {
+                        pill(
+                            m.label(),
+                            move || {
+                                let on_site = mol.on_site_lptraj.get();
+                                desk.simulator_comparison.with(|comp| {
+                                    let max_d = on_site
+                                        .as_ref()
+                                        .filter(|a| a.2.verify_against_comparison(comp).is_ok())
+                                        .map(|a| a.2.max_arm_displacement_a)
+                                        .unwrap_or(0.0);
+                                    effective_compare_mode(mol.mode_override.get(), comp, max_d)
+                                        == m
+                                })
+                            },
+                            move || {
+                                if mol.mode_override.get_untracked() == Some(m) {
+                                    mol.mode_override.set(None);
+                                } else {
+                                    mol.mode_override.set(Some(m));
+                                }
+                            },
+                        )
+                    }),
+                ))
+                .child(
+                    row()
+                        .gap(px(3.5))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .children(
+                            CameraPreset::ALL.map(move |cp| cam_pill(cp.label(), mol, Some(cp))),
+                        )
+                        .child(cam_pill("FIT", mol, None)),
+                )
+                .child(
+                    row()
+                        .gap(px(4.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(pill(
+                            "Cell",
+                            move || mol.show_unit_cell.get(),
+                            move || mol.show_unit_cell.update(|v| *v = !*v),
+                        ))
+                        .child(pill(
+                            "T4 Vec",
+                            move || mol.show_t4_vectors.get(),
+                            move || mol.show_t4_vectors.update(|v| *v = !*v),
+                        ))
+                        .child(pill(
+                            "CALM γ",
+                            move || mol.show_calm_halos.get(),
+                            move || mol.show_calm_halos.update(|v| *v = !*v),
+                        ))
+                        .child(pill(
+                            "Trails",
+                            move || mol.show_trails.get(),
+                            move || mol.show_trails.update(|v| *v = !*v),
+                        ))
+                        .child(pill(
+                            "Optics & Slice ▾",
+                            move || desk.optics_drawer_open.get(),
+                            move || desk.optics_drawer_open.update(|v| *v = !*v),
+                        )),
+                ),
+        )
+        .child(dynamic(move || {
+            desk.optics_drawer_open
+                .get()
+                .then(|| observatory_control_bar(desk, mol))
+        }))
+}
+
+/// Zone 4 Right Marginalia slip exposing 2/3/4-atom MIC metrology, selected-atom HUD, and live $g(r)$ RDF.
+pub fn metrology_marginalia_slip(desk: Desk, mol: MoleculeUiState) -> View {
+    surface()
+        .p(px(12.0))
+        .gap(px(7.0))
+        .selectable(true)
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(caption("MIC METROLOGY & RADIAL g(r)", TEAL))
+                .child(
+                    row()
+                        .gap(px(5.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(switch(
+                            "Sample Triad",
+                            move || mol.measured_atoms.with(|m| m.len() >= 3),
+                            move || {
+                                if mol.measured_atoms.with_untracked(|m| m.len() >= 3) {
+                                    mol.measured_atoms.set(Vec::new());
+                                } else {
+                                    populate_sample_metrology_tuple(desk, mol);
+                                }
+                            },
+                            false,
+                        ))
+                        .child(switch(
+                            "g(r) HUD",
+                            move || mol.show_rdf.get(),
+                            move || mol.show_rdf.update(|v| *v = !*v),
+                            false,
+                        )),
+                ),
+        )
+        .child(dynamic(move || {
+            mol.selected_atom.get().map(|hud| {
+                let info = element_info(hud.atomic_number);
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .bg(PAPER)
+                    .border_1()
+                    .border_color(LINE)
+                    .p(px(8.0))
+                    .gap(px(2.5))
+                    .child(
+                        strong(
+                            format!("{} #{} ({})", hud.symbol, hud.atom_index + 1, info.name),
+                            11.8,
+                            INK,
+                        )
+                        .font_family("monospace")
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                    )
+                    .child(
+                        body(
+                            fmt_minus(format!(
+                                "|Δr| {:.3} Å · |ΔF_T4| {:.2} meV/Å · CALM γ {:.2}",
+                                hud.disp_a,
+                                hud.t4_df_norm_ev_a * 1000.0,
+                                hud.calm_gamma
+                            )),
+                            11.4,
+                            MUTED,
+                        )
+                        .font_family("monospace")
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                    )
+            })
+        }))
+        .child(dynamic(move || {
+            let measured = mol.measured_atoms.get();
+            let step_f = desk.sim_step_f64.get();
+            let on_site = mol.on_site_lptraj.get();
+            let summary = desk.simulator_comparison.with(|comp| {
+                let resolved =
+                    resolve_simulator_trajectory(comp, step_f.round() as usize, on_site.as_deref());
+                let archive = match resolved {
+                    ResolvedSimulatorTrajectory::BundledPreset { archive, .. }
+                    | ResolvedSimulatorTrajectory::OnSiteLptraj { archive, .. } => archive,
+                    ResolvedSimulatorTrajectory::RedactedInvariant(_) => {
+                        return "Redacted Tier C invariant proxy (0 raw coordinates; attach local .lptraj for atomic MIC metrology).".to_owned();
+                    }
+                };
+                let snap = archive.interpolate_step_f64(step_f);
+                let pcell =
+                    build_periodic_cell(Some(&snap.cell), snap.pbc_mask, &snap.active_pos);
+                let rdf =
+                    compute_rdf_curve(&pcell, &snap.atomic_numbers, &snap.active_pos, 5.8, 48);
+                let mut lines = vec![format!(
+                    "g(r) r₁ = {:.2} Å · peak {:.1} · ZBL floor {:.2} Å",
+                    rdf.first_peak_r_a,
+                    rdf_first_peak_g(&rdf),
+                    rdf.zbl_floor_a
+                )];
+                let n = snap.active_pos.len();
+                let valid: Vec<usize> = measured.iter().copied().filter(|&i| i < n).collect();
+                if valid.len() >= 2
+                    && let Some(m) = measure_pair_mic(&pcell, &snap.active_pos, valid[0], valid[1])
+                {
+                    lines.push(format!(
+                        "r(#{},#{}) = {:.3} Å",
+                        valid[0], valid[1], m.distance_a
+                    ));
+                }
+                if valid.len() >= 3
+                    && let Some(m) =
+                        measure_angle_mic(&pcell, &snap.active_pos, valid[0], valid[1], valid[2])
+                {
+                    lines.push(format!(
+                        "θ(#{},#{},#{}) = {:.1}°",
+                        valid[0], valid[1], valid[2], m.angle_deg
+                    ));
+                }
+                if valid.len() >= 4
+                    && let Some(m) = measure_dihedral_mic(
+                        &pcell,
+                        &snap.active_pos,
+                        valid[0],
+                        valid[1],
+                        valid[2],
+                        valid[3],
+                    )
+                {
+                    lines.push(fmt_minus(format!("φ = {:+.1}°", m.dihedral_deg)));
+                }
+                lines.join("\n")
+            });
+            Some(
+                body(summary, 11.4, MUTED)
+                    .font_family("monospace")
+                    .tabular_nums()
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+            )
+        }))
 }
 
 // ---------------------------------------------------------------------------
@@ -5285,6 +5641,7 @@ fn lab_viewport_host(desk: Desk, mol: MoleculeUiState) -> AnyElement {
 
 /// `250 px`-tall 3D interactive Lennard-Jones $\mathrm{Ar}_2$ dimer stage for
 /// `Dynamics Lab`.
+#[allow(dead_code)]
 pub fn lab_dimer_stage(desk: Desk, mol: MoleculeUiState) -> View {
     view()
         .gap(px(8.0))
@@ -5308,6 +5665,60 @@ pub fn lab_dimer_stage(desk: Desk, mol: MoleculeUiState) -> View {
         .child(
             view()
                 .h(px(250.0))
+                .w_full()
+                .min_w(px(0.0))
+                .rounded(px(0.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(NIGHT_MULLION)
+                .child(lab_viewport_host(desk, mol)),
+        )
+}
+
+/// Full-viewport Atrium **Zone 3** 3D Lennard-Jones $\mathrm{Ar}_2$ Symplectic NVE Stage (`Page::Lab`).
+pub fn lab_atrium_stage(desk: Desk, mol: MoleculeUiState) -> View {
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(6.0))
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(
+                    row()
+                        .gap(px(4.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(sub_lens_pill(
+                            "01 · LIVE 4D STAGE",
+                            move || desk.page.get() == crate::desk::Page::Simulator,
+                            move || desk.go(crate::desk::Page::Simulator),
+                        ))
+                        .child(sub_lens_pill(
+                            "02 · LOCAL Ar₂ ENGINE",
+                            move || desk.page.get() == crate::desk::Page::Lab,
+                            move || desk.go(crate::desk::Page::Lab),
+                        ))
+                        .child(caption("SYMPLECTIC NVE OSCILLATOR (1.0 σ SHELLS)", AQUA)),
+                )
+                .child(
+                    row()
+                        .gap(px(4.0))
+                        .child(cam_pill("ISO", mol, Some(CameraPreset::Iso)))
+                        .child(cam_pill("XY", mol, Some(CameraPreset::Xy)))
+                        .child(cam_pill("FIT", mol, None)),
+                ),
+        )
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(320.0))
                 .w_full()
                 .min_w(px(0.0))
                 .rounded(px(0.0))
