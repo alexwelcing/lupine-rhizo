@@ -464,6 +464,9 @@ pub fn percent(v: f64) -> String {
 }
 
 pub fn signed(v: f64) -> String {
+    if v.abs() < 0.005 {
+        return "0%".into();
+    }
     format!("{:+.0}%", v * 100.0).replace('-', "−")
 }
 
