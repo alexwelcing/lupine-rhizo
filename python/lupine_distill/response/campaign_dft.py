@@ -58,6 +58,14 @@ def run(job, home, out, cores):
                                procs=s.get("procs", 4), beta=s.get("beta", 0.4))
         settled = measure.settle(atoms, surf, pressure_tol=s.get("pressure_tol", 0.1))
         atoms = settled.atoms
+        if job.get("rest_only"):
+            row = dict(material=job["material"], magnetic=job.get("magnetic", "none"), code="espresso", setting=s,
+                       config=surf.cfg, cell=np.asarray(atoms.cell).tolist(), scaled=atoms.get_scaled_positions().tolist(),
+                       symbols=atoms.get_chemical_symbols(), volume=atoms.get_volume(), energy=settled.energy,
+                       pressure_gpa=settled.pressure_gpa, state=settled.extra)
+            path.write_text(json.dumps(row))
+            print(f"DONE {name} {s['name']} V={atoms.get_volume():.3f} E={settled.energy:.5f} m={settled.extra.get('absolute_moment')}", flush=True)
+            continue
         curve = measure.bend(atoms, surf, strain=job.get("strain", True), displacement=job.get("displacement", True),
                              strain_step=s.get("step", 0.005), two_steps=s.get("two_steps", False))
         row = record(job, s["name"], settled, curve, surf)

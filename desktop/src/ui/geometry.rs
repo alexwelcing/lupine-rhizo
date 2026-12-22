@@ -79,7 +79,7 @@ fn decoupling_card(desk: Desk) -> View {
                     .gap(px(8.0))
                     .flex_wrap()
                     .child(caption(
-                        "PLATE 01 · 4-TIER FIRST-PRINCIPLES & EXPERIMENTAL REFERENCE ANCHOR",
+                        "HELD AGAINST",
                         AQUA,
                     ))
                     .child(
@@ -872,8 +872,11 @@ fn own_data(desk: Desk, stacked: bool, open: Signal<bool>) -> View {
                             Some(Glyph::Save),
                             move || desk.save_kelvin_template(),
                         ))
-                        .child(link("Open a made-up example", move || {
+                        .child(link("Open a made-up cubic example", move || {
                             desk.load_geometry_preset(true);
+                        }))
+                        .child(link("Open a made-up 6×6 example", move || {
+                            desk.load_kelvin_6x6_example();
                         }))
                         .child(when(bundled, move || {
                             press("Show or hide the earlier 165-cell benchmark", move || {

@@ -22,9 +22,11 @@ class Property:
     high: str      # the word for a positive error
     low: str       # the word for a negative one
     floor: float   # errors below this many units are never called large
-    needs: str     # which measurement: "cell" or "cell@zb" or "packing"
+    needs: str     # which measurement: "cell" or "cell@zb" or "cell+rival"
     read: Callable  # (atoms, record) -> {component: value}
     profile: Callable | None = None  # the same property seen along 18 directions, when it has any
+    tolerance: float = 0.10  # share of the value a reference may still move and count as settled
+    flip: str = ""  # what it means when the model's number has the opposite sign to the reference
 
 
 def _stiffness(atoms, r):
@@ -78,9 +80,18 @@ def _phonon(atoms, r):
     return out
 
 
+def _packing(atoms, r):
+    """What it costs, per atom, to stack this metal the other way. Negative means the wrong packing wins."""
+    rival = r["rival"]
+    return {"ΔE": 1000 * float(rival["energy"] / len(rival["symbols"]) - r["energy"] / len(r["symbols"]))}
+
+
 PROPERTIES = [
     Property("stiffness", "Stiffness", "GPa", "bending", "too stiff", "too soft", 3.0, "cell", _stiffness, lambda r, structure: pull_stiffness(r["stiffness_gpa"], structure)),
     Property("bulk", "Resistance to pressure", "GPa", "bending", "too stiff", "too soft", 3.0, "cell", _bulk),
-    Property("phonon", "Shortest-wave vibration", "THz", "bending", "too fast", "too slow", 0.1, "cell@zb", _phonon),
-    Property("volume", "Size at rest", "Å³/atom", "rest shape", "too large", "too small", 0.05, "cell", _volume),
+    Property("phonon", "Shortest-wave vibration", "THz", "bending", "too fast", "too slow", 0.1, "cell@zb", _phonon,
+             flip="In this model the crystal is unstable: this vibration grows instead of swinging back."),
+    Property("packing", "Cost of the other packing", "meV/atom", "difference between two shapes", "too high", "too low", 5.0, "cell+rival", _packing,
+             flip="This model prefers the wrong crystal: the other packing comes out lower in energy."),
+    Property("volume", "Size at rest", "Å³/atom", "rest shape", "too large", "too small", 0.05, "cell", _volume, tolerance=0.01),
 ]

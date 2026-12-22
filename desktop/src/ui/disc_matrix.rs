@@ -148,7 +148,7 @@ fn outline(mut p: Painter, x: f32, y: f32, ring: f32, around: &[f64]) -> Painter
     let n = around.len() * 2;
     for i in 0..n {
         let e = around[i % around.len()] as f32;
-        let r = ring * (1.0 + e * 1.15).clamp(0.22, 1.62);
+        let r = ring * (1.0 + e * 1.15).clamp(0.34, 1.62);
         let t = i as f32 / n as f32 * TAU;
         let (px, py) = (x + r * t.sin(), y - r * t.cos());
         p = if i == 0 {
@@ -165,7 +165,7 @@ fn disc(mut p: Painter, cell: &Cell, x: f32, y: f32, ring: f32) -> Painter {
         Verdict::Error(e) => {
             p = p.fill_color(tint(*e, cell.close()));
             p = if cell.around.is_empty() {
-                let r = ring * (1.0 + *e as f32 * 1.15).clamp(0.22, 1.62);
+                let r = ring * (1.0 + *e as f32 * 1.15).clamp(0.34, 1.62);
                 p.begin_path().arc(x, y, r, 0.0, TAU).fill()
             } else {
                 outline(p, x, y, ring, &cell.around).fill()
@@ -300,13 +300,15 @@ impl Material {
     }
 }
 
-/// The middle size of error over the cells that can be judged.
+/// The middle size of error over the cells that can be judged. A crystal that falls apart counts
+/// as worse than any number.
 fn typical(a: &Atlas, model: &Model, property: &str, level: Level) -> Option<f64> {
     let mut e: Vec<f64> = a
         .materials
         .iter()
         .filter_map(|m| match a.cell(model, &m.key, property, level).verdict {
             Verdict::Error(e) => Some(e.abs()),
+            Verdict::FallsApart => Some(f64::INFINITY),
             _ => None,
         })
         .collect();
@@ -392,7 +394,11 @@ fn matrix(s: State) -> CanvasView {
             if let Some(t) = typical(a, m, property, c.level) {
                 p = words(
                     p,
-                    &percent(t),
+                    &if t.is_finite() {
+                        percent(t)
+                    } else {
+                        "fails".into()
+                    },
                     at.right + TYPICAL - 6.0,
                     y,
                     Align::Right,
@@ -534,8 +540,8 @@ fn choices(s: State) -> View {
                     s.change(|c| c.level = level);
                     let anchor = match level {
                         Level::Experiment => Some(Anchor::UltrasonicExp300K),
-                        Level::Pbe => Some(Anchor::GpawPawPbe0K),
-                        Level::R2Scan => Some(Anchor::GpawPawR2Scan0K),
+                        Level::Pbe => Some(Anchor::Pbe0K),
+                        Level::R2Scan => Some(Anchor::R2Scan0K),
                         Level::OwnFunctional => None,
                     };
                     if let Some(anchor) = anchor {
@@ -861,6 +867,9 @@ fn footing(s: State) -> AnyElement {
         if !arithmetic.is_empty() {
             lines.push(format!("Numerical error: {}.", arithmetic.join(", ")));
         }
+        if a.roughness(model, &material.key, &property.key, c.level) > 0.1 {
+            lines.push("This model's energy surface is rough here: its answer depends on how small the nudge is, so read it as approximate.".into());
+        }
         let level = match c.level {
             Level::Experiment => "experiment",
             Level::Pbe => "PBE",
@@ -921,35 +930,37 @@ fn panel(s: State) -> View {
         .child(footing(s))
 }
 
+/// For every model: its average error over the metals against experiment, and against its functional.
+fn yardsticks(s: State) -> Vec<(&'static Model, f64, f64)> {
+    let a = atlas();
+    let property = &s.property().key;
+    Layout::order(a)
+        .into_iter()
+        .filter_map(|i| {
+            let m = &a.models[i];
+            let (mut e, mut f, mut n) = (0.0, 0.0, 0);
+            for x in a.materials.iter().filter(|x| x.metal) {
+                let one = a.cell(m, &x.key, property, Level::Experiment);
+                let two = a.cell(m, &x.key, property, Level::OwnFunctional);
+                let judged =
+                    |c: &Cell| !matches!(c.verdict, Verdict::Unsettled(_) | Verdict::Missing(_));
+                if judged(&one) && judged(&two) {
+                    for (p, q) in one.components.iter().zip(&two.components) {
+                        e += p.split.total.abs();
+                        f += q.split.total.abs();
+                        n += 1;
+                    }
+                }
+            }
+            (n > 0).then(|| (m, e / f64::from(n), f / f64::from(n)))
+        })
+        .collect::<Vec<_>>()
+}
+
 /// For every model: its error against experiment, and against the functional it was trained on.
 fn two_yardsticks(s: State) -> View {
     let wide = signal(700.0_f32);
-    let rows = move || {
-        let a = atlas();
-        let property = &s.property().key;
-        Layout::order(a)
-            .into_iter()
-            .filter_map(|i| {
-                let m = &a.models[i];
-                let (mut e, mut f, mut n) = (0.0, 0.0, 0);
-                for x in a.materials.iter().filter(|x| x.metal) {
-                    let one = a.cell(m, &x.key, property, Level::Experiment);
-                    let two = a.cell(m, &x.key, property, Level::OwnFunctional);
-                    let judged = |c: &Cell| {
-                        !matches!(c.verdict, Verdict::Unsettled(_) | Verdict::Missing(_))
-                    };
-                    if judged(&one) && judged(&two) {
-                        for (p, q) in one.components.iter().zip(&two.components) {
-                            e += p.split.total.abs();
-                            f += q.split.total.abs();
-                            n += 1;
-                        }
-                    }
-                }
-                (n > 0).then(|| (m, e / f64::from(n), f / f64::from(n)))
-            })
-            .collect::<Vec<_>>()
-    };
+    let rows = move || yardsticks(s);
     let heading = move || {
         let r = rows();
         let nearer = r.iter().filter(|(_, e, f)| f < e).count();
@@ -1030,6 +1041,27 @@ fn two_yardsticks(s: State) -> View {
         ).min_w(px(0.0)))
 }
 
+/// How to read a disc, until the reader has had enough of it.
+fn reading(desk: Desk) -> View {
+    let open = desk.geometry_guide_open;
+    view()
+        .items_start()
+        .gap(px(2.0))
+        .min_w(px(0.0))
+        .child(when(move || open.get(), || {
+            body(
+                "The thin ring marks no error. Where the shape bulges past it the model is too high along that direction, where it falls short too low. Up is [001], right is [110]; for titanium up is c, right is a.",
+                12.2,
+                MUTED,
+            )
+            .min_w(px(0.0))
+        }))
+        .child(dynamic(move || {
+            let label = if open.get() { "Got it" } else { "How to read a disc" };
+            Some(link(label, move || open.set(!open.get_untracked())))
+        }))
+}
+
 /// The matrix, the reason panel beside or below it, and the re-referencing comparison.
 pub fn view_of(desk: Desk, stacked: bool) -> View {
     let s = State::new(desk);
@@ -1042,16 +1074,11 @@ pub fn view_of(desk: Desk, stacked: bool) -> View {
                 .gap(px(12.0))
                 .child(key(s))
                 .child(matrix(s))
-                .child(
-                    body(
-                        "The thin ring marks no error. Where the shape bulges past it the model is too high along that direction, where it falls short too low. Up is [001], right is [110].",
-                        12.2,
-                        MUTED,
-                    )
-                    .min_w(px(0.0)),
-                ),
+                .child(reading(desk)),
         )
-        .child(two_yardsticks(s));
+        .child(dynamic(move || {
+            (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element())
+        }));
     let right = view()
         .gap(px(14.0))
         .min_w(px(0.0))

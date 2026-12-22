@@ -30,6 +30,9 @@ pub struct Property {
     pub high: String,
     pub low: String,
     pub floor: f64,
+    /// What a sign opposite to the reference means, when that has a meaning.
+    #[serde(default)]
+    pub flip: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -243,6 +246,15 @@ impl Atlas {
         self.references.get(material)?.get(property)?.get(level)
     }
 
+    /// C11, C12 and C44 of a cubic crystal at one level, if they are good enough to judge against.
+    pub fn settled_cubic(&self, material: &str, level: &str) -> Option<[f64; 3]> {
+        let r = self.reference(material, "stiffness", level)?;
+        let c = |name: &str| r.values.get(name).copied();
+        (r.settled && r.values.len() == 3)
+            .then(|| Some([c("C11")?, c("C12")?, c("C44")?]))
+            .flatten()
+    }
+
     pub fn prediction(&self, model: &str, material: &str, property: &str) -> Option<&Prediction> {
         self.predictions.get(model)?.get(material)?.get(property)
     }
@@ -315,6 +327,22 @@ impl Atlas {
         cell
     }
 
+    /// How far the model's own number moves when the strain is halved, as a share of the reference.
+    /// A large value means the model's energy surface is rough, not that its answer is precise.
+    pub fn roughness(&self, model: &Model, material: &str, property: &str, level: Level) -> f64 {
+        let Some(step) = self
+            .prediction(&model.key, material, property)
+            .and_then(|p| p.step.as_ref())
+        else {
+            return 0.0;
+        };
+        self.cell(model, material, property, level)
+            .components
+            .iter()
+            .filter_map(|c| Some(step.get(&c.name)?.abs() / c.reference.abs().max(1e-9)))
+            .fold(0.0, f64::max)
+    }
+
     /// One or two plain sentences: how wrong, which way, and where it comes from.
     pub fn why(&self, model: &Model, material: &str, property: &str, level: Level) -> String {
         let cell = self.cell(model, material, property, level);
@@ -335,6 +363,9 @@ impl Atlas {
         };
         let close = cell.close();
         let word = |v: f64| if v > 0.0 { &prop.high } else { &prop.low };
+        if e < -1.0 && !prop.flip.is_empty() {
+            return prop.flip.clone();
+        }
         let head = if e.abs() <= close {
             format!("Right to within {}.", percent(e.abs().max(0.01)))
         } else {
@@ -351,6 +382,12 @@ impl Atlas {
             ..
         }) = cell.split
         else {
+            let measured_at_its_size = self
+                .prediction(&model.key, material, property)
+                .is_some_and(|p| p.at_pbe.is_some() || p.at_r2scan.is_some());
+            if !measured_at_its_size {
+                return head;
+            }
             return format!(
                 "{head} Where the error comes from cannot be split, because {name} itself is not settled here."
             );

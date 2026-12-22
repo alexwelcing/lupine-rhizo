@@ -1,6 +1,6 @@
 """Run models over crystals: at each model's own rest shape, and at the reference rest shapes.
 
-    python -m response.campaign_models KEY [KEY...] --out RESULTS [--bits 32 64] [--references references.json]
+    python -m response.campaign_models KEY [KEY...] --out RESULTS [--bits 32 64] [--references DFT_RECORDS]
 
 The second measurement is what separates "the model has the wrong lattice" from "the model has the
 wrong stiffness at the right lattice".
@@ -36,6 +36,17 @@ def summary(atoms, curve, settled=None) -> dict:
     return row
 
 
+def shapes(folder: Path, materials) -> dict:
+    """The rest shape of each crystal in each functional, from the best reference calculation so far."""
+    from .compile import measured
+
+    out = {}
+    for m in materials:
+        out[m] = {xc: dict(cell=rows[0][1]["cell"], scaled=rows[0][1]["scaled"], same_cell=m == "Ti")
+                  for xc, rows in measured(folder, m, "cell").items()}
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("keys", nargs="+")
@@ -45,7 +56,7 @@ def main():
     p.add_argument("--references", type=Path)
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    refs = json.loads(a.references.read_text()) if a.references else {}
+    refs = shapes(a.references, a.materials) if a.references else {}
     for key in a.keys:
         for bits in a.bits:
             t = time.time()
@@ -60,6 +71,15 @@ def main():
             surf = AseSurface(calc)
             rows = json.loads(path.read_text()) if path.is_file() else {}
             for name in a.materials:
+                rival = rows.setdefault(f"{name}@rival", {})
+                if name not in ("Si", "MgO") and "own" not in rival:
+                    try:
+                        rest = measure.settle(crystal(name, cell="rival"), surf, pressure_tol=0.02 if bits == 64 else 0.2)
+                        rival.clear()
+                        rival["own"] = dict(symbols=rest.atoms.get_chemical_symbols(), volume=rest.atoms.get_volume(), energy=rest.energy)
+                    except Exception as ex:
+                        rival["error"] = repr(ex)[:300]
+                        print("FAILED", key, bits, name, "rival", repr(ex)[:200], flush=True)
                 for kind in ("primitive", "zone-boundary"):
                     if kind == "zone-boundary" and name not in METALS:
                         continue
@@ -73,9 +93,11 @@ def main():
                             s = measure.settle(atoms, surf, pressure_tol=loose, force_tol=1e-3 if bits == 64 else 5e-3)
                             row["own"] = summary(s.atoms, measure.bend(s.atoms, surf, strain=strain), s)
                         for level, cell in refs.get(name, {}).items():
-                            if level in row or bits == 32:
+                            if bits == 32:
                                 continue
                             atoms = _onto(crystal(name, cell=kind), cell)
+                            if level in row and abs(row[level]["volume"] / atoms.get_volume() - 1) < 3e-4:
+                                continue  # the reference has not moved since
                             row[level] = summary(atoms, measure.bend(atoms, surf, strain=strain))
                     except Exception as ex:
                         row["error"] = repr(ex)[:300]

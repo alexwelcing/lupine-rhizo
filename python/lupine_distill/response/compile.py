@@ -42,6 +42,8 @@ class Literature:
         other = folder / "literature_phonon_lattice.json"
         self.other = json.loads(other.read_text()) if other.is_file() else []
 
+        self.all_electron = {r["material"]: r for r in json.loads((folder / "all_electron_pbe.json").read_text())["rows"]}
+
     def stiffness(self, material, level):
         """Every published set at this level, as {component: value} dictionaries."""
         out = []
@@ -96,6 +98,14 @@ def measured(folder: Path, material: str, needs: str):
     return out
 
 
+def rivals(folder, material, xc):
+    state = "fm" if material in ("Fe", "Ni") else "none"
+    for level in FINEST:
+        path = folder / f"{material}-{state}-rival-{xc}-{level}.json"
+        if path.is_file():
+            yield level, json.loads(path.read_text())
+
+
 def face(prop, structure, record, values) -> dict:
     """The one number a cell is coloured by, and the directional curve behind it when there is one."""
     if prop.profile:
@@ -119,6 +129,11 @@ def pose(record):
 def stable(c) -> bool:
     w = np.array([1, 1, 1, 2**.5, 2**.5, 2**.5])
     return bool(np.linalg.eigvalsh(np.array(c) * np.outer(w, w)).min() > 0)
+
+
+def with_rival(record, rival):
+    """A property that compares two shapes reads both records at once."""
+    return dict(record, rival=dict(energy=rival["energy"], symbols=rival["symbols"], state=rival.get("state", {})))
 
 
 def reference(prop, material, needs, dft, lit):
@@ -177,6 +192,12 @@ def reference(prop, material, needs, dft, lit):
             out["experiment"] = dict(values=vals, spread=spread, settled=True, source=src, note="neutron or light scattering")
 
     for xc, rows in measured(dft, material, needs).items():
+        if needs == "cell+rival":
+            # Only meshes at which both shapes were run, so that the two energies share their settings.
+            other = {name: rival for name, rival in rivals(dft, material, xc)}
+            rows = [(name, with_rival(r, other[name])) for name, r in rows if name in other]
+            if not rows:
+                continue
         level, best = rows[0]
         value = prop.read(pose(best), best)
         spread = None
@@ -188,9 +209,12 @@ def reference(prop, material, needs, dft, lit):
         published = [s for s, _, _ in lit.stiffness(material, xc)] if prop.key == "stiffness" else []
         if prop.key == "bulk":
             published = [{"B": b} for b in lit.bulk(material, xc)]
+        exact = lit.all_electron.get(material) if xc == "PBE" and prop.key in ("bulk", "volume") else None
+        if exact:
+            published.append({k: exact[k] for k in value})
         reasons, ok = [], True
         for k, v in value.items():
-            good, why = settled(v, None if spread is None else spread[k], [p[k] for p in published if k in p], prop.floor)
+            good, why = settled(v, None if spread is None else spread[k], [p[k] for p in published if k in p], prop.floor, prop.tolerance)
             if not good:
                 ok = False
                 reasons.append(f"{k}: {why}")
@@ -200,7 +224,7 @@ def reference(prop, material, needs, dft, lit):
             per = moment / len(best["symbols"]) if moment else None
             reasons.insert(0, "r²SCAN over-magnetises chromium" + (f" ({per:.1f} µB per atom; about 0.5 measured)" if per else ""))
         out[xc] = dict(values=value, spread=spread or {}, settled=ok, source=f"Quantum ESPRESSO, SG15, {level} mesh {'×'.join(map(str, best['config']['grid']))}",
-                       note="; ".join(reasons) if reasons else ("agrees with published values" if published else "converged; nothing published to compare"))
+                       note="; ".join(reasons) if reasons else ("agrees with all-electron codes" if exact else "agrees with published values" if published else "converged; nothing published to compare"))
         out[xc].update(face(prop, structure_of(material), best, value))
         if len(rows) > 1 and out[xc]["headline"]:
             out[xc]["headline_spread"] = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])
@@ -235,7 +259,7 @@ def main():
     materials = METALS + ["Ti", "Si", "MgO"]
     atlas = dict(format="dev.lupine.response-atlas/v1",
                  levels=[dict(key=k, label=v) for k, v in LEVELS],
-                 properties=[{k: getattr(q, k) for k in ("key", "label", "unit", "kind", "high", "low", "floor")} for q in PROPERTIES],
+                 properties=[{k: getattr(q, k) for k in ("key", "label", "unit", "kind", "high", "low", "floor", "flip")} for q in PROPERTIES],
                  materials=[], models=[], references={}, predictions={})
     for m in materials:
         at = crystal(m)
@@ -259,6 +283,16 @@ def main():
             for q in PROPERTIES:
                 tag = f"{m}@zb" if q.needs == "cell@zb" and m in METALS else m
                 r = rows.get(tag, {})
+                if q.needs == "cell+rival":
+                    if m in ("Si", "MgO"):
+                        mine[m][q.key] = dict(missing="only metals have a rival packing here")
+                        continue
+                    other = rows.get(f"{m}@rival", {})
+                    if "own" not in r or "own" not in other:
+                        mine[m][q.key] = dict(missing=r.get("error") or other.get("error", "not run"))
+                        continue
+                    # Each packing at its own rest size: there is no separate "wrong size" part to split off.
+                    r = {k: with_rival(r[k], other["own"]) for k in ("own",)}
                 if "own" not in r:
                     mine[m][q.key] = dict(missing=r.get("error", "not run"))
                     continue
@@ -268,6 +302,9 @@ def main():
                         values = q.read(pose(r[level]), r[level])
                         cell[level] = dict(values=values, **face(q, structure_of(m), r[level], values))
                 s = single.get(tag, {}).get("own")
+                if s and q.needs == "cell+rival":
+                    second = single.get(f"{m}@rival", {}).get("own")
+                    s = with_rival(s, second) if second else None
                 if s:
                     v = q.read(pose(s), s)
                     cell["fp32"] = {k: v[k] - cell["own"]["values"][k] for k in v if k in cell["own"]["values"]}

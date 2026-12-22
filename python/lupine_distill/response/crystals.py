@@ -11,8 +11,15 @@ MOMENT = dict(Fe=2.3, Ni=0.7, Cr=1.2)
 
 
 def crystal(name: str, magnetic: str = "none", cell: str = "primitive") -> Atoms:
-    """``cell='zone-boundary'`` doubles a one-atom metal so its shortest-wavelength phonon fits."""
-    if name in FCC:
+    """``cell='zone-boundary'`` doubles a one-atom metal so its shortest-wavelength phonon fits;
+    ``cell='rival'`` is bcc for a close-packed metal and fcc for a bcc one."""
+    if cell == "rival":  # the other common packing at the same volume per atom; it settles from there
+        if name in FCC or name == "Ti":
+            volume = FCC[name] ** 3 / 4 if name in FCC else 17.4
+            atoms = bulk(name, "bcc", a=(2 * volume) ** (1 / 3))
+        else:
+            atoms = bulk(name, "fcc", a=(2 * BCC[name] ** 3) ** (1 / 3))
+    elif name in FCC:
         a = FCC[name]
         if cell == "zone-boundary":  # X point: alternating (001) planes
             atoms = Atoms([name] * 2, cell=[[a / 2, a / 2, 0], [-a / 2, a / 2, 0], [0, 0, a]],

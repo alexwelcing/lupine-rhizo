@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! Multi-model cubic & general $6\times 6$ Kelvin anisotropic elastic Error Geometry,
-//! 4-Tier First-Principles Paired-DFT Baseline Switcher (`PAW-PBE`, `PAW-r²SCAN`,
-//! `Elk FP-LAPW All-Electron`, `300 K Ultrasonic`), Ribbon/Consensus Decoupling,
+//! a choice of reference (measured, or the settled PBE and r²SCAN values of `crate::response`),
+//! Ribbon/Consensus Decoupling,
 //! Mouhat–Coudert Born mechanical-stability screening, Taxonomy Type T4 finite-strain
 //! second-difference precision analysis, and Partner Lab CSV / JSON workflows.
 
@@ -14,13 +14,11 @@ pub const ERROR_GEOMETRY_CSV: &str = include_str!("../research/error_geometry_16
 pub const ERROR_GEOMETRY_SHA256: &str =
     "011618c445a1c3a1e8d1a790e1c1cbaeb395c1150d0ea9fff9cef6a029f5040c";
 
-pub const PAIRED_DFT_ANCHOR_JSON: &str =
-    include_str!("../research/paired_dft_pbe_r2scan_15metal_elastic_anchor.json");
-
 pub const LAB_EXAMPLE_CSV: &str = include_str!("../research/lab_geometry_try.csv");
 
-/// Non-cubic $6\times 6$ Kelvin anisotropic elasticity partner-lab template (`12` cells across
-/// `Ti` HCP, `ZrO2` tetragonal, and `LiFePO4` orthorhombic × 4 MLIPs, with `11/12` Mouhat–Coudert
+/// Template for non-cubic crystals. The numbers are invented placeholders that show the format; they
+/// are not measurements of any model. `12` cells across
+/// `Ti` HCP, `ZrO2` tetragonal, and `LiFePO4` orthorhombic, with `11/12` Mouhat–Coudert
 /// Born-stable and `1` shear-unstable `ZrO2` checkpoint refused fail-closed).
 pub const LAB_KELVIN_6X6_TEMPLATE_CSV: &str = "\
 cell_id,element,structure,model_id,architecture,functional,cohort,a0_angstrom,supercell_k,coh_ev_per_atom,ref_c11_gpa,ref_c12_gpa,ref_c13_gpa,ref_c22_gpa,ref_c23_gpa,ref_c33_gpa,ref_c44_gpa,ref_c55_gpa,ref_c66_gpa,pred_c11_gpa,pred_c12_gpa,pred_c13_gpa,pred_c22_gpa,pred_c23_gpa,pred_c33_gpa,pred_c44_gpa,pred_c55_gpa,pred_c66_gpa
@@ -132,25 +130,22 @@ impl CurvaturePrecision {
 pub enum GeometryReferenceAnchor {
     #[default]
     UltrasonicExp300K,
-    GpawPawPbe0K,
-    GpawPawR2Scan0K,
-    ElkFpLapwAllElectronPbe0K,
+    /// Converged PBE, from the response atlas. Saved studies used the names of withdrawn runs.
+    #[serde(alias = "gpaw_paw_pbe0_k", alias = "elk_fp_lapw_all_electron_pbe0_k")]
+    Pbe0K,
+    /// Converged r²SCAN, from the response atlas.
+    #[serde(alias = "gpaw_paw_r2_scan0_k")]
+    R2Scan0K,
 }
 
 impl GeometryReferenceAnchor {
-    pub const ALL: [Self; 4] = [
-        Self::UltrasonicExp300K,
-        Self::GpawPawPbe0K,
-        Self::GpawPawR2Scan0K,
-        Self::ElkFpLapwAllElectronPbe0K,
-    ];
+    pub const ALL: [Self; 3] = [Self::UltrasonicExp300K, Self::Pbe0K, Self::R2Scan0K];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::UltrasonicExp300K => "300 K Ultrasonic Exp (15)",
-            Self::GpawPawPbe0K => "0 K GPAW PAW-PBE (15)",
-            Self::GpawPawR2Scan0K => "0 K GPAW PAW-r²SCAN (15)",
-            Self::ElkFpLapwAllElectronPbe0K => "0 K Elk FP-LAPW AE (5)",
+            Self::UltrasonicExp300K => "300 K experiment",
+            Self::Pbe0K => "PBE, settled metals only",
+            Self::R2Scan0K => "r²SCAN, settled metals only",
         }
     }
 }
@@ -246,37 +241,6 @@ pub struct ElementDiagnosis {
     pub lab_action: String,
 }
 
-/// 4-Tier First-Principles Paired-DFT epistemic attribution cell matching Lean's
-/// `EpistemicFourTierDftAnchorCell` (`T4` FP32 numerical error -> `T2` MLIP vs matched DFT ->
-/// `T1` XC shift PBE to r²SCAN -> 0 K r²SCAN to 300 K experiment + Elk FP-LAPW all-electron delta).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FourTierDftDecomposition {
-    pub element: String,
-    pub t4_fp32_error_gpa: f64,
-    pub mlip_vs_matched_dft_gpa: f64,
-    pub dft_xc_shift_pbe_to_r2scan_gpa: f64,
-    pub dft_r2scan_to_exp_offset_gpa: f64,
-    pub pbe_c11_gpa: f64,
-    pub pbe_c12_gpa: f64,
-    pub pbe_c44_gpa: f64,
-    pub pbe_cprime_gpa: f64,
-    pub r2scan_c11_gpa: f64,
-    pub r2scan_c12_gpa: f64,
-    pub r2scan_c44_gpa: f64,
-    pub r2scan_cprime_gpa: f64,
-    pub exp_cprime_gpa: f64,
-    pub ae_fplapw_cprime_gpa: Option<f64>,
-    pub ae_fplapw_minus_paw_cprime_gpa: Option<f64>,
-    pub ae_fplapw_minus_paw_c44_gpa: Option<f64>,
-    pub kgrid: [u32; 3],
-    pub spin_protocol: String,
-    pub pbe_magmom_mu_b: f64,
-    pub r2scan_magmom_mu_b: f64,
-    pub converged_magmom_mu_b: f64,
-    pub spin_jump_note: Option<String>,
-    pub coarse_kgrid_note: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ElementGeometryRow {
     pub element: String,
@@ -302,7 +266,6 @@ pub struct ElementGeometryRow {
     pub max_t4_corruption_gpa: f64,
     /// Mean `r2SCAN - PBE` C44 relative shift across paired models for this element.
     pub r2scan_minus_pbe_c44_rel: Option<f64>,
-    pub four_tier_dft: Option<FourTierDftDecomposition>,
     pub diagnosis: ElementDiagnosis,
     pub cells: Vec<EvaluatedCell>,
 }
@@ -340,112 +303,6 @@ pub struct GeometryStudy {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-
-// ---------------------------------------------------------------------------
-// 4-Tier Paired-DFT Anchor Schema & Lookup (`paired_dft_pbe_r2scan_15metal_elastic_anchor.json`)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, Deserialize)]
-struct PairedDftPawRow {
-    element: String,
-    #[serde(rename = "C11")]
-    c11: f64,
-    #[serde(rename = "C12")]
-    c12: f64,
-    #[serde(rename = "C44")]
-    c44: f64,
-    #[serde(rename = "Cprime")]
-    cprime: f64,
-    kgrid: [u32; 3],
-    spin_protocol: String,
-    #[serde(rename = "converged_magmom_muB")]
-    converged_magmom_mu_b: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PairedDftPawBlock {
-    results: Vec<PairedDftPawRow>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ElkAeRow {
-    element: String,
-    #[serde(rename = "C11")]
-    c11: f64,
-    #[serde(rename = "C12")]
-    c12: f64,
-    #[serde(rename = "C44")]
-    c44: f64,
-    #[serde(rename = "Cprime")]
-    cprime: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ElkAeBlock {
-    results: Vec<ElkAeRow>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct ExpRefRow {
-    #[serde(rename = "C11")]
-    c11: f64,
-    #[serde(rename = "C12")]
-    c12: f64,
-    #[serde(rename = "C44")]
-    c44: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct AeVsPawDiffRow {
-    element: String,
-    c44_diff_gpa: f64,
-    cprime_diff_gpa: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct AeVsPawBlock {
-    per_element: Vec<AeVsPawDiffRow>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct R2bClosureBlock {
-    all_electron_fplapw_vs_paw_crosscheck: AeVsPawBlock,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct KgridAuditRow {
-    element: String,
-    functional: String,
-    coarse_kgrid: [u32; 3],
-    #[serde(rename = "coarse_C44_gpa")]
-    coarse_c44_gpa: f64,
-    converged_kgrid: [u32; 3],
-    #[serde(rename = "converged_C44_gpa")]
-    converged_c44_gpa: f64,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct PairedDftAnchorDoc {
-    schema: String,
-    dft_paw_pbe: PairedDftPawBlock,
-    dft_paw_r2scan: PairedDftPawBlock,
-    all_electron_fplapw_pbe_crosscheck: ElkAeBlock,
-    experimental_reference_simmons_wang_gpa: BTreeMap<String, ExpRefRow>,
-    r2b_and_four_tier_closure: R2bClosureBlock,
-    sp_and_kohn_kgrid_convergence_audit: Vec<KgridAuditRow>,
-}
-
-fn parse_paired_dft_anchor_doc() -> Result<PairedDftAnchorDoc, String> {
-    let doc: PairedDftAnchorDoc = serde_json::from_str(PAIRED_DFT_ANCHOR_JSON)
-        .map_err(|e| format!("Invalid bundled paired-DFT 15-metal anchor JSON: {e}"))?;
-    if doc.schema != "dev.lupine.paired-dft-pbe-r2scan-15metal-elastic-anchor/v1" {
-        return Err(format!(
-            "Unexpected paired-DFT anchor schema '{}'.",
-            doc.schema
-        ));
-    }
-    Ok(doc)
 }
 
 // ---------------------------------------------------------------------------
@@ -1849,137 +1706,6 @@ fn median(mut vals: Vec<f64>) -> f64 {
     }
 }
 
-fn build_four_tier_decomposition(
-    el: &str,
-    dft_doc: &PairedDftAnchorDoc,
-    cohort_cells: &[EvaluatedCell],
-    el_max_t4: f64,
-    anchor: GeometryReferenceAnchor,
-) -> Option<FourTierDftDecomposition> {
-    let pbe = dft_doc
-        .dft_paw_pbe
-        .results
-        .iter()
-        .find(|r| r.element == el)?;
-    let r2s = dft_doc
-        .dft_paw_r2scan
-        .results
-        .iter()
-        .find(|r| r.element == el)?;
-    let exp = dft_doc.experimental_reference_simmons_wang_gpa.get(el)?;
-    let ae = dft_doc
-        .all_electron_fplapw_pbe_crosscheck
-        .results
-        .iter()
-        .find(|r| r.element == el);
-    let ae_diff = dft_doc
-        .r2b_and_four_tier_closure
-        .all_electron_fplapw_vs_paw_crosscheck
-        .per_element
-        .iter()
-        .find(|r| r.element == el);
-
-    let mut matched_maes = Vec::new();
-    for cell in cohort_cells.iter().filter(|c| c.tier1_born_stable) {
-        let (rc11, rc12, rc44) = if cell.raw.functional == "r2SCAN" {
-            (r2s.c11, r2s.c12, r2s.c44)
-        } else {
-            (pbe.c11, pbe.c12, pbe.c44)
-        };
-        let mae = ((cell.eval_c11_gpa - rc11).abs()
-            + (cell.eval_c12_gpa - rc12).abs()
-            + (cell.eval_c44_gpa - rc44).abs())
-            / 3.0;
-        matched_maes.push(mae);
-    }
-    let mlip_vs_matched_dft_gpa = if matched_maes.is_empty() {
-        0.0
-    } else {
-        matched_maes.iter().sum::<f64>() / (matched_maes.len() as f64)
-    };
-
-    let dft_xc_shift_pbe_to_r2scan_gpa =
-        ((r2s.c11 - pbe.c11).abs() + (r2s.c12 - pbe.c12).abs() + (r2s.c44 - pbe.c44).abs()) / 3.0;
-    let dft_r2scan_to_exp_offset_gpa =
-        ((exp.c11 - r2s.c11).abs() + (exp.c12 - r2s.c12).abs() + (exp.c44 - r2s.c44).abs()) / 3.0;
-    let exp_cprime_gpa = 0.5 * (exp.c11 - exp.c12);
-
-    let active_dft = match anchor {
-        GeometryReferenceAnchor::GpawPawR2Scan0K => r2s,
-        _ => pbe,
-    };
-
-    let spin_jump_note = if el == "Cr" {
-        Some(format!(
-            "AFM-B2 sublattice spin protocol required (vs NM collapse): μ = {:.2} μB (PAW-PBE) → {:.2} μB (PAW-r²SCAN meta-GGA moment jump, C₁₁ {:.0} → {:.0} GPa).",
-            pbe.converged_magmom_mu_b, r2s.converged_magmom_mu_b, pbe.c11, r2s.c11
-        ))
-    } else if active_dft.spin_protocol != "nm" {
-        Some(format!(
-            "Spin-polarized {} ground state: μ = {:.2} μB (PBE) / {:.2} μB (r²SCAN).",
-            active_dft.spin_protocol.to_uppercase(),
-            pbe.converged_magmom_mu_b,
-            r2s.converged_magmom_mu_b
-        ))
-    } else {
-        None
-    };
-
-    let kgrid_audits: Vec<&KgridAuditRow> = dft_doc
-        .sp_and_kohn_kgrid_convergence_audit
-        .iter()
-        .filter(|a| a.element == el)
-        .collect();
-    let coarse_kgrid_note = if kgrid_audits.is_empty() {
-        None
-    } else {
-        let parts: Vec<String> = kgrid_audits
-            .iter()
-            .map(|a| {
-                format!(
-                    "{} {}³→{}³ resolves false C₄₄ {:.1} → +{:.1} GPa",
-                    a.functional.to_uppercase(),
-                    a.coarse_kgrid[0],
-                    a.converged_kgrid[0],
-                    a.coarse_c44_gpa,
-                    a.converged_c44_gpa
-                )
-            })
-            .collect();
-        Some(format!(
-            "Fermi-surface / Kohn k-mesh convergence: {}.",
-            parts.join("; ")
-        ))
-    };
-
-    Some(FourTierDftDecomposition {
-        element: el.to_owned(),
-        t4_fp32_error_gpa: el_max_t4,
-        mlip_vs_matched_dft_gpa,
-        dft_xc_shift_pbe_to_r2scan_gpa,
-        dft_r2scan_to_exp_offset_gpa,
-        pbe_c11_gpa: pbe.c11,
-        pbe_c12_gpa: pbe.c12,
-        pbe_c44_gpa: pbe.c44,
-        pbe_cprime_gpa: pbe.cprime,
-        r2scan_c11_gpa: r2s.c11,
-        r2scan_c12_gpa: r2s.c12,
-        r2scan_c44_gpa: r2s.c44,
-        r2scan_cprime_gpa: r2s.cprime,
-        exp_cprime_gpa,
-        ae_fplapw_cprime_gpa: ae.map(|r| r.cprime),
-        ae_fplapw_minus_paw_cprime_gpa: ae_diff.map(|d| d.cprime_diff_gpa),
-        ae_fplapw_minus_paw_c44_gpa: ae_diff.map(|d| d.c44_diff_gpa),
-        kgrid: active_dft.kgrid,
-        spin_protocol: active_dft.spin_protocol.clone(),
-        pbe_magmom_mu_b: pbe.converged_magmom_mu_b,
-        r2scan_magmom_mu_b: r2s.converged_magmom_mu_b,
-        converged_magmom_mu_b: active_dft.converged_magmom_mu_b,
-        spin_jump_note,
-        coarse_kgrid_note,
-    })
-}
-
 #[derive(Serialize, Deserialize)]
 struct SavedGeometryElementSummary {
     element: String,
@@ -2014,40 +1740,23 @@ struct SavedGeometryDocument {
 impl GeometryStudy {
     pub fn evaluate(settings: GeometrySettings) -> Result<Self, String> {
         let mut raw_cells = parse_bundled_cells()?;
-        let dft_doc = parse_paired_dft_anchor_doc()?;
-
-        if settings.reference_anchor != GeometryReferenceAnchor::UltrasonicExp300K {
-            let mut filtered = Vec::with_capacity(raw_cells.len());
-            for mut cell in raw_cells {
-                let replacement = match settings.reference_anchor {
-                    GeometryReferenceAnchor::UltrasonicExp300K => unreachable!(),
-                    GeometryReferenceAnchor::GpawPawPbe0K => dft_doc
-                        .dft_paw_pbe
-                        .results
-                        .iter()
-                        .find(|r| r.element == cell.element)
-                        .map(|r| (r.c11, r.c12, r.c44)),
-                    GeometryReferenceAnchor::GpawPawR2Scan0K => dft_doc
-                        .dft_paw_r2scan
-                        .results
-                        .iter()
-                        .find(|r| r.element == cell.element)
-                        .map(|r| (r.c11, r.c12, r.c44)),
-                    GeometryReferenceAnchor::ElkFpLapwAllElectronPbe0K => dft_doc
-                        .all_electron_fplapw_pbe_crosscheck
-                        .results
-                        .iter()
-                        .find(|r| r.element == cell.element)
-                        .map(|r| (r.c11, r.c12, r.c44)),
-                };
-                if let Some((c11, c12, c44)) = replacement {
+        let level = match settings.reference_anchor {
+            GeometryReferenceAnchor::UltrasonicExp300K => None,
+            GeometryReferenceAnchor::Pbe0K => Some("PBE"),
+            GeometryReferenceAnchor::R2Scan0K => Some("r2SCAN"),
+        };
+        if let Some(level) = level {
+            raw_cells = raw_cells
+                .into_iter()
+                .filter_map(|mut cell| {
+                    let [c11, c12, c44] =
+                        crate::response::atlas().settled_cubic(&cell.element, level)?;
                     cell.ref_c11_gpa = c11;
                     cell.ref_c12_gpa = c12;
                     cell.ref_c44_gpa = c44;
-                    filtered.push(cell);
-                }
-            }
-            raw_cells = filtered;
+                    Some(cell)
+                })
+                .collect();
         }
 
         Self::build(
@@ -2056,7 +1765,6 @@ impl GeometryStudy {
             ERROR_GEOMETRY_SHA256.to_owned(),
             raw_cells,
             settings,
-            Some(&dft_doc),
         )
     }
 
@@ -2070,7 +1778,6 @@ impl GeometryStudy {
             sha,
             raw_cells,
             settings,
-            None,
         )
     }
 
@@ -2093,7 +1800,7 @@ impl GeometryStudy {
             GeometrySourceKind::CustomLabCsv
         };
         let raw_cells = parse_cells_from_csv(&normalized)?;
-        Self::build(kind, normalized, sha, raw_cells, settings, None)
+        Self::build(kind, normalized, sha, raw_cells, settings)
     }
 
     pub fn reconfigure(&self, settings: GeometrySettings) -> Result<Self, String> {
@@ -2108,7 +1815,6 @@ impl GeometryStudy {
                     self.input_sha256.clone(),
                     raw_cells,
                     settings,
-                    None,
                 )
             }
         }
@@ -2130,7 +1836,6 @@ impl GeometryStudy {
         input_sha256: String,
         raw_cells: Vec<RawElasticCell>,
         settings: GeometrySettings,
-        dft_doc: Option<&PairedDftAnchorDoc>,
     ) -> Result<Self, String> {
         let all_evaluated: Vec<EvaluatedCell> = raw_cells
             .iter()
@@ -2382,16 +2087,6 @@ impl GeometryStudy {
                 None
             };
 
-            let four_tier_dft = dft_doc.and_then(|doc| {
-                build_four_tier_decomposition(
-                    el,
-                    doc,
-                    &cohort_cells,
-                    el_max_t4,
-                    settings.reference_anchor,
-                )
-            });
-
             let active_component_count = dominant_vec_nd.len();
             let diagnosis = build_diagnosis(
                 el,
@@ -2431,7 +2126,6 @@ impl GeometryStudy {
                 mean_mae_gpa,
                 max_t4_corruption_gpa: el_max_t4,
                 r2scan_minus_pbe_c44_rel,
-                four_tier_dft,
                 diagnosis,
                 cells: cohort_cells,
             });
@@ -2721,37 +2415,17 @@ MgO,nequip_pbe,297.0,95.0,156.0,278.0,93.5,143.0
     }
 
     #[test]
-    fn four_tier_paired_dft_baseline_switcher_and_epistemic_attribution_verified() {
-        for anchor in GeometryReferenceAnchor::ALL {
+    fn settled_references_replace_the_measured_ones() {
+        for anchor in [
+            GeometryReferenceAnchor::Pbe0K,
+            GeometryReferenceAnchor::R2Scan0K,
+        ] {
             let st = GeometryStudy::evaluate(GeometrySettings {
                 reference_anchor: anchor,
                 ..GeometrySettings::default()
             })
-            .unwrap_or_else(|e| panic!("anchor {anchor:?} failed: {e}"));
-
-            if anchor == GeometryReferenceAnchor::ElkFpLapwAllElectronPbe0K {
-                assert_eq!(st.elements.len(), 5);
-                assert_eq!(st.total_cells, 55);
-                let v_row = &st.elements[st.index_of_element("V").unwrap()];
-                assert!((v_row.ref_c11_gpa - 251.323).abs() < 1e-6);
-                let dft = v_row.four_tier_dft.as_ref().expect("4-tier populated");
-                assert!(dft.ae_fplapw_minus_paw_cprime_gpa.is_some());
-                assert!(dft.ae_fplapw_minus_paw_c44_gpa.is_some());
-                assert!(dft.coarse_kgrid_note.as_ref().unwrap().contains("13³"));
-            } else {
-                assert_eq!(st.elements.len(), 15);
-                assert_eq!(st.total_cells, 165);
-                let cr_row = &st.elements[st.index_of_element("Cr").unwrap()];
-                let cr_dft = cr_row.four_tier_dft.as_ref().expect("Cr 4-tier");
-                assert_eq!(cr_dft.spin_protocol, "afm_b2");
-                assert!(cr_dft.spin_jump_note.as_ref().unwrap().contains("AFM-B2"));
-                assert!((cr_dft.pbe_magmom_mu_b - 1.09).abs() < 1e-3);
-                assert!((cr_dft.r2scan_magmom_mu_b - 2.22).abs() < 1e-3);
-
-                let al_row = &st.elements[st.index_of_element("Al").unwrap()];
-                let al_dft = al_row.four_tier_dft.as_ref().unwrap();
-                assert!(al_dft.coarse_kgrid_note.as_ref().unwrap().contains("15³"));
-            }
+            .unwrap();
+            assert_eq!(st.total_cells, 11 * st.elements.len());
         }
     }
 
