@@ -1,0 +1,100 @@
+"""Reference calculations: every crystal, functional and convergence setting through one path.
+
+    python -m response.campaign_dft --home STAGE --out RESULTS --cores 44 plan.json
+
+A plan is a list of jobs. Each job settles a crystal, bends it at one or more settings and writes
+one JSON record per setting. Settings are never averaged: the record says what was used.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+from . import measure, symmetry
+from .crystals import crystal
+from .espresso import Cores, EspressoSurface, grid_for
+
+
+def record(job, setting, settled, curve, surface) -> dict:
+    atoms = settled.atoms
+    c = curve.stiffness()
+    diag = np.array([curve.hessian[a, a] for a in curve.axes])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        route = np.array(curve.energy_route) / diag
+    return dict(
+        material=job["material"], magnetic=job.get("magnetic", "none"), code="espresso", setting=setting,
+        config=surface.cfg, cell=np.asarray(atoms.cell).tolist(), scaled=atoms.get_scaled_positions().tolist(),
+        symbols=atoms.get_chemical_symbols(), volume=atoms.get_volume(), energy=settled.energy,
+        pressure_gpa=settled.pressure_gpa, state=settled.extra, independent=curve.independent,
+        stiffness_gpa=c.tolist(), clamped_gpa=curve.stiffness(False).tolist(),
+        step_error_gpa=np.abs(c - curve.stiffness(h=curve.hessian - curve.step_error)).tolist(),
+        frequencies_thz=curve.frequencies_thz().tolist() if len(atoms) > 1 else [],
+        hessian=curve.hessian.tolist(), energy_over_stress_route=route.tolist(),
+        symmetry_error=curve.symmetry_error, evaluations=curve.evaluations)
+
+
+def run(job, home, out, cores):
+    name = "-".join(str(job[k]) for k in ("material", "magnetic", "tag") if job.get(k))
+    atoms = crystal(job["material"], job.get("magnetic", "none"), job.get("cell", "primitive"))
+    settled = None
+    for i, s in enumerate(job["settings"]):
+        path = out / f"{name}-{s['name']}.json"
+        if path.is_file():
+            old = json.loads(path.read_text())
+            atoms = atoms.copy()
+            atoms.set_cell(old["cell"], scale_atoms=True)
+            atoms.set_scaled_positions(old["scaled"])
+            continue
+        t = time.time()
+        surf = EspressoSurface(home, out / "points", cores, xc=s["xc"], pseudo=s["pseudo"], ecut=s["ecut"],
+                               grid=s.get("grid") or grid_for(atoms, s["spacing"]), degauss=s["degauss"],
+                               procs=s.get("procs", 4), beta=s.get("beta", 0.4))
+        settled = measure.settle(atoms, surf, pressure_tol=s.get("pressure_tol", 0.1))
+        atoms = settled.atoms
+        curve = measure.bend(atoms, surf, strain=job.get("strain", True), displacement=job.get("displacement", True),
+                             strain_step=s.get("step", 0.005), two_steps=s.get("two_steps", False))
+        row = record(job, s["name"], settled, curve, surf)
+        row["wall"] = round(time.time() - t, 1)
+        path.write_text(json.dumps(row))
+        c = np.array(row["stiffness_gpa"])
+        parts = symmetry.independent_components([d for d in symmetry.representation(atoms, displacement=False)])
+        text = " ".join(f"C{a + 1}{b + 1}={c[a, b]:.1f}" for a, b in parts)
+        print(f"DONE {name} {s['name']} grid={surf.cfg['grid']} V={atoms.get_volume():.3f} {text} "
+              f"P={settled.pressure_gpa:.3f} m={settled.extra.get('absolute_moment')} f={row['frequencies_thz'][-1:]} "
+              f"{row['wall']}s", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("plan")
+    p.add_argument("--home", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cores", type=int, required=True)
+    p.add_argument("--at-once", type=int, default=12)
+    a = p.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    cores, failed = Cores(a.cores), []
+
+    def guarded(job):
+        try:
+            run(job, a.home, a.out, cores)
+        except Exception as ex:  # one crystal failing must not stop the others, but it must be seen
+            traceback.print_exc()
+            failed.append((job["material"], str(ex)[:300]))
+            print("FAILED", job["material"], job.get("tag"), str(ex)[:300], flush=True)
+
+    with ThreadPoolExecutor(a.at_once) as pool:
+        list(pool.map(guarded, json.loads(Path(a.plan).read_text())))
+    print("FINISHED failed=", failed, flush=True)
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()
