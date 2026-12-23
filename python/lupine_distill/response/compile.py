@@ -43,6 +43,7 @@ class Literature:
         self.other = json.loads(other.read_text()) if other.is_file() else []
 
         self.all_electron = {r["material"]: r for r in json.loads((folder / "all_electron_pbe.json").read_text())["rows"]}
+        self.chromium = json.loads((folder / "all_electron_chromium.json").read_text())["rows"]
         shear = folder / "all_electron_shear.json"
         self.shear = {r["material"]: r["stiffness_gpa"] for r in json.loads(shear.read_text())["rows"]} if shear.is_file() else {}
 
@@ -72,6 +73,8 @@ class Literature:
 
     def size(self, material, xc) -> list[float]:
         """Published rest volumes per atom of a cubic crystal in one functional; all-electron ones win."""
+        if xc == "PBE" and material == "Cr":
+            return [self.chromium[-1]["volume"]]  # the published all-electron one is for the non-magnetic crystal
         if xc == "PBE" and material in self.all_electron:
             return [self.all_electron[material]["V"]]
         per = dict(fcc=4, bcc=2, diamond=8, rocksalt=8).get(structure_of(material))
@@ -269,7 +272,10 @@ def reference(prop, material, needs, dft, lit):
             ok = False
             per = moment / len(best["symbols"]) if moment else None
             reasons.insert(0, "r²SCAN over-magnetises chromium" + (f" ({per:.1f} µB per atom; about 0.5 measured)" if per else ""))
-        if material == "Cr" and xc == "PBE":
+        if prop.key == "packing" and material == "Fe":
+            ok = False
+            reasons = ["fcc iron has several magnetic states close in energy and only the ferromagnetic one was run, so its lowest energy is not known"]
+        if material == "Cr" and xc == "PBE" and prop.key != "packing":
             ok = False
             reasons = ["the shears are firm (C′ about 185, C44 about 100 GPa in every code), but the bulk modulus runs from 140 to 186 GPa "
                        "between codes and meshes, because chromium's moment grows as it expands"]
@@ -331,7 +337,7 @@ def main():
     materials = METALS + ["Ti", "Si", "MgO"]
     atlas = dict(format="dev.lupine.response-atlas/v1",
                  levels=[dict(key=k, label=v) for k, v in LEVELS],
-                 properties=[{k: getattr(q, k) for k in ("key", "label", "unit", "kind", "high", "low", "floor", "flip")} for q in PROPERTIES],
+                 properties=[{k: getattr(q, k) for k in ("key", "label", "unit", "kind", "high", "low", "floor", "near", "flip")} for q in PROPERTIES],
                  materials=[], models=[], references={}, predictions={})
     for m in materials:
         at = crystal(m)

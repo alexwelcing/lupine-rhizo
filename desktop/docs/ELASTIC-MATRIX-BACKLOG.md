@@ -23,13 +23,36 @@ code measures the model and the reference, so an error always compares like with
 - [x] Error split, settled/unsettled verdict, compiled data file (`desktop/research/response_atlas.json`)
 - [x] App reads the new data; wrong labels removed; old four-tier block deleted
 - [x] The view: disc matrix, property and reference switches, reason panel, 6x6 crystals, 3D shear
-- [ ] PBE stiffness, 15 metals, two meshes each (first mesh done)
-- [ ] r2SCAN stiffness, 15 metals
-- [ ] All-electron check of shear on the 12 non-magnetic metals, same mesh in both codes
-- [ ] Ti, Si, MgO through the same path; shortest-wave vibrations; cost of the other packing
+- [x] PBE stiffness, 15 metals, two or three meshes each: 14 settled, chromium not
+- [x] r2SCAN stiffness, 15 metals, first mesh; a second potential family for iron, nickel, tungsten, tantalum
+- [x] All-electron check of shear on the 12 non-magnetic metals, same mesh in both codes
+- [x] All-electron chromium on two meshes
+- [x] Ti, Si, MgO in PBE through the same path
+- [x] Shear view draws the chosen crystal and its reference, not an average over the old benchmark
+- [ ] Ti, Si, MgO in r2SCAN; cost of the other packing for every metal
+- [ ] Second mesh for the metal vibrations; second r2SCAN mesh, silver first
 - [ ] Rerun the models at the final reference sizes and compile
-- [ ] Look again at a laptop screen and a small window with the full data
-- [ ] Write down where it stops working
+- [ ] Last look at a laptop screen and a small window with the full data
+- [ ] Release checks
+
+## Where it stops working
+
+- **Chromium.** In PBE every code agrees on the shears (C' about 185, C44 about 100 GPa), but the bulk modulus runs
+  from 140 to 186 GPa between codes and meshes, because the moment grows as the crystal expands. In r2SCAN one and
+  the same size lands in either of two magnetic states, so there is no single rest shape to measure from.
+- **Magnetism in the models.** Nearly all of them see no spins. For iron, nickel and chromium they can only
+  reproduce the one state they were trained on.
+- **Potentials made for PBE.** r2SCAN runs reuse them. That fails for iron (bulk modulus 174 GPa against 201 published) and
+  tantalum (2.6% too small), so both stay unsettled in r2SCAN. Tungsten needed a second potential family.
+- **Temperature.** Everything is a still crystal at rest, without zero-point motion. A property that needs entropy or
+  dynamics (melting, thermal expansion, conductivity) is not a point, a slope or a difference on the energy surface.
+- **Rough models.** Where a model's energy surface is not smooth at the size of the strain, its curvature depends on
+  the step. The panel shows by how much; the two CHGNet networks and M3GNet are the worst.
+- **Polar crystals.** The MgO vibration is the transverse one. The longitudinal one is split off by long-range
+  electric fields, which neither the small cell nor the models contain.
+- **The other packing** has no measured value, so it can only be compared with the functionals.
+- **Crystals with no rest shape.** If a model has no minimum for the crystal, there is nothing to bend. It is drawn as
+  "falls apart" and not left out.
 
 ## What was wrong with the old reference (checked against the raw numbers)
 

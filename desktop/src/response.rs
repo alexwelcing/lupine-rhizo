@@ -11,9 +11,6 @@ use std::sync::OnceLock;
 
 const ATLAS_JSON: &str = include_str!("../research/response_atlas.json");
 
-/// Errors smaller than this share of the reference are called right.
-pub const CLOSE: f64 = 0.05;
-
 type Values = BTreeMap<String, f64>;
 
 #[derive(Debug, Deserialize)]
@@ -30,6 +27,8 @@ pub struct Property {
     pub high: String,
     pub low: String,
     pub floor: f64,
+    /// Errors smaller than this share of the reference are called right.
+    pub near: f64,
     /// What a sign opposite to the reference means, when that has a meaning.
     #[serde(default)]
     pub flip: String,
@@ -215,6 +214,8 @@ pub struct Cell {
     pub around: Vec<f64>,
     /// Uncertainty of the reference headline, as a fraction.
     pub spread: f64,
+    /// The share of the reference below which an error counts as right.
+    pub near: f64,
 }
 
 impl Cell {
@@ -225,12 +226,13 @@ impl Cell {
             components: Vec::new(),
             around: Vec::new(),
             spread: 0.0,
+            near: 0.05,
         }
     }
 
     /// The error below which this cell counts as right.
     pub fn close(&self) -> f64 {
-        self.spread.max(CLOSE)
+        self.spread.max(self.near)
     }
 }
 
@@ -269,6 +271,16 @@ impl Atlas {
                 p.missing.as_deref().unwrap_or("not run")
             )));
         };
+        if level == Level::Experiment
+            && !self.references.values().any(|p| {
+                p.get(property)
+                    .is_some_and(|l| l.contains_key("experiment"))
+            })
+        {
+            return Cell::blank(Verdict::Missing(
+                "This cannot be measured, because the other packing does not exist to weigh. Compare with a functional instead.".into(),
+            ));
+        }
         let Some(r) = self.reference(material, property, level.key(model)) else {
             return Cell::blank(Verdict::Missing(
                 "There is no reference value for this yet.".into(),
@@ -311,6 +323,7 @@ impl Atlas {
         let (Some(base), Some(own_head)) = (r.headline, own.headline) else {
             return cell;
         };
+        cell.near = self.property(property).near;
         cell.spread = (r.headline_spread.unwrap_or(0.0) / base).abs();
         let split = Split::of(
             own_head,
@@ -400,7 +413,7 @@ impl Atlas {
                 "the model's own answer at the right size".to_string(),
             ),
         ];
-        let small = close.min(0.05);
+        let small = close.min(cell.near);
         let biggest = parts.iter().map(|p| p.0.abs()).fold(0.0, f64::max);
         if e.abs() <= close {
             return if biggest > 2.0 * close {
@@ -455,7 +468,7 @@ pub fn functional_label(key: &str) -> &str {
 }
 
 pub fn percent(v: f64) -> String {
-    if v.abs() < 0.0095 {
+    if v.abs() < 0.0195 && v != 0.01 {
         format!("{:.1}%", v * 100.0)
     } else {
         format!("{:.0}%", v * 100.0)
@@ -464,10 +477,11 @@ pub fn percent(v: f64) -> String {
 }
 
 pub fn signed(v: f64) -> String {
-    if v.abs() < 0.005 {
+    let places = usize::from(v.abs() < 0.0195);
+    if v.abs() < 0.0005 {
         return "0%".into();
     }
-    format!("{:+.0}%", v * 100.0).replace('-', "−")
+    format!("{:+.places$}%", v * 100.0).replace('-', "−")
 }
 
 #[cfg(test)]

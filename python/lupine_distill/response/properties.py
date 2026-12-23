@@ -26,6 +26,7 @@ class Property:
     read: Callable  # (atoms, record) -> {component: value}
     profile: Callable | None = None  # the same property seen along 18 directions, when it has any
     tolerance: float = 0.10  # share of the value a reference may still move and count as settled
+    near: float = 0.05  # a model this close, as a share of the reference, counts as right
     flip: str = ""  # what it means when the model's number has the opposite sign to the reference
 
 
@@ -93,5 +94,5 @@ PROPERTIES = [
              flip="In this model the crystal is unstable: this vibration grows instead of swinging back."),
     Property("packing", "Cost of the other packing", "meV/atom", "difference between two shapes", "too high", "too low", 5.0, "cell+rival", _packing,
              flip="This model prefers the wrong crystal: the other packing comes out lower in energy."),
-    Property("volume", "Size at rest", "Å³/atom", "rest shape", "too large", "too small", 0.05, "cell", _volume, tolerance=0.01),
+    Property("volume", "Size at rest", "Å³/atom", "rest shape", "too large", "too small", 0.05, "cell", _volume, tolerance=0.01, near=0.01),
 ]

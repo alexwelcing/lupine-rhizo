@@ -134,6 +134,11 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     }
 }
 
+/// Colours and sizes are drawn for a property where 5% counts as right; others are scaled to that.
+fn stretch(cell: &Cell) -> f64 {
+    0.05 / cell.near
+}
+
 fn tint(error: f64, close: f64) -> Rgba {
     if error.abs() <= close {
         return RIGHT;
@@ -179,9 +184,10 @@ fn outline(mut p: Painter, x: f32, y: f32, ring: f32, around: &[f64]) -> Painter
 fn disc(mut p: Painter, cell: &Cell, x: f32, y: f32, ring: f32) -> Painter {
     match &cell.verdict {
         Verdict::Error(e) => {
-            p = p.fill_color(tint(*e, cell.close()));
+            let k = stretch(cell);
+            p = p.fill_color(tint(*e * k, cell.close() * k));
             p = if cell.around.is_empty() {
-                let r = ring * (1.0 + *e as f32 * 1.15).clamp(0.34, 1.62);
+                let r = ring * (1.0 + (*e * k) as f32 * 1.15).clamp(0.34, 1.62);
                 p.begin_path().arc(x, y, r, 0.0, TAU).fill()
             } else {
                 outline(p, x, y, ring, &cell.around).fill()
@@ -485,6 +491,7 @@ fn sample(verdict: Verdict) -> Cell {
         components: Vec::new(),
         around: Vec::new(),
         spread: 0.0,
+        near: 0.05,
     }
 }
 
@@ -662,8 +669,8 @@ fn parts(s: State) -> CanvasView {
         bars.push(("Total".into(), 0.0, total));
         let label = 128.0;
         let room = (wide.get() - label - 44.0).max(60.0);
-        let lo = bars.iter().map(|b| b.1.min(b.2)).fold(-0.05, f64::min);
-        let hi = bars.iter().map(|b| b.1.max(b.2)).fold(0.05, f64::max);
+        let lo = bars.iter().map(|b| b.1.min(b.2)).fold(-cell.near, f64::min);
+        let hi = bars.iter().map(|b| b.1.max(b.2)).fold(cell.near, f64::max);
         let at = |v: f64| label + 4.0 + ((v - lo) / (hi - lo)) as f32 * room;
         let close = cell.close();
         let tall = bars.len() as f32 * 25.0;
@@ -754,7 +761,7 @@ fn table(s: State) -> AnyElement {
             row()
                 .w_full()
                 .gap(px(8.0))
-                .child(strong(a, 12.6, color).w(px(46.0)))
+                .child(strong(a, 12.6, color).w(px(72.0)))
                 .child(strong(b, 12.6, color).flex_1().text_right().tabular_nums())
                 .child(
                     strong(c, 12.6, color)
@@ -784,7 +791,7 @@ fn table(s: State) -> AnyElement {
                 .child(line())
                 .children(cell.components.iter().map(|c| {
                     let e = c.split.total / c.reference.abs().max(1e-9);
-                    let near = c.split.total.abs() <= c.spread.max(0.05 * c.reference.abs());
+                    let near = c.split.total.abs() <= c.spread.max(cell.near * c.reference.abs());
                     line_of(
                         small(&c.name),
                         beside(c.value, c.reference),
