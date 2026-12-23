@@ -55,6 +55,22 @@ impl State {
         self.choice.set(next);
     }
 
+    /// The 36 entries of the chosen model and of the level it is compared with, if that is settled.
+    fn grids(self) -> Option<(&'static [f64], &'static [f64])> {
+        let (a, model, material) = (atlas(), self.model(), self.material());
+        let level = match self.choice.get().level {
+            Level::Experiment => "experiment",
+            Level::Pbe => "PBE",
+            Level::R2Scan => "r2SCAN",
+            Level::OwnFunctional => &model.functional,
+        };
+        let mine = a.prediction(&model.key, &material.key, &self.property().key)?;
+        let mine = mine.own.as_ref()?.grid.as_deref()?;
+        let theirs = a.reference(&material.key, &self.property().key, level)?;
+        let settled = theirs.settled;
+        settled.then_some((mine, theirs.grid.as_deref()?))
+    }
+
     fn property(self) -> &'static Property {
         &atlas().properties[self.choice.get().property]
     }
@@ -872,6 +888,276 @@ fn six_by_six(s: State) -> AnyElement {
     })
 }
 
+/// Atoms of the usual box, in fractions of its edges.
+fn basis(structure: &str) -> &'static [[f32; 3]] {
+    match structure {
+        "bcc" => &[[0.0; 3], [0.5; 3]],
+        "hcp" => &[[0.0; 3], [1.0 / 3.0, 2.0 / 3.0, 0.5]],
+        "diamond" => &[
+            [0.0; 3],
+            [0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 0.5, 0.0],
+            [0.25; 3],
+            [0.25, 0.75, 0.75],
+            [0.75, 0.25, 0.75],
+            [0.75, 0.75, 0.25],
+        ],
+        "rocksalt" => &[
+            [0.0; 3],
+            [0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5],
+            [0.5, 0.5, 0.0],
+            [0.5; 3],
+            [0.5, 0.0, 0.0],
+            [0.0, 0.5, 0.0],
+            [0.0, 0.0, 0.5],
+        ],
+        _ => &[[0.0; 3], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.5, 0.5, 0.0]],
+    }
+}
+
+/// The two ways of shearing the crystal: stretch one side while the other shrinks, or slide.
+#[derive(Clone, Copy, PartialEq)]
+enum Push {
+    Stretch,
+    Slide,
+}
+
+impl Push {
+    fn modulus(self, grid: &[f64]) -> f64 {
+        match self {
+            Push::Stretch => (grid[0] - grid[1]) / 2.0,
+            Push::Slide => grid[21],
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Push::Stretch => "C′",
+            Push::Slide => "C₄₄",
+        }
+    }
+
+    fn deform(self, v: [f32; 3], by: f32) -> [f32; 3] {
+        match self {
+            Push::Stretch => [v[0] * (1.0 + by / 2.0), v[1] * (1.0 - by / 2.0), v[2]],
+            Push::Slide => [v[0] + by * (v[2] + 0.5), v[1], v[2]],
+        }
+    }
+
+    /// Looks almost straight at the face that changes shape.
+    fn camera(self) -> [f32; 4] {
+        use crate::molecule::{quat_from_axis_angle as turn, quat_mul};
+        match self {
+            Push::Stretch => quat_mul(turn([1.0, 0.0, 0.0], -0.26), turn([0.0, 1.0, 0.0], 0.24)),
+            Push::Slide => quat_mul(turn([1.0, 0.0, 0.0], -1.32), turn([0.0, 0.0, 1.0], -0.24)),
+        }
+    }
+}
+
+const PUSHED: f32 = 0.34;
+
+/// The chosen crystal and its reference under one and the same push.
+fn shear(s: State, push: Signal<Push>, camera: Signal<[f32; 4]>) -> View {
+    let drag = signal(None::<((f32, f32), [f32; 4])>);
+    let extent = signal((0.0_f32, 0.0_f32));
+    let pair = move || {
+        let grids = s.grids()?;
+        let way = push.get();
+        Some((way.modulus(grids.0), way.modulus(grids.1)))
+    };
+    let size = |v: f64| {
+        let places = usize::from(v.abs() < 20.0);
+        format!("{v:.places$}").replace('-', "−")
+    };
+    let says = move || {
+        let Some((mine, theirs)) = pair() else {
+            return String::new();
+        };
+        let name = push.get().name();
+        if mine <= 0.0 {
+            return format!(
+                "The model's crystal does not push back at all ({name} {}), so it would not stop.",
+                size(mine)
+            );
+        }
+        let ratio = theirs / mine;
+        let gives = if (ratio - 1.0).abs() < 0.05 {
+            "gives as much as it should".to_owned()
+        } else if ratio >= 2.0 {
+            format!("gives {ratio:.1} times as much as it should")
+        } else if ratio > 1.0 {
+            format!("gives {:.0}% more than it should", (ratio - 1.0) * 100.0)
+        } else {
+            format!("gives {:.0}% less than it should", (1.0 - ratio) * 100.0)
+        };
+        format!(
+            "The model {gives}: {name} is {} GPa, not {}.",
+            size(mine),
+            size(theirs)
+        )
+    };
+    let picture = canvas(move || {
+        let (w, h) = extent.get();
+        let mut p = Painter::new();
+        let Some((mine, theirs)) = pair() else {
+            return p;
+        };
+        if w < 60.0 {
+            return p;
+        }
+        let way = push.get();
+        let q = camera.get();
+        let hex = s.material().structure == "hcp";
+        // Box edges, in units of the box, centred on the origin.
+        let place = |f: [f32; 3]| {
+            let v = [f[0] - 0.5, f[1] - 0.5, f[2] - 0.5];
+            if hex {
+                [v[0] - 0.5 * v[1], 0.866 * v[1], 1.2 * v[2]]
+            } else {
+                v
+            }
+        };
+        let given = if mine > 0.0 {
+            (PUSHED * (theirs / mine) as f32).min(0.95)
+        } else {
+            0.95
+        };
+        let turned =
+            |f: [f32; 3], by: f32| crate::molecule::quat_rotate_vec3(q, way.deform(place(f), by));
+        // Both boxes always fit the frame.
+        let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for corner in 0..8 {
+            let f = [0, 1, 2].map(|k| (corner >> k & 1) as f32);
+            for v in [turned(f, given), turned(f, PUSHED)] {
+                for k in 0..2 {
+                    low[k] = low[k].min(v[k]);
+                    high[k] = high[k].max(v[k]);
+                }
+            }
+        }
+        let fit = |k: usize, room: f32| (room - 30.0) / (high[k] - low[k] + 0.14);
+        let scale = fit(0, w).min(fit(1, h));
+        let middle = [0, 1].map(|k| (low[k] + high[k]) / 2.0);
+        let show = |f: [f32; 3], by: f32| {
+            let v = turned(f, by);
+            (
+                w / 2.0 + (v[0] - middle[0]) * scale,
+                h / 2.0 - (v[1] - middle[1]) * scale,
+                v[2],
+            )
+        };
+        let edges = |mut p: Painter, by: f32| {
+            for axis in 0..3 {
+                for corner in 0..4 {
+                    let mut a = [0.0_f32; 3];
+                    a[(axis + 1) % 3] = (corner & 1) as f32;
+                    a[(axis + 2) % 3] = (corner >> 1) as f32;
+                    let mut b = a;
+                    b[axis] = 1.0;
+                    let (a, b) = (show(a, by), show(b, by));
+                    p = p.begin_path().move_to(a.0, a.1).line_to(b.0, b.1).stroke();
+                }
+            }
+            p
+        };
+        let error = mine / theirs - 1.0;
+        let color = tint(error, 0.05);
+        let mut atoms = Vec::new();
+        for (n, b) in basis(&s.material().structure).iter().enumerate() {
+            // Atoms on a face are drawn on the opposite face as well.
+            let ends = b.map(|v| if v == 0.0 { 2 } else { 1 });
+            for i in 0..ends[0] {
+                for j in 0..ends[1] {
+                    for k in 0..ends[2] {
+                        let at = [b[0] + i as f32, b[1] + j as f32, b[2] + k as f32];
+                        atoms.push((show(at, given), n));
+                    }
+                }
+            }
+        }
+        atoms.sort_by(|a, b| a.0.2.total_cmp(&b.0.2));
+        p = edges(p.stroke_color(color).line_width(2.2), given);
+        let other = s.material().structure == "rocksalt";
+        for ((x, y, _), n) in atoms {
+            let r = scale * if other && n >= 4 { 0.045 } else { 0.07 };
+            p = p
+                .fill_color(color)
+                .begin_path()
+                .arc(x, y, r, 0.0, TAU)
+                .fill()
+                .stroke_color(PANEL)
+                .line_width(1.0)
+                .begin_path()
+                .arc(x, y, r, 0.0, TAU)
+                .stroke();
+        }
+        edges(p.stroke_color(INK).line_width(1.2), PUSHED)
+    })
+    .w_full()
+    .h(px(240.0))
+    .on_layout(move |b: &Bounds<Points>| extent.set((b.size.width.0, b.size.height.0)))
+    .cursor(move || {
+        if drag.get().is_some() {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        }
+    })
+    .label(says)
+    .on_press_down(move |e: &PressEvent| {
+        drag.set(Some((
+            (e.position.x.0, e.position.y.0),
+            camera.get_untracked(),
+        )));
+    })
+    .on_mouse_move(move |e: &MouseEvent| {
+        let Some((start, from)) = drag.get_untracked() else {
+            return;
+        };
+        if e.pressed_button.is_none() && e.pressure <= 0.0 {
+            drag.set(None);
+            return;
+        }
+        let (w, h) = extent.get_untracked();
+        let to = (e.position.x.0, e.position.y.0);
+        camera.set(crate::molecule::arcball_drag_quat(start, to, w, h, from));
+    })
+    .on_press_up(move |_: &PressEvent| drag.set(None));
+    let way = move |label: &'static str, to: Push| {
+        switch(
+            label,
+            move || push.get() == to,
+            move || {
+                push.set(to);
+                camera.set(to.camera());
+            },
+            false,
+        )
+    };
+    surface()
+        .p(px(18.0))
+        .gap(px(10.0))
+        .child(strong("The same push on both", 14.6, INK))
+        .child(
+            row()
+                .gap(px(4.0))
+                .child(way("Stretch", Push::Stretch))
+                .child(way("Slide", Push::Slide)),
+        )
+        .child(picture)
+        .child(body(says, 13.0, INK).min_w(px(0.0)))
+        .child(
+            body(
+                "Coloured crystal: the model. Black box: the reference. Drawn far larger than real; drag to turn.",
+                12.0,
+                MUTED,
+            )
+            .min_w(px(0.0)),
+        )
+}
+
 /// How far the numbers themselves can be trusted.
 fn footing(s: State) -> AnyElement {
     dynamic(move || {
@@ -1141,11 +1427,12 @@ pub fn view_of(desk: Desk, stacked: bool) -> View {
         .child(reading(s));
     let yardsticks =
         dynamic(move || (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element()));
+    let push = signal(Push::Stretch);
+    let camera = signal(Push::Stretch.camera());
     let stage = dynamic(move || {
-        let known = desk
-            .geometry_study
-            .with(|g| g.index_of_element(&s.material().key).is_some());
-        known.then(|| molecule::geometry_shear_stage(desk, desk.molecule_ui).into_element())
+        s.grids()
+            .is_some()
+            .then(|| shear(s, push, camera).into_element())
     });
     let column = || view().gap(px(14.0)).min_w(px(0.0));
     let page = column().child(choices(s));
