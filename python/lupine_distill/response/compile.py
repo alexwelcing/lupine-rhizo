@@ -23,7 +23,9 @@ NAMES = dict(Al="Aluminium", Cu="Copper", Ni="Nickel", Ag="Silver", Au="Gold", P
 STATE = dict(Fe="fm", Ni="fm", Cr="afm")
 ELASTIC = ("C11", "C12", "C44", "C13", "C33")
 LEVELS = [("experiment", "Experiment near 0 K"), ("PBE", "PBE"), ("r2SCAN", "r²SCAN")]
-FINEST = ("finer", "sharp", "fine", "coarse")
+# "dense" halves the electronic smearing on a mesh fine enough for it. "sharp" halved it on the old mesh, which is
+# too coarse for that, so its numbers are kept on file but never used.
+FINEST = ("dense", "finer", "fine", "coarse")
 
 
 def rnd(x, n=4):
@@ -218,7 +220,9 @@ def reference(prop, material, needs, dft, lit):
         spread = None
         if len(rows) > 1:
             other = prop.read(pose(rows[1][1]), rows[1][1])
-            spread = {k: abs(value[k] - other.get(k, np.nan)) for k in value}
+            # Smearing errors fall at least with its square, so halving it leaves at most a third of the change.
+            left = 1 / 3 if level == "dense" else 1.0
+            spread = {k: abs(value[k] - other.get(k, np.nan)) * left for k in value}
             if xc == "PBE" and rows[-1][0] == "coarse":
                 # What a crystal run only on the coarse mesh may still be off by.
                 first = prop.read(pose(rows[-1][1]), rows[-1][1])
