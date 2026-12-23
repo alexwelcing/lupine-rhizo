@@ -933,7 +933,8 @@
   "zero_point_removed": false,
   "source_title": "Assessing r2SCAN meta-GGA for 3d, 4d and 5d transition metals",
   "url": "https://arxiv.org/abs/2309.12554",
-  "note": "Table I volume 10.68 A^3/atom converted to cubic a. Quasi-harmonic 0 K value that INCLUDES zero-point expansion."
+  "note": "Table I volume 10.68 A^3/atom converted to cubic a. Quasi-harmonic 0 K value that INCLUDES zero-point expansion.",
+  "set_aside": "smaller than the non-magnetic PBE crystal (3.513) in two all-electron codes, though magnetism expands nickel"
  },
  {
   "material": "Ni",

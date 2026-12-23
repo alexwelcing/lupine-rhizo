@@ -70,8 +70,16 @@ class Literature:
         out += [(s["C11"] + 2 * s["C12"]) / 3 for s, _, _ in self.stiffness(material, level) if "C13" not in s]
         return out
 
+    def size(self, material, xc) -> list[float]:
+        """Published rest volumes per atom of a cubic crystal in one functional; all-electron ones win."""
+        if xc == "PBE" and material in self.all_electron:
+            return [self.all_electron[material]["V"]]
+        per = dict(fcc=4, bcc=2, diamond=8, rocksalt=8).get(structure_of(material))
+        return [r["value"] ** 3 / per for r in self.values(material, xc, "a")] if per else []
+
     def values(self, material, level, quantity):
-        rows = [r for r in self.other if r["material"] == material and r["quantity"] == quantity and r["value"] is not None]
+        rows = [r for r in self.other if r["material"] == material and r["quantity"] == quantity and r["value"] is not None
+                and not r.get("set_aside")]
         if level == "experiment":
             return [r for r in rows if r["kind"] == "experiment"]
         return [r for r in rows if r["kind"] == "DFT" and r["functional"] == level]
@@ -207,10 +215,21 @@ def reference(prop, material, needs, dft, lit):
         if len(rows) > 1:
             other = prop.read(pose(rows[1][1]), rows[1][1])
             spread = {k: abs(value[k] - other.get(k, np.nan)) for k in value}
-            mesh_shift = {k: spread[k] / max(abs(value[k]), 1e-9) for k in value}
+            if xc == "PBE" and rows[-1][0] == "coarse":
+                # What a crystal run only on the coarse mesh may still be off by.
+                first = prop.read(pose(rows[-1][1]), rows[-1][1])
+                mesh_shift = {k: abs(value[k] - first.get(k, np.nan)) / max(abs(value[k]), 1e-9) for k in value}
+                a0, a1 = (face(prop, structure_of(material), r, v)["headline"] for r, v in ((rows[-1][1], first), (best, value)))
+                headline_shift = abs(a0 / a1 - 1) if a0 and a1 else 0.0
         elif xc == "r2SCAN" and mesh_shift:
             # Mesh error comes from the shape of the Fermi surface, which the two functionals nearly share.
             spread = {k: mesh_shift.get(k, np.nan) * abs(v) for k, v in value.items()}
+        second = dft / f"{material}-{STATE.get(material, 'none')}-second-{xc}-coarse.json"
+        if needs == "cell" and spread is not None and second.is_file():
+            # The same calculation with another family of pseudopotentials.
+            again = json.loads(second.read_text())
+            again = prop.read(pose(again), again)
+            spread = {k: max(v, abs(again[k] - value[k])) for k, v in spread.items()}
         checked = lit.shear.get(material) if xc == "PBE" and prop.key == "stiffness" else None
         if checked:
             # The two codes' gap in C' and C44 is an error of the pseudopotential; the bulk part is checked separately.
@@ -233,6 +252,17 @@ def reference(prop, material, needs, dft, lit):
             if not good:
                 ok = False
                 reasons.append(f"{k}: {why}")
+        sizes = lit.size(material, xc)
+        mine = rows[0][1]["volume"] / len(rows[0][1]["symbols"])
+        off = min((mine / v - 1 for v in sizes), key=abs) if sizes else 0.0
+        if abs(off) > 0.02:
+            ok = False
+            reasons.insert(0, f"the crystal rests {abs(off):.0%} too {'large' if off > 0 else 'small'} against published {xc.replace('r2', 'r²')} work, so its potential is not good enough here")
+        if prop.key == "stiffness" and xc == "r2SCAN" and (known := lit.bulk(material, xc)):
+            b = 1 / np.linalg.inv(np.array(best["stiffness_gpa"])[:3, :3]).sum()
+            if not min(known) * 0.9 < b < max(known) * 1.1:
+                ok = False
+                reasons.insert(0, f"its bulk modulus is {b:.0f} GPa against {min(known):.0f} published")
         moment = best["state"].get("absolute_moment")
         if material == "Cr" and xc == "r2SCAN":
             ok = False
@@ -259,7 +289,6 @@ def reference(prop, material, needs, dft, lit):
         if len(rows) > 1 and out[xc]["headline"]:
             mesh = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])
             out[xc]["headline_spread"] = max(mesh, codes)
-            headline_shift = mesh / out[xc]["headline"]
         elif out[xc]["headline"] and borrowed:
             out[xc]["headline_spread"] = headline_shift * out[xc]["headline"]
     if "experiment" in out:
