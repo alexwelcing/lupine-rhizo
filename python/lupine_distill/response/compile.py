@@ -206,7 +206,8 @@ def reference(prop, material, needs, dft, lit):
         if needs == "cell+rival":
             # Only meshes at which both shapes were run, so that the two energies share their settings.
             other = {name: rival for name, rival in rivals(dft, material, xc)}
-            rows = [(name, with_rival(r, other[name])) for name, r in rows if name in other]
+            same = lambda a, b: all(a["config"][k] == b["config"][k] for k in ("pseudo", "ecut", "degauss"))  # noqa: E731
+            rows = [(name, with_rival(r, other[name])) for name, r in rows if name in other and same(r, other[name])]
             if not rows:
                 continue
         level, best = rows[0]
@@ -291,6 +292,10 @@ def reference(prop, material, needs, dft, lit):
             out[xc]["headline_spread"] = max(mesh, codes)
         elif out[xc]["headline"] and borrowed:
             out[xc]["headline_spread"] = headline_shift * out[xc]["headline"]
+    if material == "Cr" and "r2SCAN" not in out:
+        out["r2SCAN"] = dict(values={}, settled=False, source="Quantum ESPRESSO, SG15 potentials", note=(
+            "at one and the same size r²SCAN chromium lands either in a non-magnetic state or in one with 2.5 µB per atom "
+            "(about 0.5 measured), so it has no single rest shape to measure from"))
     if "experiment" in out:
         e = out["experiment"]
         e.update(face(prop, structure_of(material), dict(stiffness_gpa=tensor(e["values"])) if prop.key == "stiffness" else None, e["values"]))

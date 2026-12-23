@@ -25,6 +25,9 @@ def run(a_lattice, f, work: Path, mesh, threads, species, moment=1.0):
     saved = work.with_name(work.name + ".json")
     if saved.is_file():
         return json.loads(saved.read_text())
+    done = work / "INFO.OUT"
+    if done.is_file() and "Elk version" in done.read_text()[-200:]:
+        return finish(done.read_text(), a_lattice, work, saved)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     cell = "\n".join("  " + " ".join(f"{v:.12f}" for v in row) for row in a_lattice / BOHR * np.asarray(f))
@@ -37,9 +40,14 @@ def run(a_lattice, f, work: Path, mesh, threads, species, moment=1.0):
     with (work / "out").open("w") as fh:
         subprocess.run(["elk-lapw"], cwd=work, stdout=fh, stderr=subprocess.STDOUT, timeout=14400,
                        env=dict(os.environ, OMP_NUM_THREADS=str(threads), OPENBLAS_NUM_THREADS="1"))
-    info = (work / "INFO.OUT").read_text()
-    if "Convergence targets achieved" not in info:
-        raise RuntimeError(f"no convergence in {work.name}: {info[-300:]}")
+    return finish((work / "INFO.OUT").read_text(), a_lattice, work, saved)
+
+
+def finish(info, a_lattice, work, saved):
+    # The potential must have converged; the energy may still flicker by a few tenths of a meV.
+    last = [float(re.findall(k + r".*?:\s*([-.0-9E+]+)", info)[-1]) for k in ("RMS change in Kohn-Sham potential", "Absolute change in total energy")]
+    if last[0] > 1e-6 or last[1] > 1e-5:
+        raise RuntimeError(f"no convergence in {work.name}: {last}")
     row = dict(a=a_lattice, energy=float(re.findall(r"total energy\s*:\s*([-.0-9]+)", info)[-1]) * HARTREE,
                moment=max(abs(float(v)) for v in re.findall(r"atom\s+\d+\s*:\s+([-.0-9E+]+)", info.split("Moments")[-1])))
     saved.write_text(json.dumps(row))
@@ -51,13 +59,22 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--cores", type=int, default=8)
     p.add_argument("--mesh", type=int, default=16)
+    p.add_argument("--sizes", type=float, nargs="+", default=[2.82, 2.84, 2.86, 2.88, 2.90])
     p.add_argument("--species", default="/usr/share/elk-lapw/species")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     at = lambda tag, x, f: run(x, f, a.out / f"{tag}-{a.mesh}", a.mesh, 4, a.species)  # noqa: E731
     pool = ThreadPoolExecutor(max(1, a.cores // 4))
-    sizes = [2.82, 2.84, 2.86, 2.88, 2.90]
-    rows = list(pool.map(lambda x: at(f"a{x}", x, np.eye(3)), sizes))
+
+    def size(x):
+        try:
+            return at(f"a{x}", x, np.eye(3))
+        except RuntimeError as e:
+            print("FAILED size left out:", e, flush=True)
+
+    rows = [r for r in pool.map(size, a.sizes) if r]
+    if len(rows) < 5:
+        raise SystemExit("too few converged sizes for a curve")
     v = np.array([r["a"] ** 3 for r in rows])
     fit = np.polynomial.Polynomial.fit(v, [r["energy"] for r in rows], 3)
     roots = [float(r.real) for r in fit.deriv().roots() if abs(r.imag) < 1e-9 and v[0] < r.real < v[-1]]
