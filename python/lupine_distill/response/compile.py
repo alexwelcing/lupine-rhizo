@@ -269,6 +269,10 @@ def reference(prop, material, needs, dft, lit):
             ok = False
             per = moment / len(best["symbols"]) if moment else None
             reasons.insert(0, "r²SCAN over-magnetises chromium" + (f" ({per:.1f} µB per atom; about 0.5 measured)" if per else ""))
+        if material == "Cr" and xc == "PBE":
+            ok = False
+            reasons = ["the shears are firm (C′ about 185, C44 about 100 GPa in every code), but the bulk modulus runs from 140 to 186 GPa "
+                       "between codes and meshes, because chromium's moment grows as it expands"]
         if xc == "r2SCAN" and len(rows) == 1 and mesh_shift:
             borrowed = "; mesh error taken from PBE"
         else:

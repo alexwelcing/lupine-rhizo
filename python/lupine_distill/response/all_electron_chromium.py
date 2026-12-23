@@ -44,12 +44,12 @@ def run(a_lattice, f, work: Path, mesh, threads, species, moment=1.0):
 
 
 def finish(info, a_lattice, work, saved):
-    # The potential must have converged; the energy may still flicker by a few tenths of a meV.
+    # The potential must have converged. The energy can still wobble by up to a meV; that is kept as its error.
     last = [float(re.findall(k + r".*?:\s*([-.0-9E+]+)", info)[-1]) for k in ("RMS change in Kohn-Sham potential", "Absolute change in total energy")]
-    if last[0] > 1e-6 or last[1] > 1e-5:
+    if last[0] > 1e-6:
         raise RuntimeError(f"no convergence in {work.name}: {last}")
     row = dict(a=a_lattice, energy=float(re.findall(r"total energy\s*:\s*([-.0-9]+)", info)[-1]) * HARTREE,
-               moment=max(abs(float(v)) for v in re.findall(r"atom\s+\d+\s*:\s+([-.0-9E+]+)", info.split("Moments")[-1])))
+               wobble=last[1] * HARTREE, moment=max(abs(float(v)) for v in re.findall(r"atom\s+\d+\s*:\s+([-.0-9E+]+)", info.split("Moments")[-1])))
     saved.write_text(json.dumps(row))
     return row
 
@@ -76,7 +76,8 @@ def main():
     if len(rows) < 5:
         raise SystemExit("too few converged sizes for a curve")
     v = np.array([r["a"] ** 3 for r in rows])
-    fit = np.polynomial.Polynomial.fit(v, [r["energy"] for r in rows], 3)
+    weight = 1 / np.array([max(r.get("wobble", 0.0), 2e-4) for r in rows])
+    fit = np.polynomial.Polynomial.fit(v, [r["energy"] for r in rows], 3, w=weight)
     roots = [float(r.real) for r in fit.deriv().roots() if abs(r.imag) < 1e-9 and v[0] < r.real < v[-1]]
     v0 = min(roots, key=fit)
     bulk = v0 * float(fit.deriv(2)(v0)) * 160.21766208
@@ -85,10 +86,11 @@ def main():
     rest, tet, she = pool.map(lambda j: at(j[0], round(x, 4), j[1]), [
         ("rest", np.eye(3)), ("tet", np.diag([1 + d, 1 - d, z])), ("she", np.array([[1, d, 0], [d, 1, 0], [0, 0, z]]))])
     cp, c44 = ((s["energy"] - rest["energy"]) / (2 * d * d * v0) * 160.21766208 for s in (tet, she))
+    error = [np.hypot(s["wobble"], rest["wobble"]) / (2 * d * d * v0) * 160.21766208 for s in (tet, she)]
     out = dict(material="Cr", state="antiferromagnetic", mesh=a.mesh, a=x, volume=v0 / 2, moment=rest["moment"],
-               sizes=rows, C11=bulk + 4 * cp / 3, C12=bulk - 2 * cp / 3, C44=c44, B=bulk)
+               sizes=rows, C11=bulk + 4 * cp / 3, C12=bulk - 2 * cp / 3, C44=c44, B=bulk, shear_error=error)
     (a.out / f"chromium-{a.mesh}.json").write_text(json.dumps(out))
-    print("DONE Cr elk", {k: round(float(out[k]), 3) for k in ("a", "volume", "moment", "B", "C11", "C12", "C44")}, flush=True)
+    print("DONE Cr elk", {k: round(float(out[k]), 3) for k in ("a", "volume", "moment", "B", "C11", "C12", "C44")}, "shear error", np.round(error, 1), flush=True)
 
 
 if __name__ == "__main__":

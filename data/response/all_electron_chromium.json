@@ -1,0 +1,104 @@
+{
+ "what": "Antiferromagnetic (simple up-down) chromium in PBE from Elk, with every electron, on two meshes. Lengths in angstrom, volumes per atom in cubic angstrom, stiffness in GPa, energies in eV per two-atom cell. 'wobble' is how much the total energy still moved in the last cycle; 'shear_error' carries it into C' and C44.",
+ "made_with": "python -m response.all_electron_chromium",
+ "reading": "The shears are firm: C' 185 and 186, C44 101 and 100, and published VASP values agree. The bulk modulus is not: 158 and 140 here, 141 with the pseudopotential used here, 186 published. The rest size 2.88 agrees with the all-electron study of Cottenier et al. (2002) and lies above the 2.86 of VASP.",
+ "rows": [
+  {
+   "material": "Cr",
+   "state": "antiferromagnetic",
+   "mesh": 14,
+   "a": 2.8783090704932897,
+   "volume": 11.922910480959946,
+   "moment": 1.056414829,
+   "sizes": [
+    {
+     "a": 2.82,
+     "energy": -57195.18291312642,
+     "moment": 0.6883372205
+    },
+    {
+     "a": 2.84,
+     "energy": -57195.216384492065,
+     "moment": 0.8253648177
+    },
+    {
+     "a": 2.86,
+     "energy": -57195.234031620275,
+     "moment": 0.9458711584
+    },
+    {
+     "a": 2.88,
+     "energy": -57195.23868422309,
+     "moment": 1.066815132
+    },
+    {
+     "a": 2.9,
+     "energy": -57195.23340766319,
+     "moment": 1.192135199
+    }
+   ],
+   "C11": 404.5862504372177,
+   "C12": 34.65706220053785,
+   "C44": 100.96715840750012,
+   "B": 157.96679161276447,
+   "shear_error": [
+    0.010018302380573413,
+    0.005252121670350619
+   ]
+  },
+  {
+   "material": "Cr",
+   "state": "antiferromagnetic",
+   "mesh": 18,
+   "a": 2.878936781312933,
+   "volume": 11.93071274125682,
+   "moment": 1.074949763,
+   "sizes": [
+    {
+     "a": 2.82,
+     "energy": -57195.18403695666,
+     "moment": 0.7179674528
+    },
+    {
+     "a": 2.84,
+     "energy": -57195.21706151136,
+     "moment": 0.840565667
+    },
+    {
+     "a": 2.86,
+     "energy": -57195.233546713374,
+     "moment": 0.9580314427
+    },
+    {
+     "a": 2.87,
+     "energy": -57195.23686623037,
+     "moment": 1.017978288
+    },
+    {
+     "a": 2.88,
+     "energy": -57195.2390396038,
+     "moment": 1.079278241
+    },
+    {
+     "a": 2.89,
+     "energy": -57195.236944054945,
+     "moment": 1.141640712
+    },
+    {
+     "a": 2.9,
+     "energy": -57195.23195756841,
+     "wobble": 0.0010901069096871307,
+     "moment": 1.204699428
+    }
+   ],
+   "C11": 388.49816128602504,
+   "C12": 16.506705012210134,
+   "C44": 99.82008944511523,
+   "B": 140.50385710348178,
+   "shear_error": [
+    3.033473152527082,
+    3.033468246178876
+   ]
+  }
+ ]
+}
