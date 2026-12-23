@@ -114,7 +114,8 @@ def measured(folder: Path, material: str, needs: str):
 
 
 # How far PBE's step from a coarse mesh to the finest one may miss r2SCAN's own, as a share of the step.
-# Tested where r2SCAN was run on the fine mesh too: C44 missed by 8% of the step in niobium, 62% in silver, 64% in gold.
+# Niobium, run on the fine mesh in both, missed by 8%. Silver and gold missed by more than half, and which of the two
+# estimates is off there is not known, so the larger share is kept.
 TRANSFER = 2 / 3
 
 
@@ -246,6 +247,12 @@ def reference(prop, material, needs, dft, lit):
             # Smearing errors fall at least with its square, so halving it leaves at most a third of the change.
             left = 1 / 3 if level == "dense" else 1.0
             spread = {k: abs(value[k] - other.get(k, np.nan)) * left for k in value}
+            start = next((r for name, r in rows if name == "coarse"), None)
+            twin = finer_mesh(start, "coarse", pbe) if xc == "r2SCAN" and level == "dense" and start and needs == "cell" and prop.key != "volume" else None
+            if twin:
+                # One sharp mesh can be off by accident (gold's first was, by 4 GPa), so it must agree with PBE's step.
+                twin = prop.read(pose(twin), twin)
+                spread = {k: max(v, abs(value[k] - twin[k])) for k, v in spread.items()}
             if xc == "PBE" and rows[-1][0] == "coarse":
                 # What a crystal run only on the coarse mesh may still be off by.
                 first = prop.read(pose(rows[-1][1]), rows[-1][1])

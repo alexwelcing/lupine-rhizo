@@ -29,11 +29,19 @@ code measures the model and the reference, so an error always compares like with
 - [x] All-electron chromium on two meshes
 - [x] Ti, Si, MgO in PBE through the same path
 - [x] Shear view draws the chosen crystal and its reference, not an average over the old benchmark
-- [ ] Ti, Si, MgO in r2SCAN; cost of the other packing for every metal
-- [ ] Second mesh for the metal vibrations; second r2SCAN mesh, silver first
-- [ ] Rerun the models at the final reference sizes and compile
-- [ ] Last look at a laptop screen and a small window with the full data
-- [ ] Release checks
+- [x] Ti, Si, MgO in r2SCAN; cost of the other packing for every metal
+- [x] Second mesh for the metal vibrations, and vibrations in r2SCAN (not iron, chromium, tantalum)
+- [x] Sharper electronic smearing on finer meshes (all metals in PBE except iron and chromium)
+- [x] Models rerun at the final reference sizes and compiled
+- [x] Looked at on a laptop screen and in a small window; release checks pass
+
+Left open:
+
+- [ ] Silver, gold and platinum stiffness in r2SCAN need a finer mesh; iron and tantalum need potentials made for r2SCAN
+- [ ] Chromium's bulk modulus in PBE; any stable r2SCAN state for it
+- [ ] Iron with sharp smearing, and the magnetic states of fcc iron
+- [ ] The bar at the top of the page still counts the earlier 165-cell benchmark ("154/165 Born-stable"); it lives in `ui/mod.rs`,
+      which is not part of this slice
 
 ## Where it stops working
 
@@ -52,7 +60,7 @@ code measures the model and the reference, so an error always compares like with
   electric fields, which neither the small cell nor the models contain.
 - **The other packing** has no measured value, so it can only be compared with the functionals.
 - **Crystals with no rest shape.** If a model has no minimum for the crystal, there is nothing to bend. It is drawn as
-  "falls apart" and not left out.
+  "falls apart", or as a dot whose reason shows when picked, and not left out.
 
 ## What was wrong with the old reference (checked against the raw numbers)
 
@@ -69,5 +77,11 @@ code measures the model and the reference, so an error always compares like with
 
 - The SG15 potentials have no core correction, and antiferromagnetic chromium came out wrong with them
   (C11 336, C12 9; published PBE is 433 to 448 and 62). Iron, chromium and nickel now use PseudoDojo in PBE.
+- The first smearing (0.02 Ry) was too blunt. Halving it, on a mesh fine enough for it, moved C44 in palladium from 68 to 60,
+  platinum 68 to 59 and niobium 11.5 to 17 GPa, next to careful published work.
+- Sharp smearing on too coarse a mesh is worse than blunt smearing. Aluminium C44 fell to 20 and came back to 33 on a finer mesh;
+  gold fell to 20.5 at 50x50x50 and came back to 24.4 at 64x64x64. Palladium, niobium and vanadium agree on two sharp meshes.
+- PBE's step to the fine mesh is used to correct r2SCAN runs that had none, keeping two thirds of the step as the error.
+  Niobium, run both ways, missed by 8% of the step. Silver and gold missed by more than half, so they are not settled in r2SCAN.
 - A 0.02 strain is too small to compare the two codes on C': the energy change in gold is under 1 meV.
   The check uses 0.03.
