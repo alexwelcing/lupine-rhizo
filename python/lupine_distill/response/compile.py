@@ -23,7 +23,7 @@ NAMES = dict(Al="Aluminium", Cu="Copper", Ni="Nickel", Ag="Silver", Au="Gold", P
 STATE = dict(Fe="fm", Ni="fm", Cr="afm")
 ELASTIC = ("C11", "C12", "C44", "C13", "C33")
 LEVELS = [("experiment", "Experiment near 0 K"), ("PBE", "PBE"), ("r2SCAN", "r²SCAN")]
-FINEST = ("sharp", "fine", "coarse")
+FINEST = ("finer", "sharp", "fine", "coarse")
 
 
 def rnd(x, n=4):
@@ -60,7 +60,7 @@ class Literature:
             elif "dft" not in method or r["functional"] != level or "unstated" in method or "quoted" in method:
                 continue
             state = (str(r.get("magnetic_state") or "") + " " + str(r.get("note") or "")).lower()
-            if material == "Cr" and level != "experiment" and ("non-magnetic" in state or "nonmagnetic" in state):
+            if material == "Cr" and level != "experiment" and (r.get("magnetic_state") != "AFM"):
                 continue
             out.append(({c: r[c] for c in ELASTIC if r.get(c) is not None}, r["source_title"], r["url"]))
         return out
@@ -193,7 +193,7 @@ def reference(prop, material, needs, dft, lit):
         if vals:
             out["experiment"] = dict(values=vals, spread=spread, settled=True, source=src, note="neutron or light scattering")
 
-    mesh_shift = {}
+    mesh_shift, headline_shift = {}, 0.0
     for xc, rows in measured(dft, material, needs).items():
         if needs == "cell+rival":
             # Only meshes at which both shapes were run, so that the two energies share their settings.
@@ -218,6 +218,10 @@ def reference(prop, material, needs, dft, lit):
             gap = {"C11": gap["C'"] * 4 / 3, "C12": gap["C'"] * 2 / 3, "C44": gap["C44"]}
             spread = None if spread is None else {k: max(v, gap[k]) for k, v in spread.items()}
         published = [s for s, _, _ in lit.stiffness(material, xc)] if prop.key == "stiffness" else []
+        if xc == "PBE" and material in lit.all_electron and structure_of(material) != "hcp":
+            # A printed set whose own bulk modulus misses the all-electron one by a tenth cannot judge ours.
+            b = lit.all_electron[material]["B"]
+            published = [p for p in published if abs((p["C11"] + 2 * p["C12"]) / 3 / b - 1) < 0.1]
         if prop.key == "bulk":
             published = [{"B": b} for b in lit.bulk(material, xc)]
         exact = lit.all_electron.get(material) if xc == "PBE" and prop.key in ("bulk", "volume") else None
@@ -243,8 +247,21 @@ def reference(prop, material, needs, dft, lit):
         if checked:
             out[xc]["note"] += f"; an all-electron code moves C44 by {gap['C44']:.1f} GPa and C11 by {gap['C11']:.1f}"
         out[xc].update(face(prop, structure_of(material), best, value))
+        if checked and out[xc]["headline"]:
+            shifted = np.array(best["stiffness_gpa"])
+            d, e = (checked["elk"][k] - checked["espresso"][k] for k in ("C'", "C44"))
+            shifted[:3, :3] += np.where(np.eye(3) > 0, 4 * d / 3, -2 * d / 3)
+            shifted[3:, 3:] += e * np.eye(3)
+            moved = face(prop, structure_of(material), dict(stiffness_gpa=shifted), value)["headline"]
+            codes = abs(moved - out[xc]["headline"]) if moved else 0.0
+        else:
+            codes = 0.0
         if len(rows) > 1 and out[xc]["headline"]:
-            out[xc]["headline_spread"] = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])
+            mesh = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])
+            out[xc]["headline_spread"] = max(mesh, codes)
+            headline_shift = mesh / out[xc]["headline"]
+        elif out[xc]["headline"] and borrowed:
+            out[xc]["headline_spread"] = headline_shift * out[xc]["headline"]
     if "experiment" in out:
         e = out["experiment"]
         e.update(face(prop, structure_of(material), dict(stiffness_gpa=tensor(e["values"])) if prop.key == "stiffness" else None, e["values"]))

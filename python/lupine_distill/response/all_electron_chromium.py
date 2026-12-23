@@ -22,7 +22,7 @@ BOHR, HARTREE = 0.529177210903, 27.211386245988
 
 
 def run(a_lattice, f, work: Path, mesh, threads, species, moment=1.0):
-    saved = work.with_suffix(".json")
+    saved = work.with_name(work.name + ".json")
     if saved.is_file():
         return json.loads(saved.read_text())
     shutil.rmtree(work, ignore_errors=True)
@@ -56,7 +56,7 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     at = lambda tag, x, f: run(x, f, a.out / f"{tag}-{a.mesh}", a.mesh, 4, a.species)  # noqa: E731
     pool = ThreadPoolExecutor(max(1, a.cores // 4))
-    sizes = [2.80, 2.83, 2.86, 2.89, 2.92]
+    sizes = [2.82, 2.84, 2.86, 2.88, 2.90]
     rows = list(pool.map(lambda x: at(f"a{x}", x, np.eye(3)), sizes))
     v = np.array([r["a"] ** 3 for r in rows])
     fit = np.polynomial.Polynomial.fit(v, [r["energy"] for r in rows], 3)
