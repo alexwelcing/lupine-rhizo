@@ -113,6 +113,20 @@ def measured(folder: Path, material: str, needs: str):
     return out
 
 
+# How far PBE's step from a coarse mesh to the finest one may miss r2SCAN's own, as a share of the step.
+# Tested where r2SCAN was run on the fine mesh too: C44 missed by 8% of the step in niobium, 62% in silver, 64% in gold.
+TRANSFER = 2 / 3
+
+
+def finer_mesh(record, level, pbe):
+    """An r2SCAN stiffness moved by what the same change of mesh and smearing did in PBE."""
+    start = next((r for name, r in pbe if name == level), None)
+    if start is None or pbe[0][0] == level:
+        return None
+    step = np.array(pbe[0][1]["stiffness_gpa"]) - np.array(start["stiffness_gpa"])
+    return dict(record, stiffness_gpa=(np.array(record["stiffness_gpa"]) + step).tolist())
+
+
 def rivals(folder, material, xc):
     state = "fm" if material in ("Fe", "Ni") else "none"
     for level in FINEST:
@@ -216,9 +230,18 @@ def reference(prop, material, needs, dft, lit):
             if not rows:
                 continue
         level, best = rows[0]
+        carried = None
+        if xc == "PBE":
+            pbe = rows
+        elif needs == "cell" and prop.key != "volume" and level != "dense":
+            carried = finer_mesh(best, level, pbe)
+            best = carried or best
         value = prop.read(pose(best), best)
         spread = None
-        if len(rows) > 1:
+        if carried:
+            raw = prop.read(pose(rows[0][1]), rows[0][1])
+            spread = {k: TRANSFER * abs(value[k] - raw[k]) for k in value}
+        elif len(rows) > 1:
             other = prop.read(pose(rows[1][1]), rows[1][1])
             # Smearing errors fall at least with its square, so halving it leaves at most a third of the change.
             left = 1 / 3 if level == "dense" else 1.0
@@ -283,7 +306,9 @@ def reference(prop, material, needs, dft, lit):
             ok = False
             reasons = ["the shears are firm (C′ about 185, C44 about 100 GPa in every code), but the bulk modulus runs from 140 to 186 GPa "
                        "between codes and meshes, because chromium's moment grows as it expands"]
-        if xc == "r2SCAN" and len(rows) == 1 and mesh_shift:
+        if carried:
+            borrowed = "; the step to a finer mesh is PBE's"
+        elif xc == "r2SCAN" and len(rows) == 1 and mesh_shift:
             borrowed = "; mesh error taken from PBE"
         else:
             borrowed = ""
@@ -301,8 +326,11 @@ def reference(prop, material, needs, dft, lit):
             codes = abs(moved - out[xc]["headline"]) if moved else 0.0
         else:
             codes = 0.0
-        if len(rows) > 1 and out[xc]["headline"]:
-            mesh = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"])
+        if carried and out[xc]["headline"]:
+            before = face(prop, structure_of(material), rows[0][1], raw)["headline"]
+            out[xc]["headline_spread"] = TRANSFER * abs(out[xc]["headline"] - before) if before else 0.0
+        elif len(rows) > 1 and out[xc]["headline"]:
+            mesh = abs(out[xc]["headline"] - face(prop, structure_of(material), rows[1][1], other)["headline"]) * left
             out[xc]["headline_spread"] = max(mesh, codes)
         elif out[xc]["headline"] and borrowed:
             out[xc]["headline_spread"] = headline_shift * out[xc]["headline"]
