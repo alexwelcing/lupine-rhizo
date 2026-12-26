@@ -48,6 +48,40 @@ pub struct Model {
     pub label: String,
     pub functional: String,
     pub data: String,
+    /// The exact weights, as their makers name them.
+    pub checkpoint: String,
+    /// The day these weights came out, as year-month-day.
+    pub released: String,
+    /// The licence of the weights.
+    pub licence: String,
+    /// What a reader should know before trusting the row.
+    pub note: String,
+    /// A newer version of the same family is in the matrix.
+    pub older: bool,
+    /// The finest arithmetic the weights run in.
+    pub bits: u32,
+}
+
+impl Model {
+    /// Which weights these are, since when, and on what terms.
+    pub fn origin(&self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let mut part = self.released.split('-').map(|v| v.parse::<usize>().ok());
+        let day = match (part.next(), part.next(), part.next()) {
+            (Some(Some(y)), Some(Some(m @ 1..=12)), Some(Some(d))) => {
+                format!("{d} {} {y}", MONTHS[m - 1])
+            }
+            _ => self.released.clone(),
+        };
+        let licence = if self.licence == "none stated" {
+            "no licence stated".to_owned()
+        } else {
+            self.licence.clone()
+        };
+        format!("{} · released {day} · {licence}", self.checkpoint)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +142,18 @@ pub fn atlas() -> &'static Atlas {
         let atlas: Atlas = serde_json::from_str(ATLAS_JSON).expect("bundled response atlas");
         assert_eq!(atlas.format, "dev.lupine.response-atlas/v1");
         atlas
+    })
+}
+
+/// Fingerprint of the bundled measurements.
+pub fn sha256() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static SHA: OnceLock<String> = OnceLock::new();
+    SHA.get_or_init(|| {
+        Sha256::digest(ATLAS_JSON.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     })
 }
 

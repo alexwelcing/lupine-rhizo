@@ -58,6 +58,7 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     refs = shapes(a.references, a.materials) if a.references else {}
     for key in a.keys:
+        best = MODELS[key].bits
         for bits in a.bits:
             t = time.time()
             path = a.out / f"{key}-fp{bits}.json"
@@ -93,7 +94,7 @@ def main():
                             s = measure.settle(atoms, surf, pressure_tol=loose, force_tol=1e-3 if bits == 64 else 5e-3)
                             row["own"] = summary(s.atoms, measure.bend(s.atoms, surf, strain=strain), s)
                         for level, cell in refs.get(name, {}).items():
-                            if bits == 32:
+                            if bits < best:
                                 continue
                             atoms = _onto(crystal(name, cell=kind), cell)
                             if level in row and abs(row[level]["volume"] / atoms.get_volume() - 1) < 3e-4:

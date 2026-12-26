@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -53,14 +54,43 @@ def grid_for(atoms, spacing: float, even: bool = True) -> tuple[int, int, int]:
     return tuple(v + v % 2 if even and v > 1 else v for v in n)
 
 
+def real_space_grid(atoms, ecut: float, finer: float = 1.0) -> list[int]:
+    """One real-space grid for a crystal and every small distortion of it, with each atom at rest on a grid point.
+
+    r2SCAN feels the grid. Left to choose, the code gave the doubled lead cell 45 points, so the second atom
+    sat between two of them and the crystal looked unstable. It may also pick another grid for a strained cell.
+    """
+    grid = []
+    for axis, length in enumerate(np.linalg.norm(np.asarray(atoms.cell), axis=1)):
+        least = finer * 1.03 * (2 * math.sqrt(4 * ecut) * round(length, 3) / BOHR / (2 * math.pi) + 1)
+        step = math.lcm(2, *(Fraction(p).limit_denominator(12).denominator for p in atoms.get_scaled_positions()[:, axis]))
+        n = math.ceil(least / step) * step
+        while _largest_prime(n) > 5:
+            n += step
+        grid.append(n)
+    return grid
+
+
+def _largest_prime(n: int) -> int:
+    p = 2
+    while p * p <= n:
+        if n % p:
+            p += 1
+        else:
+            n //= p
+    return n
+
+
 class EspressoSurface:
     noise_gpa = 0.05
 
     def __init__(self, home, store, cores, *, xc, pseudo, ecut, grid, degauss=0.01, smearing="mv",
-                 procs=4, beta=0.4, bands=None, conv=1e-10, forces=True, stress=True):
+                 procs=4, beta=0.4, bands=None, conv=1e-10, forces=True, stress=True, fft=None):
         self.home, self.store, self.cores = Path(home).resolve(), Path(store).resolve(), cores
         self.cfg = dict(xc=xc, pseudo=pseudo, ecut=ecut, grid=list(grid), degauss=degauss,
                         smearing=smearing, conv=conv)
+        if fft:
+            self.cfg["fft"] = list(fft)
         self.procs, self.beta, self.bands = procs, beta, bands
         self.forces, self.stress = forces, stress
 
@@ -84,13 +114,14 @@ class EspressoSurface:
         nb = self.bands or (math.ceil(valence / 2) + max(4, math.ceil(valence * (0.15 if spin else 0.12))))
         occ = (f"occupations='smearing', smearing='{c['smearing']}', degauss={c['degauss']}, nbnd={nb},"
                if metal else "occupations='fixed',")
+        fft = "".join(f" nr{i + 1}={n}," for i, n in enumerate(c.get("fft", [])))
         fmt = lambda v: " ".join(f"{t:.12f}" for t in v)  # noqa: E731
         sites = "\n".join(f"{label[(s, round(float(m), 4))]} {fmt(p)}"
                           for s, m, p in zip(symbols, moments, atoms.get_scaled_positions(wrap=False)))
         return "\n".join([
             "&CONTROL", " calculation='scf', prefix='x', outdir='./tmp', disk_io='none',",
             f" pseudo_dir='{self.home / c['pseudo']}', tstress={_f(self.stress)}, tprnfor={_f(self.forces)},", "/",
-            "&SYSTEM", f" ibrav=0, nat={len(atoms)}, ntyp={len(kinds)}, ecutwfc={c['ecut']}, ecutrho={4 * c['ecut']},",
+            "&SYSTEM", f" ibrav=0, nat={len(atoms)}, ntyp={len(kinds)}, ecutwfc={c['ecut']}, ecutrho={4 * c['ecut']},{fft}",
             f" nspin={2 if spin else 1}, input_dft='{XC[c['xc']]}', {occ}", *start, "/",
             "&ELECTRONS", f" conv_thr={c['conv'] * len(atoms):.1e}, electron_maxstep=150, mixing_beta={beta},",
             " mixing_ndim=8, diagonalization='david',", "/",

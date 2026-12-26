@@ -14,7 +14,7 @@ import numpy as np
 
 from .compare import settled
 from .crystals import METALS, MOMENT, crystal
-from .models import MODELS
+from .models import MODELS, newest_first, older
 from .properties import PROPERTIES
 
 NAMES = dict(Al="Aluminium", Cu="Copper", Ni="Nickel", Ag="Silver", Au="Gold", Pt="Platinum", Pd="Palladium", Pb="Lead",
@@ -372,7 +372,7 @@ def model_sizes(folder: Path) -> dict:
     """Rest volume per atom of every model, by crystal and training functional."""
     out = {}
     for key, model in MODELS.items():
-        path = folder / f"{key}-fp64.json"
+        path = folder / f"{key}-fp{model.bits}.json"
         if path.is_file():
             for m, row in json.loads(path.read_text()).items():
                 if "own" in row and "@" not in m:
@@ -414,14 +414,16 @@ def main():
         for q in PROPERTIES:
             needs = "cell" if q.needs == "cell@zb" and m not in METALS else q.needs
             atlas["references"][m][q.key] = rnd(reference(q, m, needs, a.dft, lit, cohort))
-    for key, model in MODELS.items():
-        path = a.models / f"{key}-fp64.json"
-        if not path.is_file():
-            continue
+    measured = [m for m in newest_first() if (a.models / f"{m.key}-fp{m.bits}.json").is_file()]
+    for model in measured:
+        key = model.key
+        path = a.models / f"{key}-fp{model.bits}.json"
         rows = json.loads(path.read_text())
         single = a.models / f"{key}-fp32.json"
-        single = json.loads(single.read_text()) if single.is_file() else {}
-        atlas["models"].append(dict(key=key, label=model.label, functional=model.functional, data=model.data, dtype=rows["_model"]["dtype"]))
+        single = json.loads(single.read_text()) if single.is_file() and model.bits == 64 else {}
+        atlas["models"].append(dict(key=key, label=model.label, functional=model.functional, data=model.data, dtype=rows["_model"]["dtype"], bits=model.bits,
+                                   checkpoint=model.checkpoint + (f" · {model.task}" if model.task else ""), released=model.released,
+                                   licence=model.licence, note=model.note, older=older(model, measured)))
         mine = atlas["predictions"][key] = {}
         for m in materials:
             mine[m] = {}

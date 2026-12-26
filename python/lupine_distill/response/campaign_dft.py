@@ -19,7 +19,7 @@ import numpy as np
 
 from . import measure, symmetry
 from .crystals import crystal
-from .espresso import Cores, EspressoSurface, grid_for
+from .espresso import Cores, EspressoSurface, grid_for, real_space_grid
 
 
 def record(job, setting, settled, curve, surface) -> dict:
@@ -77,6 +77,7 @@ def run(job, home, out, cores):
         t = time.time()
         surf = EspressoSurface(home, out / "points", cores, xc=s["xc"], pseudo=s["pseudo"], ecut=s["ecut"],
                                grid=s.get("grid") or grid_for(atoms, s["spacing"]), degauss=s["degauss"],
+                               fft=real_space_grid(atoms, s["ecut"], s["finer"]) if s.get("finer") else None,
                                procs=s.get("procs", 4), beta=s.get("beta", 0.4))
         settled = measure.settle(atoms, surf, pressure_tol=s.get("pressure_tol", 0.1), hessian=guess)
         atoms, guess = settled.atoms, settled.hessian
