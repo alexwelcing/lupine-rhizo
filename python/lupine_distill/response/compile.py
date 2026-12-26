@@ -166,7 +166,7 @@ def with_rival(record, rival):
     return dict(record, rival=dict(energy=rival["energy"], symbols=rival["symbols"], state=rival.get("state", {})))
 
 
-def reference(prop, material, needs, dft, lit):
+def reference(prop, material, needs, dft, lit, cohort):
     out = {}
     if prop.key == "stiffness":
         rows = lit.stiffness(material, "experiment")
@@ -296,11 +296,26 @@ def reference(prop, material, needs, dft, lit):
         if abs(off) > 0.02:
             ok = False
             reasons.insert(0, f"the crystal rests {abs(off):.0%} too {'large' if off > 0 else 'small'} against published {xc.replace('r2', 'r²')} work, so its potential is not good enough here")
+        elif not sizes and len(theirs := [v / mine - 1 for v in cohort.get((material, xc), [])]) > 2:
+            # Nothing published to hold the size against. The networks were trained on another code's runs of this functional:
+            # one can be wrong, but all of them wrong to the same side by more than 2% points at our potential.
+            if min(theirs) > 0.02 or max(theirs) < -0.02:
+                ok = False
+                low, high = sorted((abs(min(theirs)), abs(max(theirs))))
+                reasons.insert(0, f"all {len(theirs)} models trained on {xc.replace('r2', 'r²')} rest {low:.1%} to {high:.1%} "
+                                  f"{'larger' if min(theirs) > 0 else 'smaller'} than this, and no published size decides who is right")
         if prop.key == "stiffness" and xc == "r2SCAN" and (known := lit.bulk(material, xc)):
             b = 1 / np.linalg.inv(np.array(best["stiffness_gpa"])[:3, :3]).sum()
             if not min(known) * 0.9 < b < max(known) * 1.1:
                 ok = False
                 reasons.insert(0, f"its bulk modulus is {b:.0f} GPa against {min(known):.0f} published")
+        if prop.key == "phonon" and xc != "PBE" and len(rows) == 1:
+            # One mesh, and its error borrowed from PBE: enough for a small correction, never for a crystal that falls apart.
+            others = [out[k]["values"] for k in ("experiment", "PBE") if k in out]
+            if falls := [k for k, v in value.items() if v < 0 and others and all(o.get(k, -1) > 0 for o in others)]:
+                ok = False
+                reasons.insert(0, f"{', '.join(falls)} comes out unstable, though the crystal is stable in experiment and in PBE; "
+                                  "that needs a finer mesh of its own")
         moment = best["state"].get("absolute_moment")
         if material == "Cr" and xc == "r2SCAN":
             ok = False
@@ -353,6 +368,18 @@ def reference(prop, material, needs, dft, lit):
     return out
 
 
+def model_sizes(folder: Path) -> dict:
+    """Rest volume per atom of every model, by crystal and training functional."""
+    out = {}
+    for key, model in MODELS.items():
+        path = folder / f"{key}-fp64.json"
+        if path.is_file():
+            for m, row in json.loads(path.read_text()).items():
+                if "own" in row and "@" not in m:
+                    out.setdefault((m, model.functional), []).append(row["own"]["volume"] / len(row["own"]["symbols"]))
+    return out
+
+
 def tensor(v: dict):
     c = np.zeros((6, 6))
     c[0, 0] = c[1, 1] = v["C11"]
@@ -374,6 +401,7 @@ def main():
     a = p.parse_args()
     lit = Literature(a.literature)
     materials = METALS + ["Ti", "Si", "MgO"]
+    cohort = model_sizes(a.models)
     atlas = dict(format="dev.lupine.response-atlas/v1",
                  levels=[dict(key=k, label=v) for k, v in LEVELS],
                  properties=[{k: getattr(q, k) for k in ("key", "label", "unit", "kind", "high", "low", "floor", "near", "flip")} for q in PROPERTIES],
@@ -385,7 +413,7 @@ def main():
         atlas["references"][m] = {}
         for q in PROPERTIES:
             needs = "cell" if q.needs == "cell@zb" and m not in METALS else q.needs
-            atlas["references"][m][q.key] = rnd(reference(q, m, needs, a.dft, lit))
+            atlas["references"][m][q.key] = rnd(reference(q, m, needs, a.dft, lit, cohort))
     for key, model in MODELS.items():
         path = a.models / f"{key}-fp64.json"
         if not path.is_file():

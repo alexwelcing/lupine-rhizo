@@ -54,8 +54,11 @@ Checked against each maker's own release page on 26 December 2026. Work through 
       (+1.02 to +1.49 at the reference's own size). Rerun it on a finer mesh and check that the doubled cell gives the same bulk response
       as the small one. If it cannot be fixed, mark it unsettled. All seven r2SCAN models also rest 2.5 to 4.4% larger than the lead
       reference (30.11 A^3), so check the size, bulk modulus and stiffness from the same potential too.
-- [ ] **A rule for this case.** A reference vibration that is negative, for a crystal that is stable in experiment and in PBE, is never settled
+- [x] **A rule for this case.** A reference vibration that is negative, for a crystal that is stable in experiment and in PBE, is never settled
       by a borrowed mesh error.
+- [x] **And one for the size.** Where nothing published gives a size, a reference that every model trained on that functional contradicts by more
+      than 2% to the same side is not settled. It catches lead in r2SCAN (all seven 2.5 to 4.4% larger) and no other crystal that was marked settled,
+      so all of lead's r2SCAN cells are unsettled until the rerun decides.
 - [ ] Recompile, look at the view, run the checks in section 6 of `V110-SPATIAL-ARCHITECTURE.md`.
 
 ### 2. Merge into 1.1
