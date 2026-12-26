@@ -43,6 +43,71 @@ Left open:
 - [ ] The bar at the top of the page still counts the earlier 165-cell benchmark ("154/165 Born-stable"); it lives in `ui/mod.rs`,
       which is not part of this slice
 
+## Next: current for the end of 2026
+
+Checked against each maker's own release page on 26 December 2026. Work through this top to bottom.
+
+### 1. Before the merge
+
+- [ ] **Lead's vibration in r2SCAN.** The reference gives T = -1.058 THz, an unstable crystal, and is marked settled. It comes from one
+      16x16x12 mesh, with the mesh error taken from PBE. Experiment is +0.89, PBE +1.19, and all seven r2SCAN models give +0.90 to +1.09
+      (+1.02 to +1.49 at the reference's own size). Rerun it on a finer mesh and check that the doubled cell gives the same bulk response
+      as the small one. If it cannot be fixed, mark it unsettled. All seven r2SCAN models also rest 2.5 to 4.4% larger than the lead
+      reference (30.11 A^3), so check the size, bulk modulus and stiffness from the same potential too.
+- [ ] **A rule for this case.** A reference vibration that is negative, for a crystal that is stable in experiment and in PBE, is never settled
+      by a borrowed mesh error.
+- [ ] Recompile, look at the view, run the checks in section 6 of `V110-SPATIAL-ARCHITECTURE.md`.
+
+### 2. Merge into 1.1
+
+- [ ] PR from `feat/v110-slice-b` into `feat/v110-nsh-spatial-architecture`, then merge it. Pull request 204 stays a draft. No merge into `main`,
+      no deployment and no release.
+- [ ] The top bar still counts the earlier 165-cell benchmark ("154/165 Born-stable"). Replace it with something true of the matrix, or remove it.
+
+### 3. Models
+
+Same measurement path as the 16 already in (own size, functional's size, FP64 and FP32 where the code allows). Give every row its exact
+checkpoint, release date and licence, and show them in the panel. Where a family has a newer version, the newest is the row people see
+first; the older one stays available.
+
+Newer versions of families already in the matrix:
+
+| Model | Functional | Released | Weights | Licence of the weights |
+|---|---|---|---|---|
+| PET-MAD-S 2.0.0 | r2SCAN | 23 Dec 2026 | `lab-cosmo/upet` on Hugging Face, `upet` 0.4.0 | BSD-3-Clause |
+| TensorNet, QET, MACE, GRACE-3L trained on MatPES 2025.3 | PBE and r2SCAN | last updated 30 Nov to 10 Dec 2026 | `materialyze/*-PES-MatPES-*-2025.3` | none stated on the cards |
+| CHGNet 1M 2026.9 | PBE and r2SCAN | 27 Sep 2026 | `materialyze/CHGNet-PES-MatPES-*-1M-2026.9` | none stated on the cards |
+| GRACE-3L-OMAT-large-ft-AM | PBE | 7 Jul 2026 | `AMS-ICAMS-RUB/grace-foundation-models` | Academic Software License |
+| MACE-MH-1, PBE and r2SCAN heads | both | 2025 | `mace-foundations/mace-mh-1` | see its card |
+
+- [ ] The GRACE-3L models run in FP32 only. Say so, and check the step error before trusting their curvature.
+- [ ] CHGNet: MatGL pull request 843 (27 Sep 2026) fixed crystals small enough for an atom to neighbour its own image, which is every one-atom
+      cell here. Check that the two CHGNet MatPES rows give the same energy and stress in the one-atom cell and in a 3x3x3 supercell. If not, rerun or flag them.
+      Pull request 840 fixed a smaller indexing fault in M3GNet.
+
+Open families that are missing:
+
+| Model | Functional | Released | Weights | Licence of the weights |
+|---|---|---|---|---|
+| HyFF Mat-Pro-V1.5 and Mat-Flash-V1.5 | PBE | Dec 2026 | release `hyff-v0.2.0` of `Tencent-Hunyuan/Hyra-results` | Apache-2.0 |
+| UMA-S-1.2.1 and its r2SCAN fine-tune | both | fine-tune Dec 2026 | `facebook/UMA`, gated | FAIR Chemistry License |
+| SevenNet-Omni-i12, tasks `mpa` and `matpes_r2scan` | both | Jan 2026 | `SevenNet` 0.12 or later | MIT |
+| DPA-4.1-Max-OAM-PFT and DPA-4.1-Air-OAM | PBE | on Matbench since 31 Oct 2026 | Figshare 70836393 and 70537293 | CC-BY-4.0 |
+| EquiformerV3+DeNS-OAM | PBE | Apr 2026 | `mirror-physics/equiformer_v3` | MIT |
+| PET-OAM-XL 1.0.0 | PBE | Jan 2026 | `lab-cosmo/upet` | BSD-3-Clause |
+| TECE-OAM-RRA-1.0 | PBE | Jul 2026 | `xvzemin/tace-foundations` | CC-BY-4.0 |
+| AtomicFlow-F 1.0.0 | PBE | on Matbench since 23 Dec 2026 | release v1.0.0 of `SuthPhy2Ai/AtomicFlow-F` | CC-BY-4.0 |
+| BAM-V2-Athena-OAM 2.2 | PBE | on Matbench since 26 Dec 2026 | release `race-v2.2` of `myung-group/BAM_V2` | MIT |
+
+- [ ] Order: PET-MAD 2.0, HyFF, the MatPES 2025.3 set, UMA, SevenNet-Omni, CHGNet 1M, GRACE-3L, DPA-4.1, then the rest.
+- [ ] SevenNet-Omni, MACE-MH-1 and UMA with its fine-tune each cover both functionals, so they can separate what a functional gets wrong from what a network does.
+- [ ] HyFF's makers say Matbench test results helped choose the released version. Note it beside the row.
+- [ ] A model whose weights need a form or a licence accepted is skipped and listed, unless the access is already there.
+- [ ] A model that will not install or load after a fair try is listed with the reason, not dropped.
+
+Not possible today: **Orb-v4** (3 Dec 2026) is closed, behind a waitlist, so Orb-v3 stays the newest open Orb for materials. **chi-0** (21 Dec 2026) has
+its code out, but its weights were not on Hugging Face on 26 December; add it when they are.
+
 ## Where it stops working
 
 - **Chromium.** In PBE every code agrees on the shears (C' about 185, C44 about 100 GPa), but the bulk modulus runs
