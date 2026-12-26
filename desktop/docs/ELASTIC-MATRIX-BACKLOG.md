@@ -105,8 +105,10 @@ Open families that are missing:
 - [ ] A model whose weights need a form or a licence accepted is skipped and listed, unless the access is already there.
 - [ ] A model that will not install or load after a fair try is listed with the reason, not dropped.
 
-Not possible today: **Orb-v4** (3 Dec 2026) is closed, behind a waitlist, so Orb-v3 stays the newest open Orb for materials. **chi-0** (21 Dec 2026) has
-its code out, but its weights were not on Hugging Face on 26 December; add it when they are.
+Only models with open weights belong in the matrix. Closed models are out of scope. Orb-v3 stays, since its weights are open.
+
+Waiting for weights: **chi-0** (21 Dec 2026) has its code out, but its weights were not on Hugging Face on 26 December. Add it when they are
+released openly, and drop it if they are not.
 
 ## Where it stops working
 
