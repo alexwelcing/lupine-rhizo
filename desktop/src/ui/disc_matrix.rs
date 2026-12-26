@@ -25,12 +25,14 @@ struct Choice {
     model: usize,
     /// A crystal the 15-metal study does not know, kept until another metal is stepped to.
     beyond: Option<(usize, usize)>,
+    /// Show earlier versions beside the newest of each family.
+    older: bool,
 }
 
 thread_local! {
     /// The choice outlives the page, which is rebuilt when the window or the lens changes.
     static LAST: Slot<Choice> = const {
-        Slot::new(Choice { property: 0, level: Level::Experiment, model: 0, beyond: None })
+        Slot::new(Choice { property: 0, level: Level::Experiment, model: 0, beyond: None, older: false })
     };
 }
 
@@ -246,7 +248,7 @@ struct Layout {
 const TYPICAL: f32 = 58.0;
 
 impl Layout {
-    fn new(a: &Atlas, width: f32) -> Self {
+    fn new(a: &Atlas, width: f32, older: bool) -> Self {
         let gap = |m: &Material, last: &Material| m.metal_block() != last.metal_block();
         let gaps = a.materials.windows(2).filter(|w| gap(&w[1], &w[0])).count() as f32;
         let left = if width < 620.0 { 118.0 } else { 144.0 };
@@ -273,7 +275,7 @@ impl Layout {
             ));
             y += 20.0;
             for m in &a.models {
-                if m.functional == functional {
+                if m.functional == functional && (older || !m.older) {
                     rows.push(y + high / 2.0);
                     y += high;
                 }
@@ -293,12 +295,12 @@ impl Layout {
     }
 
     /// Model indices in the order they are drawn.
-    fn order(a: &Atlas) -> Vec<usize> {
+    fn order(a: &Atlas, older: bool) -> Vec<usize> {
         let of = |f: &str| {
             a.models
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| m.functional == f)
+                .filter(|(_, m)| m.functional == f && (older || !m.older))
                 .map(|(i, _)| i)
                 .collect::<Vec<_>>()
         };
@@ -342,7 +344,7 @@ fn matrix(s: State) -> CanvasView {
     let area = signal(760.0_f32);
     canvas(move || {
         let a = atlas();
-        let at = Layout::new(a, area.get());
+        let at = Layout::new(a, area.get(), s.choice.get().older);
         let c = s.choice.get();
         let property = &s.property().key;
         let chosen = s.material_index();
@@ -388,7 +390,7 @@ fn matrix(s: State) -> CanvasView {
                 .fill_color(LINE)
                 .fill_rect(px(at.left), px(*y), px(at.right - at.left), px(1.0));
         }
-        for (row, &model) in Layout::order(a).iter().enumerate() {
+        for (row, &model) in Layout::order(a, c.older).iter().enumerate() {
             let y = at.rows[row];
             let m = &a.models[model];
             let on = model == c.model;
@@ -432,7 +434,7 @@ fn matrix(s: State) -> CanvasView {
         p
     })
     .w_full()
-    .h(move || px(Layout::new(atlas(), area.get()).height))
+    .h(move || px(Layout::new(atlas(), area.get(), s.choice.get().older).height))
     .on_layout(move |b: &Bounds<Points>| area.set(b.size.width.0))
     .cursor(Cursor::Pointer)
     .role(AccessibilityRole::Adjustable)
@@ -451,12 +453,13 @@ fn matrix(s: State) -> CanvasView {
             return;
         }
         let a = atlas();
-        let at = Layout::new(a, area.get_untracked());
+        let older = s.choice.get_untracked().older;
+        let at = Layout::new(a, area.get_untracked(), older);
         let row = Layout::nearest(&at.rows, e.position.y.0);
         let model = if e.position.y.0 < at.top {
             s.choice.get_untracked().model
         } else {
-            Layout::order(a)[row]
+            Layout::order(a, older)[row]
         };
         let column = if e.position.x.0 < at.left {
             s.material_index()
@@ -586,6 +589,33 @@ fn choices(s: State) -> View {
                 false,
             )
         })))
+}
+
+/// Earlier versions stay in the matrix, out of the way until asked for.
+fn versions(s: State) -> AnyElement {
+    let any = atlas().models.iter().any(|m| m.older);
+    dynamic(move || {
+        let shown = s.choice.get().older;
+        let label = if shown {
+            "Show only the newest versions"
+        } else {
+            "Show earlier versions too"
+        };
+        any.then(|| {
+            link(label, move || {
+                s.change(|c| {
+                    c.older = !shown;
+                    let models = &atlas().models;
+                    if shown && models[c.model].older {
+                        c.model = Layout::order(atlas(), false)
+                            .into_iter()
+                            .find(|&i| models[i].functional == models[c.model].functional)
+                            .unwrap_or(0);
+                    }
+                })
+            })
+        })
+    })
 }
 
 /// The disc at reading size, with the directions named.
@@ -1242,7 +1272,19 @@ fn panel(s: State, stacked: bool) -> View {
                     },
                     12.6,
                     MUTED,
-                )),
+                ))
+                .child(body(move || s.model().origin(), 12.6, MUTED).min_w(px(0.0)))
+                .child(dynamic(move || {
+                    let m = s.model();
+                    let mut notes = Vec::new();
+                    if m.bits == 32 {
+                        notes.push("Runs in 32-bit arithmetic only.");
+                    }
+                    if !m.note.is_empty() {
+                        notes.push(&m.note);
+                    }
+                    (!notes.is_empty()).then(|| body(notes.join(" "), 12.6, MUTED).min_w(px(0.0)))
+                })),
         )
         .child(body(move || why(s), 15.0, INK).min_w(px(0.0)))
         .child(parts(s))
@@ -1275,7 +1317,7 @@ fn panel(s: State, stacked: bool) -> View {
 fn yardsticks(s: State) -> Vec<(&'static Model, f64, f64)> {
     let a = atlas();
     let property = &s.property().key;
-    Layout::order(a)
+    Layout::order(a, s.choice.get().older)
         .into_iter()
         .filter_map(|i| {
             let m = &a.models[i];
@@ -1431,6 +1473,7 @@ pub fn view_of(desk: Desk, stacked: bool) -> View {
         .when(stacked, |v| v.child(answer(s)).child(line()))
         .child(key(s))
         .child(matrix(s))
+        .child(view().items_start().min_w(px(0.0)).child(versions(s)))
         .child(reading(s));
     let yardsticks =
         dynamic(move || (!yardsticks(s).is_empty()).then(|| two_yardsticks(s).into_element()));

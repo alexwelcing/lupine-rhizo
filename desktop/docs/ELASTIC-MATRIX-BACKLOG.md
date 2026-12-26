@@ -40,8 +40,6 @@ Left open:
 - [ ] Silver, gold and platinum stiffness in r2SCAN need a finer mesh; iron and tantalum need potentials made for r2SCAN
 - [ ] Chromium's bulk modulus in PBE; any stable r2SCAN state for it
 - [ ] Iron with sharp smearing, and the magnetic states of fcc iron
-- [ ] The bar at the top of the page still counts the earlier 165-cell benchmark ("154/165 Born-stable"); it lives in `ui/mod.rs`,
-      which is not part of this slice
 
 ## Next: current for the end of 2026
 
@@ -54,18 +52,23 @@ Checked against each maker's own release page on 26 December 2026. Work through 
       (+1.02 to +1.49 at the reference's own size). Rerun it on a finer mesh and check that the doubled cell gives the same bulk response
       as the small one. If it cannot be fixed, mark it unsettled. All seven r2SCAN models also rest 2.5 to 4.4% larger than the lead
       reference (30.11 A^3), so check the size, bulk modulus and stiffness from the same potential too.
+      **Cause of the vibration, found 26 December:** not the k-point mesh but the real-space grid. Left to choose, the code gave the doubled cell
+      45 points along an axis, so the second atom sat between two of them. On 48 points, with nothing else changed, the push back on a moved atom goes
+      from +0.0036 to -0.0076 eV/A, the same as in PBE (-0.0076). On 64 points it is -0.0058, so the grid still has to be converged.
+- [ ] **The same fault in the other r2SCAN references.** Every doubled cell, and every strained cell for which the code may choose another grid. PBE does not
+      show it: there the energy and the stress give the same answer everywhere.
 - [x] **A rule for this case.** A reference vibration that is negative, for a crystal that is stable in experiment and in PBE, is never settled
       by a borrowed mesh error.
 - [x] **And one for the size.** Where nothing published gives a size, a reference that every model trained on that functional contradicts by more
       than 2% to the same side is not settled. It catches lead in r2SCAN (all seven 2.5 to 4.4% larger) and no other crystal that was marked settled,
       so all of lead's r2SCAN cells are unsettled until the rerun decides.
-- [ ] Recompile, look at the view, run the checks in section 6 of `V110-SPATIAL-ARCHITECTURE.md`.
+- [x] Recompile, look at the view, run the checks in section 6 of `V110-SPATIAL-ARCHITECTURE.md`.
 
 ### 2. Merge into 1.1
 
-- [ ] PR from `feat/v110-slice-b` into `feat/v110-nsh-spatial-architecture`, then merge it. Pull request 204 stays a draft. No merge into `main`,
+- [x] PR from `feat/v110-slice-b` into `feat/v110-nsh-spatial-architecture`, then merge it (pull request 205). Pull request 204 stays a draft. No merge into `main`,
       no deployment and no release.
-- [ ] The top bar still counts the earlier 165-cell benchmark ("154/165 Born-stable"). Replace it with something true of the matrix, or remove it.
+- [x] The top bar counted the earlier 165-cell benchmark ("154/165 Born-stable"). It now says how many models and crystals the matrix holds.
 
 ### 3. Models
 
@@ -104,7 +107,7 @@ Open families that are missing:
 
 - [ ] Order: PET-MAD 2.0, HyFF, the MatPES 2025.3 set, UMA, SevenNet-Omni, CHGNet 1M, GRACE-3L, DPA-4.1, then the rest.
 - [ ] SevenNet-Omni, MACE-MH-1 and UMA with its fine-tune each cover both functionals, so they can separate what a functional gets wrong from what a network does.
-- [ ] HyFF's makers say Matbench test results helped choose the released version. Note it beside the row.
+- [x] HyFF's makers say Matbench test results helped choose the released version. Note it beside the row.
 - [ ] A model whose weights need a form or a licence accepted is skipped and listed, unless the access is already there.
 - [ ] A model that will not install or load after a fair try is listed with the reason, not dropped.
 

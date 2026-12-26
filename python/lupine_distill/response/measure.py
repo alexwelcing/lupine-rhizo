@@ -146,6 +146,7 @@ def bend(atoms, surface, strain=True, displacement=True, strain_step=0.005, move
 
     Two step lengths give the truncation error; the second difference of the energy is a separate
     route to the same diagonal numbers. ``two_steps=False`` measures only the short step.
+    ``move_step`` is one length for every atom, or one for each of x, y and z.
     """
     n = len(atoms)
     displacement = displacement and n > 1
@@ -160,7 +161,7 @@ def bend(atoms, surface, strain=True, displacement=True, strain_step=0.005, move
     for block in blocks:
         local = [d[np.ix_(block, block)] for d in reps]
         axes += [int(block[a]) for a in sym.needed_perturbations(local, len(block))]
-    steps = {a: (strain_step if a < 6 else move_step) for a in axes}
+    steps = {a: (strain_step if a < 6 else np.broadcast_to(move_step, 3)[a % 3]) for a in axes}
     moves = [np.zeros(size)]
     for a in axes:
         for factor in ((1, 2) if two_steps else (1,)):

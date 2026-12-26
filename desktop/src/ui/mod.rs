@@ -372,12 +372,12 @@ fn active_specimen_datum_text(desk: Desk) -> String {
                 .get(idx)
                 .map(|r| format!("{} ({})", r.element, r.structure.to_uppercase()))
                 .unwrap_or_else(|| "Elastic matrix".into());
+            let atlas = crate::response::atlas();
             format!(
-                "{el} · {}/{} Born-stable · {} · SHA-256 {}…",
-                g.born_stable_cells,
-                g.active_cohort_cells,
-                g.settings.reference_anchor.label(),
-                &g.input_sha256[..g.input_sha256.len().min(12)]
+                "{el} · {} models measured on {} crystals · SHA-256 {}…",
+                atlas.models.len(),
+                atlas.materials.len(),
+                &crate::response::sha256()[..12]
             )
         }),
         Page::Study => desk.analysis.with(|s| {
