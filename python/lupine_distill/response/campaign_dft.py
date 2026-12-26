@@ -19,7 +19,7 @@ import numpy as np
 
 from . import measure, symmetry
 from .crystals import crystal
-from .espresso import Cores, EspressoSurface, grid_for, real_space_grid
+from .espresso import Cores, EspressoSurface, grid_for, grid_step, real_space_grid
 
 
 def record(job, setting, settled, curve, surface) -> dict:
@@ -59,7 +59,29 @@ def _from_small_cell(atoms, old):
     return atoms, h
 
 
+def energies(job, home, out, cores):
+    """Both packings once more at their rest shapes, on a finer real-space grid: r2SCAN energies move by meV with it."""
+    s, state = job["settings"][0], job.get("magnetic", "none")
+    path = out / f"{job['material']}-{state}-pair-{s['xc']}-{s['name']}.json"
+    if path.is_file():
+        return
+    row = dict(material=job["material"], setting=s)
+    for shape, file in job["pair"].items():
+        old = json.loads((out / file).read_text())
+        atoms, _ = _from_record(crystal(job["material"], state, "rival" if shape == "rival" else "primitive"), old)
+        c = old["config"]
+        surf = EspressoSurface(home, out / "points", cores, xc=c["xc"], pseudo=c["pseudo"], ecut=c["ecut"], grid=c["grid"],
+                               degauss=c["degauss"], fft=real_space_grid(atoms, c["ecut"], s["finer"]), procs=s.get("procs", 4))
+        p = surf.one(atoms)
+        row[shape] = dict(energy=p.energy, config=surf.cfg, state=p.extra, before=old["energy"], volume=old["volume"])
+    path.write_text(json.dumps(row))
+    print(f"DONE {job['material']} pair {1000 * (row['rival']['energy'] - row['own']['energy']):.1f} meV, "
+          f"was {1000 * (row['rival']['before'] - row['own']['before']):.1f}", flush=True)
+
+
 def run(job, home, out, cores):
+    if job.get("pair"):
+        return energies(job, home, out, cores)
     name = "-".join(str(job[k]) for k in ("material", "magnetic", "tag") if job.get(k))
     atoms = crystal(job["material"], job.get("magnetic", "none"), job.get("cell", "primitive"))
     guess = None
@@ -89,8 +111,10 @@ def run(job, home, out, cores):
             path.write_text(json.dumps(row))
             print(f"DONE {name} {s['name']} V={atoms.get_volume():.3f} E={settled.energy:.5f} m={settled.extra.get('absolute_moment')}", flush=True)
             continue
+        on_grid = s.get("finer") and len(atoms) > 1  # moves of whole grid steps are long, so a second length is needed
         curve = measure.bend(atoms, surf, strain=job.get("strain", True), displacement=job.get("displacement", True),
-                             strain_step=s.get("step", 0.005), two_steps=s.get("two_steps", False))
+                             strain_step=s.get("step", 0.005), two_steps=s.get("two_steps", bool(on_grid)),
+                             **(dict(move_step=grid_step(atoms, surf.cfg["fft"])) if on_grid else {}))
         row = record(job, s["name"], settled, curve, surf)
         row["wall"] = round(time.time() - t, 1)
         path.write_text(json.dumps(row))

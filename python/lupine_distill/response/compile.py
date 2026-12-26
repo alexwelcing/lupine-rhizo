@@ -166,6 +166,14 @@ def with_rival(record, rival):
     return dict(record, rival=dict(energy=rival["energy"], symbols=rival["symbols"], state=rival.get("state", {})))
 
 
+def finer_grid(record, path):
+    """The same two energies on a finer real-space grid, where they were run on one."""
+    if not path.is_file():
+        return record
+    pair = json.loads(path.read_text())
+    return dict(record, energy=pair["own"]["energy"], rival=dict(record["rival"], energy=pair["rival"]["energy"]), on_grid=True)
+
+
 def reference(prop, material, needs, dft, lit, cohort):
     out = {}
     if prop.key == "stiffness":
@@ -228,6 +236,7 @@ def reference(prop, material, needs, dft, lit, cohort):
             other = {name: rival for name, rival in rivals(dft, material, xc)}
             same = lambda a, b: all(a["config"][k] == b["config"][k] for k in ("pseudo", "ecut", "degauss"))  # noqa: E731
             rows = [(name, with_rival(r, other[name])) for name, r in rows if name in other and same(r, other[name])]
+            rows = [(name, finer_grid(r, dft / f"{material}-{STATE.get(material, 'none')}-pair-{xc}-{name}.json")) for name, r in rows]
             if not rows:
                 continue
         level, best = rows[0]
@@ -316,6 +325,10 @@ def reference(prop, material, needs, dft, lit, cohort):
                 ok = False
                 reasons.insert(0, f"{', '.join(falls)} comes out unstable, though the crystal is stable in experiment and in PBE; "
                                   "that needs a finer mesh of its own")
+        if xc == "r2SCAN" and prop.key != "volume" and (len(best["symbols"]) > 1 or "rival" in best) and not (best.get("on_grid") or "fft" in best["config"]):
+            ok = False
+            reasons.insert(0, "r²SCAN energies move with the real-space grid, and here it was too coarse" if "rival" in best else
+                           "r²SCAN feels the real-space grid, and here an atom sat between its points")
         moment = best["state"].get("absolute_moment")
         if material == "Cr" and xc == "r2SCAN":
             ok = False

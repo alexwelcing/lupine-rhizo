@@ -71,6 +71,20 @@ def real_space_grid(atoms, ecut: float, finer: float = 1.0) -> list[int]:
     return grid
 
 
+def grid_step(atoms, grid) -> list[float]:
+    """The shortest move along x, y and z that takes an atom from one grid point to another.
+
+    Off its grid point an atom feels a false r2SCAN force that outweighs the real one in soft crystals.
+    """
+    steps = []
+    for axis in np.eye(3):
+        points = np.linalg.solve(np.asarray(atoms.cell).T, axis) * np.asarray(grid)  # grid steps per angstrom
+        moving = np.abs(points)[np.abs(points) > 1e-6 * np.abs(points).max()]
+        whole = points / moving.min()
+        steps.append(next(k / moving.min() for k in range(1, 13) if np.abs(k * whole - np.round(k * whole)).max() < 1e-4))
+    return steps
+
+
 def _largest_prime(n: int) -> int:
     p = 2
     while p * p <= n:
