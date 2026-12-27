@@ -136,6 +136,11 @@ The console stores only result categories, IDs, latency and timestamps for
 seven days. It displays up to twelve checks. KV propagation may briefly delay
 history. Never replay a call solely because a receipt is late.
 
+Only first-party production generations are eligible. Diagnostics, generic
+coordination calls and experiments do not qualify. Measured hypothesis
+stages require a named test and explicit measurements. Missing metrics
+are omitted.
+
 Private capture defaults off. Set `RHIZO_EVAL_CAPTURE=1` on the Worker to
 sample allowlisted research inputs, replies and lifecycle fields. The private
 CONFIG namespace holds batches for three hours. No public R2 object or
@@ -162,6 +167,13 @@ requests with a fixed prompt. A failed verification restores the prior
 version unless another deployment has taken over.
 
 ## Recover from provider outages
+
+At 06:00 UTC the Worker draws a decorative six-second lattice loop for
+the preceding UTC day and stores it in R2. The scene varies by date and
+represents no scientific measurement. The optional GPT Image route remains
+separate. `recover-daily` runs only with the lattice renderer, targets the most
+recently due date and checks delivery through the public artifact route.
+It records a separate manual heartbeat and retains any earlier failure.
 
 The private console reports GPT Image configuration and the latest daily attempt separately from the text probe. A configured key alone cannot establish access or credit. Update invalid provider credentials through Worker secrets. Resolve a billing refusal with the provider for the API project that owns the key. Keep credentials out of source, Actions logs and chat.
 

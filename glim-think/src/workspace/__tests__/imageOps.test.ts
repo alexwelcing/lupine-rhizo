@@ -36,7 +36,7 @@ async function inspect() {
 
 it("keeps direct image configuration independent from Pi without initializing media storage", async () => {
   expect(await inspect()).toMatchObject({
-    mode: "pi", configured: true, image: { configured: false, model: "gpt-image-test", latest: null },
+    mode: "pi", configured: true, image: { configured: false, model: "gpt-image-test", dailyRenderer: "lattice", latest: null },
   });
   env.OPENAI_API_KEY = "private-image";
   expect(await inspect()).toMatchObject({ image: { configured: true, latest: null } });

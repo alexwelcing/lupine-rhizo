@@ -290,3 +290,41 @@ it("protects scorecard and deployment writes with service auth", async () => {
     expect(await checkAccess(request, env, [])).toBeNull();
   }
 });
+
+describe("daily illustration recovery", () => {
+  it("keeps the failure and recovers only the last due date before 06:00 UTC", async () => {
+    const { runDailyVignette } = await import("../scheduled");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-28T05:59:59Z"));
+    const put = vi.mocked(artifacts.put);
+    put.mockRejectedValueOnce(new Error("sensitive storage details")).mockImplementation(async (_key, bytes) =>
+      ({ size: (bytes as Uint8Array).byteLength }) as R2Object);
+    try {
+      await expect(runDailyVignette(env, Date.parse("2026-12-27T06:00:00Z"))).rejects.toThrow("storage unavailable");
+      const recovered = await runDailyVignette(env);
+      expect(recovered).toMatchObject({ ok: true, date: "2026-12-26" });
+      expect(db.raw.prepare("SELECT date_key,status,error FROM daily_vignettes ORDER BY rowid").all()).toEqual([
+        { date_key: "2026-12-26", status: "failed", error: "storage unavailable" },
+        { date_key: "2026-12-26", status: "complete", error: null },
+      ]);
+      expect(db.raw.prepare("SELECT cron_expression,outcome FROM cron_runs ORDER BY rowid").all()).toEqual([
+        { cron_expression: "0 6 * * *", outcome: "failed" }, { cron_expression: "manual:recovery", outcome: "success" },
+      ]);
+      vi.mocked(artifacts.head).mockResolvedValueOnce({ size: 300000 } as R2Object);
+      expect((await runDailyVignette(env)).vignette_id).toBe(recovered.vignette_id);
+      await expect(runDailyVignette(env)).rejects.toThrow("Missing artifact");
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(put.mock.calls[1][2]?.customMetadata).toMatchObject({ renderer: "lattice-v1" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("runs on the actual cron without credentials and stores a six-second animation", async () => {
+    env.OPENAI_API_KEY = undefined;
+    vi.mocked(artifacts.put).mockImplementation(async (_key, bytes) => ({ size: (bytes as Uint8Array).byteLength }) as R2Object);
+    await trigger("0 6 * * *");
+    expect(row("SELECT cron_name,outcome FROM cron_runs")).toEqual({ cron_name: "daily-vignette", outcome: "success" });
+    expect(row("SELECT status,claim_ids FROM daily_vignettes")).toEqual({ status: "complete", claim_ids: "[]" });
+    expect(artifacts.put).toHaveBeenCalledTimes(1);
+  });
+});

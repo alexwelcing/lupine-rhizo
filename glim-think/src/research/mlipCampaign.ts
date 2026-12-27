@@ -969,6 +969,7 @@ export async function traceMlipTripletEvaluation(
           status: evaluation.verdict === "win" ? "confirmed" : "testing",
           confidence: evaluation.score,
           attributes: {
+            test_name: "mlip_triplet.delta_verdict",
             "mlip.verdict": evaluation.verdict,
             "mlip.delta_accuracy_distill": evaluation.distill_accuracy_delta ?? 0,
             "mlip.delta_accuracy_accelerate": evaluation.accelerate_accuracy_delta ?? 0,
@@ -985,7 +986,7 @@ export async function traceMlipTripletEvaluation(
                 : evaluation.verdict === "regression"
                   ? "refuted"
                   : "inconclusive",
-            confidenceDelta: evaluation.score,
+            // The triplet score is not a change in hypothesis confidence.
             discriminativePropertyTested: `${triplet.row_id}:${triplet.mlip_id}`,
           });
           const ctx = span.spanContext();

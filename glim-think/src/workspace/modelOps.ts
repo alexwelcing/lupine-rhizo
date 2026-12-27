@@ -5,7 +5,7 @@ import { piMode, piProfile, profileFingerprint } from "../../evals/piProfile";
 import { getModelCatalog, configuredProvider } from "../agents/modelProfiles";
 import { imageConfig } from "../agents/image";
 import { providerRefusal } from "../agents/providerRefusal";
-import { dailyVignetteStatus } from "../research/vignette";
+import { dailyRenderer, dailyVignetteStatus } from "../research/vignette";
 import { evaluationCaptureEnabled } from "../telemetry/evaluationWindow";
 import { selectModel } from "../agents/models";
 import { getEvalSummary, getModelQualitySnapshot } from "../evals/store";
@@ -39,7 +39,7 @@ async function snapshotForConsole(env: Env) {
   return {
     utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
     capture: evaluationCaptureEnabled(env),
-    image: { ...imageConfig(env), latest },
+    image: { ...imageConfig(env), dailyRenderer: dailyRenderer(env), latest },
     managed: configured && !!env.RHIZO_PI_ORIGIN,
     configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
     fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,

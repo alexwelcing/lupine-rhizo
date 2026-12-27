@@ -20,6 +20,31 @@ export function measuredModel(id: string): boolean {
     !/^(?:unknown$|workers-ai$|@cf\/)/i.test(id.trim());
 }
 
+/** Labels can come from experiment requests. Only first-party research call sites
+ * set this marker. Check both when capturing and when consuming the KV window. */
+export function productionGeneration(name: string, attrs: Readonly<Record<string, unknown>>) {
+  return name === "ai.generateText" && attrs["ai.telemetry.metadata.productionSample"] === true &&
+    /^(?:agent\.[\w.-]+|research\.(?:comprehend-paper|reason-on-hypothesis)|AutoDiary|DiaryDraft)$/
+      .test(String(attrs["ai.telemetry.functionId"] ?? ""));
+}
+
+/** Omit unnamed stages, aborted tests and descriptive screens. Only resolved
+ * verdicts carry a terminal outcome. Confidence and timing are independent. */
+export function measuredLifecycleStage(name: string, attrs: Readonly<Record<string, unknown>>) {
+  const test = attrs["hypothesis.test_name"];
+  const stage = attrs["hypothesis.stage"];
+  if (typeof test !== "string" || !test.trim() || test.trim().toLowerCase() === "unregistered" ||
+      name !== "hypothesis." + stage) return null;
+  if (stage === "verdict") {
+    const outcome = attrs["hypothesis.outcome"];
+    return attrs["hypothesis.resolved"] === true && (outcome === "confirmed" || outcome === "refuted")
+      ? stage : null;
+  }
+  if (stage !== "formation" && stage !== "experiment_design") return null;
+  const text = attrs[stage === "formation" ? "hypothesis.text" : "hypothesis.design"];
+  return typeof text === "string" && text.trim() ? stage : null;
+}
+
 export interface CardDates {
   generated_at?: unknown;
   sample_start?: unknown;

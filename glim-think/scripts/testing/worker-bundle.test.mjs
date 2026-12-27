@@ -24,6 +24,7 @@ async function boot(t, provider) {
     durableObjects: {
       ORCHESTRATOR: { className: "Orchestrator", useSQLite: true },
       MANIFOLD_AGENT: { className: "Manifold", useSQLite: true },
+      CAUSAL_AGENT: { className: "Causal", useSQLite: true },
     },
     d1Databases: ["LEDGER"], r2Buckets: ["ARTIFACTS"], kvNamespaces: ["CONFIG"],
     queueProducers: { RESEARCH_QUEUE: "research" }, queueConsumers: { research: { maxBatchSize: 1 } },
@@ -87,7 +88,17 @@ async function boot(t, provider) {
     assert.equal(response.status, expected, path + " " + text.slice(0, 200));
     return JSON.parse(text);
   }
-  return { worker, db, api, calls, reply };
+  async function completedJob(id) {
+    const read = db.prepare("SELECT outcome,error,payload FROM research_jobs WHERE job_id=?1").bind(id);
+    let status = await read.first();
+    for (let i = 0; i < 100 && status.outcome === "pending"; i++) {
+      await delay(50);
+      status = await read.first();
+    }
+    assert.equal(status.outcome, "success", status.error);
+    return JSON.parse(status.payload);
+  }
+  return { worker, db, api, calls, reply, completedJob };
 }
 
 for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
@@ -132,7 +143,7 @@ for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["
 }
 
 test("the shipped reporting client authenticates, and a queued search persists a retrievable paper", async t => {
-  const { worker, api, db, calls } = await boot(t, "anthropic");
+  const { worker, api, completedJob, calls } = await boot(t, "anthropic");
   assert.equal((await api("/health")).commit_sha, revision);
   const denied = await worker.dispatchFetch(base + "/ops/report", { method: "POST", body: "{}" });
   assert.equal(denied.status, 403);
@@ -143,15 +154,65 @@ test("the shipped reporting client authenticates, and a queued search persists a
   const deployed = await api("/ops/deployments?service=glim-think");
   assert.equal(deployed.deployments[0].commit_sha, revision);
   const job = await api("/research/literature", { query: "elastic constants", sources: ["openalex"] });
-  const read = db.prepare("SELECT outcome,error FROM research_jobs WHERE job_id=?1").bind(job.job_id);
-  let status = await read.first();
-  for (let i = 0; i < 100 && status.outcome === "pending"; i++) {
-    await delay(50);
-    status = await read.first();
-  }
-  assert.equal(status.outcome, "success", status.error);
+  await completedJob(job.job_id);
   assert.equal((await api("/literature/papers?source=openalex")).papers[0].doi, "10.0000/sample");
   assert.deepEqual(calls, ["api.openalex.org/works"]);
+});
+
+test("authenticated recovery enqueues only one seed or forced manifold per task and UTC day", async t => {
+  const { worker, api, db, completedJob, calls } = await boot(t, "openai");
+  const route = "/admin/recover-research";
+  assert.equal((await worker.dispatchFetch(base + route + "?task=Al", { method: "POST" })).status, 403);
+  for (const query of ["", "?task=data_purge", "?task=claim-image", "?task=Al&task=Cu", "?task=all"]) {
+    await api(route + query, {}, 400);
+  }
+  const records = Array.from({ length: 12 }, (_, i) =>
+    ["C11", "C12", "C44"].map((property, j) => ({
+      recordId: randomUUID(), element: "Al", potentialId: "test-" + i, pairStyle: "mlip",
+      property, reference: 100, predicted: 100 + i * (j + 1), unit: "GPa",
+      provenance: i === 0 ? { a0_optimized: 4.02 } : {},
+    }))).flat();
+  await api("/ingest/batch", { records });
+  await db.prepare("UPDATE records SET provenance='legacy text' WHERE potential_id='test-1'").run();
+  for (const task of ["multiproperty_seed", "Al"]) {
+    const path = route + "?task=" + task;
+    const job = await api(path, { kind: "data_purge", force: false });
+    assert.equal(job.status, "enqueued");
+    const payload = await completedJob(job.job_id);
+    assert.equal(payload.dedup_key, "recovery:" + task + ":" + payload.enqueued_at.slice(0, 10));
+    if (task === "Al") {
+      assert.equal(payload.kind, "manifold_analysis");
+      assert.equal(payload.element, "Al");
+      assert.equal(payload.family, "all");
+      assert.equal(payload.force, true);
+    } else {
+      assert.equal(payload.kind, task);
+    }
+    assert.deepEqual(await api(path, {}), { job_id: job.job_id, status: "duplicate" });
+  }
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM research_jobs").first("n"), 2);
+  assert.equal(await db.prepare("SELECT predicted FROM records WHERE property='a0'").first("predicted"), 4.02);
+  const current = await api("/claims/current?claim_type=ManifoldAnalysis");
+  assert.equal(JSON.parse(current.claims[0].claim_data).matrix.complete_row_count, 12);
+  assert.deepEqual(calls, []);
+});
+
+test("manual daily recovery stores and serves an animated GIF without a model request", async t => {
+  const { worker, api, calls } = await boot(t, "openai");
+  const route = "/admin/submit-vignette?recover=1";
+  assert.equal((await worker.dispatchFetch(base + route, { method: "POST" })).status, 403);
+  const result = await api(route, {});
+  assert.equal(result.ok, true);
+  assert.match(result.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(result.vignette_id.startsWith("vignette-" + result.date + "-lattice-"));
+  const artifact = await worker.dispatchFetch(base + "/artifacts/vignettes/" + result.vignette_id + ".gif");
+  assert.equal(artifact.status, 200);
+  assert.equal(artifact.headers.get("Content-Type"), "image/gif");
+  const bytes = Buffer.from(await artifact.arrayBuffer());
+  assert.equal(bytes.subarray(0, 6).toString(), "GIF89a");
+  assert.equal(bytes.at(-1), 0x3b);
+  assert.deepEqual(await api(route, {}), result);
+  assert.deepEqual(calls, []);
 });
 
 test("partial writes are retryable and a new conflict withdraws the current measurement", async t => {

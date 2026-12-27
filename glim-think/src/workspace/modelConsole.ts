@@ -400,7 +400,9 @@ function renderChecks() {
   })) : empty("No connection checks recorded."));
   const image = snapshot.image;
   byId("imageConfig").textContent = !image ? "Image configuration unavailable."
-    : (image.model || "Invalid GPT Image model") + " · " +
+    : (image.dailyRenderer === "lattice" ? "Daily lattice rendered on the Worker. Custom images use "
+      : image.dailyRenderer === "invalid" ? "Invalid daily renderer. Custom images use " : "Daily and custom images use ") +
+      (image.model || "Invalid GPT Image model") + " · " +
       (image.keyConfigured ? "Direct OpenAI key present. Image access unverified." : "Direct OpenAI key missing.");
   const job = image?.latest;
   byId("dailyStatus").textContent = !image || job?.status === "unavailable" ? "Daily history unavailable."

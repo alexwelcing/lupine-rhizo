@@ -1,10 +1,12 @@
+import { SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
 import { piProfile, profileFingerprint, requirePi } from "../../evals/piProfile";
-import { completedHour } from "../../evals/evidence";
+import { completedHour, productionGeneration, measuredLifecycleStage } from "../../evals/evidence";
 import { timingSafeEqual } from "../middleware/access";
 
 export interface EvaluationSpan {
   name: string;
+  status?: { code: SpanStatusCode };
   attributes: Readonly<Record<string, unknown>>;
   spanContext(): { traceId: string; spanId: string };
   startTime: [number, number];
@@ -25,7 +27,7 @@ export function evaluationCaptureEnabled(env: Env): boolean {
 
 const time = ([s, ns]: [number, number]) => new Date(s * 1000 + Math.floor(ns / 1e6)).toISOString();
 const selected = new Set([
-  "ai.model.provider", "ai.model.id", "ai.response.model", "ai.telemetry.functionId",
+  "ai.model.provider", "ai.model.id", "ai.response.model", "ai.telemetry.functionId", "ai.telemetry.metadata.productionSample",
   "llm.model_name", "input.value", "output.value",
   "hypothesis.stage", "hypothesis.test_name", "hypothesis.text", "hypothesis.design",
   "hypothesis.discriminative_property", "hypothesis.resolved", "hypothesis.resolution_latency_ms",
@@ -39,8 +41,10 @@ export function evaluationRow(span: EvaluationSpan) {
   const { name, attributes: attrs } = span;
   // Exclude workspace chat, nested doGenerate calls, tools, health probes and HTTP spans.
   if (name === "ai.generateText") {
-    if (!/^(?:agent\.[\w.-]+|research\.[\w.-]+|AutoDiary|DiaryDraft)$/.test(String(attrs["ai.telemetry.functionId"] ?? ""))) return null;
-  } else if (!/^(?:Causal\.run(?:Screen|DBandAnalysis)|Manifold\.runAnalysis|Experiment\.|queue\.task|gateway\.complete|hypothesis\.)/.test(name)) {
+    if (span.status?.code === SpanStatusCode.ERROR || !productionGeneration(name, attrs)) return null;
+  } else if (name.startsWith("hypothesis.")) {
+    if (span.status?.code === SpanStatusCode.ERROR || !measuredLifecycleStage(name, attrs)) return null;
+  } else if (!/^(?:Causal\.run(?:Screen|DBandAnalysis)|Manifold\.runAnalysis|Experiment\.|queue\.task|gateway\.complete)/.test(name)) {
     return null;
   }
   const attributes: Record<string, string | boolean | number> = {};
@@ -51,9 +55,18 @@ export function evaluationRow(span: EvaluationSpan) {
     if (selected.has(key) || /^eval\.code\.experiment\.[a-z_]+$/.test(key)) copy(key, value);
   }
   if (name === "ai.generateText") {
-    copy("input.value", attrs["input.value"] ?? attrs["ai.prompt"]);
-    copy("output.value", attrs["output.value"] ?? attrs["ai.response.text"] ?? attrs["ai.text"]);
-    if (!attributes["input.value"] || !attributes["output.value"]) return null;
+    // The SDK envelope also contains system instructions and message history.
+    // All eligible calls use a plain prompt. Reject other shapes intact.
+    let prompt: unknown;
+    try {
+      prompt = JSON.parse(String(attrs["ai.prompt"]))?.prompt;
+    } catch {
+      return null;
+    }
+    const output = attrs["ai.response.text"] ?? attrs["ai.text"];
+    if (typeof prompt !== "string" || !prompt.trim() || typeof output !== "string" || !output.trim()) return null;
+    attributes["input.value"] = prompt;
+    attributes["output.value"] = output;
   }
   const { traceId, spanId: id } = span.spanContext();
   const row = { id, name, traceId, startTime: time(span.startTime), endTime: time(span.endTime),

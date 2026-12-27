@@ -11,6 +11,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
+import { ELASTIC_PROPERTY_FILTER } from "../research/observedManifoldMatrix";
 import { compactEvidenceIds, recordEvidenceId } from "../research/evidenceIds";
 import { corruptRecordSqlPredicate, isContaminatedRecord, RANGE_GATE_CRITERION } from "../research/recordValidation";
 import {
@@ -362,16 +363,9 @@ export class Causal extends GlimThinkAgent {
     };
   }
 
-  /**
-   * Multi-property seed — de-myopization step 1. The corpus is ~99.5%
-   * elastic constants; the hyper-ribbon is therefore a single-property
-   * result. The ingested MLIP records (MACE/CHGNet/Orb) already carry
-   * `a0_optimized` in their provenance JSON — recover it as a genuine
-   * SECOND property (lattice constant) paired with authoritative
-   * experimental a0, so the joint error manifold spans Cij + a0 and we can
-   * test whether PR<2 survives a heterogeneous property space. Real data
-   * only (no fabricated predictions). Idempotent (deterministic recordId).
-   */
+  /** Recover the ASE lattice constant carried by the elastic records.
+   * Repeated C11/C12/C44 rows are sources for one value per potential.
+   * These observations do not enter the fixed three-axis manifold. */
   async runMultiPropertySeed(): Promise<{
     ok: boolean;
     claim_id?: string;
@@ -389,81 +383,123 @@ export class Causal extends GlimThinkAgent {
           Pd: 3.891, Pb: 4.951, Fe: 2.866, Cr: 2.884, Mo: 3.147, W: 3.165,
           V: 3.024, Nb: 3.301, Ta: 3.306,
         };
-        const [rows, evidenceTimestampRows] = await Promise.all([
-          this.queryLedger<{
-            element: string; potential_label: string; potential_id: string;
-            pair_style: string; a0pred: number;
-          }>(
-            `SELECT DISTINCT element, potential_label, potential_id, pair_style,
-                    CAST(json_extract(provenance, '$.a0_optimized') AS REAL) as a0pred
-               FROM records
-              WHERE json_extract(provenance, '$.a0_optimized') IS NOT NULL`,
-          ),
-          this.queryLedger<{ evidence_record_timestamp: string | null }>(
-            `SELECT MAX(timestamp) AS evidence_record_timestamp
-               FROM records
-              WHERE json_extract(provenance, '$.a0_optimized') IS NOT NULL`,
-          ),
-        ]);
-
-        let inserted = 0, skipped = 0;
-        const byElement: Record<string, number> = {};
-        for (const r of rows) {
-          const ref = A0[r.element];
-          const pred = Number(r.a0pred);
-          // Same property-aware contamination gate as the rest of the corpus.
-          if (
-            !ref ||
-            isContaminatedRecord({ property: "a0", unit: "angstrom", predicted: pred, reference: ref })
-          ) { skipped++; continue; }
-          const recordId = `a0::${r.potential_label}::${r.element}`;
-          try {
-            await this.env.LEDGER
-              .prepare(
-                `INSERT INTO records
-                  (record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit, provenance, agent_id, timestamp)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'a0', ?6, ?7, 'angstrom', ?8, 'agent_delta_causal', ?9)
-                 ON CONFLICT(record_id) DO UPDATE SET predicted=excluded.predicted, reference=excluded.reference`,
-              )
-              .bind(
-                recordId, r.element, r.potential_id || r.potential_label, r.potential_label,
-                r.pair_style || "mlip", ref, pred,
-                JSON.stringify({ type: "RecoveredFromProvenance", source_field: "a0_optimized", reference_basis: "experimental_a0_kittel_crc" }),
-                new Date().toISOString(),
-              )
-              .run();
-            inserted++;
-            byElement[r.element] = (byElement[r.element] || 0) + 1;
-          } catch (e) {
-            console.error("multiPropertySeed insert failed:", e);
-            skipped++;
-          }
-        }
-
-        const claimId = canonicalRecurringClaimId("MultiPropertySeed");
-        const claimData = {
-          analysis: "multiproperty_seed", new_property: "a0",
-          candidates: rows.length, inserted, skipped, by_element: byElement,
-          note: "a0 predicted recovered from MLIP provenance; reference = experimental. E_coh/B0 still need predicted values from the distill/MLIP compute pipeline (property-agnostic /ingest/batch).",
+        // Legacy provenance can be plain text. Pass only valid JSON to
+        // SQLite's JSON functions. ASE reports lengths in angstroms. Do
+        // not coerce booleans, text (including numeric prefixes) or other units.
+        type Source = {
+          record_id: string; element: string; potential_id: string; potential_label: string;
+          pair_style: string; predicted: number | null; timestamp: string | null; malformed: number;
         };
-        const description = `Multi-property seed — recovered ${inserted} real a0 records (lattice constant) across ${Object.keys(byElement).length} elements from MLIP provenance; ${skipped} skipped. Joint error manifold now spans Cij + a0.`;
-        const now = new Date().toISOString();
-        try {
-          await upsertRecurringClaim(this.env.LEDGER, {
-            agentId: "agent_delta_causal",
-            claimType: "MultiPropertySeed",
-            claimData,
-            evidenceIds: [],
-            confidence: 0.8,
-            description,
-            evidenceRecordTimestamp: evidenceTimestampRows[0]?.evidence_record_timestamp ?? null,
-            recomputedAt: now,
-          });
-        } catch (e) {
-          console.error("Causal.runMultiPropertySeed: current claim upsert failed:", e);
+        const rows = await this.queryLedger<Source>(
+          `WITH elastic AS (
+             SELECT record_id, element, potential_id, potential_label, pair_style, timestamp,
+                    CASE WHEN json_valid(provenance) THEN provenance END AS data
+             FROM records WHERE ${ELASTIC_PROPERTY_FILTER}
+               AND lower(trim(unit)) = 'gpa' AND provenance IS NOT NULL
+           )
+           SELECT record_id, element, potential_id, potential_label, pair_style, timestamp,
+                  0 AS malformed,
+                  CASE WHEN json_type(data, '$.a0_optimized') IN ('integer','real')
+                        AND lower(trim(coalesce(json_extract(data,'$.a0_unit'),'angstrom'))) IN ('angstrom','Å','å')
+                        AND lower(trim(coalesce(json_extract(data,'$.a0_optimized_unit'),'angstrom'))) IN ('angstrom','Å','å')
+                       THEN json_extract(data, '$.a0_optimized') END AS predicted
+           FROM elastic WHERE json_type(data, '$.a0_optimized') IS NOT NULL
+           UNION ALL
+           SELECT NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*), NULL
+           FROM elastic WHERE data IS NULL HAVING COUNT(*) > 0
+           ORDER BY record_id`,
+        );
+        const grouped = new Map<string, Source[]>();
+        const modelLabels = new Map<string, Set<string>>();
+        let malformed = 0, missingIdentity = 0, invalid = 0;
+        for (const row of rows) {
+          if (row.malformed) { malformed = row.malformed; continue; }
+          if (!Object.hasOwn(A0, row.element) || !row.record_id || !row.potential_label || !row.potential_id) {
+            missingIdentity++;
+            continue;
+          }
+          const id = `a0::${row.potential_label}::${row.element}`;
+          const model = `${row.element}:${row.potential_id}`;
+          if (!grouped.has(id)) grouped.set(id, []);
+          grouped.get(id)!.push(row);
+          if (!modelLabels.has(model)) modelLabels.set(model, new Set());
+          modelLabels.get(model)!.add(row.potential_label);
         }
+        const existing = await this.queryLedger<Omit<Source, "malformed" | "timestamp"> & {
+          reference: number; unit: string; property: string;
+        }>(
+          `SELECT record_id, element, potential_id, potential_label, pair_style, property, unit, predicted, reference
+             FROM records WHERE property='a0' OR record_id GLOB 'a0::*'`,
+        );
+        const writes: D1PreparedStatement[] = [];
+        const evidence: Source[] = [];
+        const byElement: Record<string, number> = {};
+        let conflicts = 0, alreadyPresent = 0;
+        const now = new Date().toISOString();
+        for (const [id, sources] of grouped) {
+          const r = sources[0];
+          const reference = A0[r.element];
+          if (sources.some(s => s.predicted === null || isContaminatedRecord({
+            property: "a0", unit: "angstrom", predicted: s.predicted, reference,
+          }))) { invalid++; continue; }
+          // A label collision or more than one value for this identity
+          // cannot be resolved by insertion order. Keep existing rows intact.
+          if (modelLabels.get(`${r.element}:${r.potential_id}`)!.size !== 1 ||
+              sources.some(s => s.potential_id !== r.potential_id || s.pair_style !== r.pair_style ||
+                s.predicted !== r.predicted)) { conflicts++; continue; }
+          const prior = existing.filter(s => s.record_id === id ||
+            (s.element === r.element && s.potential_id === r.potential_id));
+          if (prior.length) {
+            const p = prior[0];
+            if (prior.length !== 1 || p.property !== "a0" || p.unit !== "angstrom" ||
+                p.element !== r.element || p.potential_id !== r.potential_id ||
+                p.potential_label !== r.potential_label || p.pair_style !== r.pair_style ||
+                p.reference !== reference || p.predicted !== r.predicted) { conflicts++; continue; }
+            alreadyPresent++;
+          } else {
+            writes.push(this.env.LEDGER.prepare(
+              `INSERT INTO records
+                 (record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit, provenance, agent_id, timestamp)
+               VALUES (?, ?, ?, ?, ?, 'a0', ?, ?, 'angstrom', ?, 'agent_delta_causal', ?)`,
+            ).bind(id, r.element, r.potential_id, r.potential_label, r.pair_style, reference, r.predicted,
+              JSON.stringify({ type: "RecoveredFromProvenance", source_field: "a0_optimized",
+                source_record_ids: sources.map(s => s.record_id), reference_basis: "experimental_a0_kittel_crc" }),
+              now));
+          }
+          evidence.push(...sources);
+          byElement[r.element] = (byElement[r.element] ?? 0) + 1;
+        }
+        // A D1 batch rolls back on a failed write. A subsequent claim
+        // failure must also reach the queue. A retry recognizes existing rows.
+        const changes = writes.length ? await this.env.LEDGER.batch(writes) : [];
+        if (changes.length !== writes.length || changes.some(r => !r.success || r.meta.changes !== 1)) {
+          throw new Error("Incomplete lattice constant write");
+        }
+        const inserted = changes.length;
+        const eligible = inserted + alreadyPresent;
+        const claimData = {
+          analysis: "multiproperty_seed", new_property: "a0", unit: "angstrom",
+          candidates: grouped.size, inserted, already_present: alreadyPresent, conflicts,
+          invalid, skipped: grouped.size - eligible, malformed_provenance_rows: malformed,
+          unsupported_identity_rows: missingIdentity, by_element: byElement,
+          confidence_basis: "descriptive inventory only",
+          outcome: eligible ? "observed" : "insufficient_data",
+        };
+        const claimId = await upsertRecurringClaim(this.env.LEDGER, {
+          agentId: "agent_delta_causal", claimType: "MultiPropertySeed", claimData,
+          evidenceIds: compactEvidenceIds(evidence.map(s => recordEvidenceId(s.record_id))),
+          confidence: 0,
+          description: `Lattice constant recovery from elastic provenance. ${inserted} inserted, ${alreadyPresent} already present, ${conflicts} conflicts. Fixed elastic manifold unchanged.`,
+          evidenceRecordTimestamp: latestEvidenceRecordTimestamp(evidence.map(s => s.timestamp)),
+          recomputedAt: now,
+        });
         span.setAttribute("causal.multiseed.inserted", inserted);
         span.setAttribute("output.value", JSON.stringify(claimData));
+        if (!eligible) {
+          const error = "No unambiguous lattice constants in elastic provenance";
+          span.setStatus({ code: SpanStatusCode.ERROR, message: error });
+          return { ok: false, error, claim_id: claimId, summary: claimData };
+        }
         span.setStatus({ code: SpanStatusCode.OK });
         return { ok: true, claim_id: claimId, summary: claimData };
       } catch (err) {

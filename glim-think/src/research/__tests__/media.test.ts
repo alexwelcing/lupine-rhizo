@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", request.mockReset());
   ledger = createSqliteD1();
   ledger.exec("CREATE TABLE claims (claim_id TEXT, claim_type TEXT, claim_data TEXT, created_at TEXT)");
-  env = buildStubEnv({ LEDGER: ledger.db, OPENAI_API_KEY: "fixture", OPENAI_IMAGE_MODEL: "gpt-image-test" });
+  env = buildStubEnv({ DAILY_VIGNETTE_RENDERER: "gpt-image", LEDGER: ledger.db, OPENAI_API_KEY: "fixture", OPENAI_IMAGE_MODEL: "gpt-image-test" });
 });
 afterEach(() => {
   ledger.close();
@@ -40,6 +40,7 @@ describe("daily research media", () => {
     request.mockResolvedValueOnce(imageResponse(gif));
     const result = await submitDailyVignette(env);
     expect(result).toMatchObject({ ok: true, date_key: "2026-06-02", status: "complete" });
+    vi.mocked(env.ARTIFACTS.head).mockResolvedValueOnce({ size: 100 } as R2Object);
     expect(await submitDailyVignette(env)).toMatchObject({ ok: true, vignette_id: result.vignette_id });
     expect(request).toHaveBeenCalledOnce();
     const [url, init] = request.mock.calls[0];

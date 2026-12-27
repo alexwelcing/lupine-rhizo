@@ -4,6 +4,7 @@ import { completedHour, measuredModel } from "./evidence.js";
 import { classify, judgeIdentity, judgeModel, judgeText } from "./piJudge.js";
 import { compareScorecards, type EvalClaim } from "./scorecards.js";
 import { fetchSpans } from "./spans.js";
+import { THROUGHPUT_EVALUATORS } from "./throughput-evaluators.js";
 
 function profile(ids: string[], baseUrl = "https://gateway.example/v1") {
   return JSON.stringify({ providers: { rhizo: {
@@ -141,4 +142,26 @@ test("the managed judge uses a one-hour-window grant, never the Worker secret", 
   assert.equal(hash, createHash("sha256").update(String(env.RHIZO_PI_API_KEY)).digest("hex"));
   assert.equal(await profileFingerprint(env), fingerprint);
   assert.deepEqual(JSON.parse(env.RHIZO_PI_MODELS!).providers.rhizo.models, [{id:MANAGED_PRIMARY},{id:MANAGED_JUDGE}]);
+});
+
+test("throughput omits unnamed tests, inconclusive screens and absent metrics", async () => {
+  const verdict = {
+    "hypothesis.test_name": "mlip_triplet.delta_verdict", "hypothesis.stage": "verdict",
+    "hypothesis.resolved": true, "hypothesis.outcome": "refuted",
+  };
+  async function grades(changes: Record<string, unknown>) {
+    const span = { id: "fixture", name: "hypothesis.verdict", attributes: { ...verdict, ...changes } };
+    const scores = await Promise.all(THROUGHPUT_EVALUATORS.map(evaluate => evaluate(span)));
+    return Object.fromEntries(scores.flatMap(s => s ? [[s.name, s.score]] : []));
+  }
+  for (const testName of [undefined, null, "", "  ", "unregistered"]) {
+    assert.deepEqual(await grades({ "hypothesis.test_name": testName }), {});
+  }
+  assert.deepEqual(await grades({ "hypothesis.resolved": false }), {});
+  assert.deepEqual(await grades({ "hypothesis.outcome": "inconclusive" }), {});
+  assert.deepEqual(await grades({}), { refutation_health: 1 });
+  assert.deepEqual(await grades({ "hypothesis.resolution_latency_ms": 0, "hypothesis.confidence_delta": false }),
+    { refutation_health: 1 });
+  assert.deepEqual(await grades({ "hypothesis.resolution_latency_ms": 60_000, "hypothesis.confidence_delta": 0 }),
+    { refutation_health: 1, resolution_latency: 1, information_gain: 0.1 });
 });

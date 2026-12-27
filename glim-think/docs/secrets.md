@@ -20,7 +20,9 @@ alternative external mode uses `RHIZO_PI_MODELS` and `RHIZO_PI_API_KEY`. Only di
 critiques. A configured provider still needs active account access.
 The authenticated `GET /ops/llm-selftest` exercises the critique provider and can incur charges.
 
-The daily illustration and narration require `OPENAI_API_KEY`. New animations
+The daily illustration uses an in-Worker lattice renderer with no provider key.
+Set `DAILY_VIGNETTE_RENDERER=gpt-image` to opt into paid daily generation.
+That option, custom animations and narration require `OPENAI_API_KEY`. Model animations
 use [GPT Image GIF output](https://developers.openai.com/api/docs/guides/image-generation#generate-animated-gif-output)
 with `gpt-image-2.6-flare` by default. An `OPENAI_IMAGE_MODEL` override must
 support GIF output. Existing MP4s remain readable. [Realtime narration](https://developers.openai.com/api/docs/guides/text-to-speech)

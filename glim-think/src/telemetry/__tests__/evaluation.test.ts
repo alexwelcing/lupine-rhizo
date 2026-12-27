@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SpanStatusCode } from "@opentelemetry/api";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { completedHour } from "../../../evals/evidence";
@@ -15,7 +16,9 @@ const models = (judge: string) => JSON.stringify({ providers: { rhizo: {
 function span(name = "ai.generateText", agent = "agent.Orchestrator", output = "answer") {
   return { name, startTime: [1700000000, 0], endTime: [1700000001, 0],
     spanContext: () => ({ traceId: "trace", spanId: "span" }), attributes: {
-      "ai.model.id": "model", "ai.telemetry.functionId": agent, "ai.prompt": "input", "ai.response.text": output,
+      "ai.model.id": "model", "ai.telemetry.functionId": agent, "ai.telemetry.metadata.productionSample": true,
+      "ai.prompt": JSON.stringify({ prompt: "input", system: "forbidden", messages: ["forbidden"] }),
+      "ai.response.text": output, "input.value": "forbidden", "output.value": "forbidden",
       "http.request.header.authorization": "forbidden", "ai.response.reasoning": "forbidden",
     } } as EvaluationSpan;
 }
@@ -30,6 +33,26 @@ describe("private evaluation capture", () => {
     expect(evaluationRow(span("ai.streamText"))).toBeNull();
     expect(evaluationRow(span("ai.generateText", "models.health-check"))).toBeNull();
     expect(evaluationRow(span("ai.generateText", "agent.Orchestrator", "x".repeat(32768)))).toBeNull();
+  });
+
+  it("keeps experiment labels, diagnostics, history and unmeasured lifecycle data out of private capture", () => {
+    const agent = span();
+    expect(evaluationRow({ ...agent, status: { code: SpanStatusCode.ERROR } })).toBeNull();
+    for (const flag of [false, undefined, "true"]) {
+      expect(evaluationRow({ ...agent, attributes: { ...agent.attributes, "ai.telemetry.metadata.productionSample": flag } })).toBeNull();
+    }
+    for (const prompt of ["malformed", '{"messages":["forbidden"]}', '{"prompt":["forbidden"]}']) {
+      expect(evaluationRow({ ...agent, attributes: { ...agent.attributes, "ai.prompt": prompt } })).toBeNull();
+    }
+    for (const id of ["research.comprehend-paper", "research.reason-on-hypothesis", "AutoDiary", "DiaryDraft", "agent.Theorist.retry"]) {
+      expect(evaluationRow(span("ai.generateText", id))?.attributes["input.value"]).toBe("input");
+    }
+    const verdict = { "hypothesis.stage": "verdict", "hypothesis.resolved": true, "hypothesis.outcome": "refuted" };
+    const row = (fields: Record<string, unknown>) =>
+      evaluationRow({ ...span("hypothesis.verdict"), attributes: { ...verdict, ...fields } });
+    expect(row({})).toBeNull();
+    expect(row({ "hypothesis.test_name": "screen", "hypothesis.resolved": false })).toBeNull();
+    expect(row({ "hypothesis.test_name": "mlip_triplet.delta_verdict" })?.attributes).toMatchObject(verdict);
   });
 
   it("captures only for an opted-in, complete Pi configuration and binds the original judge", async () => {
