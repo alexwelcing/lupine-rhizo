@@ -1,0 +1,7 @@
+{
+  "name": "rhizo-roam",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=26.15.1" },
+  "dependencies": { "@earendil-works/pi-roam": "1.12.0" }
+}

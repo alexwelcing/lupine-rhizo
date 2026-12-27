@@ -43,7 +43,7 @@ const failed = (status: number) => Response.json({ error: { message: "Completion
 
 /** Accept only text and function declarations. No upstream URLs, arbitrary
  * passthrough options, attachments, batch requests or server tool execution. */
-export async function boundChat(env: Env, body: unknown, caller: Caller, signal?: AbortSignal) {
+export async function boundChat(env: Pick<Env, "AI">, body: unknown, caller: Caller, signal?: AbortSignal) {
   const parsed = completion.safeParse(body);
   if (!parsed.success) return failed(400);
   const { model, messages, max_tokens, max_completion_tokens, stream, ...options } = parsed.data;
@@ -58,7 +58,8 @@ export async function boundChat(env: Env, body: unknown, caller: Caller, signal?
   };
   try {
     const deadline = AbortSignal.timeout(45_000);
-    const result: unknown = await env.AI.run(model, inputs, {
+    // The catalog includes only a subset of the allowed model IDs.
+    const result: unknown = await env.AI.run(model as string, inputs, {
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
     if (stream && result instanceof ReadableStream) {

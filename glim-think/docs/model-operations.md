@@ -8,6 +8,13 @@ with a 20-second timeout and no application retries. A successful response
 establishes that the selected route answered that check. It says nothing about
 media, proof batches or other models.
 
+## Cloud-hosted pilot
+
+The [private Cloudflare pilot](../pi-cloud/README.md) runs Pi Durable in a
+SQLite Durable Object and starts Pi Roam in an isolated Cloudflare Container.
+It uses an operator sign-in and a separate origin. Its deployment is disabled
+by default. The steps below are for optional workstation clients.
+
 ## Connect a private client
 
 The managed route uses Cloudflare Workers AI through the existing Worker

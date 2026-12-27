@@ -155,7 +155,7 @@ async function verifyJwt(
 
 /** Minting a separate device capability always requires a named human.
  * Never accept development, service, or internal-token bypasses here. */
-export async function verifiedPiOperator(request: Request, env: Env): Promise<boolean> {
+export async function verifiedPiOperator(request: Request, env: Pick<Env, "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "ADMIN_EMAIL" | "DEV_MODE">): Promise<boolean> {
   const team = env.CF_ACCESS_TEAM_DOMAIN;
   const audience = env.CF_ACCESS_AUD;
   const admin = env.ADMIN_EMAIL?.trim().toLowerCase();
