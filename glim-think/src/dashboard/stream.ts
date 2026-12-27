@@ -78,12 +78,14 @@ export class DashboardAgent implements DurableObject {
 
   async sendSnapshot(ws: WebSocket) {
     try {
-      const records = await this.env.LEDGER.prepare(`SELECT COUNT(*) as total FROM records`).all();
-      const experiments = await this.env.LEDGER.prepare(`SELECT COUNT(*) as total FROM records WHERE agent_id = 'agent_epsilon_experiment'`).all();
+      const { results: [counts] } = await this.env.LEDGER.prepare(
+        `SELECT (SELECT COUNT(*) FROM records) AS totalRecords,
+                (SELECT COUNT(*) FROM records WHERE agent_id = 'agent_epsilon_experiment') AS experimentRecords`,
+      ).all<{ totalRecords: number; experimentRecords: number }>();
       ws.send(JSON.stringify({
         type: "snapshot",
-        totalRecords: (records.results[0] as { total: number }).total,
-        experimentRecords: (experiments.results[0] as { total: number }).total,
+        totalRecords: counts.totalRecords,
+        experimentRecords: counts.experimentRecords,
         at: new Date().toISOString(),
       }));
     } catch (e) {
