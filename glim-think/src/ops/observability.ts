@@ -394,7 +394,7 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
   await ensureSchema(env);
   const counts = await readHealthCounts(env);
 
-  const cronLatest = await env.LEDGER.prepare(
+  const cron = env.LEDGER.prepare(
     `SELECT cron_name,
             MAX(started_at) AS last_started_at,
             outcome AS last_outcome,
@@ -403,40 +403,27 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
       GROUP BY cron_name
       ORDER BY last_started_at DESC
       LIMIT 10`,
-  )
-    .all<{
-      cron_name: string;
-      last_started_at: string;
-      last_outcome: string;
-      last_duration_ms: number | null;
-    }>()
-    .catch(() => ({ results: [] as never[] }));
-
-  const lastSmoke = await env.LEDGER.prepare(
+  );
+  const smoke = env.LEDGER.prepare(
     `SELECT run_id, started_at, overall_outcome, duration_ms
        FROM smoketest_runs
       ORDER BY started_at DESC
       LIMIT 1`,
-  )
-    .first<{
-      run_id: string;
-      started_at: string;
-      overall_outcome: string;
-      duration_ms: number | null;
-    }>()
-    .catch(() => null);
-
-  const recentErrors = await env.LEDGER.prepare(
+  );
+  const errors = env.LEDGER.prepare(
     `SELECT source, message, occurred_at FROM ops_errors
       ORDER BY occurred_at DESC LIMIT 10`,
-  )
-    .all<{ source: string; message: string; occurred_at: string }>()
-    .catch(() => ({ results: [] as never[] }));
+  );
 
+  const statements = [cron, smoke, errors];
+  const [cronLatest, lastSmoke, recentErrors] = await env.LEDGER.batch<unknown>(statements).catch(() =>
+    // A missing table rejects the whole batch. Recover each available section independently.
+    Promise.all(statements.map((stmt) => stmt.all<unknown>().catch(() => ({ results: [] })))),
+  );
   return {
     ...counts,
-    cron_runs: cronLatest.results ?? [],
-    last_smoketest: lastSmoke ?? null,
-    recent_errors: recentErrors.results ?? [],
+    cron_runs: (cronLatest.results ?? []) as HealthSnapshot["cron_runs"],
+    last_smoketest: (lastSmoke.results?.[0] ?? null) as HealthSnapshot["last_smoketest"],
+    recent_errors: (recentErrors.results ?? []) as HealthSnapshot["recent_errors"],
   };
 }
