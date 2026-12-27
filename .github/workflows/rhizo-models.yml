@@ -1,0 +1,46 @@
+name: Rhizo models and evaluation
+on:
+  pull_request:
+    paths:
+      - 'glim-think/**'
+      - '.github/workflows/rhizo-models.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'glim-think/**'
+      - '.github/workflows/rhizo-models.yml'
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: glim-think
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit
+      - run: npm test
+      - run: npm run test:bundle
+  evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: glim-think/evals
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit
+      - run: node --import tsx --test evidence.test.ts
+      - run: npm view @earendil-works/pi-ai@1.12.0 version

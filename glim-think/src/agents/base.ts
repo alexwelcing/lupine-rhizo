@@ -20,7 +20,6 @@ import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
 import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
-import { PhoenixApi } from "../phoenix/api";
 import { runHeuristics } from "../evals/heuristics";
 import { insertEval, getAgentQualityTrend } from "../evals/store";
 import { traceEnv } from "../telemetry/storage";
@@ -347,92 +346,59 @@ export abstract class GlimThinkAgent extends Think<Env> {
         const raw = reasoningText ? `<think>${reasoningText}</think>\n${cleaned}` : cleaned;
 
         // ─── Self-evaluation + feedback loop ───
-        const activeSpan = trace.getActiveSpan();
-        const traceId = activeSpan?.spanContext().traceId;
+        // A tracing outage must not change the retry policy or lose the D1 record.
+        const activeTrace = span.spanContext().traceId;
+        const traceId = activeTrace && !/^0+$/.test(activeTrace) ? activeTrace : crypto.randomUUID();
         const evalResult = runHeuristics(cleaned);
         let finalText = cleaned;
         let finalRaw = raw;
         let action = "accepted";
+        span.setAttribute("eval.score", evalResult.score);
+        span.setAttribute("eval.label", evalResult.label);
 
-        if (traceId) {
-          span.setAttribute("eval.score", evalResult.score);
-          span.setAttribute("eval.label", evalResult.label);
-
-          // Push eval annotation to Phoenix
+        // A pinned critique may correctly report missing evidence.
+        if (!opts.provider && evalResult.score < 0.5) {
           try {
-            const endpoint = this.env.PHOENIX_COLLECTOR_ENDPOINT?.trim();
-            const key = this.env.PHOENIX_API_KEY?.trim();
-            const phoenix = endpoint && key ? new PhoenixApi(endpoint, key, "glim-think") : undefined;
-            await phoenix?.annotateTraces([{
-              trace_id: traceId,
-              name: "self-eval.completeness",
-              annotator_kind: "CODE",
-              result: {
-                score: evalResult.score,
-                label: evalResult.label,
-                explanation: evalResult.explanation,
+            const retryResult = await generateText({
+              model,
+              system: `${opts.systemPrompt ?? this.getSystemPrompt()}\n\nIMPORTANT: Your previous response was flagged as incomplete. Be more thorough, specific, and quantitative. Include units, numerical values, and detailed reasoning.`,
+              prompt: opts.prompt,
+              maxOutputTokens: Math.min(maxOutputTokens * 2, 2048),
+              experimental_telemetry: {
+                isEnabled: true,
+                functionId: `agent.${this.constructor.name}.retry`,
+                metadata: { agent: this.constructor.name, retry_reason: evalResult.explanation },
               },
-              identifier: `self-eval-${traceId}`,
-            }]);
-
-            // A pinned critique may correctly report missing evidence. Never
-            // retry it just to meet the generic numerical completeness heuristic.
-            if (phoenix && !opts.provider && evalResult.score < 0.5) {
-              action = "retried";
-              const retryResult = await generateText({
-                model,
-                system: `${opts.systemPrompt ?? this.getSystemPrompt()}\n\nIMPORTANT: Your previous response was flagged as incomplete. Be more thorough, specific, and quantitative. Include units, numerical values, and detailed reasoning.`,
-                prompt: opts.prompt,
-                maxOutputTokens: Math.min(maxOutputTokens * 2, 2048),
-                experimental_telemetry: {
-                  isEnabled: true,
-                  functionId: `agent.${this.constructor.name}.retry`,
-                  metadata: { agent: this.constructor.name, retry_reason: evalResult.explanation },
-                },
-              });
-              finalText = (retryResult.text ?? "").trim();
-              const retryReasoning = (retryResult.reasoningText ?? "").trim();
-              finalRaw = retryReasoning ? `<think>${retryReasoning}</think>\n${finalText}` : finalText;
-
-              const retryEval = runHeuristics(finalText);
-              await phoenix.annotateTraces([{
-                trace_id: traceId,
-                name: "self-eval.completeness.retry",
-                annotator_kind: "CODE",
-                result: {
-                  score: retryEval.score,
-                  label: retryEval.label,
-                  explanation: retryEval.explanation,
-                },
-                identifier: `self-eval-retry-${traceId}`,
-              }]);
-
-              if (retryEval.score < 0.5) {
-                action = "failed";
-              }
-              span.setAttribute("eval.retry_score", retryEval.score);
-              span.setAttribute("eval.retry_label", retryEval.label);
-            }
-          } catch (annotErr) {
-            console.warn("Phoenix annotation failed:", annotErr);
-          }
-
-          // Store eval history in D1
-          try {
-            await insertEval(this.env, {
-              trace_id: traceId,
-              agent_class: this.constructor.name,
-              evaluator_name: "self-eval.completeness",
-              score: evalResult.score,
-              label: evalResult.label,
-              explanation: evalResult.explanation,
-              action_taken: action,
-              retry_count: action === "retried" ? 1 : action === "failed" ? 1 : 0,
-              created_at: new Date().toISOString(),
             });
-          } catch (storeErr) {
-            console.warn("Eval storage failed:", storeErr);
+            finalText = (retryResult.text ?? "").trim();
+            const retryReasoning = (retryResult.reasoningText ?? "").trim();
+            finalRaw = retryReasoning ? `<think>${retryReasoning}</think>\n${finalText}` : finalText;
+
+            const retryEval = runHeuristics(finalText);
+            action = retryEval.score < 0.5 ? "failed" : "retried";
+            span.setAttribute("eval.retry_score", retryEval.score);
+            span.setAttribute("eval.retry_label", retryEval.label);
+          } catch {
+            action = "failed";
+            console.warn("Quality retry failed, keeping the first response.");
           }
+        }
+
+        // Store eval history in D1
+        try {
+          await insertEval(this.env, {
+            trace_id: traceId,
+            agent_class: this.constructor.name,
+            evaluator_name: "self-eval.completeness",
+            score: evalResult.score,
+            label: evalResult.label,
+            explanation: evalResult.explanation,
+            action_taken: action,
+            retry_count: action === "retried" ? 1 : action === "failed" ? 1 : 0,
+            created_at: new Date().toISOString(),
+          });
+        } catch (storeErr) {
+          console.warn("Eval storage failed:", storeErr);
         }
 
         span.setStatus({ code: SpanStatusCode.OK });
