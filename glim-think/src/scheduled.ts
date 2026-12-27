@@ -304,7 +304,9 @@ export async function scheduled(
     ctx.waitUntil(
       recordCronRun(env, "vignette-poll", event.cron, async () => {
         const r = await pollPendingVignettes(env);
-        console.log(`[vignette-poll] checked=${r.checked} completed=${r.completed} processing=${r.still_processing} failed=${r.failed}`);
+        if (r.checked > 0) {
+          console.log(`[vignette-poll] checked=${r.checked} completed=${r.completed} processing=${r.still_processing} failed=${r.failed}`);
+        }
       }),
     );
     ctx.waitUntil(
