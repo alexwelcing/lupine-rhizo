@@ -5550,6 +5550,42 @@ export function isDurableSessionTokenRoute(pathname: string, method: string): bo
   );
 }
 
+type RunListRow = Pick<DurableRunRecord,
+  | "run_id" | "task_id" | "entrypoint" | "category" | "status" | "expected_runner_revision"
+  | "total_parts_count" | "rollback_active" | "created_at" | "updated_at" | "finished_at"
+>;
+type RunListPart = Pick<DurablePartRecord,
+  | "run_id" | "part_id" | "status" | "accepted_output_sha256"
+  | "replacement_authorized_generation" | "attempt_count"
+>;
+
+async function* readRunListParts(ledger: D1Database, runs: RunListRow[]) {
+  // The owner's page caps bindings at 50. Bound part rows separately so a
+  // large run is still read alone, without retaining other runs' part rows.
+  const targetParts = 1000;
+  for (let start = 0; start < runs.length;) {
+    let end = start + 1;
+    let count = runs[start].total_parts_count;
+    while (end < runs.length && count + runs[end].total_parts_count <= targetParts) {
+      count += runs[end].total_parts_count;
+      end++;
+    }
+    const batch = runs.slice(start, end);
+    const rows = await ledger.prepare(
+      `SELECT run_id, part_id, status, accepted_output_sha256,
+              replacement_authorized_generation, attempt_count
+         FROM durable_experiment_parts
+        WHERE run_id IN (${batch.map(() => "?").join(",")})
+        ORDER BY run_id, part_index`,
+    ).bind(...batch.map(r => r.run_id)).all<RunListPart>();
+    const byRun = Map.groupBy(rows.results ?? [], part => part.run_id);
+    for (const run of batch) {
+      yield { run, parts: byRun.get(run.run_id) ?? [] };
+    }
+    start = end;
+  }
+}
+
 export async function handleDurableSessionRoute(
   env: Env,
   url: URL,
@@ -5594,10 +5630,12 @@ export async function handleDurableSessionRoute(
 
       await ensureDurableSessionSchema(env);
       const runsRes = await env.LEDGER.prepare(
-        `SELECT * FROM durable_experiment_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
+        `SELECT run_id, task_id, entrypoint, category, status, expected_runner_revision,
+                total_parts_count, rollback_active, created_at, updated_at, finished_at
+           FROM durable_experiment_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
       )
         .bind(ownerId, limit)
-        .all<DurableRunRecord>();
+        .all<RunListRow>();
       const runs = runsRes.results ?? [];
 
       const items: Array<{
@@ -5615,13 +5653,7 @@ export async function handleDurableSessionRoute(
         finished_at: string | null;
       }> = [];
 
-      for (const r of runs) {
-        const partsRes = await env.LEDGER.prepare(
-          `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
-        )
-          .bind(r.run_id)
-          .all<DurablePartRecord>();
-        const parts = partsRes.results ?? [];
+      for await (const { run: r, parts } of readRunListParts(env.LEDGER, runs)) {
         const completedCount = parts.filter(
           (p) => p.status === "completed" && Boolean(p.accepted_output_sha256),
         ).length;
