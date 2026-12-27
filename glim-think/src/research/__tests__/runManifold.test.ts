@@ -83,19 +83,34 @@ describe("POST /run manifold calculation with actual SQLite queries", () => {
       error: "insufficient_complete_observations", matrix: { input_record_count: 0 },
     });
   });
-  it("does not manufacture a principal direction when the legacy seed is orthogonal to the observed mode", async () => {
+  it("recovers the leading direction even when it is orthogonal to the all-ones vector", async () => {
     insert(common.map(r => ({
       ...r,
       predicted: r.property === "C12" ? 200 - r.predicted : r.property === "C44" ? 100 : r.predicted,
     })));
-    expect(await analyzeRunManifold(ledger)).toMatchObject({
-      participationRatio: 1, topEigenvalue: null, principalDirection: null,
-    });
+    const result = await analyzeRunManifold(ledger);
+    expect(result.participationRatio).toBeCloseTo(1, 12);
+    expect(result.topEigenvalue).toBeGreaterThan(0);
+    const [x, y, z] = result.principalDirection!;
+    expect(Math.abs(x)).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(y).toBeCloseTo(-x, 12);
+    expect(z).toBeCloseTo(0, 12);
   });
-  it("retains finite signed observations without imposing a stability filter", async () => {
+  it("reports the leading eigenvalue without inventing a unique axis when two modes tie", async () => {
+    insert(common.map(r => {
+      const i = Number(r.potential_id.slice(1));
+      const sign = r.property === "C11" ? i % 2 : Math.floor(i / 2) % 2;
+      return { ...r, predicted: r.property === "C44" ? 100 : sign ? 101 : 99 };
+    }));
+    const result = await analyzeRunManifold(ledger);
+    expect(result.participationRatio).toBeCloseTo(2, 12);
+    expect(result.topEigenvalue).toBeCloseTo(result.traceCovariance! / 2, 12);
+    expect(result.principalDirection).toBeNull();
+  });
+  it("applies the ledger contamination filter to sign-fixed elastic constants", async () => {
     insert(common.map(r => r.property === "C44" ? { ...r, reference: -r.reference, predicted: -r.predicted } : r));
     expect(await analyzeRunManifold(ledger)).toMatchObject({
-      participationRatio: 1, matrix: { complete_row_count: 12, excluded_row_count: 0 },
+      error: "insufficient_complete_observations", matrix: { complete_row_count: 0, excluded_row_count: 12 },
     });
   });
 });

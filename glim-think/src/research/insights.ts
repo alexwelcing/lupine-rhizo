@@ -335,6 +335,7 @@ export async function reasonOnHypothesis(
   follow_up_queries?: string[];
   raw?: string;
   claim_id?: string;
+  test_claim_id?: string;
   hits_inserted?: string[];
   hits_skipped_duplicate?: number;
   latency_ms: number;
@@ -370,7 +371,7 @@ export async function reasonOnHypothesis(
     "You are the Theorist agent. Reason carefully about one hypothesis using",
     "the IMMI paper foundation and the cited literature insights below.",
     "",
-    "## Foundation (from the IMMI paper, fixed):",
+    "## Historical IMMI background. Do not report these as measurements of current records.",
     ...FOUNDATION_CLAIMS.map((c, i) => `F${i + 1}. ${c}`),
     "",
     "## Hypothesis under reasoning:",
@@ -388,7 +389,7 @@ export async function reasonOnHypothesis(
     "",
     "NARRATIVE:",
     "Write 4-7 sentences that:",
-    "  - Cite at least 2 of the foundation claims (F1..F4) by number",
+    "  - Cite relevant background (F1..F4) separately from current observations",
     "  - Cite available literature insights by number. If fewer than two are available, flag the gap.",
     "  - Explain the recommendation and its limitations",
     "  - Quote specific numerical values when the literature provides them",
@@ -523,6 +524,7 @@ export async function reasonOnHypothesis(
     follow_up_queries: parsed.follow_up_queries,
     raw,
     claim_id: claimId,
+    test_claim_id: test?.verdict === "measured" ? test.claim_id : undefined,
     hits_inserted: hitsInserted,
     hits_skipped_duplicate: hitsSkipped,
     latency_ms: Date.now() - start,
@@ -543,6 +545,7 @@ export interface IterateRoundResult {
   tokens_spent_this_round: number;
   narrative: string;
   claim_id?: string;
+  test_claim_id?: string;
 }
 
 export interface IterateResult {
@@ -578,7 +581,10 @@ export interface LeanReadiness {
 // load-bearing for a Lean attempt.
 const HIGH_RELEVANCE_THRESHOLD = 0.4;
 
-function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number, measured = false): LeanReadiness {
+function assessLeanReadiness(
+  rounds: IterateRoundResult[], highRelCount: number,
+  test: Awaited<ReturnType<typeof latestHypothesisTest>> = null,
+): LeanReadiness {
   const last = rounds[rounds.length - 1];
   const recent = rounds.slice(-3);
   const stableVerdict =
@@ -588,13 +594,14 @@ function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number,
   const insightsOk = highRelCount >= 5;
   const noRecentRefutations =
     recent.length === 0 || !recent.some((r) => r.verdict === "refutes");
-  // Require ≥3 distinct numeric anchors (e.g. "0.85", "346.7", "0.019")
-  // in the narrative before formalization is allowed. Round 3 narrowly
-  // passed the old single-number check on one quote — that bar was too soft.
+  // A newly arrived test cannot retroactively ground earlier rounds. Numbers
+  // invented in a narrative or copied from historical context count for nothing.
+  const measured = test?.verdict === "measured" && recent.length > 0 &&
+    recent.every(round => round.test_claim_id === test.claim_id);
   const MIN_NUMERIC_ANCHORS = 3;
-  const numericAnchors = new Set(
-    (last?.narrative ?? "").match(/\b\d+\.\d+\b/g) ?? [],
-  );
+  const numericAnchors = new Set(measured ? Object.entries(test.metrics)
+    .filter(([key, value]) => !key.endsWith("_n") && Number.isFinite(value))
+    .map(([, value]) => value) : []);
   const formalizable =
     (last?.verdict === "supports" || last?.verdict === "refutes") &&
     numericAnchors.size >= MIN_NUMERIC_ANCHORS;
@@ -609,7 +616,7 @@ function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number,
 
   const ready = Object.values(checklist).every(Boolean);
   const reasons: string[] = [];
-  if (!measured) reasons.push("no current measurement from a named hypothesis test");
+  if (!measured) reasons.push("recent rounds lack a shared current measurement from a named hypothesis test");
   if (!stableVerdict) reasons.push(`verdict not stable across 3 rounds`);
   if (!insightsOk) reasons.push(`only ${highRelCount} high-relevance insights (need >= 5)`);
   if (!noRecentRefutations) reasons.push(`recent round produced refutation`);
@@ -919,6 +926,7 @@ export async function iterateOnHypothesis(
       tokens_spent_this_round: roundTokens,
       narrative: reasoned.narrative ?? "",
       claim_id: reasoned.claim_id,
+      test_claim_id: reasoned.test_claim_id,
     });
     
     totalTokensSpent += roundTokens;
@@ -954,7 +962,6 @@ export async function iterateOnHypothesis(
     total_insights_added: totalInsightsAdded,
     total_tokens_spent: totalTokensSpent,
     duration_ms: Date.now() - start,
-    lean_readiness: assessLeanReadiness(rounds, finalHighRel,
-      (await latestHypothesisTest(env.LEDGER, hyp))?.verdict === "measured"),
+    lean_readiness: assessLeanReadiness(rounds, finalHighRel, await latestHypothesisTest(env.LEDGER, hyp)),
   };
 }

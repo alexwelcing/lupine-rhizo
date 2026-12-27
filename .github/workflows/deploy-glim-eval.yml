@@ -30,16 +30,36 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Validate Secrets Pre-flight
+      - name: Validate deployment configuration
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ secrets.GCP_REGION }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          PHOENIX_API_KEY: ${{ secrets.PHOENIX_API_KEY }}
+          PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          for s in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT PHOENIX_API_KEY PHOENIX_COLLECTOR_ENDPOINT INTERNAL_TASK_TOKEN OPENAI_API_KEY; do :; done
-          miss=0
-          [ -z "${{ secrets.GCP_PROJECT_ID }}" ] && { echo "::error::MISSING SECRET GCP_PROJECT_ID"; miss=1; }
-          [ -z "${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] && { echo "::error::MISSING SECRET GCP_WORKLOAD_IDENTITY_PROVIDER"; miss=1; }
-          [ -z "${{ secrets.PHOENIX_API_KEY }}" ] && { echo "::error::MISSING SECRET PHOENIX_API_KEY"; miss=1; }
-          [ -z "${{ secrets.INTERNAL_TASK_TOKEN }}" ] && { echo "::error::MISSING SECRET INTERNAL_TASK_TOKEN"; miss=1; }
-          [ -z "${{ secrets.OPENAI_API_KEY }}" ] && { echo "::error::MISSING SECRET OPENAI_API_KEY"; miss=1; }
-          exit $miss
+          missing=0
+          for key in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT \
+                     PHOENIX_API_KEY PHOENIX_COLLECTOR_ENDPOINT INTERNAL_TASK_TOKEN OPENAI_API_KEY; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing deployment secret $key"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test the hourly runner before changing cloud resources
+        working-directory: glim-think/evals
+        run: |
+          npm ci --no-audit
+          node --import tsx --test evidence.test.ts
 
       - name: Google Auth
         id: auth
@@ -73,10 +93,15 @@ jobs:
 
       - name: Deploy Cloud Run Job
         env:
+          OPENAI_EVAL_MODEL: ${{ vars.OPENAI_EVAL_MODEL }}
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           REGION: ${{ secrets.GCP_REGION }}
         run: |
           set -euo pipefail
+          if [[ -n "$OPENAI_EVAL_MODEL" && ! "$OPENAI_EVAL_MODEL" =~ ^gpt-[a-zA-Z0-9._-]+$ ]]; then
+            echo "::error::Invalid OpenAI eval model"
+            exit 1
+          fi
           # A regression or missing scorecard must remain visible. An immediate
           # retry would compare the same spans to themselves and could pass.
           gcloud run jobs deploy "$JOB_NAME" \
@@ -84,7 +109,7 @@ jobs:
             --project="$PROJECT" --region="$REGION" \
             --tasks=1 --max-retries=0 --task-timeout=900 --memory=1Gi \
             --set-secrets=PHOENIX_API_KEY=PHOENIX_API_KEY:latest,PHOENIX_COLLECTOR_ENDPOINT=PHOENIX_COLLECTOR_ENDPOINT:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest \
-            --set-env-vars=PHOENIX_PROJECT_NAME=glim-think,WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10
+            --set-env-vars=PHOENIX_PROJECT_NAME=glim-think,WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10,OPENAI_EVAL_MODEL="${OPENAI_EVAL_MODEL}"
 
       - name: Upsert hourly Cloud Scheduler trigger
         env:

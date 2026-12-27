@@ -20,6 +20,8 @@
  */
 import { describe, it, expect } from "vitest";
 import { runOrchestratorTick } from "../../research/orchestrator";
+import { createSqliteD1 } from "../../testing/sqliteD1";
+import { evaluateHypothesis } from "../../research/evaluate";
 import { buildStubEnv, stubLedger, stubConfig, stubQueue } from "../../testing/envStub";
 
 describe("runOrchestratorTick", () => {
@@ -84,12 +86,41 @@ describe("runOrchestratorTick", () => {
   it("keeps literature running without sending unregistered hypotheses to a nonexistent test", async () => {
     const result = await runOrchestratorTick(buildStubEnv({
       LEDGER: stubLedger({ queries: [
+        { match: "json_each", first: null },
         { match: "FROM hypotheses", first: { id: "custom", title: "Aluminium MEAM under-predicts E_coh by 4%" } },
       ] }),
     }));
     expect(result.enqueued.map(task => task.kind)).toEqual(["round", "literature"]);
     expect(result.notes.join(" ")).toContain("no registered test");
     expect(result.rotation.hypothesis_idx).toBe(1);
+  });
+
+  it("advances literature separately and requeues only when the evidence changes", async () => {
+    const ledger = createSqliteD1();
+    const env = buildStubEnv({ LEDGER: ledger.db });
+    try {
+      ledger.exec(`
+        CREATE TABLE hypotheses(id TEXT PRIMARY KEY, title, status, created_at, updated_at);
+        INSERT INTO hypotheses VALUES ('custom','Other idea','proposed',1,1),
+          ('h_lam_consistency_Al','Changed statement','testing',2,2),
+          ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing',3,3);
+        CREATE TABLE records(record_id TEXT PRIMARY KEY, element, potential_id, potential_label,
+          pair_style, property, reference REAL, predicted REAL, unit);
+        CREATE TABLE claims(claim_id TEXT PRIMARY KEY, agent_id, claim_type, claim_data,
+          evidence_ids, confidence REAL, status, description, created_at);
+      `);
+      await evaluateHypothesis(env, "h_lam_consistency_Cu");
+      const first = await runOrchestratorTick(env);
+      expect(first.enqueued.map(t => t.kind)).toEqual(["round", "literature"]);
+      expect(first.enqueued[1].dedup_key).toContain("custom");
+      expect(first.notes.join(" ")).toContain("current test reproduced");
+      ledger.exec(`INSERT INTO records VALUES ('x','Cu','chgnet','chgnet','mlip','C11',100,112,'GPa')`);
+      const next = await runOrchestratorTick(env);
+      expect(next.enqueued[1].dedup_key).toContain("auto-eval:h_lam_consistency_Cu:");
+      expect(next.enqueued[2].dedup_key).toContain("auto-lit:h_lam_consistency_Al:");
+    } finally {
+      ledger.close();
+    }
   });
 
   it("advances rotation state in KV so the next tick picks a different element", async () => {

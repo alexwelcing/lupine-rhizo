@@ -1,3 +1,8 @@
+import { analyzeElasticMatrix } from "./elasticManifold";
+import { recordEvidenceId } from "./evidenceIds";
+import { covarianceParticipationRatio, ELASTIC_PROPERTY_FILTER, MANIFOLD_MATRIX_CONTRACT, MANIFOLD_PROPERTIES, type ManifoldRecord } from "./observedManifoldMatrix";
+import { isContaminatedRecord } from "./recordValidation";
+
 /**
  * Named, descriptive screens for the seeded hypotheses (migration 0008).
  * A title mentioning an element is never enough to select a test. Each
@@ -65,6 +70,11 @@ tests.set("h_orthogonal_mlip_errors_chgnet_orb", {
   name: "error_orthogonality", elements: ELEMENTS, models: ["chgnet", "orb-v3"],
 });
 
+/** The cron can select one active exact statement with a single D1 bind. */
+export const registeredHypotheses = JSON.stringify(Object.fromEntries(
+  Array.from(tests, ([id, test]) => [id, test.title]),
+));
+
 export function hypothesisTest(h: { id: string; title: string }): HypothesisTest | undefined {
   const test = tests.get(h.id);
   return test?.title === h.title ? test : undefined;
@@ -86,26 +96,201 @@ export function testClaimPrefix(id: string) {
   return `auto_eval_v1_${id}_`;
 }
 
-/** Read only the latest attempt. An abstention supersedes an older measurement. */
+type Row = ManifoldRecord & { record_id: string; potential_id: string; pair_style: string };
+export type Measurement =
+  | { verdict: "measured"; metrics: Record<string, number | boolean>; evidence: string[] }
+  | { verdict: "insufficient_data" | "no_test"; reason: string };
+
+const insufficient = (reason: string): Measurement => ({ verdict: "insufficient_data", reason });
+
+/** Leave out one axis at a time on the same classical complete-case
+ * cohort. Compare like-dimensional projections; never fit on pairwise
+ * subsets with different row counts or call an individual pair a ribbon. */
+function axisSensitivity(rows: Row[]): Measurement {
+  const baseline = analyzeElasticMatrix(rows);
+  if (!baseline.ok) return insufficient(baseline.error);
+  const metrics: Record<string, number> = {
+    classical_pr: baseline.pr, classical_n: baseline.selection.complete_row_count,
+    classical_null_p: baseline.noiseBaseline.p_value,
+  };
+  for (const [i, property] of MANIFOLD_PROPERTIES.entries()) {
+    const submatrix = baseline.covariance.filter((_, j) => i !== j).map(row => row.filter((_, j) => i !== j));
+    const pr = covarianceParticipationRatio(submatrix);
+    if (pr === null) return insufficient(`undefined PR without ${property}`);
+    metrics[`pr_without_${property}`] = pr;
+  }
+  return { verdict: "measured", metrics, evidence: baseline.included_indices.map(i => rows[i].record_id) };
+}
+
+/** Compare overlapping cohorts to measure sensitivity to MLIP addition.
+ * A change here alone cannot establish a new physical regime. */
+function compareRibbons(test: HypothesisTest, classical: Row[], mlips: Row[]): Measurement {
+  const baseline = analyzeElasticMatrix(classical);
+  if (!baseline.ok) return insufficient(`classical: ${baseline.error}`);
+  if (!baseline.hyperRibbon) return insufficient("classical baseline has no ribbon below noise");
+  const combined = [...classical, ...mlips];
+  const augmented = analyzeElasticMatrix(combined);
+  if (!augmented.ok) return insufficient(`augmented: ${augmented.error}`);
+  if (augmented.selection.complete_row_count !== baseline.selection.complete_row_count + test.models.length) {
+    return insufficient("MLIPs did not add distinct complete observations");
+  }
+  const metrics: Record<string, number | boolean> = {
+    classical_pr: baseline.pr, classical_n: baseline.selection.complete_row_count,
+    classical_null_p: baseline.noiseBaseline.p_value,
+    augmented_pr: augmented.pr, augmented_n: augmented.selection.complete_row_count,
+    augmented_null_p: augmented.noiseBaseline.p_value,
+  };
+  if (test.name === "mlip_escape") {
+    // Losing significance alone is not an observed rise above the PR threshold.
+    metrics.pr_delta = augmented.pr - baseline.pr;
+    metrics.crossed_pr_2 = augmented.pr >= 2;
+  } else {
+    // Check each family separately so a pooled pass cannot mask an exception.
+    for (const model of test.models) {
+      const single = analyzeElasticMatrix([...classical, ...mlips.filter(row => row.potential_id === model)]);
+      if (!single.ok) return insufficient(`${model}: ${single.error}`);
+      metrics[`${model}_pr`] = single.pr;
+      metrics[`${model}_below_noise`] = single.noiseBaseline.below_noise;
+      metrics[`${model}_ribbon`] = single.hyperRibbon;
+    }
+    metrics.augmented_ribbon = augmented.hyperRibbon;
+  }
+  return { verdict: "measured", metrics, evidence: augmented.included_indices.map(i => combined[i].record_id) };
+}
+
+// The signed cosine of relative errors follows the cross-MLIP alignment
+// protocol. A zero error vector has no direction.
+function cosine(a: number[], b: number[]): number {
+  const dot = a.reduce((sum, value, i) => sum + value * b[i], 0);
+  return dot / (Math.hypot(...a) * Math.hypot(...b));
+}
+
+export async function hypothesisInputs(db: D1Database, test: HypothesisTest) {
+  const ribbon = test.name === "ribbon_persistence" || test.name === "mlip_escape";
+  const cohorts: string[] = [];
+  if (test.models.length) cohorts.push(`potential_id IN (${test.models.map(() => "?").join(",")})`);
+  if (ribbon || test.name === "axis_sensitivity") {
+    cohorts.push("pair_style IN ('eam','eam/fs','eam/alloy','adp','meam','meam/c','tersoff','tersoff/zbl')");
+  }
+  const rows = await db.prepare(
+    `SELECT record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit
+     FROM records WHERE element IN (${test.elements.map(() => "?").join(",")})
+       AND ${ELASTIC_PROPERTY_FILTER}
+       AND (${cohorts.join(" OR ")})
+     ORDER BY element, potential_id, property, record_id`,
+  ).bind(...test.elements, ...test.models).all<Row>();
+
+  // Bind to the entire cohort, including incomplete rows and duplicates.
+  // Selecting columns explicitly keeps this stable across D1 column ordering.
+  const values = rows.results.map(r => [r.record_id, r.element, r.potential_id, r.potential_label,
+    r.pair_style, r.property, r.reference, r.predicted, r.unit]);
+  const snapshot = JSON.stringify([MANIFOLD_MATRIX_CONTRACT, MANIFOLD_PROPERTIES, test, values]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
+  const inputs_sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  return { inputs_sha256, rows: rows.results };
+}
+
+export function measureHypothesis(test: HypothesisTest, rows: Row[]): Measurement {
+  const ribbon = test.name === "ribbon_persistence" || test.name === "mlip_escape";
+  // One observation per element/model/axis. Never break ties by cherry-picking
+  // a preferred run, combine unlike units, or count duplicates as replication.
+  const cells = new Map<string, Row>();
+  const references = new Map<string, number>();
+  const classical: Row[] = [];
+  for (const row of rows) {
+    const mlip = test.models.some(m => m === row.potential_id);
+    if (!row.record_id || !row.potential_id || row.unit?.toLowerCase() !== "gpa" || isContaminatedRecord(row)) {
+      if (mlip) return insufficient(`invalid observation: ${row.element}/${row.potential_id}/${row.property}`);
+      continue;
+    }
+    if (!mlip) {
+      classical.push(row);
+      continue;
+    }
+    const property = `${row.element}/${row.property}`;
+    const key = `${property}/${row.potential_id}`;
+    if (references.has(property) && references.get(property) !== row.reference) {
+      return insufficient(`inconsistent references: ${property}`);
+    }
+    references.set(property, row.reference);
+    const prior = cells.get(key);
+    if (prior && prior.predicted !== row.predicted) return insufficient(`conflicting measurements: ${key}`);
+    if (!prior) cells.set(key, row);
+  }
+  if (test.name === "axis_sensitivity") return axisSensitivity(classical);
+  const vectors = new Map<string, number[]>();
+  for (const element of test.elements) {
+    for (const model of test.models) {
+      const errors: number[] = [];
+      for (const property of MANIFOLD_PROPERTIES) {
+        const row = cells.get(`${element}/${property}/${model}`);
+        if (!row) return insufficient(`missing: ${element}/${model}/${property}`);
+        errors.push((row.predicted - row.reference) / row.reference);
+      }
+      vectors.set(`${element}/${model}`, errors);
+    }
+  }
+  const observations = [...cells.values()];
+  if (ribbon) return compareRibbons(test, classical, observations);
+
+  const vector = (element: string, model: string) => vectors.get(`${element}/${model}`)!;
+  const [a, b] = test.elements;
+  const [first, second] = test.models;
+  const metrics: Record<string, number> = {};
+  switch (test.name) {
+    case "elastic_spread":
+      MANIFOLD_PROPERTIES.forEach((property, i) => {
+        const values = test.models.map(m => vector(a, m)[i]);
+        metrics[`${property}_spread_over_reference`] = Math.max(...values) - Math.min(...values);
+      });
+      break;
+    case "element_pair_alignment":
+      for (const model of test.models) metrics[`${model}_cosine`] = cosine(vector(a, model), vector(b, model));
+      break;
+    case "error_orthogonality":
+      for (const el of test.elements) metrics[`${el}_cosine`] = cosine(vector(el, first), vector(el, second));
+      break;
+    case "error_coherence":
+      for (const [i, m] of test.models.entries()) {
+        for (const other of test.models.slice(i + 1)) {
+          metrics[`${m}_${other}_cosine`] = cosine(vector(a, m), vector(a, other));
+        }
+      }
+      break;
+  }
+  if (!Object.values(metrics).every(Number.isFinite)) return insufficient("undefined error direction");
+  return { verdict: "measured", metrics, evidence: observations.map(r => r.record_id) };
+}
+
+/** Validate only the latest attempt. Never fall back past an abstention,
+ * an obsolete test or an altered observation. Reproduce the measurement
+ * instead of trusting arbitrary numbers or a purported digest in a claim. */
 export async function latestHypothesisTest(db: D1Database, h: { id: string; title: string }) {
   const test = hypothesisTest(h);
   if (!test) return null;
   const row = await db.prepare(
-    `SELECT claim_id, created_at, claim_data FROM claims
+    `SELECT claim_id, created_at, claim_type, claim_data, evidence_ids FROM claims
       WHERE claim_id GLOB ? AND claim_type IN ('AutoHypothesisEvaluation', 'HypothesisEvaluationAbstention')
       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-  ).bind(testClaimPrefix(h.id) + "*").first<{ claim_id: string; created_at: string; claim_data: string }>();
+  ).bind(testClaimPrefix(h.id) + "*").first<{
+    claim_id: string; created_at: string; claim_type: string; claim_data: string; evidence_ids: string;
+  }>();
   if (!row) return null;
   let data: Record<string, unknown>;
   try { data = JSON.parse(row.claim_data); } catch { return null; }
-  if (data?.hypothesis_id !== h.id || data.test_name !== test.name || data.descriptive_only !== true) return null;
-  const attempt = { claim_id: row.claim_id, created_at: row.created_at, verdict: data.verdict };
-  if (data.verdict === "insufficient_data" && typeof data.reason === "string") {
-    return { ...attempt, reason: data.reason };
+  if (data?.hypothesis_id !== h.id || data.test_name !== test.name || data.descriptive_only !== true
+      || typeof data.inputs_sha256 !== "string") return null;
+  const current = await hypothesisInputs(db, test);
+  if (data.inputs_sha256 !== current.inputs_sha256) return null;
+  const result = measureHypothesis(test, current.rows);
+  if (result.verdict !== data.verdict) return null;
+  const attempt = { claim_id: row.claim_id, created_at: row.created_at };
+  if (result.verdict !== "measured") {
+    if (row.claim_type !== "HypothesisEvaluationAbstention" || result.reason !== data.reason) return null;
+    return { ...attempt, ...result };
   }
-  if (data.verdict !== "measured" || typeof data.n_records !== "number" || data.n_records <= 0
-      || !data.metrics || typeof data.metrics !== "object" || Array.isArray(data.metrics)) return null;
-  const values = Object.values(data.metrics);
-  if (!values.some(Number.isFinite) || !values.every(v => Number.isFinite(v) || typeof v === "boolean")) return null;
-  return { ...attempt, metrics: data.metrics, n_records: data.n_records, descriptive_only: true };
+  if (row.claim_type !== "AutoHypothesisEvaluation" || data.n_records !== result.evidence.length
+      || row.evidence_ids !== JSON.stringify(result.evidence.map(recordEvidenceId))
+      || JSON.stringify(data.metrics) !== JSON.stringify(result.metrics)) return null;
+  return { ...attempt, verdict: result.verdict, metrics: result.metrics, n_records: result.evidence.length, descriptive_only: true };
 }

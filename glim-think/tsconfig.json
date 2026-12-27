@@ -18,5 +18,6 @@
       "@microlabs/otel-cf-workers": ["./node_modules/@microlabs/otel-cf-workers/dist/index.d.ts"]
     }
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/__tests__/**", "src/testing/**", "src/workspace/client/**"]
 }

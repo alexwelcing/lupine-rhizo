@@ -518,13 +518,13 @@ async function critiqueEvidence(env: Env, target: string | null) {
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_jobs'",
   ).first();
   const failures = queued ? await env.LEDGER.prepare(
-    `SELECT json_extract(payload,'$.element') AS element, MAX(finished_at) AS failed_at
+    `SELECT json_extract(payload,'$.element') AS element, MAX(strftime('%Y-%m-%dT%H:%M:%fZ',finished_at)) AS failed_at
        FROM research_jobs WHERE kind='manifold_analysis' AND outcome='failed'
         AND enqueued_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days')
-        AND json_valid(payload) GROUP BY element`,
+        AND json_valid(payload) AND COALESCE(json_extract(payload, '$.family'), 'all')='all' GROUP BY element`,
   ).all<{ element: string; failed_at: string }>() : null;
   const manifold = claims.results.filter(c =>
-    !failures?.results.some(r => r.element === c.element && r.failed_at >= c.timestamp));
+    !failures?.results.some(r => r.element === c.element && Date.parse(r.failed_at) >= Date.parse(c.timestamp)));
   return { hypothesis, latest, manifold };
 }
 

@@ -1,9 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { buildStubEnv } from "../../testing/envStub";
 import { createSqliteD1 } from "../../testing/sqliteD1";
+import { evaluateHypothesis } from "../evaluate";
 import { comprehendPaper, iterateOnHypothesis } from "../insights";
 
 const generate = vi.hoisted(() => vi.fn());
+vi.mock("../../agents/named-stub", () => ({ getNamedAgentStub: async () => ({ synthesize: async () => ({ text: "Review." }) }) }));
 vi.mock("ai", () => ({ generateText: generate }));
 vi.mock("../../agents/models", () => ({
   selectDeepRoute: async () => ({ model: {}, modelId: "stub", provider: "anthropic" }),
@@ -54,7 +56,7 @@ it("keeps model recommendations separate from measurements and propagates failed
   const ledger = createSqliteD1();
   const env = buildStubEnv({ LEDGER: ledger.db });
   const opts = { hypothesis_id: "h_lam_consistency_Cu", max_rounds: 1 };
-  generate.mockResolvedValue({ text: "VERDICT: supports\nCONFIDENCE: 0.99\nNARRATIVE: A recommendation." });
+  generate.mockResolvedValue({ text: "VERDICT: supports\nCONFIDENCE: 0.99\nNARRATIVE: A recommendation. 0.123 1.456 2.789" });
   try {
     ledger.exec(`
       CREATE TABLE hypotheses (id TEXT PRIMARY KEY, title, status, confidence);
@@ -63,15 +65,50 @@ it("keeps model recommendations separate from measurements and propagates failed
     `);
     const result = await iterateOnHypothesis(env, opts);
     expect(result.rounds).toMatchObject([{ confidence: null, verdict: "supports" }]);
-    expect(result.lean_readiness).toMatchObject({ ready: false, checklist: { named_test_measured: false } });
+    expect(result.lean_readiness).toMatchObject({ ready: false, checklist: { named_test_measured: false, numeric_anchors_gte_3: false } });
     const claim = ledger.raw.prepare("SELECT * FROM claims").get()!;
-    expect(claim).toMatchObject({ confidence: null, agent_id: "theorist+stub+literature-grounded", description: "A recommendation." });
+    expect(claim).toMatchObject({ confidence: null, agent_id: "theorist+stub+literature-grounded", description: "A recommendation. 0.123 1.456 2.789" });
     expect(JSON.parse(String(claim.claim_data))).toMatchObject({ provider: "anthropic", model_id: "stub", recommendation_only: true });
     ledger.exec("CREATE TRIGGER reject BEFORE INSERT ON claims BEGIN SELECT RAISE(ABORT,'rejected'); END;");
     const failed = await iterateOnHypothesis(env, opts);
     expect(failed.rounds).toHaveLength(0);
     expect(failed.convergence_reason).toContain("claim insert failed");
     expect(failed.converged).toBe(false);
+  } finally {
+    ledger.close();
+  }
+});
+
+it("only counts numeric anchors from the same current test used in the literature review", async () => {
+  const ledger = createSqliteD1();
+  const env = buildStubEnv({ LEDGER: ledger.db });
+  const opts = { hypothesis_id: "h_lam_consistency_Cu", max_rounds: 1 };
+  try {
+    ledger.exec(`
+      CREATE TABLE hypotheses (id TEXT PRIMARY KEY, title, status, updated_at);
+      INSERT INTO hypotheses VALUES ('h_lam_consistency_Cu', 'MACE+CHGNet+Orb agree on Cu elastic constants', 'testing', NULL);
+      CREATE TABLE claims (claim_id TEXT PRIMARY KEY, agent_id, claim_type, claim_data, evidence_ids, confidence, status, description, created_at);
+      CREATE TABLE records(record_id TEXT PRIMARY KEY, element, potential_id, potential_label,
+        pair_style, property, reference REAL, predicted REAL, unit);
+      INSERT INTO records
+        SELECT m.value || p.value, 'Cu', m.value, m.value, 'mlip', p.value, 100, 100 + m.key * p.key, 'GPa'
+        FROM json_each('["mace-mp-0","chgnet","orb-v3"]') m, json_each('["C11","C12","C44"]') p;
+    `);
+    const original = await evaluateHypothesis(env, opts.hypothesis_id);
+    const answer = { text: "VERDICT: supports\nNARRATIVE: A recommendation." };
+    generate.mockResolvedValueOnce(answer);
+    const first = await iterateOnHypothesis(env, opts);
+    expect(first.rounds[0].test_claim_id).toBe(original.claim_id);
+    expect(first.lean_readiness.checklist).toMatchObject({ named_test_measured: true, numeric_anchors_gte_3: true });
+    ledger.exec("DELETE FROM claims WHERE claim_type='LiteratureGroundedReasoning'");
+    generate.mockImplementationOnce(async () => {
+      ledger.exec("UPDATE records SET predicted = predicted + 1");
+      await evaluateHypothesis(env, opts.hypothesis_id);
+      return answer;
+    });
+    const next = await iterateOnHypothesis(env, opts);
+    expect(next.rounds[0].test_claim_id).toBe(original.claim_id);
+    expect(next.lean_readiness.checklist).toMatchObject({ named_test_measured: false, numeric_anchors_gte_3: false });
   } finally {
     ledger.close();
   }

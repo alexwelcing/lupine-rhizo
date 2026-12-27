@@ -82,6 +82,47 @@ describe("named hypothesis screens", () => {
     expect(synthesize).toHaveBeenCalledTimes(1);
   });
 
+  it("invalidates stale measurements even if the count and spread stay the same", async () => {
+    for (const model of models) insert("Cu", model, [100, 110, 120]);
+    const result = await evaluate();
+    insert("Ag", models[0], [105, 110, 120]);
+    expect(await latestHypothesisTest(ledger.db, lam)).toMatchObject({ claim_id: result.claim_id });
+    ledger.exec("UPDATE records SET predicted = predicted + 1 WHERE element = 'Cu'");
+    expect(await latestHypothesisTest(ledger.db, lam)).toBeNull();
+    const fresh = await evaluate();
+    expect(await latestHypothesisTest(ledger.db, lam)).toMatchObject({ claim_id: fresh.claim_id });
+    ledger.exec("DELETE FROM records WHERE element = 'Cu' AND property = 'C44'");
+    expect(await latestHypothesisTest(ledger.db, lam)).toBeNull();
+    await evaluate();
+    expect(await latestHypothesisTest(ledger.db, lam)).toMatchObject({ verdict: "insufficient_data" });
+    ledger.exec("UPDATE records SET predicted = predicted - 1 WHERE element = 'Cu'");
+    expect(await latestHypothesisTest(ledger.db, lam)).toBeNull();
+    expect(synthesize).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    "UPDATE claims SET claim_data = json_set(claim_data, '$.metrics.C11_spread_over_reference', 0.999)",
+    "UPDATE claims SET claim_data = json_remove(claim_data, '$.inputs_sha256')",
+    "UPDATE claims SET claim_type = 'HypothesisEvaluationAbstention'",
+    "UPDATE claims SET evidence_ids = '[]'",
+  ])("rejects unsupported or altered results (%s)", async sql => {
+    for (const model of models) insert("Cu", model, [100, 110, 120]);
+    await evaluate();
+    ledger.exec(sql);
+    expect(await latestHypothesisTest(ledger.db, lam)).toBeNull();
+  });
+
+  it("avoids advancing or publishing a superseded result during synthesis", async () => {
+    for (const model of models) insert("Cu", model, [100, 110, 120]);
+    synthesize.mockImplementationOnce(async () => {
+      ledger.exec("DELETE FROM records WHERE property = 'C44'");
+      return { text: "Outdated interpretation" };
+    });
+    await expect(evaluate()).rejects.toThrow("observations changed");
+    expect(ledger.raw.prepare("SELECT status FROM hypotheses WHERE id = ?").get(lam.id)).toMatchObject({ status: "proposed" });
+    expect(ledger.raw.prepare("SELECT count(*) AS n FROM claims").get()).toMatchObject({ n: 0 });
+  });
+
   it.each([
     "DELETE FROM records WHERE property = 'C44'",
     "UPDATE records SET predicted = NULL WHERE property = 'C44'",

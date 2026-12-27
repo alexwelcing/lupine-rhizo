@@ -12,7 +12,7 @@ COPY . .
 # denied`). Nuke any copied node_modules and clean-install inside the
 # image. Also strip CRLF from the entry script (`run-evals.ts\r` → 127).
 RUN rm -rf node_modules \
- && npm install --no-audit --no-fund \
+ && npm ci --no-audit --no-fund \
  && sed -i 's/\r$//' cloud-run-entry.sh \
  && chmod +x cloud-run-entry.sh
 

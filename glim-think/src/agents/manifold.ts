@@ -21,6 +21,7 @@ import { cleanRecordSqlPredicate } from "../research/recordValidation";
 import {
   canonicalRecurringClaimId,
   latestEvidenceRecordTimestamp,
+  retireManifoldClaim,
   upsertRecurringClaim,
 } from "../research/recurringClaims";
 
@@ -111,7 +112,7 @@ Be quantitative. Cite specific numbers.`;
           if (!observed.ok) return { error: observed.error, matrix: observed.selection };
           return {
             eigenvalues: observed.eigenvalues,
-            participationRatio: +observed.pr.toFixed(3),
+            participationRatio: observed.pr,
             logSpacingR2: this.logSpacingR2(observed.eigenvalues),
             potentialCount: observed.selection.complete_row_count,
             matrix: observed.selection,
@@ -200,9 +201,9 @@ Be quantitative. Cite specific numbers.`;
         const pr = result.pr ?? 0;
         const logR2 = result.log_spacing_r2 ?? 0;
         const dim = result.property_count ?? 0;
-        const allPositive = eigenvalues.length === dim && dim > 0 && eigenvalues.every(v => v > 0);
+        const psd = eigenvalues.length === dim && dim > 0 && eigenvalues[0] > 0 && eigenvalues.every(v => v >= 0);
         const sorted = eigenvalues.length === dim && dim > 0 && eigenvalues.every((v, i) => i === 0 || v <= eigenvalues[i - 1]);
-        span.setAttribute("eval.code.eigenvalues_positive", allPositive);
+        span.setAttribute("eval.code.spectrum_psd", psd);
         span.setAttribute("eval.code.eigenvalues_sorted", sorted);
         span.setAttribute("eval.code.pr_in_range", dim > 0 && pr >= 1 && pr <= dim);
         span.setAttribute("eval.code.data_sufficient", (result.potential_count ?? 0) >= MIN_COMPLETE_ROWS && dim === MANIFOLD_PROPERTIES.length);
@@ -278,27 +279,31 @@ Be quantitative. Cite specific numbers.`;
     const CLEAN = cleanRecordSqlPredicate();
     // The wildcard OR forces a scan even for a single element. Preserve the
     // scan's duplicate evidence order if SQLite uses the element/style index.
-    const singleElement = family === "all" && opts.element !== "all";
-    const elementFilter = singleElement ? "element = ?1" : "(element = ?1 OR ?1 = 'all')";
-    const familyFilter = family === "all" ? "" : " AND pair_style = ?2";
+    const bindings: string[] = [];
+    const filters = [ELASTIC_PROPERTY_FILTER, CLEAN];
+    if (opts.element !== "all") filters.push("element = ?" + bindings.push(opts.element));
+    if (family !== "all") filters.push("pair_style = ?" + bindings.push(family));
     const sql = `SELECT record_id, element, potential_id, potential_label, property, reference,
                         predicted, unit, pair_style, timestamp
                    FROM records
-                  WHERE ${elementFilter}${familyFilter} AND ${ELASTIC_PROPERTY_FILTER} AND ${CLEAN}${singleElement ? " ORDER BY rowid" : ""}`;
+                  WHERE ${filters.join(" AND ")} ORDER BY rowid`;
     const records = await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(
-      sql, ...(family === "all" ? [opts.element] : [opts.element, family]),
+      sql, ...bindings,
     );
 
     const observed = analyzeElasticMatrix(records);
-    if (!observed.ok) return { ok: false, error: observed.error, matrix: observed.selection };
+    const dimensions = { element: opts.element, family };
+    if (!observed.ok) {
+      await retireManifoldClaim(this.env.LEDGER, dimensions, observed.error, observed.selection);
+      return { ok: false, error: observed.error, matrix: observed.selection };
+    }
     const { pr, eigenvalues, hyperRibbon, noiseBaseline, selection } = observed;
     const includedRecords = observed.included_indices.map(index => records[index]);
 
     // Persist DO-local + emit claim to env.LEDGER.
-    const dimensions = { element: opts.element, family };
     const claimId = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
     const analysis = {
-      pr: +pr.toFixed(3),
+      pr,
       log_spacing_r2: this.logSpacingR2(eigenvalues),
       eigenvalues,
       potential_count: selection.complete_row_count,
@@ -319,7 +324,7 @@ Be quantitative. Cite specific numbers.`;
       240,
       `manifold:${opts.element}:${family}`,
     );
-    const description = `Sample relative-error covariance ${opts.element}/${family}: PR=${analysis.pr}, ` +
+    const description = `Sample relative-error covariance ${opts.element}/${family}: PR=${analysis.pr.toFixed(4)}, ` +
       `shuffled PR 5th percentile=${noiseBaseline.pr_p05.toFixed(3)}, p=${noiseBaseline.p_value.toPrecision(3)}, ` +
       `n=${analysis.potential_count} complete C11/C12/C44 rows. Descriptive only. Physical coupling is uncontrolled.`;
     // A local cache marker must never outlive a failed ledger write.

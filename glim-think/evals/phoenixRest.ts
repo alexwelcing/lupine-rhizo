@@ -49,14 +49,18 @@ export interface PhoenixSpan {
 }
 
 /**
- * Fetch spans newest-first, optionally only those started after `since`
+ * Fetch spans newest-first, optionally only spans starting in [since, until)
  * (ISO string). Paginates until the window is covered or `max` is reached.
  */
 export async function fetchProjectSpans(
-  opts: { max?: number; since?: string } = {},
+  opts: { max?: number; since?: string; until?: string } = {},
 ): Promise<PhoenixSpan[]> {
   const max = opts.max ?? 500;
   const out: PhoenixSpan[] = [];
+  const since = opts.since ? Date.parse(opts.since) : -Infinity;
+  const until = opts.until ? Date.parse(opts.until) : Date.now();
+  if (!(since < until)) throw new Error("Invalid Phoenix time window");
+  const seen = new Set<string>();
   let cursor: string | null = null;
 
   while (out.length < max) {
@@ -80,10 +84,15 @@ export async function fetchProjectSpans(
     for (const s of batch) {
       const ctx = (s.context as { span_id?: string; trace_id?: string }) ?? {};
       const start = String(s.start_time ?? "");
-      if (opts.since && start <= opts.since) {
+      const started = Date.parse(start);
+      if (!Number.isFinite(started) || started >= until) continue;
+      if (started < since) {
         reachedWindow = true;
         continue;
       }
+      const id = String(ctx.span_id ?? s.span_id ?? s.id ?? "").trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
       out.push({
         id: String(s.id ?? ctx.span_id ?? ""),
         name: String(s.name ?? ""),
@@ -97,8 +106,8 @@ export async function fetchProjectSpans(
     }
     // Spans are newest-first; once we cross `since` further pages are older.
     if (opts.since && reachedWindow) break;
-    cursor = j.next_cursor ?? null;
-    if (!cursor) break;
+    if (!j.next_cursor || j.next_cursor === cursor) break;
+    cursor = j.next_cursor;
   }
   return out;
 }

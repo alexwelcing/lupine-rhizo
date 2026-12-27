@@ -9,16 +9,17 @@
     "gen:prompts": "node scripts/gen-prompts.mjs",
     "deploy": "node scripts/gen-prompts.mjs && wrangler deploy",
     "types": "wrangler types",
-    "lint": "npm run lint:fast",
-    "lint:fast": "node scripts/typecheck-core.mjs && node scripts/syntax-check.mjs src/server.ts",
-    "lint:app": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit --pretty false",
-    "lint:full": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit --pretty false --extendedDiagnostics",
-    "lint:profile": "node scripts/lint-profile.mjs",
-    "test": "vitest run",
+    "lint": "npm run lint:full",
+    "lint:fast": "npm run lint:app",
+    "lint:app": "npm run build:workspace && tsc -p tsconfig.json",
+    "lint:full": "npm run lint:app && tsc -p tsconfig.test.json && tsc -p tsconfig.workspace-client.json && tsc -p tsconfig.workspace-client.test.json",
+    "lint:profile": "npm run build:workspace && node scripts/lint-profile.mjs",
+    "test": "npm run lint:full && vitest run",
     "test:watch": "vitest",
     "build:workspace": "node scripts/build-workspace.mjs",
-    "check:workspace": "npm run build:workspace && tsc -p tsconfig.workspace-client.json --noEmit && vitest run --config vitest.workspace-smoke.config.ts",
-    "preview:workspace": "node scripts/testing/run-workspace-preview.mjs"
+    "check:workspace": "npm run build:workspace && tsc -p tsconfig.workspace-client.json && tsc -p tsconfig.workspace-client.test.json && vitest run src/workspace/__tests__/workspace.test.ts",
+    "preview:workspace": "node scripts/testing/run-workspace-preview.mjs",
+    "test:bundle": "wrangler deploy --dry-run --outdir .wrangler/ci-build && node --test scripts/testing/worker-bundle.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.81",
@@ -51,6 +52,7 @@
     "@types/react-dom": "19.3.0",
     "@vitest/coverage-v8": "^4.1.6",
     "esbuild": "0.28.2",
+    "miniflare": "4.20260424.0",
     "typescript": "^5.8.0",
     "vitest": "^4.1.6",
     "wrangler": "^4.0.0"

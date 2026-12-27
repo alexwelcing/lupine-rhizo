@@ -34,7 +34,7 @@ jobs:
       - name: Install eval dependencies
         working-directory: glim-think/evals
         run: |
-          npm install --prefer-offline --no-audit
+          npm ci --prefer-offline --no-audit
 
       - name: Run Phoenix evals
         working-directory: glim-think/evals
@@ -43,6 +43,7 @@ jobs:
           PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
           PHOENIX_PROJECT_NAME: glim-think
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_EVAL_MODEL: ${{ vars.OPENAI_EVAL_MODEL }}
           # Lets the runner persist the per-model ModelScorecard claim
           # through the Access gate (POST /claims/ingest).
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}

@@ -3,6 +3,7 @@
   "compilerOptions": {
     "types": ["react", "react-dom", "node", "vitest/globals"]
   },
+  "exclude": [],
   "include": [
     "src/workspace/client/**/__tests__/**/*.ts",
     "src/workspace/client/**/__tests__/**/*.tsx"

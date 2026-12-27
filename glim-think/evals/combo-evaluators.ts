@@ -10,6 +10,7 @@
  * Designed to run in the Node.js eval runner (outside the Worker).
  */
 
+import { judgeModel } from "./judge.js";
 import { generateText } from "ai";
 import { openai } from "@ai-sdk/openai";
 
@@ -47,7 +48,7 @@ function parseOutput(attr: unknown): Record<string, unknown> | null {
 // ─── Helper: LLM judge ───
 async function llmJudge(prompt: string): Promise<{ score: number; explanation: string }> {
   const result = await generateText({
-    model: openai("gpt-4o-mini"),
+    model: openai.responses(judgeModel()),
     system: `You are a rigorous scientific reviewer scoring research outputs.
 Respond in EXACTLY this format (no extra text):
 SCORE: <number 0.0-1.0>

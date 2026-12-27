@@ -164,17 +164,18 @@ a particular historical result used this path.
 
 The route now calls [runManifold.ts](https://github.com/alexwelcing/lupine-rhizo/blob/main/glim-think/src/research/runManifold.ts).
 It keeps the declared C11/C12/C44 basis and uses the shared observed-matrix
-selection by element and model identity. Repeated conflicts exclude a row;
-missing columns cannot shrink the basis; the route retains its three-complete-row
-minimum. Selection counts describe rows after the explicit property, element and style
-filters, not the entire ledger. Finite signed observations remain present; this
-route does not add a stability filter. The PR calculation uses all covariance entries, with a
-common scale to avoid overflow or underflow when squaring finite entries.
-Known-spectrum, rotated-basis and scale controls test this formula.
+selection by element and model identity. Conflicting repeats exclude a row.
+The calculation requires at least 12 complete rows and all three properties.
+Counts start after element, style, property and ledger plausibility filters.
+The fleet and the direct route use the same filter, including positivity
+and range limits for elastic constants. This can exclude unstable predictions.
+The PR calculation uses every covariance entry and rescales before squaring
+to avoid overflow or underflow. Independent column permutations preserve
+the observed marginal distributions.
 
 The article prompt carries complete-case counts and descriptive limits.
-The legacy power-iteration direction is only an estimate; an orthogonal seed
-returns unavailable, and no largest-eigenvalue certificate is claimed.
+The direct route and fleet share a symmetric Jacobi eigensolver. A tied leading
+eigenvalue has no unique leading direction, so the route returns null.
 No reference compatibility, artifact independence, held-out performance or
 historical-impact count follows from these corrections.
 

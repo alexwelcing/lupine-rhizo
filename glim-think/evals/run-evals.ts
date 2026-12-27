@@ -17,6 +17,8 @@
  *   PHOENIX_API_KEY=xxx OPENAI_API_KEY=xxx PHOENIX_PROJECT_NAME=glim-think npx tsx run-evals.ts
  */
 
+import { completedHour, measuredModel } from "./evidence.js";
+import { judgeModel } from "./judge.js";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
@@ -128,8 +130,9 @@ function productionLLMSpans(spans: EvalSpan[]): LLMSpan[] {
     if (classifySpan(s.name, attrs) !== "llm") continue;
     const { input, output } = extractIO(attrs);
     const spanId = s.id;
-    if (!input || !output || !spanId) continue;
+    if (!input?.trim() || !output?.trim() || !spanId) continue;
     const { model } = extractLLMMeta(attrs);
+    if (!model || !measuredModel(model)) continue;
     // Attribution. The live path is the AI-SDK (`ai.generateText`), which
     // tags the task via `ai.telemetry.functionId` (e.g. agent.synthesize,
     // research.comprehend-paper). The legacy gateway path uses
@@ -148,7 +151,7 @@ function productionLLMSpans(spans: EvalSpan[]): LLMSpan[] {
     if (agent === "models.health-check" || attrs["ai.telemetry.functionId"] === "models.health-check") continue;
     results.push({
       spanId, input, output,
-      model: model ?? "unknown",
+      model,
       provider,
       agent,
     });
@@ -175,7 +178,7 @@ function recordScore(bucket: string, evaluator: string, passed: boolean, score: 
 
 async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
   const evaluator = createClassificationEvaluator({
-    model: openai("gpt-4o-mini") as Parameters<typeof createClassificationEvaluator>[0]["model"],
+    model: openai.responses(judgeModel()) as Parameters<typeof createClassificationEvaluator>[0]["model"],
     promptTemplate: evalConfig.template,
     choices: evalConfig.choices,
     name: evalConfig.name,
@@ -218,7 +221,7 @@ async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
  * claim (durable trend, router-consumable later). Skips persistence if the
  * worker token isn't configured (local runs still print).
  */
-async function emitModelScorecard() {
+async function emitModelScorecard(sample: ReturnType<typeof completedHour>) {
   const models = [...SCORECARD.keys()].filter((k) => !k.includes("|")).sort();
   if (models.length === 0) {
     console.log("[evals] Model scorecard: no model-attributed LLM spans this run.");
@@ -255,7 +258,7 @@ async function emitModelScorecard() {
     claim_id: `model_scorecard_${process.env.EVAL_RUN_ID || Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ModelScorecard" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, scorecard: table }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: judgeModel(), scorecard: table }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",
@@ -340,7 +343,7 @@ async function runComboEvaluators(comboSpans: EvalSpan[]) {
 // Scores the HYPOTHESIS LIFECYCLE (hypothesis.* spans), not per-output
 // rigor — so the scorecard's fitness function becomes resolved-science
 // throughput. Emits a ScienceThroughput claim the loop can steer on.
-async function runThroughputEvaluators(allSpans: EvalSpan[]) {
+async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<typeof completedHour>) {
   console.log("[evals] Phase 3: Running scientific-throughput evaluators...");
 
   const lifecycleSpans = allSpans.filter(s =>
@@ -411,7 +414,7 @@ async function runThroughputEvaluators(allSpans: EvalSpan[]) {
     claim_id: `science_throughput_${Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ScienceThroughput" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, scorecard }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: judgeModel(), scorecard }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",
@@ -430,8 +433,8 @@ async function main() {
 
   // Use the same hourly window for all phases. A quiet hour must not turn
   // old spans into a fresh ModelScorecard or ScienceThroughput claim.
-  const since = new Date(Date.now() - 3_600_000).toISOString();
-  const hourlySpans = await fetchSpans(500, since);
+  const sample = completedHour();
+  const hourlySpans = await fetchSpans(500, sample.sample_start, sample.sample_end);
 
   // Phase 1: Combo evaluators (domain-specific)
   const combo = await runComboEvaluators(hourlySpans);
@@ -448,11 +451,11 @@ async function main() {
       console.log(`[evals] Running ${evalConfig.name}...`);
       await runLLMEvaluator(evalConfig, spans);
     }
-    await emitModelScorecard();
+    await emitModelScorecard(sample);
   }
 
   // Phase 3: Scientific-throughput (hypothesis lifecycle — the keystone)
-  const throughput = await runThroughputEvaluators(hourlySpans);
+  const throughput = await runThroughputEvaluators(hourlySpans, sample);
 
   console.log(
     `[evals] All evaluations complete. Combo: ${combo.scored}, ` +

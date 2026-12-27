@@ -1,0 +1,149 @@
+// Exercise the production entry point and actual Worker bindings. Only network
+// providers are simulated, and every unexpected request fails the test.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Miniflare, Response } from "miniflare";
+import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
+import { reportOps } from "../report-ops.mjs";
+
+const config = unstable_readConfig({});
+const base = "https://worker.example";
+const token = randomUUID();
+const revision = process.env.GITHUB_SHA || randomUUID();
+
+async function boot(t, provider) {
+  const calls = [];
+  const unexpected = [];
+  const reply = "The measurements do not establish this claim.";
+  const worker = new Miniflare({
+    modules: true, scriptPath: ".wrangler/ci-build/server.js",
+    compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
+    durableObjects: {
+      ORCHESTRATOR: { className: "Orchestrator", useSQLite: true },
+      MANIFOLD_AGENT: { className: "Manifold", useSQLite: true },
+    },
+    d1Databases: ["LEDGER"], r2Buckets: ["ARTIFACTS"], kvNamespaces: ["CONFIG"],
+    queueProducers: { RESEARCH_QUEUE: "research" }, queueConsumers: { research: { maxBatchSize: 1 } },
+    bindings: {
+      INTERNAL_TASK_TOKEN: token, COMMIT_SHA: revision,
+      [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "fixture",
+    },
+    outboundService: async request => {
+      const url = new URL(request.url);
+      if (url.pathname === "/v1/traces") return Response.json({});
+      const target = url.hostname + url.pathname;
+      calls.push(target);
+      if (target === "api.openalex.org/works") {
+        return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
+      }
+      const model = (await request.json().catch(() => ({}))).model;
+      if (target === "api.anthropic.com/v1/messages") {
+        return Response.json({ id: "msg_fixture", model, type: "message", role: "assistant",
+          content: [{ type: "text", text: reply }], stop_reason: "end_turn", stop_sequence: null,
+          usage: { input_tokens: 10, output_tokens: 8 } });
+      }
+      if (target === "api.openai.com/v1/responses") {
+        return Response.json({ id: "resp_fixture", object: "response", model, status: "completed",
+          created_at: Math.floor(Date.now() / 1000), usage: { input_tokens: 10, output_tokens: 8, total_tokens: 18 },
+          output: [{ type: "message", id: "msg_fixture", role: "assistant", status: "completed",
+            content: [{ type: "output_text", text: reply, annotations: [] }] }] });
+      }
+      unexpected.push(target);
+      return new Response(null, { status: 404 });
+    },
+  });
+  t.after(async () => {
+    await worker.dispose();
+    assert.deepEqual(unexpected, []);
+  });
+  const db = await worker.getD1Database("LEDGER");
+  const migrations = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
+  for (const file of ["schema.bootstrap.sql", ...migrations.map(f => "migrations/" + f)]) {
+    const statements = unstable_splitSqlQuery(readFileSync(file, "utf8"));
+    if (statements.length) await db.batch(statements.map(sql => db.prepare(sql)));
+  }
+  async function api(path, body, expected = 200) {
+    const response = await worker.dispatchFetch(base + path, body ? {
+      method: "POST", headers: { "X-Internal-Token": token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    } : {});
+    const text = await response.text();
+    assert.equal(response.status, expected, path + " " + text.slice(0, 200));
+    return JSON.parse(text);
+  }
+  return { worker, db, api, calls, reply };
+}
+
+for (const [provider, endpoint] of [["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
+  test("Monday cron reaches " + provider + " once through a named Orchestrator and persists the reply", async t => {
+    const { worker, db, calls, reply } = await boot(t, provider);
+    const cron = "0 9 * * MON";
+    assert.ok(config.triggers.crons.includes(cron));
+    await db.prepare("DELETE FROM critiques").run();
+    const id = randomUUID();
+    await db.prepare("INSERT INTO critiques(id,source,question,created_at) VALUES (?1,'test','Evidence?',datetime('now'))").bind(id).run();
+    const isolate = await worker.getWorker();
+    for (let i = 0; i < 2; i++) {
+      const result = await isolate.scheduled({ cron, scheduledTime: Date.now() });
+      assert.equal(result.outcome, "ok");
+    }
+    const row = await db.prepare("SELECT * FROM critique_results WHERE id=?1").bind(id).first();
+    assert.equal(row.status, "completed", row.error);
+    assert.equal(row.provider, provider);
+    assert.equal(row.response_md, reply);
+    const bucket = await worker.getR2Bucket("ARTIFACTS");
+    assert.equal(await (await bucket.get(row.response_artifact_key)).text(), reply);
+    assert.deepEqual(calls, [endpoint]);
+  });
+}
+
+test("the shipped reporting client authenticates, and a queued search persists a retrievable paper", async t => {
+  const { worker, api, db, calls } = await boot(t, "anthropic");
+  assert.equal((await api("/health")).commit_sha, revision);
+  const denied = await worker.dispatchFetch(base + "/ops/report", { method: "POST", body: "{}" });
+  assert.equal(denied.status, 403);
+  await reportOps("glim-think", {
+    WORKER_URL: base, INTERNAL_TASK_TOKEN: token, GITHUB_SHA: revision, JOB_STATUS: "success",
+    GITHUB_REPOSITORY: "example/test", GITHUB_WORKFLOW: "deploy", GITHUB_RUN_ID: randomUUID(),
+  }, (url, init) => worker.dispatchFetch(url.href, init));
+  const deployed = await api("/ops/deployments?service=glim-think");
+  assert.equal(deployed.deployments[0].commit_sha, revision);
+  const job = await api("/research/literature", { query: "elastic constants", sources: ["openalex"] });
+  const read = db.prepare("SELECT outcome,error FROM research_jobs WHERE job_id=?1").bind(job.job_id);
+  let status = await read.first();
+  for (let i = 0; i < 100 && status.outcome === "pending"; i++) {
+    await delay(50);
+    status = await read.first();
+  }
+  assert.equal(status.outcome, "success", status.error);
+  assert.equal((await api("/literature/papers?source=openalex")).papers[0].doi, "10.0000/sample");
+  assert.deepEqual(calls, ["api.openalex.org/works"]);
+});
+
+test("partial writes are retryable and a new conflict withdraws the current measurement", async t => {
+  const { api, db } = await boot(t, "openai");
+  const records = Array.from({ length: 12 }, (_, i) =>
+    ["C11", "C12", "C44"].map((property, j) => ({
+      recordId: randomUUID(), potentialId: "potential-" + i, element: "Al", pairStyle: "eam",
+      property, reference: 100, predicted: 100 + i * (j + 1), unit: "GPa",
+    }))).flat();
+  await db.prepare("CREATE TRIGGER fail_one BEFORE INSERT ON records WHEN NEW.potential_id='potential-0' AND NEW.property='C11' BEGIN SELECT RAISE(ABORT, 'test'); END").run();
+  const partial = await api("/ingest/batch", { records }, 503);
+  assert.equal(partial.ingested, 35);
+  assert.deepEqual(partial.failed_ids, [records[0].recordId]);
+  await db.prepare("DROP TRIGGER fail_one").run();
+  const retried = await api("/ingest/batch", { records });
+  assert.equal(retried.ingested, 1);
+  assert.equal(retried.skipped_existing, 35);
+  const recompute = async () => (await api("/admin/manifold-recompute", { elements: ["Al"] })).results[0];
+  const current = async () => (await api("/claims/current?claim_type=ManifoldAnalysis")).claims;
+  const result = await recompute();
+  assert.equal(result.potential_count, 12, result.error);
+  assert.equal((await current()).length, 1);
+  await api("/ingest/batch", { records: [{ ...records[0], recordId: randomUUID(), predicted: 110 }] });
+  assert.equal((await recompute()).error, "insufficient_complete_observations");
+  assert.equal((await current()).length, 0);
+});

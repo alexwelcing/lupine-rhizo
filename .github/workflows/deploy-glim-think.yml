@@ -1,10 +1,7 @@
 name: Deploy Glim Think Worker
 
 on:
-  # Manual trigger — lets a branch be validated on REAL CI (the gating
-  # `npm test`/typecheck) before it lands on main. Local vitest has shown
-  # false-green here; CI fresh-install is authoritative. Deploy still only
-  # runs if tests pass, so dispatching a fix branch is safe.
+  # Manual dispatch publishes the selected revision to production.
   workflow_dispatch: {}
 
 jobs:
@@ -34,25 +31,7 @@ jobs:
         run: |
           npm ci --prefer-offline --no-audit
 
-      # `tsc --noEmit` hangs indefinitely in CI on this project (observed:
-      # 15 min, killed by the job cap, deploy skipped). continue-on-error
-      # does NOT cover a hang — it only applies once a step finishes. A
-      # step-level timeout bounds it; lint is advisory here, not a deploy
-      # gate, so a timed-out type check must not block the deploy.
-      - name: Type check
-        working-directory: glim-think
-        continue-on-error: true
-        timeout-minutes: 4
-        run: npm run lint
-
-      # Match PR CI: html.ts imports the generated client, so build and check
-      # the workspace before Vitest performs its source typecheck.
-      - name: Check research workspace UI
-        working-directory: glim-think
-        timeout-minutes: 4
-        run: npm run check:workspace
-
-      - name: Run unit tests
+      - name: Build workspace, check all TypeScript projects and run tests
         working-directory: glim-think
         timeout-minutes: 6
         run: |
@@ -66,6 +45,11 @@ jobs:
       - name: Regenerate prompt registry
         working-directory: glim-think
         run: node scripts/gen-prompts.mjs
+
+      - name: Exercise the built Worker with local bindings
+        working-directory: glim-think
+        timeout-minutes: 3
+        run: npm run test:bundle
 
       # Publish only the explicitly reviewed public export. The preparation tool
       # validates the same schema as the operator import route; table triggers

@@ -21,9 +21,9 @@ export interface LLMSpan {
   attributes: Record<string, unknown>;
 }
 
-export async function fetchSpans(limit = 500, since?: string): Promise<LLMSpan[]> {
+export async function fetchSpans(limit = 500, since?: string, until?: string): Promise<LLMSpan[]> {
   const projectName = process.env.PHOENIX_PROJECT_NAME || "glim-think";
-  const spans = await fetchProjectSpans({ max: limit, since });
+  const spans = await fetchProjectSpans({ max: limit, since, until });
 
   const items: LLMSpan[] = [];
   for (const s of spans) {

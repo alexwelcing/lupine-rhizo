@@ -2,7 +2,10 @@
 
 `GET /hypotheses`, `GET /feed/hypotheses` and `glim hypothesis list` show
 the registered `test_name`. A null name means that the ID and statement have no
-matching test. The hourly rotation still searches literature for those hypotheses.
+matching test. The hourly job rotates through active, registered tests separately
+from the literature search, which still covers all active hypotheses. Each tick
+checks one registered test. It queues a new attempt if there is no reproducible
+result and skips both unchanged measurements and unchanged abstentions.
 Manual requests to `POST /research/evaluate` accept a `hypothesis_id`. The default
 manual deduplication key lasts one UTC day. Supply a new `dedup_key` for a new
 attempt after adding evidence.
@@ -11,8 +14,16 @@ Read `latest_test` on `GET /hypotheses/{id}` to see the latest named measurement
 its claim ID, or the reason the test abstained. A null result means no current
 test attempt is available. The corresponding `GET /claims/{claim_id}` record
 includes observation IDs. A later abstention supersedes the previous measurement.
-The Worker does not rewrite historical evidence. Public `confidence` is null for
-hypotheses and their automatic and literature assessments, including old scores.
+The Worker keeps historical claims intact. It checks the latest attempt's
+`inputs_sha256` against the registered definition and current ordered observation
+values and identities for that test. It then repeats the calculation without a
+model and compares the metrics, observation links and count or the abstention
+reason. A changed cohort, a legacy attempt without a fingerprint or a mismatch
+yields null until a fresh evaluation. The same checks apply to the weekly
+critique, literature prompts and operator review checklist.
+
+Public `confidence` is null for hypotheses and their automatic and literature
+assessments, including old scores.
 
 ## Descriptive measurements
 
@@ -40,4 +51,6 @@ establish a mechanism, a calibrated probability or independent replication.
 Only a measured test adds a graph test link and can advance a proposed hypothesis
 to testing. No screen confirms or refutes a hypothesis automatically. Model
 interpretations are optional recommendations. The literature review checklist
-requires a current named measurement before suggesting operator review.
+requires the same current named measurement across the last three rounds.
+Only distinct, finite measured values count as numeric anchors. Sample sizes
+and numbers in model narratives do not qualify.

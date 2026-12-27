@@ -261,10 +261,11 @@ const KIND_INDEX = `
     ON research_jobs(kind, outcome, enqueued_at DESC)
 `;
 
+const initialized = new WeakSet<D1Database>();
 async function ensureSchema(env: Env): Promise<void> {
-  await env.LEDGER.prepare(TABLE_DDL).run();
-  await env.LEDGER.prepare(DEDUP_INDEX).run();
-  await env.LEDGER.prepare(KIND_INDEX).run();
+  if (initialized.has(env.LEDGER)) return;
+  await env.LEDGER.batch([TABLE_DDL, DEDUP_INDEX, KIND_INDEX].map(sql => env.LEDGER.prepare(sql)));
+  initialized.add(env.LEDGER);
 }
 
 function newJobId(kind: string): string {
@@ -283,13 +284,12 @@ export async function enqueueTask(
 ): Promise<{ job_id: string; status: "enqueued" | "duplicate"; existing_outcome?: string }> {
   await ensureSchema(env);
 
-  const existing = await env.LEDGER.prepare(
+  const lookup = env.LEDGER.prepare(
     `SELECT job_id, outcome FROM research_jobs
      WHERE dedup_key = ?1 AND outcome != 'failed'
      ORDER BY enqueued_at DESC LIMIT 1`,
-  )
-    .bind(task.dedup_key)
-    .first<{ job_id: string; outcome: string }>();
+  ).bind(task.dedup_key);
+  const existing = await lookup.first<{ job_id: string; outcome: string }>();
 
   if (existing) {
     const span = trace.getActiveSpan();
@@ -305,12 +305,18 @@ export async function enqueueTask(
   }
 
   const jobId = newJobId(task.kind);
-  await env.LEDGER.prepare(
+  // Multiple producers can pass the fast read together. Check the indexed
+  // key in the same SQLite write that reserves the job before publishing.
+  const inserted = await env.LEDGER.prepare(
     `INSERT INTO research_jobs (job_id, dedup_key, kind, payload, enqueued_at, outcome)
-     VALUES (?1, ?2, ?3, ?4, ?5, 'pending')`,
-  )
-    .bind(jobId, task.dedup_key, task.kind, JSON.stringify(task), task.enqueued_at)
-    .run();
+     SELECT ?1, ?2, ?3, ?4, ?5, 'pending'
+     WHERE NOT EXISTS (SELECT 1 FROM research_jobs WHERE dedup_key=?2 AND outcome!='failed')`,
+  ).bind(jobId, task.dedup_key, task.kind, JSON.stringify(task), task.enqueued_at).run();
+  if (inserted.meta.changes === 0) {
+    const winner = await lookup.first<{ job_id: string; outcome: string }>();
+    if (!winner) throw new Error("Concurrent research job reservation failed");
+    return { job_id: winner.job_id, status: "duplicate", existing_outcome: winner.outcome };
+  }
 
   try {
     await env.RESEARCH_QUEUE.send({ ...task, job_id: jobId });
@@ -662,11 +668,13 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     // return in milliseconds. Faithful to analysis_types; the heavy work
     // runs as the already-optimised sub-tasks, not a blocking self-call.
     const at = task.analysis_types ?? ["manifold", "causal"];
+    // A retry after partial fan-out must not recreate successful children.
     const stamp = new Date().toISOString();
+    const parent = task.job_id ?? task.dedup_key;
     if (at.includes("manifold")) {
       await enqueueTask(env, {
         kind: "manifold_analysis",
-        dedup_key: `round-manifold:${task.element}:${stamp}`,
+        dedup_key: `round-manifold:${task.element}:${parent}`,
         enqueued_at: stamp,
         element: task.element,
         force: true,
@@ -675,7 +683,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     if (at.includes("causal")) {
       await enqueueTask(env, {
         kind: "causal_screen",
-        dedup_key: `round-causal:element:${stamp}`,
+        dedup_key: `round-causal:element:${parent}`,
         enqueued_at: stamp,
         grouping: "element",
       });
