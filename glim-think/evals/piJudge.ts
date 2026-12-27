@@ -1,13 +1,24 @@
 import { createModels, createProvider, envApiKeyAuth } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import { requirePi } from "./piProfile.js";
+import { profileFingerprint, requirePi } from "./piProfile.js";
+
+function settings() {
+  return { RHIZO_PI_API_KEY: process.env.RHIZO_PI_API_KEY, RHIZO_PI_MODELS: process.env.RHIZO_PI_MODELS };
+}
 
 export function judgeModel() {
-  return requirePi({ RHIZO_PI_API_KEY: process.env.RHIZO_PI_API_KEY, RHIZO_PI_MODELS: process.env.RHIZO_PI_MODELS }).judge;
+  return requirePi(settings()).judge;
+}
+
+// An identical model alias can point to a different service after a profile change.
+export async function judgeIdentity() {
+  const env = settings();
+  const { judge } = requirePi(env);
+  return "pi/" + judge + "@" + await profileFingerprint(env);
 }
 
 function setup() {
-  const { baseURL: baseUrl, judge: id } = requirePi({ RHIZO_PI_API_KEY: process.env.RHIZO_PI_API_KEY, RHIZO_PI_MODELS: process.env.RHIZO_PI_MODELS });
+  const { baseURL: baseUrl, judge: id } = requirePi(settings());
   const models = createModels();
   const model = {
     api: "openai-completions" as const, baseUrl, provider: "rhizo", id, name: id,

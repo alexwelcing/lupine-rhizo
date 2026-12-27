@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import { resourceFromAttributes } from "@opentelemetry/resources";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { completedHour } from "../../../evals/evidence";
 import { profileFingerprint } from "../../../evals/piProfile";
-import { evaluationRow, readEvaluationWindow, type EvaluationSpan } from "../evaluationWindow";
+import { evaluationConfig } from "../evaluation";
+import { evaluationCaptureEnabled, evaluationRow, prefix, readEvaluationWindow, type EvaluationSpan } from "../evaluationWindow";
 import type { Env } from "../../types";
+
+const models = (judge: string) => JSON.stringify({ providers: { rhizo: {
+  baseUrl: "https://gateway.example/v1", api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY",
+  models: [{ id: "model" }, { id: judge }],
+} } });
 
 function span(name = "ai.generateText", agent = "agent.Orchestrator", output = "answer") {
   return { name, startTime: [1700000000, 0], endTime: [1700000001, 0],
@@ -24,12 +32,36 @@ describe("private evaluation capture", () => {
     expect(evaluationRow(span("ai.generateText", "agent.Orchestrator", "x".repeat(32768)))).toBeNull();
   });
 
+  it("captures only for an opted-in, complete Pi configuration and binds the original judge", async () => {
+    const put = vi.fn().mockResolvedValue(undefined);
+    const env = { INTERNAL_TASK_TOKEN: "fixture", RHIZO_PI_API_KEY: "fixture-key",
+      RHIZO_PI_MODELS: models("original"), RHIZO_EVAL_CAPTURE: "1", CONFIG: { put } } as unknown as Env;
+    const input = Object.assign(span(), { resource: resourceFromAttributes({}) }) as ReadableSpan;
+    const save = (exporter: ReturnType<typeof evaluationConfig>["exporter"]) =>
+      new Promise<number>(resolve => exporter.export([input], result => resolve(result.code)));
+    for (const override of [{ RHIZO_EVAL_CAPTURE: undefined }, { INTERNAL_TASK_TOKEN: " " },
+      { RHIZO_PI_API_KEY: undefined }, { RHIZO_PI_API_KEY: "malformed key" },
+      { RHIZO_PI_MODELS: undefined }, { RHIZO_PI_MODELS: "{}" }]) {
+      const disabled = { ...env, ...override };
+      expect(evaluationCaptureEnabled(disabled)).toBe(false);
+      expect(await save(evaluationConfig(disabled).exporter)).toBe(0);
+    }
+    expect(put).not.toHaveBeenCalled();
+    expect(evaluationCaptureEnabled(env)).toBe(true);
+    const digest = await profileFingerprint(env);
+    const { exporter } = evaluationConfig(env);
+    env.RHIZO_PI_MODELS = models("next");
+    expect(await save(exporter)).toBe(0);
+    expect(put).toHaveBeenCalledOnce();
+    expect(put.mock.calls[0][0]).toMatch(new RegExp("^" + prefix(evaluationRow(input)!.startTime) + digest + ":"));
+    expect(JSON.stringify(put.mock.calls)).not.toMatch(/fixture-key|gateway\.example/);
+  });
+
   it("requires capture, internal authentication and matching Pi profiles before KV reads", async () => {
-    const list = vi.fn().mockResolvedValue({ list_complete: true, keys: [{name: "batch"}] });
+    const list = vi.fn();
     const get = vi.fn().mockResolvedValue([evaluationRow(span())]);
-    const env = { INTERNAL_TASK_TOKEN: "fixture", RHIZO_PI_MODELS: JSON.stringify({ providers: {rhizo: {
-      baseUrl: "https://gateway.example/v1", api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", models: [{id:"model"}],
-    }} }), CONFIG: { list, get } } as unknown as Env;
+    const env = { INTERNAL_TASK_TOKEN: "fixture", RHIZO_PI_MODELS: models("judge"),
+      RHIZO_PI_API_KEY: "fixture-key", CONFIG: { list, get } } as unknown as Env;
     const digest = await profileFingerprint(env);
     const sample = completedHour();
     const request = (key = "fixture", at = sample.sample_start, profile = digest) =>
@@ -41,6 +73,15 @@ describe("private evaluation capture", () => {
     expect((await request("fixture", sample.sample_end)).status).toBe(409);
     expect((await request("fixture", sample.sample_start, "stale")).status).toBe(409);
     expect(list).not.toHaveBeenCalled();
+    const hour = prefix(sample.sample_start);
+    const own = { name: hour + digest + ":batch" };
+    const other = { name: hour + await profileFingerprint({ RHIZO_PI_MODELS: models("other") }) + ":batch" };
+    for (const keys of [[other], [own, other], [{ name: hour + "untagged" }]]) {
+      list.mockResolvedValueOnce({ list_complete: true, keys });
+      expect((await request()).status).toBe(409);
+    }
+    expect(get).not.toHaveBeenCalled();
+    list.mockResolvedValue({ list_complete: true, keys: [own] });
     const response = await request();
     expect(response.headers.get("Cache-Control")).toContain("no-store");
     expect(await response.json()).toMatchObject({ ...sample, rows: [{id:"span"}] });

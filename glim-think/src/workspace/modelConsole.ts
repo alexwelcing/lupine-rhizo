@@ -140,6 +140,9 @@ dialog strong{font-family:var(--mono)}
         <div class="check"><p id="latest"></p><button class="cta" type="button" id="probe" disabled>Check primary</button></div>
         <p id="outcome" role="status"></p>
         <div id="history"></div>
+        <h3>Daily illustration</h3>
+        <p class="subtle" id="imageConfig"></p>
+        <p id="dailyStatus"></p>
       </section>
       <section aria-labelledby="quality">
         <div class="row"><h2 id="quality">Model quality</h2></div>
@@ -275,6 +278,15 @@ function renderChecks() {
     name.append(element("small", stamp(check.at).replace(" UTC", "")));
     return [name, element("span", result(check), check.ok ? "good" : "bad"), elapsed(check.latencyMs)];
   })) : empty("No connection checks recorded."));
+  const image = snapshot.image;
+  byId("imageConfig").textContent = !image ? "Image configuration unavailable."
+    : (image.model || "Invalid GPT Image model") + " · " +
+      (image.keyConfigured ? "Direct OpenAI key present. Image access unverified." : "Direct OpenAI key missing.");
+  const job = image?.latest;
+  byId("dailyStatus").textContent = !image || job?.status === "unavailable" ? "Daily history unavailable."
+    : !job ? "No daily job recorded."
+    : ["Last job for " + job.date, job.status, job.reason].filter(Boolean).join(" · ").replaceAll("_", " ");
+  byId("dailyStatus").className = job?.status === "failed" || job?.status === "missing_artifact" ? "bad" : "";
 }
 function renderQuality() {
   const {quality, provenance, summary} = snapshot;

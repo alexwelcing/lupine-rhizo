@@ -3,7 +3,7 @@ import { generateAndStoreImage } from "../../agents/image";
 import { generateAndStoreAudio } from "../../agents/tts";
 import { buildStubEnv } from "../../testing/envStub";
 import { createSqliteD1 } from "../../testing/sqliteD1";
-import { latestVignette, submitCustomVignette, submitDailyVignette } from "../vignette";
+import { dailyVignetteStatus, latestVignette, submitCustomVignette, submitDailyVignette } from "../vignette";
 
 const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
@@ -59,6 +59,16 @@ describe("daily research media", () => {
     });
   });
 
+  it("does not regenerate or report success for a historical record without its artifact key", async () => {
+    await latestVignette(env);
+    ledger.exec(`INSERT INTO daily_vignettes (vignette_id, date_key, prompt, status, created_at)
+      VALUES ('old', '2026-06-02', '', 'complete', '2026-06-02')`);
+    expect(await submitDailyVignette(env)).toMatchObject({ ok: false, status: "missing_artifact" });
+    expect(await dailyVignetteStatus(env)).toMatchObject({ status: "missing_artifact" });
+    expect(request).not.toHaveBeenCalled();
+    expect(ledger.raw.prepare("SELECT status FROM daily_vignettes").all()).toEqual([{ status: "complete" }]);
+  });
+
   it("retires old tasks, saves provider failures and retries under a fresh ID", async () => {
     expect(await latestVignette(env)).toBeNull();
     ledger.exec(`INSERT INTO daily_vignettes (vignette_id, date_key, task_id, prompt, status, created_at)
@@ -72,12 +82,34 @@ describe("daily research media", () => {
     const retry = await submitDailyVignette(env);
     expect(retry.ok).toBe(true);
     expect(retry.vignette_id).not.toBe(failed.vignette_id);
+    expect(await latestVignette(env)).toMatchObject({ vignette_id: retry.vignette_id, status: "complete" });
+    expect(await dailyVignetteStatus(env)).toMatchObject({ status: "complete", reason: null });
     expect(ledger.raw.prepare("SELECT * FROM daily_vignettes ORDER BY rowid").all()).toMatchObject([
       { status: "failed", task_id: "retired", poll_attempts: 0 },
       { status: "failed", error: "OpenAI image HTTP 429" },
       { status: "complete", error: null },
     ]);
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [429, "insufficient_quota", "billing"],
+    [400, "billing_hard_limit_reached", "billing"],
+    [403, "permission_denied", "access"],
+    [429, "rate_limit_exceeded", "rate_limit_or_quota"],
+  ] as const)("records %s %s without retries or raw response data", async (status, code, reason) => {
+    request.mockResolvedValueOnce(Response.json({ error: { code, message: "private billing details" } }, { status }));
+    expect(await submitDailyVignette(env)).toMatchObject({ ok: false, status: "failed" });
+    expect(await dailyVignetteStatus(env)).toEqual({ date: "2026-06-02", status: "failed", reason });
+    expect((await latestVignette(env))?.error).not.toContain("private");
+    expect(request).toHaveBeenCalledOnce();
+    expect(env.ARTIFACTS.put).not.toHaveBeenCalled();
+  });
+
+  it("does not persist thrown network errors in daily history", async () => {
+    request.mockRejectedValueOnce(new Error("private request data"));
+    expect(await submitDailyVignette(env)).toMatchObject({ ok: false, status: "failed" });
+    expect((await latestVignette(env))?.error).toBe("OpenAI image request failed");
   });
 
   it("uses an edits request for an HTTPS first frame and rejects mislabeled PNG output", async () => {
@@ -97,7 +129,7 @@ describe("daily research media", () => {
     request.mockResolvedValueOnce(imageResponse(png)).mockResolvedValueOnce(imageResponse(png));
     expect(await generateAndStoreImage(env, opts)).toMatchObject({ ok: true, r2_key: opts.storageKey });
     expect(JSON.parse(String(request.mock.calls[0][1].body))).toMatchObject({ output_format: "png" });
-    vi.mocked(env.ARTIFACTS.put).mockRejectedValueOnce(new Error("storage unavailable"));
+    vi.mocked(env.ARTIFACTS.put).mockRejectedValueOnce(new Error("private storage details"));
     expect(await generateAndStoreImage(env, opts)).toMatchObject({ ok: false, error: "storage unavailable" });
   });
 

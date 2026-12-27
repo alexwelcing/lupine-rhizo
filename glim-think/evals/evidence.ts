@@ -9,9 +9,13 @@ export function completedHour(now = Date.now()) {
   };
 }
 
+export function retiredModel(id: string): boolean {
+  return /(?:^|[-@_.:/])minimax(?:ai)?(?:$|[-@_.:/])/i.test(id.trim());
+}
+
 export function measuredModel(id: string): boolean {
-  return !!id.trim() && !id.includes("|") &&
-    !/^(?:unknown$|workers-ai$|@cf\/)|(?:^|[/:])minimax(?:$|[-./:])/i.test(id.trim());
+  return !!id.trim() && !id.includes("|") && !retiredModel(id) &&
+    !/^(?:unknown$|workers-ai$|@cf\/)/i.test(id.trim());
 }
 
 export interface CardDates {

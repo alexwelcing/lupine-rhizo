@@ -116,11 +116,83 @@ describe("weekly critiques", () => {
     expect(row("SELECT outcome FROM cron_runs")?.outcome).toBe("failed");
   });
 
-  it("does not call an unconfigured provider", async () => {
-    env.OPENAI_API_KEY = env.ANTHROPIC_API_KEY = undefined;
+  function secondCritique() {
+    db.exec("INSERT INTO critiques (id, source, question, created_at) VALUES ('c2','review','What changed?','2026-12-27')");
+  }
+
+  it.each(["missing credentials", "partial Pi configuration"])("leaves the batch pending on %s", async reason => {
+    secondCritique();
+    if (reason === "missing credentials") env.OPENAI_API_KEY = env.ANTHROPIC_API_KEY = undefined;
+    else env.RHIZO_PI_API_KEY = "test";
     await expect(trigger(monday)).rejects.toThrow("Configure a critique model");
     expect(named).not.toHaveBeenCalled();
+    expect(row("SELECT count(*) n FROM critiques WHERE status='pending'")?.n).toBe(2);
+    expect(row("SELECT count(*) n FROM critique_attempts")?.n).toBe(0);
+    expect(row("SELECT outcome FROM cron_runs")?.outcome).toBe("failed");
+    expect(row("SELECT status FROM deployments")?.status).toBe("failure");
+  });
+
+  it("releases a rejected reservation, stops the batch and recovers on a later invocation", async () => {
+    secondCritique();
+    synthesize.mockResolvedValueOnce({ text: "", refusal: "billing" })
+      .mockResolvedValueOnce({ text: "", refusal: "access" });
+    await expect(trigger(monday)).rejects.toThrow("batch deferred");
+    expect(synthesize).toHaveBeenCalledTimes(2);
+    expect(named).toHaveBeenCalledTimes(1);
+    expect(row("SELECT count(*) n FROM critiques WHERE status='pending'")?.n).toBe(2);
+    expect(row("SELECT count(*) n FROM critique_attempts")?.n).toBe(0);
+    expect(row("SELECT error FROM cron_runs")?.error).toContain("anthropic billing, openai access");
+    expect(JSON.parse(String(row("SELECT logs FROM deployments")?.logs))).toMatchObject({
+      processed: 0, failed: 0, deferred: expect.stringContaining("batch deferred"),
+      refused: { anthropic: "billing", openai: "access" },
+    });
+    expect(artifacts.put).not.toHaveBeenCalled();
+    await trigger(monday);
+    await trigger(monday);
+    expect(row("SELECT count(*) n FROM critique_results WHERE status='completed'")?.n).toBe(2);
+    expect(artifacts.put).toHaveBeenCalledTimes(2);
+    expect(synthesize).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps a Pi denial exclusive even when direct credentials exist", async () => {
+    env.RHIZO_PI_API_KEY = "test";
+    env.RHIZO_PI_MODELS = JSON.stringify({ providers: { rhizo: {
+      api: "openai-completions", baseUrl: "https://gateway.example/v1", apiKey: "$RHIZO_PI_API_KEY", models: [{ id: "primary" }],
+    } } });
+    synthesize.mockResolvedValueOnce({ text: "", refusal: "access" });
+    await expect(trigger(monday)).rejects.toThrow("pi access");
+    expect(synthesize.mock.calls.map(([call]) => call.provider)).toEqual(["pi"]);
+    expect(row("SELECT status FROM critique_results")?.status).toBe("pending");
+  });
+
+  it("uses the accepted fallback directly for remaining critiques", async () => {
+    secondCritique();
+    synthesize.mockResolvedValueOnce({ text: "", refusal: "billing" });
+    await trigger(monday);
+    expect(synthesize.mock.calls.map(([call]) => call.provider)).toEqual(["anthropic", "openai", "openai"]);
+    expect(row("SELECT count(*) n FROM critique_results WHERE status='completed' AND provider='openai'")?.n).toBe(2);
+    expect(artifacts.put).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves ambiguous attempts even if fallback reports a confirmed refusal", async () => {
+    synthesize.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ text: "", refusal: "billing" });
+    await expect(trigger(monday)).rejects.toThrow("openai critique rejected");
+    await trigger(monday);
+    expect(synthesize).toHaveBeenCalledTimes(2);
     expect(row("SELECT status FROM critique_results")?.status).toBe("failed");
+    expect(row("SELECT count(*) n FROM critique_attempts")?.n).toBe(1);
+  });
+
+  it("never reopens a manual resolution during a refusal", async () => {
+    env.OPENAI_API_KEY = undefined;
+    synthesize.mockImplementationOnce(async () => {
+      db.exec("UPDATE critiques SET status='completed',response_md='manual',response_artifact_key='critiques/c1.md'");
+      return { text: "", refusal: "access" };
+    });
+    await expect(trigger(monday)).rejects.toThrow("batch deferred");
+    expect(row("SELECT * FROM critique_results")).toMatchObject({ status: "completed", response_md: "manual" });
+    await trigger(monday);
+    expect(synthesize).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a manual resolution if an operator replies during synthesis", async () => {

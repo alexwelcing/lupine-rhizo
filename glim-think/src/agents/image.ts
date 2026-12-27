@@ -1,4 +1,18 @@
 import type { Env } from "../types";
+import { providerRefusal } from "./providerRefusal";
+import { providerKey } from "./providerKey";
+
+function imageModel(env: Env, override?: string) {
+  const id = override || env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-2.6-flare";
+  return /^gpt-image-[\w.-]+$/.test(id) ? id : null;
+}
+
+/** Images always use a direct credential, even when Pi handles text. */
+export function imageConfig(env: Env) {
+  const model = imageModel(env);
+  const keyConfigured = !!providerKey(env.OPENAI_API_KEY);
+  return { model, keyConfigured, configured: keyConfigured && !!model };
+}
 
 /** One GPT Image request, including finished animated GIFs. Never send the
  * Worker key to a caller-supplied URL or fetch a remote result to mirror. */
@@ -12,15 +26,17 @@ export async function generateAndStoreImage(env: Env, opts: {
 }): Promise<{ ok: boolean; r2_key?: string; r2_url?: string; model?: string; error?: string; latency_ms: number }> {
   const start = Date.now();
   const failure = (error: string) => ({ ok: false, error, latency_ms: Date.now() - start });
-  const key = env.OPENAI_API_KEY?.trim();
+  const key = providerKey(env.OPENAI_API_KEY);
   if (!key) return failure("OPENAI_API_KEY unset");
-  const model = opts.model || env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-2.6-flare";
-  if (!model.startsWith("gpt-image-")) return failure("Expected a GPT Image model");
+  const model = imageModel(env, opts.model);
+  if (!model) return failure("Expected a GPT Image model");
   const animation = opts.animation;
   const reference = animation?.firstFrame;
   if (reference && !/^https:\/\//.test(reference)) return failure("Expected HTTPS image reference");
   const [w, h] = (opts.aspect_ratio ?? "16:9").split(":").map(Number);
   const format = animation ? "gif" : "png";
+  // These messages reach D1. Never persist provider bodies or thrown messages.
+  let failureMessage = "OpenAI image request failed";
   try {
     const response = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
       method: "POST",
@@ -33,7 +49,13 @@ export async function generateAndStoreImage(env: Env, opts: {
       }),
       signal: AbortSignal.timeout(150_000),
     });
-    if (!response.ok) return failure(`OpenAI image HTTP ${response.status}`);
+    if (!response.ok) {
+      const statusCode = response.status;
+      const data = statusCode === 400 || statusCode === 429 ? await response.json().catch(() => null) : null;
+      const reason = providerRefusal({ statusCode, data });
+      return failure(reason ? `OpenAI image ${reason}` : `OpenAI image HTTP ${statusCode}`);
+    }
+    failureMessage = `Invalid ${format} output`;
     const data = (await response.json() as { data?: { b64_json?: string }[] }).data?.[0]?.b64_json;
     if (!data) return failure("Missing OpenAI image output");
     const binary = atob(data);
@@ -43,12 +65,13 @@ export async function generateAndStoreImage(env: Env, opts: {
     if (bytes.length <= signature.length || !bytes.subarray(0, signature.length).every((b,i) => b === signature.charCodeAt(i))) {
       return failure(`Invalid ${format} output`);
     }
+    failureMessage = "storage unavailable";
     await env.ARTIFACTS.put(opts.storageKey, bytes, {
       httpMetadata: { contentType: `image/${format}`, cacheControl: "public, max-age=31536000, immutable" },
       customMetadata: { model },
     });
     return { ok: true, model, r2_key: opts.storageKey, r2_url: `/artifacts/${opts.storageKey}`, latency_ms: Date.now() - start };
   } catch (error) {
-    return failure(error instanceof Error ? error.message : "Image generation failed");
+    return failure(error instanceof Error && error.name === "TimeoutError" ? "Image timeout" : failureMessage);
   }
 }

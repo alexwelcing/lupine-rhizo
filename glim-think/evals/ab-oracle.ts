@@ -30,7 +30,7 @@
  *   AB_REGRESSION (0.05) — any evaluator dropping more than this => regression
  */
 
-import { judgeModel, classify } from "./piJudge.js";
+import { judgeIdentity, judgeModel, classify } from "./piJudge.js";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
@@ -421,7 +421,7 @@ async function persistScorecard(v: Verdict, acc: Map<string, Accum>): Promise<vo
     claim_type: "ModelScorecard" as const,
     claim_data: JSON.stringify({
       window: "experiment",
-      judge_model: "pi/" + judgeModel(),
+      judge_model: await judgeIdentity(),
       dataset: v.dataset,
       generated_at: now,
       scorecard: { [v.baseline]: baseline, [v.candidate]: candidate },

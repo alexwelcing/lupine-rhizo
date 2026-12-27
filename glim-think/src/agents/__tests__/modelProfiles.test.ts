@@ -125,13 +125,33 @@ describe("model selection identity and policy", () => {
 
 describe("runtime fallback", () => {
   it("probes the alternate critique route and only returns bounded failure details", async () => {
-    mocks.generate.mockRejectedValueOnce(Object.assign(new Error("credit balance private details"), { statusCode: 400 }))
+    mocks.generate.mockRejectedValueOnce(Object.assign(new Error("Your credit balance is too low. private details"), { statusCode: 400 }))
       .mockResolvedValueOnce({ text: "OK" });
     const verdict = await exerciseDeepTier(env({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "b" }));
     expect(verdict).toMatchObject({
       ok: true, provider: "openai", failures: [{ provider: "anthropic", status: 400, reason: "billing" }],
     });
     expect(JSON.stringify(verdict)).not.toContain("private details");
+  });
+
+  it("rejects a non-answer and never retries a health check inside the SDK", async () => {
+    mocks.generate.mockResolvedValueOnce({ text: "untrusted upstream response" });
+    const verdict = await exerciseDeepTier(env({ OPENAI_API_KEY: "x" }));
+    expect(verdict).toMatchObject({ ok: false, failures: [{ provider: "openai", reason: "unexpected_reply" }] });
+    expect(mocks.generate).toHaveBeenCalledOnce();
+    expect(mocks.generate.mock.calls[0][0]).toMatchObject({ maxRetries: 0, abortSignal: expect.any(AbortSignal) });
+  });
+
+  it("normalizes pasted direct credentials consistently in the SDK and Gateway", async () => {
+    const configured = env({ ANTHROPIC_API_KEY: '  "fixture"\n', OPENAI_API_KEY: "Bearer sk-example " });
+    for (const provider of ["anthropic", "openai"] as const) {
+      const direct = await selectDeepRoute(configured, { force: provider });
+      const gateway = gatewayModel({ ...configured, AI_GATEWAY_ACCOUNT_ID: "account", AI_GATEWAY_ID: "gateway" }, provider);
+      for (const route of [direct, gateway]) {
+        expect(modelIdentity(route?.model).config).toMatchObject({ apiKey: provider === "anthropic" ? "fixture" : "sk-example" });
+      }
+    }
+    expect(getModelCatalog(env({ ANTHROPIC_API_KEY: "invalid\nsecret" })).profiles.find(p => p.id === "anthropic")?.configured).toBe(false);
   });
 
   it("fails visibly when no other supported provider is configured", async () => {
@@ -183,6 +203,7 @@ describe("shared Pi and Pi Roam routing", () => {
     expect(JSON.stringify(catalog)).not.toMatch(/private-test-token|gateway.example/);
     expect(modelIdentity(selectModel(e, "deep"))).toMatchObject({ provider: "compatible", modelId: "vendor/model" });
     expect(await selectModelProfile(e, "pi")).toMatchObject({ provider: "pi", modelId: "vendor/model" });
+    mocks.generate.mockResolvedValueOnce({ text: "OK" });
     expect(await exerciseDeepTier(e)).toMatchObject({ ok: true, provider: "pi", model: "vendor/model" });
     await expect(selectDeepRoute(e, { force: "anthropic" })).rejects.toThrow(/not configured/);
     await expect(selectDeepRoute(e, { modelOverride: "gpt-test" })).rejects.toThrow(/not configured/);
