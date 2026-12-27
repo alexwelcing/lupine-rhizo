@@ -1340,15 +1340,11 @@ ${narrative}
 
       // ─── Research Status API ───
       if (url.pathname === "/research/causal-geometry") {
-        const latestRecords = await env.LEDGER.prepare(
-          "SELECT COUNT(*) as n FROM records"
-        ).all();
-        const pendingCount = await env.LEDGER.prepare(
-          "SELECT COUNT(*) as n FROM pending_experiments WHERE status = 'pending'"
-        ).all();
-        const completedCount = await env.LEDGER.prepare(
-          "SELECT COUNT(*) as n FROM pending_experiments WHERE status = 'completed'"
-        ).all();
+        const stats = await env.LEDGER.prepare(
+          `SELECT (SELECT COUNT(*) FROM records) AS total_records,
+                  (SELECT COUNT(*) FROM pending_experiments WHERE status = 'pending') AS pending_experiments,
+                  (SELECT COUNT(*) FROM pending_experiments WHERE status = 'completed') AS completed_experiments`
+        ).first<{ total_records: number; pending_experiments: number; completed_experiments: number }>();
 
         return Response.json({
           status: "active",
@@ -1377,11 +1373,7 @@ ${narrative}
               models: ["MACE-MP-0", "CHGNet", "M3GNet"],
             },
           },
-          stats: {
-            total_records: (latestRecords.results[0] as any)?.n || 0,
-            pending_experiments: (pendingCount.results[0] as any)?.n || 0,
-            completed_experiments: (completedCount.results[0] as any)?.n || 0,
-          },
+          stats: stats ?? { total_records: 0, pending_experiments: 0, completed_experiments: 0 },
           critique_response: {
             strengthened_classifier: "Geometric-sequence test added to the hyper-ribbon classifier",
             causal_identification: "The causal-graph (back-door) argument is a stated conjecture (MetaScience.lean), not a proof",
