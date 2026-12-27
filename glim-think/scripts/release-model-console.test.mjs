@@ -67,6 +67,11 @@ test("managed activation permits only the exact new Worker origin alongside the 
   candidate.bindings.push({ name: "RHIZO_PI_ORIGIN", type: "plain_text", text: origin });
   unchanged(resources("old"), candidate, "old", "next", origin);
   assert.throws(() => unchanged(resources("old"), candidate, "old", "next", origin + ".example"), /origin/);
+  for (const capture of [{type:"secret_text"}, {type:"plain_text", text:"1"}]) {
+    const prior = resources("old");
+    prior.bindings.push({name:"RHIZO_EVAL_CAPTURE", ...capture});
+    assert.throws(() => unchanged(prior, candidate, "old", "next", origin), /capture/);
+  }
   candidate.bindings.push({ name: "OTHER", type: "plain_text", text: "extra" });
   assert.throws(() => unchanged(resources("old"), candidate, "old", "next", origin), /drift/);
 });

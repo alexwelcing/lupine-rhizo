@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerRefusal } from "./providerRefusal";
 import type { Env } from "../types";
 import { MANAGED_PRIMARY, MANAGED_JUDGE } from "../../evals/piProfile";
 import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
@@ -52,7 +53,7 @@ export async function boundChat(env: Env, body: unknown, caller: Caller, signal?
     ...(caller === "check" ? {} : options),
     messages: caller === "check" ? [{ role: "user", content: "Reply with OK only." }] : messages,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
-    stream, max_tokens: Math.min(max_tokens ?? max_completion_tokens ?? cap, cap),
+    stream, store: false, max_tokens: Math.min(max_tokens ?? max_completion_tokens ?? cap, cap),
     ...modelSettings(model),
   };
   try {
@@ -68,8 +69,11 @@ export async function boundChat(env: Env, body: unknown, caller: Caller, signal?
       return Response.json({ ...result, model }, { headers: WORKSPACE_PRIVATE_HEADERS });
     }
     return failed(502);
-  } catch {
-    // Neither raw provider errors nor prompt data belong in logs or responses.
-    return failed(502);
+  } catch (error) {
+    // Preserve definitive pre-generation refusals for pending critiques.
+    // Never copy provider messages or request data into responses.
+    const cause = error as { statusCode?: number; httpStatus?: number; data?: unknown } | null;
+    const refusal = providerRefusal({ statusCode: cause?.statusCode ?? cause?.httpStatus, data: cause?.data });
+    return failed(refusal === "access" ? 403 : refusal === "billing" ? 402 : 502);
   }
 }

@@ -83,6 +83,17 @@ describe("managed Pi", () => {
     }
     await expect(selectDeepRoute({ ...env, RHIZO_PI_API_KEY: "conflict" })).rejects.toThrow(/Pi profile/);
   });
+  it("preserves only definitive binding denials through the AI SDK", async () => {
+    for (const [failure, statusCode] of [
+      [{ httpStatus: 401 }, 403], [{ statusCode: 402 }, 402],
+      [{ statusCode: 429, data: { error: { code: "insufficient_quota" } } }, 402],
+      [{ statusCode: 429 }, 502], [{ message: "billing ambiguous" }, 502],
+    ] as const) {
+      run.mockRejectedValueOnce(failure);
+      await expect(generateText({ model: selectModel(env, "deep"), prompt: "Test", maxRetries: 0 }))
+        .rejects.toMatchObject({ statusCode });
+    }
+  });
   it("requires a signed, current operator identity, exact origin and explicit client", async () => {
     const pair = await approve("pi");
     expect((await models("pi")).status).toBe(401);

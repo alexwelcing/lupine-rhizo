@@ -49,6 +49,9 @@ export function unchanged(previous, next, before, after, origin) {
   const prior = inventory(previous, before);
   const candidate = inventory(next, after);
   if (origin) {
+    const capture = prior.bindings.get("RHIZO_EVAL_CAPTURE");
+    requireState(!capture || (capture.type === "plain_text" && capture.text === "0"),
+      "Private capture must be verifiably disabled before activation");
     const managed = candidate.bindings.get("RHIZO_PI_ORIGIN");
     requireState(!prior.bindings.has("RHIZO_PI_ORIGIN") &&
       managed?.type === "plain_text" && managed.text === origin, "Invalid managed Pi origin");
@@ -154,6 +157,12 @@ async function release() {
   // any interactive login policy on workspace routes.
   const before = await read("/admin/evals/summary?days=1", true);
   requireState(before.ok && Array.isArray((await before.json()).summary), "Admin preflight failed HTTP " + before.status);
+  const service = await fetch(origin + "/admin/model-console-health", {
+    headers: { "X-Internal-Token": internal }, redirect: "error", signal: AbortSignal.timeout(10000),
+  });
+  const current = service.ok && await service.json();
+  requireState(current?.ok === true && current.revision === baseline && current.mode === "direct" &&
+    current.capture === false, "Private service preflight failed");
   const previous = (await api(script + "versions/" + prior)).resources;
   const { bindings } = inventory(previous, baseline);
   requireState(bindings.has("AI") && !["RHIZO_PI_MODELS", "RHIZO_PI_API_KEY", "RHIZO_PI_ORIGIN"].some(k => bindings.has(k)),
