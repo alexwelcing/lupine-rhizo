@@ -41,3 +41,11 @@ The second command additionally uses upstream's verifier and harness with
 a scripted adapter that stops at the Z2 abstention. This tool adapts the
 question and input-freezing portions of [OpenStriker](https://github.com/Toolbloxindex/OpenStriker/tree/7c0726b8adb92a072ceff1a818054b1e561969bd)
 under its [MIT license](LICENSE.OpenStriker).
+
+## Combined verification
+
+Follow the [offline handoff check](HANDOFF.md) to verify the compiler digest,
+build both components and test the task receipt and restart behavior. The
+[CI workflow](../../.github/workflows/openstriker-offline.yml) fetches the
+pinned toolchain and reference checkout before running the scripted checks.
+It has no deployment step or research service credentials.
