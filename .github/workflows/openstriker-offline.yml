@@ -1,0 +1,44 @@
+name: OpenStriker offline checks
+
+on:
+  pull_request:
+    paths: &inputs
+      - 'tools/openstriker/**'
+      - 'tools/check_ontology_links.py'
+      - 'tools/generate_assumptions.py'
+      - 'registry/**'
+      - 'campaigns/v1/**'
+      - 'docs/conjectures/ledger.md'
+      - 'lean-spec/OpenDistillationFactory/DiscoveryChains/**'
+      - '.github/workflows/openstriker-offline.yml'
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned compiler and upstream reference
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 2 --max-time 90 -o "$RUNNER_TEMP/ftlc" \
+            https://github.com/rysana-os/ftlc/releases/download/0.4.28/ftlc-x64-linux
+          chmod 700 "$RUNNER_TEMP/ftlc"
+          git init --quiet "$RUNNER_TEMP/OpenStriker"
+          git -C "$RUNNER_TEMP/OpenStriker" fetch --depth 1 https://github.com/Toolbloxindex/OpenStriker.git \
+            7c0726b8adb92a072ceff1a818054b1e561969bd
+          git -C "$RUNNER_TEMP/OpenStriker" checkout --detach FETCH_HEAD
+      - name: Check compiler digest, scripted adapters and receipt replay
+        run: |
+          FTLC="$RUNNER_TEMP/ftlc" OPENSTRIKER="$RUNNER_TEMP/OpenStriker" \
+            TMPDIR="$RUNNER_TEMP" tools/openstriker/check-linux.sh
