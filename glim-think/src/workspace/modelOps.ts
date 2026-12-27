@@ -40,6 +40,7 @@ async function snapshotForConsole(env: Env) {
     utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
     capture: evaluationCaptureEnabled(env),
     image: { ...imageConfig(env), latest },
+    managed: configured && !!env.RHIZO_PI_ORIGIN,
     configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
     fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
     profiles: catalog.profiles,
@@ -55,6 +56,7 @@ export async function modelConsoleReadiness(env: Env) {
     return {
       ok: html.includes("Model operations") && html.includes("/workspace/model-ops") && state.profiles.length > 0,
       mode: state.mode, capture: state.capture,
+      ...(state.managed ? { managed: true, fingerprint: state.fingerprint } : {}),
     };
   } catch {
     return { ok: false };

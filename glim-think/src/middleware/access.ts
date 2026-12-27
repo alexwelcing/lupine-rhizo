@@ -153,6 +153,25 @@ async function verifyJwt(
   return payload;
 }
 
+/** Minting a separate device capability always requires a named human.
+ * Never accept development, service, or internal-token bypasses here. */
+export async function verifiedPiOperator(request: Request, env: Env): Promise<boolean> {
+  const team = env.CF_ACCESS_TEAM_DOMAIN;
+  const audience = env.CF_ACCESS_AUD;
+  const admin = env.ADMIN_EMAIL?.trim().toLowerCase();
+  const jwt = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!team || !audience || !admin || !jwt || env.DEV_MODE === "true" ||
+      request.headers.has("X-Internal-Token")) return false;
+  try {
+    const claims = await verifyJwt(jwt, team, audience);
+    return claims.iss === "https://" + team + ".cloudflareaccess.com" &&
+      typeof claims.exp === "number" && claims.exp > Date.now() / 1000 &&
+      claims.email?.toLowerCase() === admin;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeAllowList(emails: readonly string[]): Set<string> {
   return new Set(
     emails

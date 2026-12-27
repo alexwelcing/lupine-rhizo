@@ -8,7 +8,66 @@ with a 20-second timeout and no application retries. A successful response
 establishes that the selected route answered that check. It says nothing about
 media, proof batches or other models.
 
-## Use the same profile in Pi, Pi Roam, the Worker and the evaluator
+## Connect a private client
+
+The managed route uses Cloudflare Workers AI through the existing Worker
+binding. DeepSeek V4.1 Flash 1214 handles primary text, workspace tool calls
+and critiques. Gemma 4 26B handles evaluation. Each call can incur Workers AI
+charges. The Worker uses the same chat adapter in process. The evaluator
+uses the Pi SDK. Neither path needs a vendor key or a loopback HTTP call
+from the Worker. The fast tier, Clef, explicit Workers AI choices and
+separate media and proof services retain their roles.
+
+1. On a trusted POSIX workstation, use Pi or Pi Roam 1.12.0 on the path.
+   Use Node 22.19 or newer for Pi, or Node 26.15.1 or newer for Pi Roam.
+   In a private terminal under `glim-think`, run
+   `node scripts/pi-session.mjs pi` or `node scripts/pi-session.mjs roam`.
+2. Enter the trusted HTTPS Worker origin without a path. Check it against
+   the address of your existing private workspace. The client generates
+   a random 256-bit secret locally and prints a pairing code derived from
+   its SHA-256 digest. Only approve codes you just generated yourself.
+3. In **Model operations**, open **Connect Pi or Pi Roam** and confirm
+   the code. Return to the terminal and press Enter. For Roam, open the
+   private login link locally. Keep that link and your terminal private.
+4. Revoke the client in the same panel when done. Closing the launcher
+   normally clears the temporary local profile and conversation state.
+   Access on the server lasts until revocation, replacement or expiry.
+
+Each approval replaces one client slot for one hour, with at most 24
+completion attempts, one start per second, 128 KiB per request and 4,096
+output tokens per call. Failed attempts can count. An in-flight call may
+finish after revocation. D1 holds the digest, profile fingerprint and limits
+in fixed, private `orchestrator_state` slots. Authorization and charging
+the request against its allowance happen in one conditional update.
+The only bearer routes are `GET /pi/v1/models` and
+`POST /pi/v1/chat/completions`. No call may select an upstream URL,
+execute server tools, submit images or authenticate to the workspace.
+
+The launcher starts a fresh session, leaving existing Pi and Roam stores
+alone. The secret is in the client process environment. Only run it on
+a trusted device. Pi uses the native variable reference. Roam resolves
+variables through a separate login shell, so its disposable local profile
+uses a fixed `/usr/bin/printenv` command to read that variable. No command
+comes from the service. Roam binds to loopback only. Hard termination can
+leave a temporary directory containing private session state.
+
+## Managed deployment
+
+Set the non-secret `RHIZO_PI_ORIGIN` to the exact Worker origin at deployment.
+The Worker rejects a mix of managed and external settings. Device approval
+requires a current Cloudflare Access JWT, expected issuer and audience, the
+named administrator and a same-origin JSON request. Development mode
+disables the gateway. A service token cannot approve a human device.
+
+Cloud Run stays in ledger mode while capture is off. A private deployment
+selects `RHIZO_EVAL_MODE=managed`. Its existing internal credential
+goes only to the configured Worker with redirects refused. It checks the
+profile fingerprint and refuses private scoring when capture is off. When explicitly enabled, the
+judge receives a separate 15-minute capability, limited to 192 attempts,
+256 output tokens and one grant per closed UTC hour. It cannot call the
+primary or use tools. A failed run cannot reserve the same hour again.
+
+## Optional external Pi-compatible service
 
 Use a compatible inference service approved for the data and capable of both
 regular and streamed chat completions. The workspace route also needs tool
@@ -80,8 +139,8 @@ history. Never replay a call solely because a receipt is late.
 Private capture defaults off. Set `RHIZO_EVAL_CAPTURE=1` on the Worker to
 sample allowlisted research inputs, replies and lifecycle fields. The private
 CONFIG namespace holds batches for three hours. No public R2 object or
-workspace chat is used. Records over 32 KiB are skipped intact. At five
-minutes past each UTC hour, the evaluator requests only the previous closed
+workspace chat is used. Records over 32 KiB are skipped intact. On its hourly
+schedule, the evaluator requests only the previous closed
 hour using internal authentication and the profile fingerprint. Mismatched
 configuration, missing batches and more than 64 rows stop scoring. Quiet hours
 do not reuse old results. KV is eventually consistent, so some events may be absent. The selected judge receives the sampled content.
@@ -94,15 +153,13 @@ from the evaluation project. Offline fixture runs never contact a judge.
 
 ## Release boundary
 
-The follow-up release for PR 240 is pinned to that merge on current main.
-The release branch `release/rhizo-model-console-240` selects the revision
-after both push checks pass. The job repeats Worker tests, compares the
-active version and bindings, stages the new version, and checks private
-access and public reads after switching traffic. It checks the pre-existing Access policy before switching. When the browser requires a human login, an authenticated readiness check renders the same page and reads the same data internally, returning only its status, mode, capture flag and revision. It restores the prior
-version on verification failure unless another deployment has taken over.
-It never runs SQL migrations, imports activity, changes billing, populates Pi
-credentials or deploys GCP services. Future changes use the normal deployment
-process. Existing Phoenix data and opt-in local analysis tools remain intact.
+The managed release is pinned to reviewed PR 242 on current main after both
+push checks succeed. The Worker workflow checks the existing Access policy,
+stages a version and compares all bindings. Only the revision and expected
+Worker origin can change. After switching, it checks anonymous denial,
+private readiness and public reads, then uses Pi for two short streamed
+requests with a fixed prompt. A failed verification restores the prior
+version unless another deployment has taken over.
 
 ## Recover from provider outages
 
@@ -115,6 +172,7 @@ The Monday drain tries each eligible provider at most once per critique. An expl
 Run **Deploy Glim Eval Cloud Run Job** on main. The default **inspect** checks configuration and aggregate activity without changing resources or requesting inference.
 
 - **ledger** replaces the legacy Phoenix consumer with read-only monitoring. It uses only the internal Worker secret. It reads the last day's D1 evaluation count and compares stored scorecards. It requires a judged scorecard for the last closed UTC hour and a comparable earlier hour. It cannot produce new scores. The optional one-time ledger check runs the same gate.
-- **pi** enables the private hourly judge only after a valid Worker profile, explicit capture and both Cloud Run Pi secrets are provisioned. A routing change makes prior private batches ineligible. The next comparison needs two matching judge identities.
+- **managed** uses the Worker binding after explicit capture is enabled. It requires only the existing internal Worker credential.
+- **pi** enables the external private hourly judge only after a valid Worker profile, explicit capture and both Cloud Run Pi secrets are provisioned. A routing change makes prior private batches ineligible. The next comparison needs two matching judge identities.
 
-Both deployments reuse the existing enabled scheduler, runtime identity and secret grants. They replace job bindings without deleting or rotating the underlying secrets. The gate returns 0 for a measured pass, 1 for a regression or operational failure, and 2 for insufficient evidence. Cloud Run marks nonzero outcomes unsuccessful. Inspect the logged status to distinguish missing evidence from an execution error.
+These deployments reuse the existing enabled scheduler, runtime identity and secret grants. They replace job bindings without deleting or rotating the underlying secrets. The gate returns 0 for a measured pass, 1 for a regression or operational failure, and 2 for insufficient evidence. Cloud Run marks nonzero outcomes unsuccessful. Inspect the logged status to distinguish missing evidence from an execution error.

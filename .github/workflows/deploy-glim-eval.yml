@@ -11,7 +11,7 @@ on:
       mode:
         description: Inspect existing configuration or explicitly deploy an evaluator
         type: choice
-        options: [inspect, ledger, pi]
+        options: [inspect, ledger, pi, managed]
         default: inspect
       check_ledger:
         description: Run the read-only ledger once after deployment to check for current evidence
@@ -89,7 +89,7 @@ jobs:
           job=$(gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json)
           jq -e '.spec.template.spec.template.spec.containers[0].env as $vars |
             {revision: ([$vars[] | select(.name=="GLIM_REVISION")|.value|select(test("^[0-9a-f]{40}$"))][0]),
-             mode: ([$vars[]|select(.name=="RHIZO_EVAL_MODE")|.value|select(.=="ledger" or .=="pi")][0]),
+             mode: ([$vars[]|select(.name=="RHIZO_EVAL_MODE")|.value|select(.=="ledger" or .=="pi" or .=="managed")][0]),
              legacy: any($vars[]; .name=="PHOENIX_COLLECTOR_ENDPOINT"),
              ready: any(.status.conditions[]; .type=="Ready" and .status=="True"),
              pi_bindings: ([$vars[]|select(.name=="RHIZO_PI_MODELS" or .name=="RHIZO_PI_API_KEY")]|length)}' <<< "$job"
@@ -104,7 +104,9 @@ jobs:
                 "RHIZO_EVAL_MODE","RHIZO_PI_API_KEY","RHIZO_PI_MODELS","PHOENIX_PROJECT_NAME",
                 "PHOENIX_API_KEY","PHOENIX_COLLECTOR_ENDPOINT","OPENAI_API_KEY","OPENAI_EVAL_MODEL"))' <<< "$job"
             if [[ "$MODE" == pi ]]; then
-              jq -e '.mode=="pi" and .capture==true' <<< "$ready"
+              jq -e '.mode=="pi" and .capture==true and .managed!=true' <<< "$ready"
+            elif [[ "$MODE" == managed ]]; then
+              jq -e '.mode=="pi" and .capture==true and .managed==true' <<< "$ready"
             elif [[ "$MODE" == ledger ]]; then
               jq -e '.capture==false' <<< "$ready"
             else

@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { profileFingerprint, requirePi } from "../../evals/piProfile";
+import { piProfile, profileFingerprint, requirePi } from "../../evals/piProfile";
 import { completedHour } from "../../evals/evidence";
 import { timingSafeEqual } from "../middleware/access";
 
@@ -15,6 +15,7 @@ export const prefix = (start: string) => "internal:eval:v1:" + start.slice(0, 13
 export function evaluationCaptureEnabled(env: Env): boolean {
   if (env.RHIZO_EVAL_CAPTURE !== "1" || !env.INTERNAL_TASK_TOKEN?.trim() || !env.CONFIG) return false;
   try {
+    if (env.RHIZO_PI_ORIGIN !== undefined) return !!env.AI && !!piProfile(env);
     requirePi(env);
     return true;
   } catch {

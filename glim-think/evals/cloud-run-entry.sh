@@ -4,11 +4,11 @@
 # Exit nonzero for producer errors, regressions and inconclusive comparisons.
 set -euo pipefail
 
-export WORKER_URL="${WORKER_URL:-https://glim-think-v1.aw-ab5.workers.dev}"
+: "${WORKER_URL:?Worker origin required}"
 case "${RHIZO_EVAL_MODE:-}" in
   ledger) exec node --import tsx ledger-review.ts ;;
-  pi) ;;
-  *) echo "Expected explicit ledger or pi evaluation mode" >&2; exit 1 ;;
+  managed|pi) ;;
+  *) echo "Expected explicit ledger, managed or pi evaluation mode" >&2; exit 1 ;;
 esac
 
 EVAL_RUN_ID=$(node -p 'crypto.randomUUID()')

@@ -187,9 +187,11 @@ export interface Env {
   DEEP_PROVIDER?: string;
   /** Shared Pi and Pi Roam models.json and a separate runtime secret. */
   RHIZO_PI_MODELS?: string;
+  /** Exact HTTPS Worker origin selects the in-process Pi backend. Mutually exclusive with external settings. */
+  RHIZO_PI_ORIGIN?: string;
   RHIZO_PI_API_KEY?: string;
   RHIZO_EVAL_CAPTURE?: string;
-  /** Explicit Workers AI deep profile. Default @cf/moonshotai/kimi-k2.6;
+  /** Explicit Workers AI deep profile. defaults to the managed primary,
    * used only when selected, preserving the Scout background fallback. */
   WORKERS_AI_DEEP_MODEL?: string;
   /** Clef advises model selection and bounded evidence/task planning. Auto requires a configured task map. */

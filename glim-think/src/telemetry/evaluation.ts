@@ -2,7 +2,7 @@
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 import type { ExportResult } from "@opentelemetry/core";
 import type { Env } from "../types";
-import { profileFingerprint } from "../../evals/piProfile";
+import { managedModels, profileFingerprint } from "../../evals/piProfile";
 import { evaluationCaptureEnabled, prefix, evaluationRow } from "./evaluationWindow";
 import { makeOpenInferencePostProcessor } from "./openinference";
 
@@ -40,5 +40,5 @@ class EvaluationExporter implements SpanExporter {
 export const evaluationConfig = (env: Env) => ({
   service: { name: "glim-think" },
   exporter: evaluationCaptureEnabled(env)
-    ? new EvaluationExporter(env.CONFIG, env.RHIZO_PI_MODELS) : new EvaluationExporter(),
+    ? new EvaluationExporter(env.CONFIG, env.RHIZO_PI_ORIGIN ? managedModels(env.RHIZO_PI_ORIGIN) : env.RHIZO_PI_MODELS) : new EvaluationExporter(),
 });

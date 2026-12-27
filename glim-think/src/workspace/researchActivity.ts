@@ -1,3 +1,4 @@
+import { readBounded } from "../middleware/boundedBody";
 import type { Env } from "../types";
 import { checkAccess } from "../middleware/access";
 import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
@@ -128,25 +129,6 @@ export async function importPublicResearchActivity(env: Pick<Env, "LEDGER" | "PU
   return { record, duplicate: false };
 }
 
-async function readBounded(request: Request): Promise<string> {
-  const length = request.headers.get("Content-Length");
-  if (length && (!/^\d+$/.test(length) || Number(length) > PUBLIC_ACTIVITY_MAX_BYTES)) throw new RangeError();
-  const reader = request.body?.getReader();
-  if (!reader) throw new SyntaxError();
-  const chunks: Uint8Array[] = []; let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
-      size += value.byteLength;
-      if (size > PUBLIC_ACTIVITY_MAX_BYTES) { await reader.cancel(); throw new RangeError(); }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  const buffer = new Uint8Array(size); let offset = 0;
-  for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.length; }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer);
-}
-
 /** Public GET is the sole Access exception; imports independently verify the
  * operator with no DEV_MODE, legacy internal-token, or service-token bypass. */
 export async function researchActivityResponse(request: Request, env: Env): Promise<Response | null> {
@@ -192,7 +174,7 @@ export async function researchActivityResponse(request: Request, env: Env): Prom
   if (denial) return privateJson({ error: "Verified operator Access is required" }, 403);
   if (url.search || request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") return privateJson({ error: "Use application/json without query parameters" }, 415);
   let value: unknown;
-  try { value = JSON.parse(await readBounded(request)); decodePublicResearchActivity(value, Date.now(), privateTermsFrom(env.PUBLIC_ACTIVITY_PRIVATE_TERMS)); }
+  try { value = JSON.parse(await readBounded(request, PUBLIC_ACTIVITY_MAX_BYTES)); decodePublicResearchActivity(value, Date.now(), privateTermsFrom(env.PUBLIC_ACTIVITY_PRIVATE_TERMS)); }
   catch (error) { return privateJson({ error: error instanceof RangeError ? "Public activity exceeds the size limit" : "Public activity failed reviewed-projection validation" }, error instanceof RangeError ? 413 : 400); }
   try {
     const { record, duplicate } = await importPublicResearchActivity(env, value);
