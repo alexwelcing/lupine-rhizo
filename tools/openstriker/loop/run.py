@@ -1,13 +1,25 @@
 """POSIX I/O bridge for the FTLC loop. Adapted from OpenStriker (LICENSE.OpenStriker)."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
 import tempfile
+
+
+def identity(path):
+    # Keep private paths out of receipts. Detect path reuse, hard links and
+    # identical copies even when a different agent is supplied on resume.
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        return [hashlib.sha256(os.fsencode(path)).hexdigest(),
+                hashlib.sha256(f"{info.st_dev}:{info.st_ino}".encode()).hexdigest(),
+                hashlib.file_digest(stream, "sha256").hexdigest()]
 
 
 def atomic(path, text):
@@ -29,8 +41,21 @@ def report(raw):
     return {"status": data["status"], "handoff": note.strip()}
 
 
+# An uncaught Python error normally exits 1, which the protocol reserves
+# for a deliberate rejection. Keep SystemExit available for explicit verdicts.
+CHECK_PYTHON = """import runpy, sys
+try:
+    runpy.run_path(sys.argv.pop(), run_name="__main__")
+except Exception:
+    sys.exit(2)
+"""
+
+
 def invoke(executable, directory, seconds, prompt=None):
-    argv = [sys.executable, "-I", executable] if executable.suffix == ".py" else [executable]
+    argv = [executable]
+    if executable.suffix == ".py":
+        flags = ["-c", CHECK_PYTHON] if prompt is None else []
+        argv = [sys.executable, "-I", *flags, executable]
     with tempfile.TemporaryFile(dir=directory) as output:
         child = subprocess.Popen(argv, cwd=directory, start_new_session=True,
                                  stdin=subprocess.PIPE, stdout=output,
@@ -38,12 +63,12 @@ def invoke(executable, directory, seconds, prompt=None):
         try:
             child.communicate(prompt or b"", timeout=seconds)
         finally:
-            if child.poll() is None:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                child.wait()
+            # The leader may exit successfully while helpers are still writing.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait()
         if prompt is None and child.returncode in (0, 1):
             output.seek(max(0, output.tell() - 4096))
             tail = output.read(4096).decode(errors="replace").replace("\0", "")
@@ -55,6 +80,16 @@ def invoke(executable, directory, seconds, prompt=None):
 
 
 def bridge(args, store, question, controller):
+    def agenda(outcome):
+        # The agenda handler accepts result_metadata. Task state stays with
+        # the operator. Never export the prompt, handoff or local file paths.
+        data = {"agenda_task_id": args.agenda_task_id, "result_metadata": {
+            "workflow": "openstriker", "outcome": outcome, "round": number,
+            "question_sha256": hashlib.sha256(question.encode()).hexdigest(),
+            "review_required": True,
+        }}
+        atomic(store / "agenda-receipt.json", json.dumps(data) + "\n")
+
     def send(*fields):
         controller.stdin.write(b"".join(s.encode() + b"\0" for s in fields))
         controller.stdin.flush()
@@ -69,6 +104,12 @@ def bridge(args, store, question, controller):
             receipt("pending")
 
     history = sorted(store.glob("round-*.json"))
+    task = store / "agenda-task.txt"
+    if task.exists() or history:
+        if task.read_text(encoding="utf-8") != args.agenda_task_id:
+            raise ValueError("Agenda task changed. Use a new workspace.")
+    else:
+        atomic(task, args.agenda_task_id)
     pin = store / "question.txt"
     if pin.exists() or history:
         if pin.read_text(encoding="utf-8") != question:
@@ -82,6 +123,7 @@ def bridge(args, store, question, controller):
         previous = report(path.read_bytes())
 
     number = len(history)
+    agenda("unresolved")
     if number:
         checkpoint()
     controller.stdin.write(f"{number} {args.max_rounds} {int(bool(args.verify))}\n".encode())
@@ -95,19 +137,28 @@ def bridge(args, store, question, controller):
             prompt = controller.stdout.read(int(size))
             if len(prompt) != int(size):
                 raise ValueError("Incomplete prompt")
+            producer = identity(args.agent)
             previous = invoke(args.agent, args.workspace, args.seconds, prompt)
             number = current
+            if previous["status"] == "candidate":
+                atomic(store / f"producer-{number:08d}.json", json.dumps(producer) + "\n")
             atomic(store / f"round-{number:08d}.json", json.dumps(previous, ensure_ascii=False) + "\n")
             checkpoint()
             send(previous["status"], previous["handoff"])
         elif action == b"verify" and current == number and args.verify:
             receipt("check_started")
             try:
-                if args.verify.samefile(args.agent):
+                producer = json.loads((store / f"producer-{number:08d}.json").read_text(encoding="utf-8"))
+                if not isinstance(producer, list) or len(producer) != 3 or not all(
+                    isinstance(s, str) and re.fullmatch("[0-9a-f]{64}", s) for s in producer
+                ):
+                    raise ValueError("Missing or invalid producer identity")
+                if args.verify.samefile(args.agent) or set(producer).intersection(identity(args.verify)):
                     raise ValueError("Supply a separate checker")
                 code, tail = invoke(args.verify, args.workspace, args.seconds)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 receipt("check_error")
+                agenda("check_error")
                 raise
             result = "failed" if code else "passed"
             receipt(result)
@@ -116,6 +167,7 @@ def bridge(args, store, question, controller):
             if controller.wait(timeout=5):
                 raise ValueError("Controller failure")
             status = action.decode()
+            agenda(status)
             print(f"Round {number} · {status}")
             return int(status == "rejected")
         else:
@@ -126,9 +178,13 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ["controller", "workspace", "question", "agent", "verify"]:
         cli.add_argument("--" + name, type=lambda p: Path(p).resolve(), required=name != "verify")
+    cli.add_argument("--agenda-task-id", required=True)
     cli.add_argument("--max-rounds", type=int, default=1)
     cli.add_argument("--seconds", type=int, default=30)
     args = cli.parse_args()
+    # Match the control plane's bridge ID contract.
+    if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", args.agenda_task_id):
+        cli.error("Supply the agenda task ID from Rhizo")
     if not 1 <= args.max_rounds <= 99999999 or args.seconds < 1:
         cli.error("Supply positive limits within the eight-digit checkpoint range")
     if args.workspace.is_relative_to(Path(__file__).resolve().parents[3]):
