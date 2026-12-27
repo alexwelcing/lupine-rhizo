@@ -73,7 +73,11 @@ export async function boundChat(env: Env, body: unknown, caller: Caller, signal?
     // Preserve definitive pre-generation refusals for pending critiques.
     // Never copy provider messages or request data into responses.
     const cause = error as { statusCode?: number; httpStatus?: number; data?: unknown } | null;
-    const refusal = providerRefusal({ statusCode: cause?.statusCode ?? cause?.httpStatus, data: cause?.data });
+    const statusCode = cause?.statusCode ?? cause?.httpStatus;
+    const refusal = providerRefusal({ statusCode, data: cause?.data });
+    // Preserve an explicit upstream throttle for the Worker drain. Client
+    // session limits and ambiguous transport errors remain separate.
+    if (caller === "worker" && !refusal && statusCode === 429) return failed(429);
     return failed(refusal === "access" ? 403 : refusal === "billing" ? 402 : 502);
   }
 }

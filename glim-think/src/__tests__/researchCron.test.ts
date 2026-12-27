@@ -132,19 +132,22 @@ describe("weekly critiques", () => {
     expect(row("SELECT status FROM deployments")?.status).toBe("failure");
   });
 
-  it("releases a rejected reservation, stops the batch and recovers on a later invocation", async () => {
+  it.each([
+    ["billing", "access"],
+    ["access", "rate_limit_or_quota"],
+  ])("defers Claude %s and GPT %s, then recovers on a later invocation", async (anthropic, openai) => {
     secondCritique();
-    synthesize.mockResolvedValueOnce({ text: "", refusal: "billing" })
-      .mockResolvedValueOnce({ text: "", refusal: "access" });
+    synthesize.mockResolvedValueOnce({ text: "", refusal: anthropic })
+      .mockResolvedValueOnce({ text: "", refusal: openai });
     await expect(trigger(monday)).rejects.toThrow("batch deferred");
     expect(synthesize).toHaveBeenCalledTimes(2);
     expect(named).toHaveBeenCalledTimes(1);
     expect(row("SELECT count(*) n FROM critiques WHERE status='pending'")?.n).toBe(2);
     expect(row("SELECT count(*) n FROM critique_attempts")?.n).toBe(0);
-    expect(row("SELECT error FROM cron_runs")?.error).toContain("anthropic billing, openai access");
+    expect(row("SELECT error FROM cron_runs")?.error).toContain(`anthropic ${anthropic}, openai ${openai}`);
     expect(JSON.parse(String(row("SELECT logs FROM deployments")?.logs))).toMatchObject({
       processed: 0, failed: 0, deferred: expect.stringContaining("batch deferred"),
-      refused: { anthropic: "billing", openai: "access" },
+      refused: { anthropic, openai },
     });
     expect(artifacts.put).not.toHaveBeenCalled();
     await trigger(monday);

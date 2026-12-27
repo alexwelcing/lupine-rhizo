@@ -25,6 +25,7 @@ describe("pinned critique requests through the AI SDK", () => {
   it.each([
     ["anthropic", 400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API.", "billing"],
     ["openai", 429, "insufficient_quota", "Private provider details", "billing"],
+    ["openai", 429, "rate_limit_exceeded", "Too many requests", "rate_limit_or_quota"],
     ["openai", 401, "invalid_api_key", "Private provider details", "access"],
   ] as const)("returns a sanitized refusal on %s HTTP %i", async (provider, status, code, message, refusal) => {
     const fetchMock = vi.fn(async () => Response.json({
@@ -36,7 +37,15 @@ describe("pinned critique requests through the AI SDK", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each([429, 503])("does not retry or reclassify transient HTTP %i errors", async status => {
+  it("defers a bare 429 without retrying, even with an unparseable response", async () => {
+    const fetchMock = vi.fn(async () => new Response("throttled", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await request("openai")).toMatchObject({ text: "", refusal: "rate_limit_or_quota" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not retry or reclassify a transient service failure", async () => {
+    const status = 503;
     const timer = vi.spyOn(AbortSignal, "timeout");
     const fetchMock = vi.fn(async () => Response.json({
       error: { message: "Too many requests", code: "rate_limit_exceeded" },
