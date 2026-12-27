@@ -1,5 +1,6 @@
 /** Evaluate one bounded, private Rhizo window with Pi. Persist aggregate claims only. */
 
+import { openSession } from "./managed.js";
 import { completedHour, measuredModel } from "./evidence.js";
 import { judgeIdentity, judgeModel, classify } from "./piJudge.js";
 import { config } from "dotenv";
@@ -408,6 +409,13 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
 // ─── Main ───
 
 async function main() {
+  if (process.env.RHIZO_EVAL_MODE === "managed") {
+    if (await openSession(process.env, "eval") === "disabled") {
+      throw new Error("Private scoring disabled");
+    }
+  } else if (process.env.RHIZO_EVAL_MODE !== undefined && process.env.RHIZO_EVAL_MODE !== "pi") {
+    throw new Error("Invalid Pi backend");
+  }
   judgeModel(); // Validate the shared profile before reading private research.
   console.log("[evals] Reading the completed UTC hour from Rhizo");
 

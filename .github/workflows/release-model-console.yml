@@ -1,4 +1,4 @@
-name: Release reviewed Rhizo model console
+name: Release reviewed Rhizo Pi gateway
 # One requested release. Creating the named release branch selects the exact
 # reviewed main revision, and no ordinary merge deploys anything.
 on:
@@ -15,7 +15,7 @@ jobs:
   publish:
     if: >-
       (github.event_name == 'create' && github.event.ref_type == 'branch' &&
-       github.event.ref == 'release/rhizo-model-console-240') ||
+       github.event.ref == 'release/rhizo-pi-242') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -23,10 +23,10 @@ jobs:
       run:
         working-directory: glim-think
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
       - name: Require the merged PR, current main and both green checks
@@ -36,13 +36,14 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/240" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/242" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$GITHUB_SHA"
           for workflow in verify.yml glim-think.yml; do
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')" = success
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=push&branch=main&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')" = success
           done
       - name: Rebuild and exercise the release bundle without production credentials
         run: |
           npm ci --no-audit
+          npm ci --prefix evals --no-audit
           npm test
           node --test scripts/*.test.mjs scripts/testing/model-console-browser.test.mjs
           node scripts/gen-prompts.mjs

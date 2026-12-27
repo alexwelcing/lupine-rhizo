@@ -17,7 +17,8 @@ import { providerKey } from "./providerKey";
  * Claude and OpenAI. Experiments and explicit workspace choices stay pinned.
  * Usage counters are best-effort, keyed by month and actual provider.
  */
-import { piMode, requirePi } from "../../evals/piProfile";
+import { boundChat, modelSettings } from "./piBinding";
+import { piMode, piProfile, requirePi } from "../../evals/piProfile";
 import { createWorkersAI } from "workers-ai-provider";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -28,7 +29,7 @@ import type { Env } from "../types";
 import { getModelQualityTrend } from "../evals/store";
 import { openaiViaGateway, anthropicViaGateway, googleViaGateway } from "./gateway";
 import {
-  MODEL_DEFAULTS, DEEP_PROVIDERS, WORKERS_FAST_PROFILE, WORKERS_DEEP_PROFILE,
+  MODEL_DEFAULTS, DEEP_PROVIDERS, WORKERS_DEEP_PROFILE,
   configuredProvider, resolveModelId, preferredDeepProvider, getInteractiveDeepSelection,
   getModelCatalog, type DeepProviderId,
 } from "./modelProfiles";
@@ -68,9 +69,7 @@ export function fastModel(env: Env) {
 }
 
 function workersModel(env: Env, modelId: string) {
-  // GLM Flash defaults to max reasoning; the interactive fast profile uses low.
-  return createWorkersAI({ binding: env.AI })(modelId,
-    modelId === WORKERS_FAST_PROFILE ? { reasoning_effort: "low" } : {});
+  return createWorkersAI({ binding: env.AI })(modelId, modelSettings(modelId));
 }
 
 function emptyModelOutputError(provider: string, model: string, finishReason: unknown, usage: unknown): Error {
@@ -250,6 +249,23 @@ function buildDeepRoute(env: Env, provider: DeepProvider, modelOverride?: string
   if (piMode(env) && provider !== "pi") throw new Error("Direct deep providers disabled in Pi mode");
   switch (provider) {
     case "pi": {
+      if (env.RHIZO_PI_ORIGIN !== undefined) {
+        const profile = piProfile(env);
+        if (!profile || modelId !== profile.primary || !env.AI) throw new Error("Managed Pi unavailable");
+        // Same compatible protocol as Pi and Roam. The binding is the authority.
+        // No loopback request, service token or ambient provider credential.
+        model = createOpenAICompatible({
+          name: "pi", baseURL: profile.baseURL,
+          fetch: async (url, init) => {
+            if (String(url) !== profile.baseURL + "/chat/completions" || typeof init?.body !== "string")
+              throw new Error("Unexpected Pi operation");
+            const body = JSON.parse(init.body);
+            if (body.model !== profile.primary) throw new Error("Unexpected Pi model");
+            return boundChat(env, body, "worker", init.signal ?? undefined);
+          },
+        }).chatModel(modelId);
+        break;
+      }
       const { apiKey, baseURL, primary } = requirePi(env);
       if (modelId !== primary) throw new Error("Model outside the Pi profile");
       model = createOpenAICompatible({

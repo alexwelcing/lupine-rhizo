@@ -1,4 +1,5 @@
 /** Shared by the standalone eval job and Worker. Do not import Node libraries. */
+export const MANAGED_PRIMARY = "@cf/deepseek-ai/deepseek-v4.1-flash-1214";
 const HOUR = 3_600_000;
 
 export function completedHour(now = Date.now()) {
@@ -14,6 +15,7 @@ export function retiredModel(id: string): boolean {
 }
 
 export function measuredModel(id: string): boolean {
+  if (id === MANAGED_PRIMARY) return true;
   return !!id.trim() && !id.includes("|") && !retiredModel(id) &&
     !/^(?:unknown$|workers-ai$|@cf\/)/i.test(id.trim());
 }

@@ -17,8 +17,10 @@ export async function judgeIdentity() {
   return "pi/" + judge + "@" + await profileFingerprint(env);
 }
 
-function setup() {
-  const { baseURL: baseUrl, judge: id } = requirePi(settings());
+function setup(role: "primary" | "judge") {
+  const config = requirePi(settings());
+  const { baseURL: baseUrl } = config;
+  const id = config[role];
   const models = createModels();
   const model = {
     api: "openai-completions" as const, baseUrl, provider: "rhizo", id, name: id,
@@ -35,7 +37,14 @@ function setup() {
 
 let client: ReturnType<typeof setup> | undefined;
 export async function judgeText(systemPrompt: string, prompt: string) {
-  const { models, model } = client ??= setup();
+  return piText(client ??= setup("judge"), systemPrompt, prompt);
+}
+
+export function checkRoute(role: "primary" | "judge") {
+  return piText(setup(role), "Respond briefly.", "Reply with OK only.");
+}
+
+async function piText({ models, model }: ReturnType<typeof setup>, systemPrompt: string, prompt: string) {
   const result = await models.complete(model, {
     systemPrompt,
     messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
