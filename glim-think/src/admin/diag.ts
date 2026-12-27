@@ -12,7 +12,7 @@ export async function runDiag(env: Env) {
 export async function exerciseDeepTier(env: Env) {
   const start = Date.now();
   const providers = critiqueProviders(env);
-  if (!providers.length) return { ok: false, error: "Claude or OpenAI credentials required" };
+  if (!providers.length) return { ok: false, error: "A critique model and service credential are required" };
   const failures: { provider: string; status?: number; reason: string }[] = [];
   for (const forceProvider of providers) {
     try {

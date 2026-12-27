@@ -16,6 +16,7 @@
  * Claude and OpenAI. Experiments and explicit workspace choices stay pinned.
  * Usage counters are best-effort, keyed by month and actual provider.
  */
+import { piMode, requirePi } from "../../evals/piProfile";
 import { createWorkersAI } from "workers-ai-provider";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -87,6 +88,7 @@ function coordinationOutputBudget(provider: DeepProvider | "workers-ai", request
     openai: 512,
     anthropic: 512,
     google: 512,
+    pi: 512,
   };
   const defaults: Record<DeepProvider | "workers-ai", number> = {
     "workers-ai": 768,
@@ -94,6 +96,7 @@ function coordinationOutputBudget(provider: DeepProvider | "workers-ai", request
     openai: 2048,
     anthropic: 2048,
     google: 2048,
+    pi: 2048,
   };
   return Math.max(cleanRequested ?? defaults[provider], floors[provider]);
 }
@@ -243,7 +246,17 @@ export function availableDeepProviders(env: Env): DeepProvider[] {
 function buildDeepRoute(env: Env, provider: DeepProvider, modelOverride?: string, reason = "configured-provider"): DeepRoute {
   const modelId = modelOverride ?? resolveModelId(env, provider);
   let model: LanguageModel;
+  if (piMode(env) && provider !== "pi") throw new Error("Direct deep providers disabled in Pi mode");
   switch (provider) {
+    case "pi": {
+      const { apiKey, baseURL, primary } = requirePi(env);
+      if (modelId !== primary) throw new Error("Model outside the Pi profile");
+      model = createOpenAICompatible({
+        name: "pi", apiKey, baseURL,
+        fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+      }).chatModel(modelId);
+      break;
+    }
     case "zai": model = zaiModel(env); break;
     case "google": model = googleModel(env); break;
     case "openai":
@@ -317,6 +330,7 @@ async function selectDeepIdentity(env: Env, opts?: { force?: DeepProvider; model
   if (preferred === "workers-ai") {
     return identity("workers-ai", "preferred-provider", env.WORKERS_AI_DEEP_MODEL?.trim() || WORKERS_DEEP_PROFILE);
   }
+  if (piMode(env) && !preferred) throw new Error("Pi profile or service credential unavailable");
   const missingPreference = Boolean(env.DEEP_PROVIDER?.trim()) && !preferred;
   if (candidates.length === 0) {
     return identity("workers-ai", missingPreference ? "preferred-provider-unavailable" : "no-deep-provider-configured");
@@ -423,7 +437,7 @@ export async function generateResearchText(
   try {
     return await generate(route);
   } catch (error) {
-    if (tier !== "deep" || opts.forceProvider || opts.modelOverride) throw error;
+    if (piMode(env) || tier !== "deep" || opts.forceProvider || opts.modelOverride) throw error;
     const fallback = availableDeepProviders(env).find(p =>
       p !== route.provider && (p === "anthropic" || p === "openai"));
     if (!fallback) throw error;
@@ -514,6 +528,7 @@ export async function generateForProvider(
 export function pickStrongProvider(env: Env): DeepProvider | "workers-ai" {
   const pool = availableDeepProviders(env);
   // Prefer the strength-first last decider (OpenAI), then Anthropic, then GLM, then Google.
+  if (pool.includes("pi")) return "pi";
   if (pool.includes("openai")) return "openai";
   if (pool.includes("anthropic")) return "anthropic";
   if (pool.includes("zai")) return "zai";

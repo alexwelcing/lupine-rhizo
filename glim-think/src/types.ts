@@ -185,6 +185,10 @@ export interface Env {
   /** Optional preferred deep provider: anthropic, openai, zai,
    * google, or workers-ai. Missing credentials never become implied access. */
   DEEP_PROVIDER?: string;
+  /** Shared Pi and Pi Roam models.json and a separate runtime secret. */
+  RHIZO_PI_MODELS?: string;
+  RHIZO_PI_API_KEY?: string;
+  RHIZO_EVAL_CAPTURE?: string;
   /** Explicit Workers AI deep profile. Default @cf/moonshotai/kimi-k2.6;
    * used only when selected, preserving the Scout background fallback. */
   WORKERS_AI_DEEP_MODEL?: string;

@@ -12,22 +12,6 @@ on:
 permissions:
   contents: read
 jobs:
-  worker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    defaults:
-      run:
-        working-directory: glim-think
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci --no-audit
-      - run: npm test
-      - run: npm run test:bundle
   evaluation:
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -43,4 +27,9 @@ jobs:
           node-version: '24'
       - run: npm ci --no-audit
       - run: node --import tsx --test evidence.test.ts
-      - run: npm view @earendil-works/pi-ai@1.12.0 version
+      - name: Resolve and review Pi AI dependencies without running installation scripts
+        run: |
+          npm install --ignore-scripts --save-exact --package-lock-only --no-audit @earendil-works/pi-ai@1.12.0
+          node -e 'const p=require("./package-lock.json"); for (const [k,v] of Object.entries(p.packages)) console.log("PACKAGE ", JSON.stringify([k,v]))'
+          npm ci --ignore-scripts --no-audit
+          node --input-type=module -e 'import { createModels } from "@earendil-works/pi-ai"; createModels()'

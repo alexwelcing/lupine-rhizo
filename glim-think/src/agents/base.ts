@@ -18,6 +18,7 @@ import type { TurnConfig } from "@cloudflare/think";
 import { generateText, type LanguageModel, type ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
+import { critiqueProviders, type CritiqueProvider } from "./modelProfiles";
 import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
 import { runHeuristics } from "../evals/heuristics";
@@ -283,7 +284,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
    * Deep agents resolve their route once, including for any quality retry.
    */
   async synthesize(opts: {
-    provider?: "anthropic" | "openai";
+    provider?: CritiqueProvider;
     systemPrompt?: string;
     prompt: string;
     maxOutputTokens?: number;
@@ -306,12 +307,12 @@ export abstract class GlimThinkAgent extends Think<Env> {
       span.setAttribute("agent.class", this.constructor.name);
       const start = Date.now();
       try {
-        let route = this.deepTier ? await selectDeepRoute(this.env, { force: opts.provider }) : undefined;
+        let route = this.deepTier || opts.provider ? await selectDeepRoute(this.env, { force: opts.provider }) : undefined;
         let maxOutputTokens = opts.maxOutputTokens ?? 768;
         try {
           const trend = await getAgentQualityTrend(this.env, this.constructor.name, 1);
           if (trend.count >= 3 && trend.pass_rate < 0.6) {
-            if (!route && (this.env.ANTHROPIC_API_KEY?.trim() || this.env.OPENAI_API_KEY?.trim())) {
+            if (!route && critiqueProviders(this.env).length > 0) {
               route = await selectDeepRoute(this.env);
               span.setAttribute("agent.escalated", true);
               span.setAttribute("agent.escalation_reason", "low_pass_rate");

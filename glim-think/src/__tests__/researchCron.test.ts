@@ -118,7 +118,7 @@ describe("weekly critiques", () => {
 
   it("does not call an unconfigured provider", async () => {
     env.OPENAI_API_KEY = env.ANTHROPIC_API_KEY = undefined;
-    await expect(trigger(monday)).rejects.toThrow("Configure ANTHROPIC_API_KEY");
+    await expect(trigger(monday)).rejects.toThrow("Configure a critique model");
     expect(named).not.toHaveBeenCalled();
     expect(row("SELECT status FROM critique_results")?.status).toBe("failed");
   });
