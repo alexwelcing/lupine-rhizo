@@ -258,6 +258,10 @@ npm test
 - Manifold analysis uses complete C11, C12 and C44 rows. It requires at least
   12 observations and compares the participation ratio against 5,000
   independent column permutations. An insufficient sample yields a reason.
+  Run `npx vitest run src/agents/__tests__/manifoldObservations.test.ts` to
+  replay [Distill's elastic benchmark](../distill/benchmarks/nist_populated_all.csv)
+  through the fleet query in local SQLite. Each model uses its full KIM identifier.
+  Live ledger coverage can differ.
 - [Hypothesis tests](docs/hypothesis-tests.md) report descriptive measurements
   or abstentions. Unsupported hypotheses have no score. The weekly reply
   uses current evidence and stores failures for operator review.

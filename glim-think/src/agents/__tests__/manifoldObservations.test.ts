@@ -151,6 +151,53 @@ describe("observed manifold matrix in the actual consumer", () => {
     }
   });
 
+  it("replays the checked-in Distill elastic benchmark through the fleet query", async () => {
+    const fs = (globalThis as unknown as {
+      process: { getBuiltinModule(name: string): { readFileSync(path: string, encoding: string): string } };
+    }).process.getBuiltinModule("node:fs");
+    const csv = fs.readFileSync("../distill/benchmarks/nist_populated_all.csv", "utf8");
+    const [header, ...lines] = csv.trim().split(/\r?\n/);
+    expect(header).toBe("material,potential,property,reference,predicted,unit,nist_id,pair_style,doi,kim_model");
+    // This fixture is unquoted. Reject a changed format instead of silently
+    // shifting identity columns or collapsing different models by short label.
+    expect(csv).not.toContain('"');
+    const ledger = createSqliteD1();
+    try {
+      ledger.exec(`CREATE TABLE records (
+        record_id TEXT PRIMARY KEY, element TEXT, potential_id TEXT, potential_label TEXT,
+        property TEXT, reference REAL, predicted REAL, unit TEXT, pair_style TEXT, timestamp TEXT
+      )`);
+      const insert = ledger.raw.prepare("INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,NULL)");
+      for (const [i, line] of lines.entries()) {
+        const fields = line.split(",");
+        const [element, label, property, reference, predicted, unit, , style, , model] = fields;
+        if (fields.length !== 10 || !model) throw new Error(`Invalid benchmark row ${i + 2}`);
+        insert.run(String(i), element, model, label, property, Number(reference), Number(predicted), unit, style);
+      }
+      const agent = agentFor([]);
+      Object.assign(agent, { queryLedger: async (sql: string, ...args: string[]) =>
+        ledger.raw.prepare(sql).all(...args) });
+      // Regression expectations for this file only. Live coverage depends on
+      // the records in D1 and must be measured separately.
+      const expected = {
+        Al: 88, Cu: 70, Ni: 81, Ag: 25, Au: 26, Pt: 20, Pd: 23, Pb: 12,
+        Fe: 69, Cr: 21, Mo: 25, W: 35, V: 17, Nb: 13, Ta: 22,
+      };
+      for (const [element, count] of Object.entries(expected)) {
+        const result = await agent.runAnalysis({ element, force: true });
+        expect(result, element).toMatchObject({
+          ok: true, potential_count: count, descriptive_only: true,
+          matrix: { label_identity_row_count: 0, complete_row_count: count },
+          noise_baseline: { permutations: 5000 },
+          hyper_ribbon: !["Al", "Fe", "Au", "Nb"].includes(element),
+        });
+      }
+      expect(persist).toHaveBeenCalledTimes(15);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("preserves identical repetitions without creating samples and excludes conflicting cells", () => {
     const duplicate = buildObservedManifoldMatrix([...complete, complete[0]]);
     expect(duplicate).toMatchObject({

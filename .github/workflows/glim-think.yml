@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'glim-think/**'
+      - 'distill/benchmarks/nist_populated_all.csv'
       - 'distill/tests/fixtures/vacancy_*'
       - 'distill/tests/fixtures/candidate_order.*'
       - '.github/workflows/glim-think.yml'
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - 'glim-think/**'
+      - 'distill/benchmarks/nist_populated_all.csv'
       - 'distill/tests/fixtures/vacancy_*'
       - 'distill/tests/fixtures/candidate_order.*'
       - '.github/workflows/glim-think.yml'
