@@ -115,7 +115,7 @@ describe("model selection identity and policy", () => {
   it("keeps modern Workers profiles explicit and chooses low reasoning for Flash", async () => {
     const flash = await selectModelProfile(env(), "workers-flash");
     expect(flash).toMatchObject({ provider: "workers-ai", modelId: WORKERS_FAST_PROFILE, reason: "selected-profile" });
-    expect(modelIdentity(flash.model).settings).toEqual({ reasoning_effort: "low" });
+    expect(modelIdentity(flash.model).settings).toEqual({ chat_template_kwargs: { enable_thinking: false } });
     expect(await selectDeepRoute(env({ DEEP_PROVIDER: "workers-ai", WORKERS_AI_DEEP_MODEL: "@cf/custom/deep" }))).toMatchObject({ modelId: "@cf/custom/deep" });
     await expect(selectModelProfile(env(), "clef")).rejects.toThrow("Decision profiles");
     await expect(selectModelProfile(env(), "openai")).rejects.toThrow("not configured");

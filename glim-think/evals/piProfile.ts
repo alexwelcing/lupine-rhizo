@@ -3,15 +3,32 @@
  * Role order is fixed: primary text, then optional independent judge.
  * No command substitution, inline keys, custom headers or remote discovery.
  */
-import { retiredModel } from "./evidence.js";
+import { MANAGED_PRIMARY, retiredModel } from "./evidence.js";
+export { MANAGED_PRIMARY };
+export const MANAGED_JUDGE = "@cf/google/gemma-4-26b-a4b-it";
+
+export function managedProfile(origin: string) {
+  const url = new URL(origin);
+  if (url.protocol !== "https:" || url.origin !== origin) throw new Error("Expected an HTTPS Worker origin");
+  return { baseURL: origin + "/pi/v1", primary: MANAGED_PRIMARY, judge: MANAGED_JUDGE };
+}
+
+export function managedModels(origin: string) {
+  const { baseURL, primary, judge } = managedProfile(origin);
+  return JSON.stringify({ providers: { rhizo: {
+    api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", baseUrl: baseURL,
+    models: [{ id: primary }, { id: judge }],
+  } } });
+}
 
 export interface PiSettings {
+  RHIZO_PI_ORIGIN?: string;
   RHIZO_PI_MODELS?: string;
   RHIZO_PI_API_KEY?: string;
 }
 
 export function piMode(env: PiSettings): boolean {
-  return env.RHIZO_PI_MODELS !== undefined || env.RHIZO_PI_API_KEY !== undefined;
+  return env.RHIZO_PI_ORIGIN !== undefined || env.RHIZO_PI_MODELS !== undefined || env.RHIZO_PI_API_KEY !== undefined;
 }
 
 function exact(value: unknown, fields: string[]): value is Record<string, unknown> {
@@ -21,6 +38,10 @@ function exact(value: unknown, fields: string[]): value is Record<string, unknow
 
 export function piProfile(env: PiSettings) {
   try {
+    if (env.RHIZO_PI_ORIGIN !== undefined) {
+      if (env.RHIZO_PI_MODELS !== undefined || env.RHIZO_PI_API_KEY !== undefined) return null;
+      return managedProfile(env.RHIZO_PI_ORIGIN);
+    }
     const doc: unknown = JSON.parse(env.RHIZO_PI_MODELS ?? "");
     if (!exact(doc, ["providers"]) || !exact(doc.providers, ["rhizo"])) return null;
     const p = doc.providers.rhizo;

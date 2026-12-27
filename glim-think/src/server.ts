@@ -26,6 +26,7 @@
  *   /research/hits       — GET: public read-only triage surface for research hits
  */
 
+import { piResponse } from "./workspace/piSessions";
 import { instrument } from "@microlabs/otel-cf-workers";
 import { routeAgentRequest } from "agents";
 import { traceEnv } from "./telemetry/storage";
@@ -220,6 +221,10 @@ const baseHandler = {
         const denial = await checkAccess(request, env, allowed);
         if (denial) return denial;
       }
+
+      // Authenticate Pi clients and bound the body before generic POST parsing.
+      const pi = await piResponse(request, env);
+      if (pi) return pi;
 
       // Research imports stream through a bounded reader before generic body parsing.
       const researchRunResponse = await researchRunsResponse(request, env);

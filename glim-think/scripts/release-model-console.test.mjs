@@ -60,3 +60,13 @@ test("a generic edge block or a different Access application cannot pass preflig
   assert.equal(samePolicy(before, Response.redirect(login + "-other")), false);
   assert.equal(samePolicy(before, Response.redirect(login.replace("team.", "other."))), false);
 });
+
+test("managed activation permits only the exact new Worker origin alongside the revision", () => {
+  const origin = "https://worker.example";
+  const candidate = resources("next");
+  candidate.bindings.push({ name: "RHIZO_PI_ORIGIN", type: "plain_text", text: origin });
+  unchanged(resources("old"), candidate, "old", "next", origin);
+  assert.throws(() => unchanged(resources("old"), candidate, "old", "next", origin + ".example"), /origin/);
+  candidate.bindings.push({ name: "OTHER", type: "plain_text", text: "extra" });
+  assert.throws(() => unchanged(resources("old"), candidate, "old", "next", origin), /drift/);
+});

@@ -3,7 +3,7 @@ import { providerKey } from "./providerKey";
  * This module never constructs clients, exposes credentials, or makes requests.
  * `configured` checks presence only; provider account entitlement is unverified.
  */
-import { piMode, piProfile } from "../../evals/piProfile";
+import { MANAGED_PRIMARY, MANAGED_JUDGE, piMode, piProfile } from "../../evals/piProfile";
 import type { Env } from "../types";
 
 export const DEEP_PROVIDERS = ["anthropic", "openai", "zai", "google", "pi"] as const;
@@ -19,8 +19,8 @@ export const MODEL_DEFAULTS = {
   anthropic: "claude-sonnet-5-5",
   google: "gemini-3.8-flash",
 } as const;
-export const WORKERS_FAST_PROFILE = "@cf/zai-org/glm-5.3-flash";
-export const WORKERS_DEEP_PROFILE = "@cf/moonshotai/kimi-k2.6";
+export const WORKERS_FAST_PROFILE = MANAGED_JUDGE;
+export const WORKERS_DEEP_PROFILE = MANAGED_PRIMARY;
 export const CLEF_DECISION_MODEL = "@cf/cloudflare/clef-flash";
 
 const MODEL_ENV = {
@@ -43,6 +43,7 @@ const SOURCES = {
 export function configuredProvider(env: Env, provider: ModelProviderId): boolean {
   if (provider === "workers-ai") return Boolean(env.AI);
   if (provider === "pi") {
+    if (env.RHIZO_PI_ORIGIN !== undefined) return !!env.AI && !!piProfile(env);
     const key = env.RHIZO_PI_API_KEY?.trim();
     return !!key && !/\s/.test(key) && !!piProfile(env);
   }
@@ -124,8 +125,8 @@ export function getModelCatalog(env: Env) {
     interactiveDeep: getInteractiveDeepSelection(env),
     profiles: [
       profile("fast", "Configured fast model", "fast", "workers-ai", resolveModelId(env, "workers-ai"), MODEL_DEFAULTS["workers-ai"], SOURCES["workers-ai"]),
-      profile("workers-flash", "GLM 5.3 Flash · fast", "fast", "workers-ai", WORKERS_FAST_PROFILE, WORKERS_FAST_PROFILE, "https://developers.cloudflare.com/workers-ai/models/glm-5.3-flash/"),
-      profile("workers-deep", "Kimi K2.6 · deep", "deep", "workers-ai", env.WORKERS_AI_DEEP_MODEL?.trim() || WORKERS_DEEP_PROFILE, WORKERS_DEEP_PROFILE, "https://developers.cloudflare.com/workers-ai/models/kimi-k2.6/"),
+      profile("workers-flash", "Gemma 4 · fast", "fast", "workers-ai", WORKERS_FAST_PROFILE, WORKERS_FAST_PROFILE, "https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/"),
+      profile("workers-deep", "DeepSeek V4.1 Flash · deep", "deep", "workers-ai", env.WORKERS_AI_DEEP_MODEL?.trim() || WORKERS_DEEP_PROFILE, WORKERS_DEEP_PROFILE, "https://developers.cloudflare.com/workers-ai/models/deepseek-v4.1-flash-1214/"),
       ...DEEP_PROVIDERS.filter(p => piMode(env) ? p === "pi" : p !== "pi").map((p) => profile(p, p === "pi" ? "Pi · shared primary" : p, "deep", p, resolveModelId(env, p), p === "pi" ? resolveModelId(env, p) : MODEL_DEFAULTS[p], SOURCES[p])),
       profile("clef", "Clef Flash · decisions only", "decision", "workers-ai", CLEF_DECISION_MODEL, CLEF_DECISION_MODEL, "https://developers.cloudflare.com/workers-ai/models/clef-flash/"),
     ],

@@ -78,7 +78,19 @@ td small{display:block;font:12px/1.5 var(--mono);color:var(--muted)}
 .score .row{font:13px/1.5 var(--mono);gap:6px}
 .score b{flex:1;min-width:100px}
 .empty{font-size:14px;padding:16px 0;border-block:1px dashed var(--rule);color:var(--muted)}
-#profile-check{padding:12px 0;color:var(--muted);font-size:14px}#profile-check summary{cursor:pointer;color:var(--blue)}#fingerprint{overflow-wrap:anywhere}
+details{padding:12px 0;color:var(--muted);font-size:14px}
+summary{cursor:pointer;color:var(--blue)}
+#pair{border-bottom:1px solid var(--rule)}
+#pair[open]{padding-bottom:20px}
+#pair p{margin:12px 0}
+#pair dl{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 14px;width:fit-content}
+#pair dd{margin:0}
+#pair code{font:13px var(--mono);color:var(--ink)}
+#pair label{display:block;font-weight:600;margin-bottom:6px;color:var(--ink)}
+#pair-code{flex:1;min-width:min(240px,100%);font:16px var(--mono);border:1px solid var(--muted);border-radius:3px;padding:11px;color:var(--ink)}
+#pair .actions{justify-content:start;margin-top:16px}
+#pair .actions button{padding:7px 12px}
+#pair-result:empty{margin:0}
 dialog{max-width:min(410px,92%);padding:26px;border:1px solid;background:var(--paper);color:var(--ink)}
 dialog::backdrop{background:#12162088}
 dialog p{margin:16px 0}
@@ -119,6 +131,26 @@ dialog strong{font-family:var(--mono)}
       <div><dt>Judge</dt><dd id="judge"></dd></div>
       <div><dt>Private evaluation sample</dt><dd id="capture"></dd></div>
     </dl>
+    <details id="pair" hidden>
+      <summary>Connect Pi or Pi Roam</summary>
+      <p>In a private terminal on macOS or Linux, run the command for your client from the <code>glim-think</code> directory.</p>
+      <dl>
+        <dt>Pi</dt><dd><code>node scripts/pi-session.mjs pi</code></dd>
+        <dt>Pi Roam</dt><dd><code>node scripts/pi-session.mjs roam</code></dd>
+      </dl>
+      <p>Confirm that your terminal uses this Worker origin before approving access. <code id="pair-origin"></code></p>
+      <p id="pair-help">Paste only the pairing code you just generated. Never paste an API key or approve a code someone sent you.</p>
+      <label for="pair-code">Pairing code</label>
+      <div class="row">
+        <input id="pair-code" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="pair-help" placeholder="pi-… or roam-…">
+        <button type="button" class="cta" id="review-pair">Review access</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="revoke-pi">Revoke Pi</button>
+        <button type="button" id="revoke-roam">Revoke Pi Roam</button>
+      </div>
+      <p id="pair-result" role="status"></p>
+    </details>
     <details id="profile-check" hidden><summary>Compare Pi and Roam configuration</summary><p class="subtle">Run npm run pi:check from the evaluation project and compare this fingerprint. Matching profiles still need separate service access.</p><code id="fingerprint"></code></details>
     <section aria-labelledby="inspect">
       <div class="row"><h2 id="inspect">Route inspector</h2><p class="subtle">Preview a profile for free. Selection stays on this page.</p></div>
@@ -159,6 +191,14 @@ dialog strong{font-family:var(--mono)}
   <p id="charge">This sends one billable request to <strong id="recipient"></strong> using the server’s current primary route. Your preview selection has no effect.</p>
   <div class="actions"><button type="button" id="cancel" autofocus>Cancel</button><button type="button" class="cta" id="send">Send one request</button></div>
 </dialog>
+<dialog id="pair-confirm" aria-labelledby="pair-title" aria-describedby="pair-terms">
+  <h2 id="pair-title"></h2>
+  <p id="pair-terms"></p>
+  <div class="actions">
+    <button type="button" id="pair-cancel" autofocus>Cancel</button>
+    <button type="button" class="cta" id="pair-send"></button>
+  </div>
+</dialog>
 <script>
 "use strict";
 const byId = id => document.getElementById(id);
@@ -195,7 +235,86 @@ function setBusy(value) {
   byId("refresh").disabled = value;
   byId("probe").disabled = value || !fresh || !snapshot?.configured || !snapshot.primary;
   byId("send").disabled = byId("probe").disabled;
+  for (const id of ["pair-code", "review-pair", "revoke-pi", "revoke-roam", "pair-send"]) {
+    byId(id).disabled = value || !fresh || snapshot?.managed !== true;
+  }
 }
+
+const pairing = byId("pair-confirm");
+const pairCode = byId("pair-code");
+const pairResult = byId("pair-result");
+let pendingSession = null;
+function clearPairing() {
+  pendingSession = null;
+  pairCode.value = "";
+  pairing.close();
+}
+function reviewSession(client) {
+  if (busy || !fresh || snapshot?.managed !== true || pairing.open) return;
+  const approve = !client;
+  const code = pairCode.value.trim();
+  pairCode.value = "";
+  pairResult.textContent = "";
+  if (approve) {
+    client = /^(pi|roam)-[a-f0-9]{64}$/.exec(code)?.[1];
+    if (!client) {
+      pairResult.className = "bad";
+      pairResult.textContent = "Use the complete pairing code from your local command.";
+      pairCode.focus();
+      return;
+    }
+  }
+  const name = client === "pi" ? "Pi" : "Pi Roam";
+  pendingSession = { client, name, body:approve ? {action:"approve", code} : {action:"revoke", client} };
+  byId("pair-title").textContent = (approve ? "Connect " : "Revoke ") + name + "?";
+  byId("pair-terms").textContent = approve
+    ? "Approve only a code you generated yourself. This replaces your current " + name + " session and allows up to 24 billable calls in one hour, with up to 4,096 output tokens each."
+    : "This blocks new requests from the current " + name + " session. Requests in progress may finish.";
+  byId("pair-send").textContent = approve ? "Approve access" : "Revoke access";
+  pairing.showModal();
+}
+byId("review-pair").addEventListener("click", () => reviewSession());
+pairCode.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.isComposing) {
+    event.preventDefault();
+    reviewSession();
+  }
+});
+byId("pair").addEventListener("toggle", () => {
+  if (!byId("pair").open) pairCode.value = "";
+});
+for (const client of ["pi", "roam"]) byId("revoke-" + client).addEventListener("click", () => reviewSession(client));
+byId("pair-cancel").addEventListener("click", clearPairing);
+pairing.addEventListener("cancel", clearPairing);
+window.addEventListener("pagehide", clearPairing);
+byId("pair-send").addEventListener("click", async () => {
+  if (!pendingSession || !pairing.open || byId("pair-send").disabled) return;
+  const { client, name, body } = pendingSession;
+  clearPairing();
+  setBusy(true);
+  pairResult.className = "";
+  pairResult.textContent = "Updating access…";
+  try {
+    const response = await fetch(endpoint + "/session", {
+      method:"POST", mode:"same-origin", cache:"no-store", redirect:"error",
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), signal:AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw new Error();
+    const change = await response.json();
+    const approve = body.action === "approve";
+    if (change?.ok !== true || change.client !== client || (approve
+        ? typeof change.expiresAt !== "string" || !Number.isFinite(Date.parse(change.expiresAt))
+        : change.expiresAt !== null)) throw new Error();
+    pairResult.className = "good";
+    pairResult.textContent = approve ? name + " approved until " + stamp(change.expiresAt) + ". Return to your terminal."
+      : name + " access revoked.";
+  } catch {
+    pairResult.className = "bad";
+    pairResult.textContent = "Access change unconfirmed. Check your sign-in and revoke access if in doubt.";
+  } finally {
+    setBusy(false);
+  }
+});
 
 // The wires describe the selected preview, never observed traffic.
 function drawLinks() {
@@ -233,7 +352,8 @@ function preview(profile) {
 }
 function renderProfiles() {
   const {profiles, primary} = snapshot;
-  const target = profiles.find(p => p.id === selected) || profiles.find(p => p.modelId === primary)
+  const target = profiles.find(p => p.id === selected) || (snapshot.mode === "pi" && profiles.find(p => p.id === "pi"))
+    || profiles.find(p => p.modelId === primary)
     || profiles.find(p => p.configured) || profiles[0];
   const list = byId("profiles");
   list.replaceChildren();
@@ -319,6 +439,9 @@ function validCheck(check) {
 }
 async function refresh() {
   setBusy(true);
+  clearPairing();
+  byId("pair").hidden = true;
+  pairResult.textContent = "";
   byId("problem").textContent = "";
   byId("stamp").textContent = "Reading configuration…";
   try {
@@ -335,6 +458,8 @@ async function refresh() {
     byId("primary").textContent = data.primary || "Unassigned";
     byId("judge").textContent = data.judge || "Unassigned";
     byId("capture").textContent = data.capture ? "On · 3h retention" : "Off";
+    byId("pair").hidden = data.managed !== true;
+    byId("pair-origin").textContent = location.origin;
     byId("profile-check").hidden = !data.fingerprint;
     byId("fingerprint").textContent = data.fingerprint || "";
     renderProfiles();

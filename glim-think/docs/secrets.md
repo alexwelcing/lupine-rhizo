@@ -14,8 +14,9 @@ Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler dep
 - `ZAI_API_KEY`
 - `HF_API_KEY`
 
-For the [shared Pi profile](model-operations.md), use `RHIZO_PI_MODELS` and
-`RHIZO_PI_API_KEY`. Only direct mode requires Anthropic or OpenAI for weekly
+For [managed Pi](model-operations.md), deploy the exact HTTPS Worker origin
+as `RHIZO_PI_ORIGIN`. The existing AI binding authorizes inference. Only the
+alternative external mode uses `RHIZO_PI_MODELS` and `RHIZO_PI_API_KEY`. Only direct mode requires Anthropic or OpenAI for weekly
 critiques. A configured provider still needs active account access.
 The authenticated `GET /ops/llm-selftest` exercises the critique provider and can incur charges.
 
@@ -23,8 +24,9 @@ The daily illustration and narration require `OPENAI_API_KEY`. New animations
 use [GPT Image GIF output](https://developers.openai.com/api/docs/guides/image-generation#generate-animated-gif-output)
 with `gpt-image-2.6-flare` by default. An `OPENAI_IMAGE_MODEL` override must
 support GIF output. Existing MP4s remain readable. [Realtime narration](https://developers.openai.com/api/docs/guides/text-to-speech)
-produces a WAV file. Provision the matching Pi profile, a scoped service
-credential and the internal token for the separate hourly job.
+produces a WAV file. The managed hourly job retains only the existing
+`INTERNAL_TASK_TOKEN` reference and obtains a scoped, temporary judge grant
+when private capture is enabled.
 Switching judges requires two comparable runs before the gate can pass.
 
 ### Cloudflare Access gate

@@ -1,4 +1,4 @@
-// Single code-only rollout of #240. Run from the locked Worker project.
+// Single managed Pi rollout of #242. Run from the locked Worker project.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-const baseline = "82951e50e477bb0395fedea17ebd2ff3517582c2";
+const baselines = new Set(["405ebeec930312a7e91a8bd63378ef060a6184f7", "19b4f6317551f343c1ae8fccc79a89ba622283d8"]);
 const revision = process.env.GITHUB_SHA;
 const worker = "glim-think-v1";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -45,9 +45,15 @@ function inventory(resources, sha) {
   bindings.delete("COMMIT_SHA");
   return { bindings, runtime: resources.script_runtime };
 }
-export function unchanged(previous, next, before, after) {
+export function unchanged(previous, next, before, after, origin) {
   const prior = inventory(previous, before);
   const candidate = inventory(next, after);
+  if (origin) {
+    const managed = candidate.bindings.get("RHIZO_PI_ORIGIN");
+    requireState(!prior.bindings.has("RHIZO_PI_ORIGIN") &&
+      managed?.type === "plain_text" && managed.text === origin, "Invalid managed Pi origin");
+    candidate.bindings.delete("RHIZO_PI_ORIGIN");
+  }
   // Do not print assertion diffs containing deployment settings.
   try { assert.deepStrictEqual(prior, candidate); }
   catch { throw new Error("Binding or runtime drift. Candidate remains inactive."); }
@@ -57,7 +63,7 @@ export async function activate(ops, prior, candidate) {
   requireState(prior !== candidate && await ops.active() === prior, "Concurrent release");
   try {
     await ops.switchTo(candidate);
-    await ops.verify(); // No paid inference.
+    await ops.verify();
     requireState(await ops.active() === candidate, "Live version changed during verification");
   } catch (error) {
     const current = await ops.active();
@@ -70,7 +76,7 @@ export async function activate(ops, prior, candidate) {
   }
 }
 
-function stage() {
+function stage(origin) {
   const output = resolve("console-version.jsonl");
   const config = "console-release.toml";
   writeFileSync(config, "keep_vars = true\n" + readFileSync("wrangler.toml", "utf8"), { flag: "wx" });
@@ -78,7 +84,8 @@ function stage() {
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "true",
       CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token };
     const result = spawnSync("node_modules/.bin/wrangler", [
-      "versions", "upload", "--config", config, "--message", "Rhizo model console #240", "--var", "COMMIT_SHA:" + revision,
+      "versions", "upload", "--config", config, "--message", "Rhizo managed Pi #242", "--var", "COMMIT_SHA:" + revision,
+      "--var", "RHIZO_PI_ORIGIN:" + origin,
     ], { timeout: 120000, encoding: "utf8",
       env: { ...env, WRANGLER_SEND_METRICS: "false", WRANGLER_OUTPUT_FILE_PATH: output } });
     requireState(result.status === 0, "Inactive upload failed. Traffic unchanged.");
@@ -134,7 +141,8 @@ async function release() {
     return data.commit_sha;
   };
   const prior = await active();
-  requireState(await health() === baseline, "Unexpected production baseline");
+  const baseline = await health();
+  requireState(baselines.has(baseline), "Unexpected production baseline");
   const priorModels = await read("/workspace/models", true);
   const priorPolicy = policy(priorModels);
   console.log("Preflight workspace policy", priorPolicy, priorModels.status);
@@ -147,15 +155,19 @@ async function release() {
   const before = await read("/admin/evals/summary?days=1", true);
   requireState(before.ok && Array.isArray((await before.json()).summary), "Admin preflight failed HTTP " + before.status);
   const previous = (await api(script + "versions/" + prior)).resources;
-  inventory(previous, baseline);
+  const { bindings } = inventory(previous, baseline);
+  requireState(bindings.has("AI") && !["RHIZO_PI_MODELS", "RHIZO_PI_API_KEY", "RHIZO_PI_ORIGIN"].some(k => bindings.has(k)),
+    "Unexpected Pi configuration");
+  requireState(["ADMIN_EMAIL", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD"].every(k => bindings.has(k)),
+    "Missing interactive operator policy");
   console.log("Verified existing deployment " + prior);
-  const candidate = stage();
-  unchanged(previous, (await api(script + "versions/" + candidate)).resources, baseline, revision);
-  console.log("Verified unchanged bindings for inactive version " + candidate);
+  const candidate = stage(origin);
+  unchanged(previous, (await api(script + "versions/" + candidate)).resources, baseline, revision, origin);
+  console.log("Verified isolated origin change for inactive version " + candidate);
   await activate({
     active,
     switchTo: id => api(script + "deployments", { strategy: "percentage",
-      versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": "Rhizo model console #240" } }),
+      versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": "Rhizo managed Pi #242" } }),
     verify: async () => {
       for (let i = 0; i < 12; i++) {
         if (await health() === revision) {
@@ -178,13 +190,27 @@ async function release() {
           requireState(check.ok && check.headers.get("cache-control")?.includes("no-store"),
             "Private readiness check failed HTTP " + check.status);
           const report = await check.json();
-          requireState(report.ok === true && report.revision === revision && ["pi", "direct"].includes(report.mode),
+          requireState(report.ok === true && report.revision === revision && report.mode === "pi" &&
+            report.managed === true && report.capture === false,
             "Private readiness check failed");
           for (const path of ["/research/causal-geometry", "/research/hits?limit=2", "/feed/swarm", "/knowledge/library/graph?limit=15", "/graph.json"]) {
             const response = await read(path);
             requireState(response.status === 200, "Public route unavailable");
             await response.body?.cancel();
           }
+          const denied = await read("/pi/v1/models");
+          requireState(denied.status === 401, "Unauthenticated model list policy failed HTTP " + denied.status);
+          // The Pi SDK gets a two-call grant restricted to the fixed OK prompt.
+          // Only this subprocess needs the existing Worker service credential.
+          const probe = spawnSync(process.execPath, ["--import", "tsx", "piCanary.ts"], {
+            cwd: "evals", env: { PATH: process.env.PATH, WORKER_URL: origin, INTERNAL_TASK_TOKEN: internal },
+            encoding: "utf8", timeout: 105000,
+          });
+          for (const line of (probe.stdout ?? "").split("\n")) {
+            if (/^Verified (matching Pi profile and temporary grant|Pi streamed completion for (primary|judge))$/.test(line))
+              console.log(line);
+          }
+          requireState(probe.status === 0, "Pi release check failed");
           console.log("Verified console readiness and public routes. Mode " + report.mode + ", capture " + !!report.capture);
           return;
         }

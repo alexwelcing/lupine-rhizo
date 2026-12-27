@@ -102,3 +102,43 @@ test("reader checks window, deduplicates, and rejects a partial batch", async t 
   await assert.rejects(read(), /Invalid sample row/);
   await assert.rejects(read(), /Invalid sample window/);
 });
+
+import { openSession } from "./managed.js";
+import { profileFingerprint, MANAGED_PRIMARY, MANAGED_JUDGE } from "./piProfile.js";
+import { createHash } from "node:crypto";
+
+test("the managed judge uses a one-hour-window grant, never the Worker secret", async t => {
+  const worker = "https://worker.example";
+  const env = { WORKER_URL: worker, INTERNAL_TASK_TOKEN: "private", RHIZO_PI_API_KEY: undefined as string | undefined,
+    RHIZO_PI_MODELS: undefined as string | undefined };
+  const fingerprint = await profileFingerprint({ RHIZO_PI_ORIGIN: worker });
+  const status = { ok: true, mode: "pi", managed: true, capture: false, fingerprint };
+  let hash = "";
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    reads++;
+    assert.equal(init.redirect, "error");
+    assert.equal(new Headers(init.headers).get("X-Internal-Token"), "private");
+    if (url === worker + "/admin/model-console-health") return Response.json(status);
+    assert.equal(url, worker + "/admin/pi/session");
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.client, "eval");
+    assert.equal(body.period, completedHour().sample_start);
+    hash = body.hash;
+    return Response.json({ ...status, client: body.client, period: body.period });
+  });
+  assert.equal(await openSession(env, "eval"), "disabled");
+  assert.equal(env.RHIZO_PI_API_KEY, undefined);
+  status.capture = true;
+  await assert.rejects(openSession(env, "check"));
+  await assert.rejects(openSession({ ...env, WORKER_URL: worker + "/other" }, "eval"));
+  status.fingerprint = "wrong";
+  await assert.rejects(openSession(env, "eval"));
+  status.fingerprint = fingerprint;
+  assert.equal(reads, 3);
+  assert.equal(await openSession(env, "eval"), "ready");
+  assert.equal(reads, 5);
+  assert.equal(hash, createHash("sha256").update(String(env.RHIZO_PI_API_KEY)).digest("hex"));
+  assert.equal(await profileFingerprint(env), fingerprint);
+  assert.deepEqual(JSON.parse(env.RHIZO_PI_MODELS!).providers.rhizo.models, [{id:MANAGED_PRIMARY},{id:MANAGED_JUDGE}]);
+});
