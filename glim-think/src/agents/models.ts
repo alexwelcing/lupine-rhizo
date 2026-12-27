@@ -253,7 +253,13 @@ function buildDeepRoute(env: Env, provider: DeepProvider, modelOverride?: string
       if (modelId !== primary) throw new Error("Model outside the Pi profile");
       model = createOpenAICompatible({
         name: "pi", apiKey, baseURL,
-        fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
+        // Workers supports "manual" and "follow". Never forward the service
+        // token or research body to a redirect target.
+        fetch: async (url, init) => {
+          const response = await fetch(url, { ...init, redirect: "manual" });
+          if (response.status >= 300 && response.status < 400) throw new Error("Pi redirect refused");
+          return response;
+        },
       }).chatModel(modelId);
       break;
     }

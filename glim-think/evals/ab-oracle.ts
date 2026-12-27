@@ -4,7 +4,7 @@
  * Given a golden dataset and two variants of an agent (a baseline and a
  * candidate, differing on either the `provider` axis or the `promptVariant`
  * axis), this CLI:
- *   1. Pulls N examples from a Phoenix dataset.
+ *   1. Reads a frozen local dataset.
  *   2. Generates BASELINE + CANDIDATE outputs via the worker's
  *      `/ops/experiment-generate` endpoint.
  *   3. Scores both with the REUSED combo + Phase-2 LLM evaluators
@@ -22,16 +22,16 @@
  *     --dataset glim-ribbon-theorems --limit 20 --json
  *
  * Env (loaded from ../.env and ./.dev.vars, like run-evals.ts):
- *   PHOENIX_API_KEY, PHOENIX_COLLECTOR_ENDPOINT, PHOENIX_PROJECT_NAME
  *   WORKER_URL (default https://glim-think-v1.aw-ab5.workers.dev)
  *   INTERNAL_TASK_TOKEN  — required to call the worker / persist claims
- *   OPENAI_API_KEY       — enables Phase-2 LLM judges (else combo-only)
+ *   RHIZO_PI_MODELS and RHIZO_PI_API_KEY for live judging
  *   AB_EPSILON  (0.03)   — min mean delta to "adopt"
  *   AB_MIN_N    (8)      — min scored examples to "adopt"
  *   AB_REGRESSION (0.05) — any evaluator dropping more than this => regression
  */
 
-import { judgeModel } from "./judge.js";
+import { judgeModel, classify } from "./piJudge.js";
+import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
@@ -153,29 +153,11 @@ function log(...parts: unknown[]): void {
   if (!JSON_MODE) console.error("[ab-oracle]", ...parts);
 }
 
-// ─── Phoenix dataset fetch (SLIM, inline) ───
-// TODO: consolidate onto evals/phoenixExperiments.ts once merged.
-// Deliberately not importing the sibling unit so this file compiles
-// independently. Same Bearer / no-custom-UA convention as phoenixRest.ts.
-
+// Read exactly the local file built by build-dataset.ts.
 interface DatasetExample {
   question: string;
   context: string;
   reference: string;
-}
-
-function phoenixBase(): string {
-  const e = process.env.PHOENIX_COLLECTOR_ENDPOINT;
-  if (!e) throw new Error("PHOENIX_COLLECTOR_ENDPOINT must be set to fetch a dataset");
-  return e.replace(/\/$/, "").replace(/\/v1\/traces$/, "");
-}
-
-function phoenixAuth(): Record<string, string> {
-  const key = process.env.PHOENIX_API_KEY?.trim();
-  if (!key) throw new Error("PHOENIX_API_KEY not set");
-  // Do NOT set a custom User-Agent — Phoenix Cloud's WAF redirects
-  // product UAs to /login (HTML). Mirrors phoenixRest.ts.
-  return { Authorization: `Bearer ${key}`, accept: "application/json" };
 }
 
 function asText(v: unknown): string {
@@ -199,46 +181,24 @@ function normalizeExample(input: unknown, output: unknown): DatasetExample {
   return { question, context, reference: asText(output) };
 }
 
-/** Resolve dataset name → id, then page examples (cap at `limit`). */
-async function fetchDatasetExamples(name: string, limit: number): Promise<DatasetExample[]> {
-  const base = phoenixBase();
-  const headers = phoenixAuth();
-
-  const listRes = await fetch(`${base}/v1/datasets?limit=200`, { headers });
-  if (!listRes.ok) {
-    throw new Error(`Phoenix /v1/datasets ${listRes.status}: ${(await listRes.text()).slice(0, 200)}`);
+function fetchDatasetExamples(name: string, limit: number): DatasetExample[] {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(name) || limit > 100) throw new Error("Invalid dataset or sample size");
+  const dir = fileURLToPath(new URL("./__datasets__/", import.meta.url));
+  const file = path.join(dir, name + ".json");
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw new Error("Invalid dataset file");
+  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (doc.name !== name || !Array.isArray(doc.examples) || doc.count !== doc.examples.length) {
+    throw new Error("Invalid dataset manifest");
   }
-  const listJson = (await listRes.json()) as { data?: Array<{ id?: string; name?: string }> };
-  const match = (listJson.data ?? []).find((d) => d.name === name);
-  if (!match?.id) {
-    throw new Error(`Phoenix dataset "${name}" not found (${(listJson.data ?? []).length} datasets visible)`);
-  }
-
-  const out: DatasetExample[] = [];
-  let cursor: string | null = null;
-  while (out.length < limit) {
-    const u = new URL(`${base}/v1/datasets/${encodeURIComponent(match.id)}/examples`);
-    u.searchParams.set("limit", String(Math.min(100, limit - out.length)));
-    if (cursor) u.searchParams.set("cursor", cursor);
-    const r = await fetch(u, { headers });
-    if (!r.ok) {
-      throw new Error(`Phoenix dataset examples ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return doc.examples.slice(0, limit).map((row: { input: unknown; output: unknown }) => {
+    if (!row.input || row.output == null) throw new Error("Missing dataset pair");
+    const example = normalizeExample(row.input, row.output);
+    if (!example.question.trim() || example.question.length + example.context.length > 32000) {
+      throw new Error("Invalid example");
     }
-    const j = (await r.json()) as {
-      data?: { examples?: Array<{ input?: unknown; output?: unknown }> } | Array<{ input?: unknown; output?: unknown }>;
-      next_cursor?: string | null;
-    };
-    // Phoenix returns either { data: { examples: [...] } } or { data: [...] }.
-    const rows = Array.isArray(j.data) ? j.data : j.data?.examples ?? [];
-    if (rows.length === 0) break;
-    for (const row of rows) {
-      out.push(normalizeExample(row.input, row.output));
-      if (out.length >= limit) break;
-    }
-    cursor = j.next_cursor ?? null;
-    if (!cursor) break;
-  }
-  return out;
+    return example;
+  });
 }
 
 // ─── Worker generation ───
@@ -268,23 +228,23 @@ async function generate(
 
   try {
     const r = await fetch(`${WORKER_URL}/ops/experiment-generate`, {
-      method: "POST",
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000),
       headers: { "content-type": "application/json", "X-Internal-Token": token },
       body: JSON.stringify(body),
     });
     if (!r.ok) {
-      return { text: "", error: `HTTP ${r.status}: ${(await r.text()).slice(0, 160)}` };
+      return { text: "", error: `HTTP ${r.status}` };
     }
     const j = (await r.json()) as Record<string, unknown>;
     const text = asText(j.text ?? j.output ?? j.answer ?? j.result ?? j);
     return { text };
   } catch (e) {
-    return { text: "", error: String((e as Error).message ?? e) };
+    return { text: "", error: "generation unavailable" };
   }
 }
 
 // ─── Scoring (REUSE combo + Phase-2 evaluators) ───
-// Build a synthetic Phoenix-shaped span so the existing evaluators
+// Build a synthetic evaluation span so the existing evaluators
 // (combo-evaluators.ts) score generated text without modification.
 function toSpan(
   text: string,
@@ -308,24 +268,8 @@ interface Phase2 {
   evaluate: (input: string, output: string) => Promise<Record<string, number>>;
 }
 
-/**
- * Lazily wire the Phase-2 LLM judges from run-evals' templates. If no
- * OPENAI_API_KEY, fall back to combo-only and report it.
- */
 async function buildPhase2(): Promise<Phase2> {
-  if (!process.env.OPENAI_API_KEY?.trim()) {
-    return { available: false, evaluate: async () => ({}) };
-  }
-  let createClassificationEvaluator: typeof import("@arizeai/phoenix-evals").createClassificationEvaluator;
-  let openai: typeof import("@ai-sdk/openai").openai;
-  try {
-    ({ createClassificationEvaluator } = await import("@arizeai/phoenix-evals"));
-    ({ openai } = await import("@ai-sdk/openai"));
-  } catch (e) {
-    log(`Phase-2 deps unavailable, combo-only: ${String((e as Error).message ?? e)}`);
-    return { available: false, evaluate: async () => ({}) };
-  }
-
+  judgeModel();
   const judges = [
     {
       name: "completeness",
@@ -350,32 +294,13 @@ async function buildPhase2(): Promise<Phase2> {
     },
   ] as const;
 
-  const evaluators = judges.map((j) => ({
-    name: j.name,
-    positive: j.positive,
-    ev: createClassificationEvaluator({
-      model: openai.responses(judgeModel()) as Parameters<typeof createClassificationEvaluator>[0]["model"],
-      promptTemplate: j.template,
-      choices: j.choices,
-      name: j.name,
-    }),
-  }));
-
   return {
     available: true,
-    evaluate: async (input: string, output: string) => {
+    evaluate: async (input, output) => {
       const scores: Record<string, number> = {};
-      await Promise.all(
-        evaluators.map(async (e) => {
-          try {
-            const { label, score } = await e.ev.evaluate({ input, output });
-            scores[e.name] =
-              typeof score === "number" ? score : label === e.positive ? 1 : 0;
-          } catch (err) {
-            log(`Phase-2 ${e.name} failed: ${String((err as Error).message ?? err)}`);
-          }
-        }),
-      );
+      for (const j of judges) {
+        scores[j.name] = (await classify(j.template, j.choices, input, output)).score;
+      }
       return scores;
     },
   };
@@ -390,12 +315,10 @@ async function scoreOutput(
   const scores: Record<string, number> = {};
   const span = toSpan(text, question, extraAttrs);
   for (const evaluator of COMBO_EVALUATORS) {
-    try {
-      const res = await evaluator(span);
-      if (res) scores[res.name] = res.score;
-    } catch (e) {
-      log(`combo ${evaluator.name} failed: ${String((e as Error).message ?? e)}`);
-    }
+    // Offline fixtures exercise deterministic validation only, even on a signed-in host.
+    if (!phase2.available && evaluator.name !== "evalExperimentValidity") continue;
+    const res = await evaluator(span);
+    if (res) scores[res.name] = res.score;
   }
   if (phase2.available) {
     const p2 = await phase2.evaluate(question, text);
@@ -498,7 +421,7 @@ async function persistScorecard(v: Verdict, acc: Map<string, Accum>): Promise<vo
     claim_type: "ModelScorecard" as const,
     claim_data: JSON.stringify({
       window: "experiment",
-      judge_model: judgeModel(),
+      judge_model: "pi/" + judgeModel(),
       dataset: v.dataset,
       generated_at: now,
       scorecard: { [v.baseline]: baseline, [v.candidate]: candidate },
@@ -576,12 +499,6 @@ const DRY_RUN_FIXTURE: Array<{
 
 async function runDryRun(args: Args): Promise<Verdict> {
   log("dry-run: using inlined fixture, no network.");
-  // Some reused combo evaluators (combo-evaluators.ts) call OpenAI
-  // internally via llmJudge. The spec requires --dry-run to skip ALL
-  // network, so we strip the key for this process: those evaluators then
-  // throw offline and are dropped by scoreOutput's per-evaluator catch.
-  // The deterministic signal comes from the pure-code evalExperimentValidity.
-  delete process.env.OPENAI_API_KEY;
   const phase2: Phase2 = { available: false, evaluate: async () => ({}) };
   let acc = new Map<string, Accum>();
   let scored = 0;
@@ -621,7 +538,7 @@ async function main(): Promise<void> {
   }
 
   const phase2 = await buildPhase2();
-  log(phase2.available ? "Phase-2 LLM judges enabled" : "Phase-2 disabled (no OPENAI_API_KEY) — combo-only");
+  log("Pi judges enabled");
 
   let acc = new Map<string, Accum>();
   let scored = 0;
@@ -654,6 +571,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  console.error(`[ab-oracle] fatal: ${String((e as Error).message ?? e)}`);
+  console.error("[ab-oracle] comparison unavailable or incomplete");
   process.exit(1);
 });

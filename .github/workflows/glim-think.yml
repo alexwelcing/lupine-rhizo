@@ -67,6 +67,9 @@ jobs:
           cd evals
           node --import tsx --test evidence.test.ts pi.test.ts
           node --test weekly-review.test.mjs
+          node --import tsx build-dataset.ts
+          node --import tsx ab-oracle.ts --agent Theorist --baseline v1 --candidate v2 --dry-run
+          node --import tsx evolver.ts --self-test
 
       - name: Verify model console interactions in Chrome
         run: node --test scripts/testing/model-console-browser.test.mjs

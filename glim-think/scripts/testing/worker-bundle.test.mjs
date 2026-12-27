@@ -101,7 +101,7 @@ for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["
     const isolate = await worker.getWorker();
     for (let i = 0; i < 2; i++) {
       const result = await isolate.scheduled({ cron, scheduledTime: Date.now() });
-      assert.equal(result.outcome, "ok");
+      assert.equal(result.outcome, "ok", JSON.stringify({ calls, errors: (await db.prepare("SELECT error FROM critique_attempts WHERE critique_id=?1").bind(id).all()).results }));
     }
     const row = await db.prepare("SELECT * FROM critique_results WHERE id=?1").bind(id).first();
     assert.equal(row.status, "completed", row.error);
@@ -187,7 +187,7 @@ test("private console never calls a model on read, checks only its primary and s
   assert.equal((await inspect()).status, 200);
   assert.deepEqual(calls, []);
   const result = await (await post(base)).json();
-  assert.equal(result.reason, "unexpected_reply");
+  assert.equal(result.reason, "unexpected_reply", JSON.stringify({ calls, result }));
   assert.equal(result.saved, true);
   const history = (await (await inspect()).json()).history;
   assert.equal(history[0].reason, "unexpected_reply");
