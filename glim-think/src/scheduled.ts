@@ -390,19 +390,22 @@ export interface LabBroadcast {
   };
 }
 
-export async function createLabBroadcast(
-  env: Env,
-  source: string,
-): Promise<LabBroadcast> {
-  const now = new Date();
-  const id = `broadcast-${utcDateKey(now)}-${now.getTime()}`;
+async function readBroadcastSummary(env: Env): Promise<LabBroadcast["summary"]> {
+  const records = "SELECT COUNT(*) AS n FROM records";
+  const claims = "SELECT COUNT(*) AS n FROM claims";
+  // Active hypotheses include those already promoted to testing.
+  const hypotheses = "SELECT COUNT(*) AS n FROM hypotheses WHERE status IN ('proposed', 'testing')";
+  const critiques = "SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'";
 
-  const summary = {
-    records: 0,
-    claims: 0,
-    hypotheses: 0,
-    pending_critiques: 0,
-  };
+  try {
+    const summary = await env.LEDGER.prepare(
+      `SELECT (${records}) AS records, (${claims}) AS claims,
+              (${hypotheses}) AS hypotheses, (${critiques}) AS pending_critiques`,
+    ).first<LabBroadcast["summary"]>();
+    if (summary) return summary;
+  } catch {
+    // A missing table on a partial deployment must not hide other counts.
+  }
 
   const safe = async (sql: string): Promise<number> => {
     try {
@@ -413,18 +416,21 @@ export async function createLabBroadcast(
     }
   };
 
-  summary.records = await safe("SELECT COUNT(*) AS n FROM records");
-  summary.claims = await safe("SELECT COUNT(*) AS n FROM claims");
-  // Active = currently being investigated (proposed + testing). The
-  // earlier "proposed only" count was misleading — once the
-  // auto-evaluator promotes a hypothesis to 'testing' the headline
-  // dropped to zero even though the research portfolio was full.
-  summary.hypotheses = await safe(
-    "SELECT COUNT(*) AS n FROM hypotheses WHERE status IN ('proposed', 'testing')",
-  );
-  summary.pending_critiques = await safe(
-    "SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'",
-  );
+  return {
+    records: await safe(records),
+    claims: await safe(claims),
+    hypotheses: await safe(hypotheses),
+    pending_critiques: await safe(critiques),
+  };
+}
+
+export async function createLabBroadcast(
+  env: Env,
+  source: string,
+): Promise<LabBroadcast> {
+  const now = new Date();
+  const id = `broadcast-${utcDateKey(now)}-${now.getTime()}`;
+  const summary = await readBroadcastSummary(env);
 
   const timestamp = now.toISOString();
   const title = `Lab broadcast — ${utcDateKey(now)}`;
