@@ -6,5 +6,6 @@
     "experimentalDecorators": false,
     "emitDecoratorMetadata": false
   },
-  "include": ["src/workspace/client/**/*.tsx", "src/workspace/contracts.ts"]
+  "include": ["src/workspace/client/**/*.ts", "src/workspace/client/**/*.tsx", "src/workspace/contracts.ts"],
+  "exclude": ["src/workspace/client/**/__tests__/**"]
 }

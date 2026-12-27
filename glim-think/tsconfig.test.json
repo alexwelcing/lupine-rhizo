@@ -5,6 +5,7 @@
   },
   "include": [
     "src/types.ts",
+    "src/testing/**/*.ts",
     "src/**/__tests__/**/*.ts"
   ],
   "exclude": [

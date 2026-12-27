@@ -24,7 +24,10 @@ use [GPT Image GIF output](https://developers.openai.com/api/docs/guides/image-g
 with `gpt-image-2.6-flare` by default. An `OPENAI_IMAGE_MODEL` override must
 support GIF output. Existing MP4s remain readable. [Realtime narration](https://developers.openai.com/api/docs/guides/text-to-speech)
 produces a WAV file. The separate hourly eval job needs its own OpenAI key and
-Phoenix configuration in the deployment workflow.
+Phoenix configuration in the deployment workflow. Both the scheduled job
+and the manual workflow default to `gpt-6-luna` for judging. The Actions
+variable `OPENAI_EVAL_MODEL` overrides this independently of deep routing.
+Switching judges requires two comparable runs before the gate can pass.
 
 ### Cloudflare Access gate
 

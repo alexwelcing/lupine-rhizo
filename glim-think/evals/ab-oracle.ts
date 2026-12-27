@@ -31,6 +31,7 @@
  *   AB_REGRESSION (0.05) — any evaluator dropping more than this => regression
  */
 
+import { judgeModel } from "./judge.js";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
@@ -353,7 +354,7 @@ async function buildPhase2(): Promise<Phase2> {
     name: j.name,
     positive: j.positive,
     ev: createClassificationEvaluator({
-      model: openai("gpt-4o-mini") as Parameters<typeof createClassificationEvaluator>[0]["model"],
+      model: openai.responses(judgeModel()) as Parameters<typeof createClassificationEvaluator>[0]["model"],
       promptTemplate: j.template,
       choices: j.choices,
       name: j.name,
@@ -497,6 +498,7 @@ async function persistScorecard(v: Verdict, acc: Map<string, Accum>): Promise<vo
     claim_type: "ModelScorecard" as const,
     claim_data: JSON.stringify({
       window: "experiment",
+      judge_model: judgeModel(),
       dataset: v.dataset,
       generated_at: now,
       scorecard: { [v.baseline]: baseline, [v.candidate]: candidate },

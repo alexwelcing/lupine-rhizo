@@ -20,7 +20,7 @@
  * `COMBO_EVALUATORS`:
  *   - same `SpanInput` shape
  *   - each evaluator is `async (span) => ComboEvalResult | null`
- *   - code-heuristic primary, optional gpt-4o-mini LLM-judge secondary with
+ *   - code-heuristic primary, optional OpenAI LLM-judge secondary with
  *     weighted blend (code-only fallback when OPENAI_API_KEY is absent)
  *   - returns null when the span is out of scope (wrong stage / not a
  *     lifecycle span) so the runner skips it cleanly
@@ -31,6 +31,7 @@
  * combo-evaluators.
  */
 
+import { judgeModel } from "./judge.js";
 import { generateText } from "ai";
 import { openai } from "@ai-sdk/openai";
 
@@ -102,7 +103,7 @@ async function llmJudge(
   if (!process.env.OPENAI_API_KEY) return null;
   try {
     const result = await generateText({
-      model: openai("gpt-4o-mini"),
+      model: openai.responses(judgeModel()),
       system: `You are a rigorous scientific reviewer scoring research-process quality.
 Respond in EXACTLY this format (no extra text):
 SCORE: <number 0.0-1.0>

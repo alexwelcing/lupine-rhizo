@@ -1,3 +1,5 @@
+import { evidencePeriod, measuredModel } from "./evidence.js";
+
 /** The dashboard feed omits claim_data. Read the evaluation harness's D1 claims. */
 export interface EvalClaim {
   claim_id: string;
@@ -65,10 +67,10 @@ export function compareScorecards(
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
     return { status: "inconclusive", reason: "Regression threshold must be between 0 and 1." };
   }
-  const runs: { id: string; at: string; scores: Record<string, unknown> }[] = [];
+  const runs: { id: string; start: number; end: number; judge?: string; scores: Record<string, unknown> }[] = [];
   // /claims orders by created_at DESC. Never silently substitute an older pair for a broken run.
   for (const row of claims) {
-    if (row.claim_type !== "ModelScorecard") continue;
+    if (row.claim_type !== "ModelScorecard" || row.agent_id !== "agent_eval_harness") continue;
     let data: unknown;
     try {
       data = JSON.parse(row.claim_data);
@@ -77,15 +79,14 @@ export function compareScorecards(
     }
     if (isRecord(data) && data.window === "experiment") continue;
     if (!isRecord(data) || (data.window !== undefined && data.window !== "per_run") ||
-        !isRecord(data.scorecard) || !row.claim_id) {
+        !isRecord(data.scorecard) || !row.claim_id?.trim()) {
       return { status: "inconclusive", reason: "Malformed production scorecard." };
     }
-    const generatedAt = data.generated_at ?? row.created_at;
-    const age = typeof generatedAt === "string" ? now - Date.parse(generatedAt) : NaN;
-    if (!Number.isFinite(age) || age < 0 || age > 24 * 3_600_000) {
-      return { status: "inconclusive", reason: "Both hourly scorecards must be dated within the last 24 hours." };
+    const period = evidencePeriod(data, row.created_at, now);
+    if (!period) {
+      return { status: "inconclusive", reason: "Need valid hourly scorecards from the last 24 hours." };
     }
-    runs.push({ id: row.claim_id, at: String(generatedAt), scores: data.scorecard });
+    runs.push({ id: row.claim_id, ...period, scores: data.scorecard });
     if (runs.length === 2) break;
   }
   if (runs.length < 2) {
@@ -95,16 +96,19 @@ export function compareScorecards(
   if (expectedId && current.id !== expectedId) {
     return { status: "inconclusive", reason: "The latest scorecard does not belong to this eval run." };
   }
-  if (current.id === previous.id || Date.parse(current.at) <= Date.parse(previous.at)) {
-    return { status: "inconclusive", reason: "Need two distinct, ordered production runs." };
+  if (current.id === previous.id || current.start < previous.end) {
+    return { status: "inconclusive", reason: "Need two distinct, non-overlapping production hours." };
+  }
+  if (current.judge !== previous.judge) {
+    return { status: "inconclusive", reason: "The scorecards used different evaluation models." };
   }
 
   const comparisons: Comparison[] = [];
   for (const [model, cur] of Object.entries(current.scores)) {
-    if (!model.trim() || model.includes("|") || model === "unknown" || model === "workers-ai" || model.startsWith("@cf/")) continue;
+    if (!measuredModel(model)) continue;
     const prev = previous.scores[model];
     if (!isRecord(cur) || !isRecord(prev)) continue;
-    const names = Object.keys(cur);
+    const names = Object.keys(cur).filter(name => name.trim());
     if (!names.length || names.length !== Object.keys(prev).length) continue;
     // A different evaluator mix can shift the mean even if no score changed.
     const curCells = names.map(name => cur[name]);
@@ -123,6 +127,6 @@ export function compareScorecards(
   }
   return {
     status: comparisons.some(c => c.regressed) ? "regression" : "pass",
-    comparisons, previousAt: previous.at, currentAt: current.at,
+    comparisons, previousAt: new Date(previous.end).toISOString(), currentAt: new Date(current.end).toISOString(),
   };
 }

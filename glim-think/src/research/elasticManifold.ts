@@ -67,8 +67,10 @@ function permutationBaseline(centered: number[][], covariance: number[][], pr: n
 
 /** Symmetric Jacobi rotations on a 3×3 covariance. Unlike random power
  * iteration this keeps repeated eigenvalues and resolves rank-deficient inputs. */
-function spectrum(covariance: number[][]): number[] {
+function spectrum(covariance: number[][]) {
   const a = covariance.map(row => [...row]);
+  // Track the columns of the orthogonal change of basis as separate vectors.
+  const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const tolerance = Number.EPSILON * (a[0][0] + a[1][1] + a[2][2]);
   for (let sweep = 0; sweep < 12; sweep++) {
     let changed = false;
@@ -77,6 +79,11 @@ function spectrum(covariance: number[][]): number[] {
       changed = true;
       const theta = Math.atan2(2 * a[i][j], a[i][i] - a[j][j]) / 2;
       const c = Math.cos(theta), s = Math.sin(theta);
+      for (let d = 0; d < axes.length; d++) {
+        const u = axes[i][d], v = axes[j][d];
+        axes[i][d] = c * u + s * v;
+        axes[j][d] = c * v - s * u;
+      }
       const x = a[i][i], y = a[j][j], xy = a[i][j];
       a[i][i] = c * c * x + s * s * y + 2 * c * s * xy;
       a[j][j] = s * s * x + c * c * y - 2 * c * s * xy;
@@ -87,7 +94,11 @@ function spectrum(covariance: number[][]): number[] {
     }
     if (!changed) break;
   }
-  return a.map((row, i) => row[i] <= tolerance ? 0 : row[i]).sort((a, b) => b - a);
+  const order = [0, 1, 2].sort((i, j) => a[j][j] - a[i][i]);
+  const eigenvalues = order.map(i => a[i][i] <= tolerance ? 0 : a[i][i]);
+  // An eigenspace with tied leading modes has no unique principal axis.
+  const principalDirection = eigenvalues[0] - eigenvalues[1] > 16 * tolerance ? axes[order[0]] : null;
+  return { eigenvalues, principalDirection };
 }
 
 export type ElasticAnalysis =
@@ -99,6 +110,7 @@ export type ElasticAnalysis =
       means: number[];
       covariance: number[][];
       eigenvalues: number[];
+      principalDirection: number[] | null;
       pr: number;
       noiseBaseline: NoiseBaseline;
       hyperRibbon: boolean;
@@ -121,7 +133,7 @@ export function analyzeElasticMatrix(records: readonly ManifoldRecord[]): Elasti
   if (!noiseBaseline) return { ok: false, error: "invalid_noise_baseline", selection };
   return {
     ok: true, selection, included_indices, means, covariance,
-    eigenvalues: spectrum(covariance), pr, noiseBaseline,
+    ...spectrum(covariance), pr, noiseBaseline,
     hyperRibbon: pr < 2 && noiseBaseline.below_noise,
   };
 }

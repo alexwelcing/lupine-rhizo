@@ -5,6 +5,7 @@
  * spot regressions, and decide when to retry or escalate models.
  */
 
+import { evidencePeriod, measuredModel, throughputScores, type CardDates } from "../../evals/evidence";
 import type { Env } from "../types";
 
 const TABLE_DDL = `
@@ -93,9 +94,8 @@ export async function getAgentQualityTrend(
   return row ?? { avg_score: 0, count: 0, pass_rate: 0 };
 }
 
-type ScorecardData = {
+type ScorecardData = CardDates & {
   window?: "experiment" | "per_run";
-  generated_at?: string;
   ab?: { axis?: "model" | "provider" | "prompt"; baseline?: string; candidate?: string };
   scorecard?: Record<string, Record<string, { n: number; pass_rate?: number; mean_score?: number }>>;
 };
@@ -124,7 +124,8 @@ async function selectScorecard(
       WHERE claim_type = 'ModelScorecard' AND agent_id = 'agent_eval_harness'
       ORDER BY created_at DESC LIMIT 10`,
   ).all<{ claim_data: string; created_at: string }>();
-  const freshH = Number(env.EXPERIMENT_FRESH_HOURS) || DEFAULT_EXPERIMENT_FRESH_HOURS;
+  const configured = Number(env.EXPERIMENT_FRESH_HOURS);
+  const freshH = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_EXPERIMENT_FRESH_HOURS;
   const now = Date.now();
   let production: ModelScores | undefined;
   for (const row of results ?? []) {
@@ -134,18 +135,21 @@ async function selectScorecard(
     } catch {
       continue;
     }
-    if (!data?.scorecard) continue;
-    const age = now - Date.parse(data.generated_at ?? row.created_at);
-    if (!Number.isFinite(age) || age < 0) continue;
+    if (!data?.scorecard || Array.isArray(data.scorecard)) continue;
+    if (!evidencePeriod(data, row.created_at, now, data.window === "experiment" ? freshH : 24)) continue;
     if (data.window === "experiment") {
       // A prompt variant or a candidate-only experiment cannot rank providers.
-      if (age > freshH * 3_600_000 || data.ab?.axis === "prompt") continue;
+      if (data.ab && data.ab.axis !== "provider" && data.ab.axis !== "model") continue;
       const scores = aggregate(data);
       if (Object.keys(scores).length < 2) continue;
-      if (data.ab && (!scores[data.ab.baseline ?? ""] || !scores[data.ab.candidate ?? ""])) continue;
+      if (data.ab) {
+        const { baseline, candidate } = data.ab;
+        if (!baseline || !candidate || baseline === candidate ||
+            !Object.hasOwn(scores, baseline) || !Object.hasOwn(scores, candidate)) continue;
+      }
       return { scores, provenance: "experiment" };
     }
-    if (!production && (data.window === undefined || data.window === "per_run") && age <= 24 * 3_600_000) {
+    if (!production && (data.window === undefined || data.window === "per_run")) {
       const scores = aggregate(data);
       if (Object.keys(scores).length > 0) production = scores;
     }
@@ -156,7 +160,7 @@ async function selectScorecard(
 function aggregate(data: ScorecardData): ModelScores {
   const out: ModelScores = {};
   for (const [bucket, evs] of Object.entries(data.scorecard ?? {})) {
-    if (!bucket.trim() || bucket.includes("|") || bucket === "workers-ai" || bucket.startsWith("@cf/") || bucket === "unknown") continue;
+    if (!measuredModel(bucket)) continue;
     if (!evs || typeof evs !== "object" || Array.isArray(evs)) continue;
     const cells = Object.values(evs);
     if (!cells.length || cells.some(c => !c || !Number.isSafeInteger(c.n) || c.n < 1)) continue;
@@ -208,11 +212,6 @@ export async function getModelQualityProvenance(
 // reduces to. Written by run-evals Phase 3 as a ScienceThroughput claim;
 // consumed by the Evolver (Phase C) to target the weakest dimension.
 
-type ThroughputData = {
-  generated_at?: string;
-  scorecard?: Record<string, { n: number; pass_rate: number; mean_score: number }>;
-};
-
 /**
  * Latest ScienceThroughput scorecard as evaluator → { score, n }, where
  * score is the mean_score (0..1) for that throughput dimension
@@ -224,16 +223,11 @@ export async function getScienceThroughputTrend(
 ): Promise<Record<string, { score: number; n: number }>> {
   try {
     const row = await env.LEDGER.prepare(
-      `SELECT claim_data FROM claims WHERE claim_type = 'ScienceThroughput'
+      `SELECT claim_data, created_at FROM claims
+        WHERE claim_type = 'ScienceThroughput' AND agent_id = 'agent_eval_harness'
         ORDER BY created_at DESC LIMIT 1`,
-    ).first<{ claim_data: string }>();
-    if (!row?.claim_data) return {};
-    const d = JSON.parse(row.claim_data) as ThroughputData;
-    const out: Record<string, { score: number; n: number }> = {};
-    for (const [name, c] of Object.entries(d.scorecard ?? {})) {
-      out[name] = { score: c.mean_score ?? c.pass_rate ?? 0, n: c.n ?? 0 };
-    }
-    return out;
+    ).first<{ claim_data: string; created_at: string }>();
+    return row ? throughputScores(row) : {};
   } catch {
     return {};
   }

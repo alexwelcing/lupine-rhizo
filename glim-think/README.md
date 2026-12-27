@@ -242,14 +242,13 @@ npm install
 npx wrangler dev
 ```
 
-Fast verification is intentionally split from the broad TypeScript graph:
-
-```bash
-npm run lint          # fast core graph + server syntax check
-npm run lint:app      # broader app graph, slower diagnostic tier
-npm run lint:profile  # writes target/lint-profile.json with timing evidence
-npm test
-```
+Run `npm test` after `npm ci`. It bundles the workspace, checks the Worker,
+browser client and their two test projects with the globals each uses,
+then runs every Vitest case once. `npm run lint:full` runs just the build and
+four strict type checks. `npm run lint:fast` checks the Worker application.
+`npm run test:bundle` starts the built Worker in local workerd with temporary
+D1, R2, KV, queue and Durable Object bindings. It intercepts outbound requests
+so these checks need no credentials or paid calls.
 
 ## Research outcomes
 

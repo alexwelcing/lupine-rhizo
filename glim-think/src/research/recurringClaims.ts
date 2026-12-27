@@ -1,4 +1,5 @@
 import type { ClaimRecord } from "../types";
+import type { ManifoldSelection } from "./observedManifoldMatrix";
 
 export type RecurringClaimType =
   | "ManifoldAnalysis"
@@ -59,13 +60,49 @@ export function canonicalRecurringClaimId(
 export function latestEvidenceRecordTimestamp(
   timestamps: Iterable<string | null | undefined>,
 ): string | null {
-  let latest: string | null = null;
-  for (const timestamp of timestamps) {
-    if (typeof timestamp === "string" && timestamp.length > 0 && (latest === null || timestamp > latest)) {
-      latest = timestamp;
-    }
+  // The ledger mixes SQLite UTC strings and ISO timestamps with offsets.
+  // Lexical ordering can promote an earlier observation (or malformed text).
+  let latest = -Infinity;
+  for (const raw of timestamps) {
+    if (!raw) continue;
+    const timestamp = raw.trim().replace(" ", "T");
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(timestamp)) continue;
+    const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp);
+    const time = Date.parse(!zoned && timestamp.includes("T") ? timestamp + "Z" : timestamp);
+    if (time > latest) latest = time;
   }
-  return latest;
+  return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
+}
+
+/**
+ * A fresh, deterministic abstention supersedes a previous computation. Keep
+ * its prior measurement for audit, but remove its current PR, matrix and links.
+ * An initial abstention never creates a claim. An infrastructure error does
+ * not establish that an existing measurement is invalid.
+ */
+export async function retireManifoldClaim(
+  ledger: Pick<D1Database, "prepare">,
+  dimensions: { element: string; family: string },
+  error: string,
+  selection?: ManifoldSelection,
+): Promise<void> {
+  const id = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
+  const now = new Date().toISOString();
+  const unavailable = {
+    ...dimensions, error, selection,
+    current_state: { canonical: false, dimensions, recomputed_at: now },
+  };
+  await ledger.prepare(
+    `UPDATE claims SET
+       claim_data = json_set(?2, '$.previous_success', json_object(
+         'claim_data', json(claim_data), 'evidence_ids', json(evidence_ids),
+         'confidence', confidence, 'description', description, 'timestamp', timestamp)),
+       evidence_ids = '[]', confidence = NULL, description = ?3, timestamp = ?4
+     WHERE claim_id = ?1 AND claim_type = 'ManifoldAnalysis'
+       AND CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.current_state.canonical') END = 1
+     RETURNING claim_id`,
+  ).bind(id, JSON.stringify(unavailable),
+    `No current manifold estimate for ${dimensions.element}/${dimensions.family} (${error})`, now).first();
 }
 
 export async function upsertRecurringClaim(
@@ -124,7 +161,7 @@ export async function listRecurringCurrentClaims(
 ): Promise<CurrentClaimRecord[]> {
   const where = [
     `claim_id LIKE 'current:%'`,
-    `json_extract(claim_data, '$.current_state.canonical') = 1`,
+    `CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.current_state.canonical') END = 1`,
   ];
   const bindings: unknown[] = [];
   if (filters.status) {

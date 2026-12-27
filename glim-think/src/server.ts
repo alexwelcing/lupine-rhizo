@@ -802,7 +802,7 @@ const baseHandler = {
       if (url.pathname === "/run" && request.method === "POST") {
         return await withPipelineSpan("research.pipeline.run", { "http.route": "/run", "pipeline.trigger": "http" }, async () => {
         const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
-        const element = typeof body.element === "string" ? body.element : null;
+        const element = typeof body.element === "string" && body.element !== "all" ? body.element : null;
         const analysisTypes = Array.isArray(body.analysis_types) ? body.analysis_types as string[] : ["manifold", "causal"];
         const excludeStyles = Array.isArray(body.exclude_styles) ? body.exclude_styles as string[] : [];
         const onlyStyles = Array.isArray(body.only_styles) ? body.only_styles as string[] : [];
@@ -1109,6 +1109,7 @@ ${narrative}
         let inserted = 0;
         let skippedExisting = 0;
         let rejected = 0;
+        const failed: string[] = [];
         for (const rawRecord of records) {
           const r = normalizeBenchmarkRecord(rawRecord);
           if (!r) {
@@ -1141,10 +1142,17 @@ ${narrative}
             if ((result.meta?.changes ?? 0) > 0) inserted++;
             else skippedExisting++;
           } catch (e) {
+            failed.push(r.recordId);
             console.error("Ingest error for record", r.recordId, e);
           }
         }
-        return Response.json({ ingested: inserted, skipped_existing: skippedExisting, rejected, total: records.length });
+        // Conflict-safe inserts make a partial batch safe to retry.
+        const summary = { ingested: inserted, skipped_existing: skippedExisting, rejected, total: records.length };
+        if (failed.length) {
+          return Response.json({ ...summary, error: "Record storage failed", failed: failed.length, failed_ids: failed },
+            { status: 503 });
+        }
+        return Response.json(summary);
       }
 
       // Diary narrative generation
@@ -3217,8 +3225,8 @@ function buildAnalysisArticlePrompt(results: Record<string, any>): string {
     lines += `- PR < 2 and below shuffled baseline: ${m.hyperRibbon ? "Yes" : "No"}\n`;
     if (m.noiseBaseline) lines += `- Shuffled PR 5th percentile: ${m.noiseBaseline.pr_p05}, p: ${m.noiseBaseline.p_value}\n`;
     lines += Array.isArray(m.principalDirection)
-      ? `- Legacy power-iteration direction estimate: [${m.principalDirection.join(", ")}]\n`
-      : "- Legacy power-iteration direction estimate: unavailable\n";
+      ? `- Leading covariance direction: [${m.principalDirection.join(", ")}]\n`
+      : "- Leading direction unavailable (no distinct leading mode)\n";
     lines += `- Mean Relative Errors: [${m.means.join(", ")}]\n\n`;
     if (m.matrix) lines += `- Complete element/model rows: ${m.matrix.complete_row_count}/${m.matrix.input_row_count}; excluded ${m.matrix.excluded_row_count}; missing cells ${m.matrix.missing_cell_count}\n`;
     lines += "This is sample covariance concentration, not evidence of physical universality or correction efficacy. Complete-case selection and unresolved model/reference compatibility limit interpretation.\n\n";

@@ -128,8 +128,8 @@ everything downstream:
   attributable to a real model×agent pair, not a guess.
 
 **Combo + Phase-2 evaluators.** The Node eval runner
-([`evals/run-evals.ts`](../evals/run-evals.ts)) reads the last hour of spans
-once and scores them in three phases.
+([`evals/run-evals.ts`](../evals/run-evals.ts)) reads the last completed UTC hour,
+deduplicates span IDs and scores them in three phases.
 
 - **Phase 1 — combo** ([`evals/combo-evaluators.ts`](../evals/combo-evaluators.ts)):
   domain spans get code-level validation (Simpson's-paradox sign,
@@ -237,7 +237,9 @@ pull request. The rails are non-negotiable and layered:
 - **Regression gate** — The hourly job and manual workflow read the two latest
   production `ModelScorecard` claims from `GET /claims`. Each job uses its
   own `EVAL_RUN_ID` to verify that the latest card came from this run. Only
-  LLM spans from the last hour enter the card, excluding the telemetry probe.
+  LLM spans from the last completed UTC hour enter the card, excluding the
+  telemetry probe. Duplicate or overlapping hours and a change of judge
+  return inconclusive. Each scorecard records its sample window and judge.
   The gate compares each shared model’s mean pass rate across identical
   evaluator sets. It skips A/B windows and model-by-agent breakdowns.
   A drop over `EVAL_REGRESSION_THRESHOLD` (default 0.10) exits 1. A measured

@@ -1,0 +1,58 @@
+/** Shared by the standalone eval job and Worker. Do not import Node libraries. */
+const HOUR = 3_600_000;
+
+export function completedHour(now = Date.now()) {
+  const end = Math.floor(now / HOUR) * HOUR;
+  return {
+    sample_start: new Date(end - HOUR).toISOString(),
+    sample_end: new Date(end).toISOString(),
+  };
+}
+
+export function measuredModel(id: string): boolean {
+  return !!id.trim() && !id.includes("|") &&
+    !/^(?:unknown$|workers-ai$|@cf\/)|(?:^|[/:])minimax(?:$|[-./:])/i.test(id.trim());
+}
+
+export interface CardDates {
+  generated_at?: unknown;
+  sample_start?: unknown;
+  sample_end?: unknown;
+  judge_model?: unknown;
+}
+
+function timestamp(value: unknown): number {
+  return typeof value === "string" ? Date.parse(value) : NaN;
+}
+
+/** Older hourly jobs used the preceding rolling hour. Never refresh a
+ * measurement by re-inserting the same record with a new timestamp. */
+export function evidencePeriod(data: CardDates, createdAt: string, now: number, maxHours = 24) {
+  const created = timestamp(createdAt);
+  const generated = data.generated_at === undefined ? created : timestamp(data.generated_at);
+  const legacy = data.sample_start === undefined && data.sample_end === undefined;
+  const start = legacy ? generated - HOUR : timestamp(data.sample_start);
+  const end = legacy ? generated : timestamp(data.sample_end);
+  if (!(created <= now && generated <= created && end <= generated &&
+        end >= now - maxHours * HOUR && end - start === HOUR)) return null;
+  if (data.judge_model !== undefined && (typeof data.judge_model !== "string" ||
+      !measuredModel(data.judge_model))) return null;
+  return { start, end, judge: data.judge_model };
+}
+
+export function throughputScores(row: { claim_data: string; created_at: string }) {
+  const data = JSON.parse(row.claim_data) as CardDates & {
+    window?: string;
+    scorecard?: Record<string, { n: number; mean_score?: number; pass_rate?: number }>;
+  };
+  const scores: Record<string, { score: number; n: number }> = {};
+  if (!data?.scorecard || Array.isArray(data.scorecard) ||
+      (data.window !== undefined && data.window !== "per_run") ||
+      !evidencePeriod(data, row.created_at, Date.now())) return scores;
+  for (const [name, cell] of Object.entries(data.scorecard)) {
+    const score = cell?.mean_score ?? cell?.pass_rate;
+    if (name.trim() && typeof score === "number" && score >= 0 && score <= 1 &&
+        Number.isSafeInteger(cell.n) && cell.n > 0) scores[name] = { score, n: cell.n };
+  }
+  return scores;
+}

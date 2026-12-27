@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildStubEnv, stubQueue, stubArtifacts } from "../testing/envStub";
 import { createSqliteD1 } from "../testing/sqliteD1";
 import { scheduled } from "../scheduled";
+import { evaluateHypothesis } from "../research/evaluate";
 import { consumeBatch, enqueueTask } from "../research/queue";
 import { checkAccess, isGatedRoute } from "../middleware/access";
 import type { Env } from "../types";
@@ -55,14 +56,33 @@ describe("weekly critiques", () => {
       ('b', 'obsolete score', 'AutoHypothesisEvaluation', '{"hypothesis_id":"h_property_split_Cu"}');
   `));
 
+  async function measure() {
+    for (let i = 0; i < 12; i++) {
+      for (const property of ["C11", "C12", "C44"]) {
+        db.raw.prepare(`INSERT INTO records (record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit)
+          VALUES (?, 'Cu', ?, 'EAM', 'eam', ?, 100, ?, 'GPa')`).run(i + property, "eam-" + i, property, 90 + i);
+      }
+    }
+    const result = await evaluateHypothesis(env, "h_property_split_Cu");
+    expect(result.verdict).toBe("measured");
+    synthesize.mockClear();
+    named.mockClear();
+  }
+
+  it("ignores invented metrics without source observations", async () => {
+    await trigger(monday);
+    expect(synthesize.mock.calls[0][0].prompt).not.toContain("1.234");
+  });
+
   it("uses a named Orchestrator, supplies real observations and stores a single clean reply", async () => {
+    await measure();
     await trigger(monday);
     await trigger(monday);
     expect(named).toHaveBeenCalledWith(env.ORCHESTRATOR, "critique-drain-c1");
     expect(synthesize).toHaveBeenCalledTimes(1);
     const call = synthesize.mock.calls[0][0];
     expect(call.provider).toBe("anthropic");
-    expect(call.prompt).toContain("1.234");
+    expect(call.prompt).toContain('"classical_n":12');
     expect(call.prompt).not.toContain("obsolete score");
     expect(row("SELECT * FROM critique_results")).toMatchObject({
       provider: "anthropic", status: "completed", response_md: "Draft reply", response_artifact_key: expect.stringMatching(/^critiques\/c1\/critique-drain-.+\.md$/), error: null,
@@ -101,12 +121,13 @@ describe("weekly critiques", () => {
   });
 
   it("does not supply an older measurement superseded by an abstention", async () => {
-    db.exec(`INSERT INTO claims (claim_id, claim_type, claim_data) VALUES
-      ('auto_eval_v1_h_property_split_Cu_insufficient','HypothesisEvaluationAbstention',
-        '{"hypothesis_id":"h_property_split_Cu","test_name":"axis_sensitivity","descriptive_only":true,"verdict":"insufficient_data","reason":"missing cells"}')`);
+    await measure();
+    db.exec("DELETE FROM records WHERE property='C44'");
+    await evaluateHypothesis(env, "h_property_split_Cu");
     await trigger(monday);
-    expect(synthesize.mock.calls[0][0].prompt).not.toContain("1.234");
-    expect(synthesize.mock.calls[0][0].prompt).toContain("missing cells");
+    const prompt = synthesize.mock.calls[0][0].prompt;
+    expect(prompt).not.toContain("classical_n");
+    expect(prompt).toContain("insufficient_complete_observations");
   });
 
   it.each([true, false])("checks for superseding manifold failures when a queue exists (%s)", async queued => {

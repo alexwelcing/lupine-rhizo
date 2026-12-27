@@ -40,6 +40,7 @@
  */
 
 import { config } from "dotenv";
+import { throughputScores } from "./evidence.js";
 import { readEvalClaims } from "./scorecards.js";
 // Invoked as `cd glim-think && npx tsx evals/evolver.ts` (cwd = glim-think/),
 // but also tolerate cwd = glim-think/evals/. Load whichever resolves.
@@ -473,16 +474,13 @@ async function fetchWeakestThroughput(): Promise<
   try {
     const [latest] = await readEvalClaims(workerUrl, "ScienceThroughput");
     if (!latest?.claim_data) return null;
-    const d = JSON.parse(latest.claim_data) as {
-      scorecard?: Record<string, { mean_score?: number; pass_rate?: number }>;
-    };
-    const entries = Object.entries(d.scorecard ?? {});
+    const entries = Object.entries(throughputScores(latest));
     if (entries.length === 0) return null;
     let weakest = entries[0][0];
     let weakestScore = Infinity;
     let sum = 0;
     for (const [k, v] of entries) {
-      const s = v.mean_score ?? v.pass_rate ?? 0;
+      const s = v.score;
       sum += s;
       if (s < weakestScore) {
         weakestScore = s;

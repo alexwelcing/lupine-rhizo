@@ -153,5 +153,7 @@ export function covarianceParticipationRatio(cov: readonly (readonly number[])[]
     for (let j = 0; j < dim; j++) frobeniusSquared += (cov[i][j] / scale) ** 2;
   }
   const pr = trace ** 2 / frobeniusSquared;
-  return trace > 0 && Number.isFinite(pr) && pr > 0 ? pr : null;
+  // Remove last-bit summation noise at exact rank boundaries (especially
+  // the strict PR < 2 comparison) before reporting or thresholding.
+  return trace > 0 && Number.isFinite(pr) && pr > 0 ? Number(pr.toPrecision(15)) : null;
 }
