@@ -132,7 +132,7 @@ describe("handleFeedRoute", () => {
         CREATE TABLE records (timestamp TEXT, element TEXT);
         CREATE TABLE pending_experiments (status TEXT);
         INSERT INTO cron_runs VALUES ('research-orchestrator', '${FIXED_NOW}', 'success');
-        INSERT INTO claims VALUES ('theorist+minimax-m2.7', '2026-05-11T10:30:00.000Z');
+        INSERT INTO claims VALUES ('theorist+old-model', '2026-05-11T10:30:00.000Z');
         INSERT INTO records VALUES ('${FIXED_NOW}', 'Cu');
         INSERT INTO pending_experiments VALUES ('pending'), ('completed'), ('pending');
       `);
@@ -146,10 +146,33 @@ describe("handleFeedRoute", () => {
       expect(batch.mock.calls[0][0]).toHaveLength(4);
       expect(ledger.readQueries()).toHaveLength(4);
 
+      ledger.exec(`INSERT INTO claims VALUES ('theorist+claude-test+literature-grounded', '${FIXED_NOW}')`);
+      expect(await swarm()).toMatchObject({ theorist: { status: "active", model: "claude-test" } });
+      ledger.exec("DELETE FROM claims WHERE agent_id LIKE 'theorist+claude-%'");
       ledger.exec("DROP TABLE records");
       expect(await swarm()).toMatchObject({ ...expected, manifold: { status: "idle" } });
     } finally {
       vi.useRealTimers();
+      ledger.close();
+    }
+  });
+
+  it("withholds legacy hypothesis confidence without masking unrelated claims", async () => {
+    const ledger = createSqliteD1();
+    const env = buildStubEnv({ LEDGER: ledger.db });
+    try {
+      ledger.exec(`
+        CREATE TABLE hypotheses (id, title, status, confidence, evidence_ids, agent_id, created_at, updated_at);
+        INSERT INTO hypotheses VALUES ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing',0.85,NULL,NULL,NULL,NULL);
+        CREATE TABLE claims (claim_id, agent_id, claim_type, claim_data, description, confidence, created_at);
+        INSERT INTO claims VALUES ('old','theorist+legacy','AutoHypothesisEvaluation','{}','legacy',0.85,'2026-06-02'),
+          ('other','simulator','Other','{}','other',0.6,'2026-06-01');
+      `);
+      const hypotheses = await handleFeedRoute(new Request("https://worker.dev/feed/hypotheses"), env);
+      expect(await hypotheses!.json()).toMatchObject([{ test_name: "elastic_spread", confidence: null }]);
+      const claims = await handleFeedRoute(new Request("https://worker.dev/feed/recent-claims"), env);
+      expect(await claims!.json()).toMatchObject([{ confidence: null, model: "legacy" }, { confidence: 0.6 }]);
+    } finally {
       ledger.close();
     }
   });

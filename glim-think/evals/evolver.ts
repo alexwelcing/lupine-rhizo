@@ -40,6 +40,7 @@
  */
 
 import { config } from "dotenv";
+import { readEvalClaims } from "./scorecards.js";
 // Invoked as `cd glim-think && npx tsx evals/evolver.ts` (cwd = glim-think/),
 // but also tolerate cwd = glim-think/evals/. Load whichever resolves.
 config({ path: ".dev.vars" });
@@ -458,8 +459,8 @@ interface Amendment {
 
 /**
  * Close the fitness loop: read the latest ScienceThroughput claim (the
- * hypothesis-lifecycle objective function, Phase B) via the worker's public
- * /feed/recent-claims, and return the WEAKEST scientific-throughput
+ * hypothesis-lifecycle objective function, Phase B) via the worker's
+ * /claims endpoint, and return the WEAKEST scientific-throughput
  * dimension. The Evolver then biases its synthesized patch toward
  * improving that dimension — so actuation optimizes resolved-science
  * throughput, not generic pass-rate. Returns null if unavailable (the
@@ -470,15 +471,7 @@ async function fetchWeakestThroughput(): Promise<
 > {
   const workerUrl = (process.env.WORKER_URL || DEFAULT_WORKER_URL).replace(/\/$/, "");
   try {
-    const res = await fetch(`${workerUrl}/feed/recent-claims`);
-    if (!res.ok) return null;
-    const body = (await res.json()) as
-      | Array<{ claim_type?: string; claim_data?: string; created_at?: string }>
-      | { claims?: Array<{ claim_type?: string; claim_data?: string; created_at?: string }> };
-    const rows = Array.isArray(body) ? body : body.claims ?? [];
-    const latest = rows
-      .filter((r) => r.claim_type === "ScienceThroughput" && r.claim_data)
-      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0];
+    const [latest] = await readEvalClaims(workerUrl, "ScienceThroughput");
     if (!latest?.claim_data) return null;
     const d = JSON.parse(latest.claim_data) as {
       scorecard?: Record<string, { mean_score?: number; pass_rate?: number }>;

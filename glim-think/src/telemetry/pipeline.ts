@@ -17,7 +17,6 @@ const COST_PER_1K: Record<string, number> = {
   "gemini": 0.0005,
   "workers-ai": 0.0,
   "zai": 0.001,
-  "minimax": 0.001,
   "huggingface": 0.001,
 };
 

@@ -2,7 +2,7 @@
 /**
  * Run the partner-vertical image gallery for the dichotomy round.
  *
- * Generates seven image-01 stills, each tied to a partner-facing slice
+ * Generates seven GPT Image stills, each tied to a partner-facing slice
  * of the element-intrinsic-vs-form-intrinsic alignment story, then
  * ingests each as a Claim of type 'PartnerVerticalIllustration' so
  * /feed/recent-claims surfaces them on /live with image_url set.
@@ -117,13 +117,13 @@ const GALLERY = [
   },
 ];
 
+const headers = { "Content-Type": "application/json", "X-Internal-Token": process.env.INTERNAL_TASK_TOKEN };
 async function generateOne(item) {
-  const storageKey = `claim-images/${item.slug}-${Date.now()}.png`;
   const url = new URL(`${WORKER}/admin/test-image`);
   url.searchParams.set("prompt", item.prompt);
   // /admin/test-image picks its own storageKey, so we instead call image generation
   // through a custom flow: post to /admin/test-image with prompt, capture r2_key.
-  const res = await fetch(url, { method: "POST" });
+  const res = await fetch(url, { method: "POST", headers, redirect: "error" });
   const json = await res.json();
   if (!json.ok) {
     return { ok: false, slug: item.slug, error: json.error };
@@ -133,6 +133,7 @@ async function generateOne(item) {
     slug: item.slug,
     title: item.title,
     description: item.description,
+    model: json.model,
     r2_key: json.r2_key,
     r2_url: json.r2_url,
     latency_ms: json.latency_ms,
@@ -142,7 +143,7 @@ async function generateOne(item) {
 async function ingestClaim(generated, claimNonce) {
   const claim = {
     claim_id: `partner_illustration_${generated.slug}_${claimNonce}`,
-    agent_id: "theorist+minimax-image-01",
+    agent_id: `theorist+${generated.model}`,
     claim_type: "PartnerVerticalIllustration",
     description: `${generated.title} — ${generated.description}`,
     confidence: 0.85,
@@ -152,7 +153,7 @@ async function ingestClaim(generated, claimNonce) {
       narrative: generated.description,
       image_key: generated.r2_key,
       r2_url: generated.r2_url,
-      generated_by: "minimax-image-01",
+      generated_by: generated.model,
       generation_latency_ms: generated.latency_ms,
     },
     evidence_ids: [],
@@ -160,13 +161,14 @@ async function ingestClaim(generated, claimNonce) {
   };
   const res = await fetch(`${WORKER}/claims/ingest`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers, redirect: "error",
     body: JSON.stringify({ claims: [claim] }),
   });
   return res.json();
 }
 
 async function main() {
+  if (!process.env.INTERNAL_TASK_TOKEN) throw new Error("INTERNAL_TASK_TOKEN required");
   const nonce = Date.now();
   const results = await Promise.all(GALLERY.map((g) => generateOne(g)));
   const ok = results.filter((r) => r.ok);

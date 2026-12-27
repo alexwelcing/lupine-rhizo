@@ -6,25 +6,27 @@
  * scores them with LLM-as-a-judge across multiple dimensions, and
  * pushes annotations back.
  *
- * Two-phase evaluation:
+ * Three-phase evaluation:
  *   Phase 1: Combo evaluators (code validation + LLM judgment) for
  *            domain-specific spans (Causal, Manifold, DBand, etc.)
  *   Phase 2: Generic LLM evaluators (completeness, hallucination,
- *            reasoning) for all LLM spans
+ *            reasoning) for production LLM spans
+ *   Phase 3: Hypothesis lifecycle throughput
  *
  * Usage:
  *   PHOENIX_API_KEY=xxx OPENAI_API_KEY=xxx PHOENIX_PROJECT_NAME=glim-think npx tsx run-evals.ts
  */
 
 import { config } from "dotenv";
+import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
 import { createClassificationEvaluator } from "@arizeai/phoenix-evals";
 import { openai } from "@ai-sdk/openai";
 import { COMBO_EVALUATORS } from "./combo-evaluators.js";
 import { THROUGHPUT_EVALUATORS } from "./throughput-evaluators.js";
-import { fetchSpans } from "./spans.js";
+import { fetchSpans, type LLMSpan as EvalSpan } from "./spans.js";
 import { classifySpan, extractIO, extractLLMMeta } from "./openinference.js";
-import { fetchProjectSpans, logAnnotations, type SpanAnnotation } from "./phoenixRest.js";
+import { logAnnotations, type SpanAnnotation } from "./phoenixRest.js";
 
 const PROJECT_NAME = process.env.PHOENIX_PROJECT_NAME ?? "glim-think";
 
@@ -119,18 +121,13 @@ interface LLMSpan {
   agent: string;
 }
 
-async function fetchLLMSpans(limit = 500): Promise<LLMSpan[]> {
-  const spans = await fetchProjectSpans({ max: limit });
+function productionLLMSpans(spans: EvalSpan[]): LLMSpan[] {
   const results: LLMSpan[] = [];
   for (const s of spans) {
-    // Phoenix normalizes openinference.span.kind into span_kind.
-    const attrs: Record<string, unknown> = { ...s.attributes };
-    if (s.span_kind && s.span_kind !== "UNKNOWN") {
-      attrs["openinference.span.kind"] = s.span_kind;
-    }
+    const attrs = s.attributes;
     if (classifySpan(s.name, attrs) !== "llm") continue;
     const { input, output } = extractIO(attrs);
-    const spanId = s.span_id || s.id;
+    const spanId = s.id;
     if (!input || !output || !spanId) continue;
     const { model } = extractLLMMeta(attrs);
     // Attribution. The live path is the AI-SDK (`ai.generateText`), which
@@ -147,6 +144,8 @@ async function fetchLLMSpans(limit = 500): Promise<LLMSpan[]> {
       attrs["ai.telemetry.functionId"] ??
       "unknown",
     );
+    // Exclude synthetic telemetry probes from production scores.
+    if (agent === "models.health-check" || attrs["ai.telemetry.functionId"] === "models.health-check") continue;
     results.push({
       spanId, input, output,
       model: model ?? "unknown",
@@ -253,9 +252,9 @@ async function emitModelScorecard() {
   }
   const now = new Date().toISOString();
   const claim = {
-    claim_id: `model_scorecard_${Date.now()}`,
+    claim_id: `model_scorecard_${process.env.EVAL_RUN_ID || Date.now()}`,
     agent_id: "agent_eval_harness",
-    claim_type: "ModelScorecard",
+    claim_type: "ModelScorecard" as const,
     claim_data: JSON.stringify({ window: "per_run", generated_at: now, scorecard: table }),
     evidence_ids: "[]",
     confidence: 0.9,
@@ -263,30 +262,14 @@ async function emitModelScorecard() {
     description: `Model performance scorecard — ${models.length} models × ${evaluators.length} evaluators (completeness/hallucination/reasoning), attributed from LLM span annotations.`,
     created_at: now,
   };
-  try {
-    const r = await fetch(`${worker}/claims/ingest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Internal-Token": token },
-      body: JSON.stringify({ claims: [claim] }),
-    });
-    console.log(`[evals] ModelScorecard persisted: HTTP ${r.status}`);
-  } catch (e) {
-    console.warn(`[evals] ModelScorecard persist failed: ${String(e)}`);
-  }
+  await persistEvalClaim(worker, token, claim);
+  console.log("[evals] ModelScorecard persisted.");
 }
 
 // ─── Phase 1: Combo evaluators ───
 
-async function runComboEvaluators() {
+async function runComboEvaluators(comboSpans: EvalSpan[]) {
   console.log("[evals] Phase 1: Running combo evaluators (code + LLM)...");
-
-  let comboSpans: Awaited<ReturnType<typeof fetchSpans>>;
-  try {
-    comboSpans = await fetchSpans(500);
-  } catch (e) {
-    console.warn(`[evals] Combo span fetch failed (skipping Phase 1): ${(e as Error).message}`);
-    return { scored: 0, results: [] as Array<{ spanId: string; annotations: Record<string, string | number> }> };
-  }
 
   const domainSpans = comboSpans.filter(
     s =>
@@ -357,18 +340,13 @@ async function runComboEvaluators() {
 // Scores the HYPOTHESIS LIFECYCLE (hypothesis.* spans), not per-output
 // rigor — so the scorecard's fitness function becomes resolved-science
 // throughput. Emits a ScienceThroughput claim the loop can steer on.
-async function runThroughputEvaluators() {
+async function runThroughputEvaluators(allSpans: EvalSpan[]) {
   console.log("[evals] Phase 3: Running scientific-throughput evaluators...");
 
-  let allSpans: Awaited<ReturnType<typeof fetchSpans>>;
-  try {
-    allSpans = await fetchSpans(500);
-  } catch (e) {
-    console.warn(`[evals] Phase 3 span fetch failed (skipping): ${(e as Error).message}`);
-    return { scored: 0 };
-  }
-
-  const lifecycleSpans = allSpans.filter((s) => s.name.startsWith("hypothesis."));
+  const lifecycleSpans = allSpans.filter(s =>
+    s.name.startsWith("hypothesis.") && s.attributes["hypothesis.stage"] &&
+    s.attributes["hypothesis.test_name"] !== "unregistered"
+  );
   console.log(`[evals] Found ${lifecycleSpans.length} hypothesis-lifecycle spans`);
 
   const annotations: SpanAnnotation[] = [];
@@ -432,7 +410,7 @@ async function runThroughputEvaluators() {
   const claim = {
     claim_id: `science_throughput_${Date.now()}`,
     agent_id: "agent_eval_harness",
-    claim_type: "ScienceThroughput",
+    claim_type: "ScienceThroughput" as const,
     claim_data: JSON.stringify({ window: "per_run", generated_at: now, scorecard }),
     evidence_ids: "[]",
     confidence: 0.9,
@@ -440,16 +418,8 @@ async function runThroughputEvaluators() {
     description: `Scientific-throughput scorecard — ${lifecycleSpans.length} hypothesis-lifecycle spans × ${Object.keys(scorecard).length} evaluators (falsifiability/discriminative_power/resolution_latency/refutation_health/information_gain).`,
     created_at: now,
   };
-  try {
-    const r = await fetch(`${worker}/claims/ingest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Internal-Token": token },
-      body: JSON.stringify({ claims: [claim] }),
-    });
-    console.log(`[evals] ScienceThroughput persisted: HTTP ${r.status}`);
-  } catch (e) {
-    console.warn(`[evals] ScienceThroughput persist failed: ${String(e)}`);
-  }
+  await persistEvalClaim(worker, token, claim);
+  console.log("[evals] ScienceThroughput persisted.");
   return { scored: annotations.length };
 }
 
@@ -458,12 +428,17 @@ async function runThroughputEvaluators() {
 async function main() {
   console.log(`[evals] Fetching spans from Phoenix project: ${PROJECT_NAME}`);
 
+  // Use the same hourly window for all phases. A quiet hour must not turn
+  // old spans into a fresh ModelScorecard or ScienceThroughput claim.
+  const since = new Date(Date.now() - 3_600_000).toISOString();
+  const hourlySpans = await fetchSpans(500, since);
+
   // Phase 1: Combo evaluators (domain-specific)
-  const combo = await runComboEvaluators();
+  const combo = await runComboEvaluators(hourlySpans);
 
   // Phase 2: Generic LLM evaluators
   console.log("[evals] Phase 2: Running generic LLM evaluators...");
-  const spans = await fetchLLMSpans(500);
+  const spans = productionLLMSpans(hourlySpans);
   console.log(`[evals] Found ${spans.length} LLM spans to evaluate`);
 
   if (spans.length === 0) {
@@ -477,7 +452,7 @@ async function main() {
   }
 
   // Phase 3: Scientific-throughput (hypothesis lifecycle — the keystone)
-  const throughput = await runThroughputEvaluators();
+  const throughput = await runThroughputEvaluators(hourlySpans);
 
   console.log(
     `[evals] All evaluations complete. Combo: ${combo.scored}, ` +

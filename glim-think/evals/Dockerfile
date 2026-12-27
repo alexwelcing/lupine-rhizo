@@ -16,6 +16,5 @@ RUN rm -rf node_modules \
  && sed -i 's/\r$//' cloud-run-entry.sh \
  && chmod +x cloud-run-entry.sh
 
-# Cloud Run Jobs treat exit 0 as success. The entrypoint mirrors the GH
-# workflow's continue-on-error posture for informational steps.
+# The entrypoint propagates the regression gate exit code to Cloud Run.
 ENTRYPOINT ["./cloud-run-entry.sh"]

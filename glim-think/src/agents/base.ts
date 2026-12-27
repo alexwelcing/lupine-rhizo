@@ -18,7 +18,7 @@ import type { TurnConfig } from "@cloudflare/think";
 import { generateText, type LanguageModel, type ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
-import { recordMiniMaxSpend, miniMaxModel, hasMiniMaxBudget, selectDeepRoute, fastModel } from "./models";
+import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
 import { PhoenixApi } from "../phoenix/api";
 import { runHeuristics } from "../evals/heuristics";
@@ -50,7 +50,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
   }
 
   /**
-   * Deep specialists use the same eval-aware, budget-checked selector for
+   * Deep specialists use the same eval-aware selector for
    * synthesis and interactive Think turns. The synchronous getModel() is
    * only the initial fallback before the asynchronous turn hook resolves.
    */
@@ -281,22 +281,18 @@ export abstract class GlimThinkAgent extends Think<Env> {
    * consumer (DO methods are auto-exposed via stub since
    * compatibility_date >= 2024-04-03).
    *
-   * Routes through this.getModel() so subclasses inherit MiniMax-M2.7
-   * (Theorist/Causal/Orchestrator) or Workers AI (Manifold/Experiment/
-   * Literaturist) automatically. The wrapped model also runs through
-   * spendMiddleware so /budget ticks on each call.
-   *
-   * MiniMax now runs over the Anthropic Messages API, so thinking arrives as a
-   * structured field rather than an inline <think> prefix: `text` is the clean
-   * answer; `text_with_reasoning` carries the reasoning chain when present.
+   * Deep agents resolve their route once, including for any quality retry.
    */
   async synthesize(opts: {
+    provider?: "anthropic" | "openai";
     systemPrompt?: string;
     prompt: string;
     maxOutputTokens?: number;
   }): Promise<{
     text: string;
     text_with_reasoning: string;
+    provider?: string;
+    modelId?: string;
     usage?: {
       inputTokens?: number;
       outputTokens?: number;
@@ -311,38 +307,17 @@ export abstract class GlimThinkAgent extends Think<Env> {
       span.setAttribute("agent.class", this.constructor.name);
       const start = Date.now();
       try {
-        // ─── Eval-aware model escalation ───
-        // If this agent's recent pass rate is poor, escalate to MiniMax
-        // (if budget allows) or boost token budget for deeper reasoning.
-        let model: LanguageModel = this.getModel();
-        let spendProvider: string | null = null;
-        if (this.deepTier) {
-          // Eval-aware multi-provider deep tier (replaces MiniMax-only
-          // selectModel('deep')). Scorecard-steered; span carries the
-          // resolved provider/model so the model×agent scorecard is real.
-          const route = await selectDeepRoute(this.env);
-          model = route.model;
-          spendProvider = route.provider;
-          span.setAttribute("llm.provider", route.provider);
-          span.setAttribute("llm.model", route.modelId);
-        }
+        let route = this.deepTier ? await selectDeepRoute(this.env, { force: opts.provider }) : undefined;
         let maxOutputTokens = opts.maxOutputTokens ?? 768;
         try {
           const trend = await getAgentQualityTrend(this.env, this.constructor.name, 1);
           if (trend.count >= 3 && trend.pass_rate < 0.6) {
-            if (await hasMiniMaxBudget(this.env)) {
-              console.log(
-                `[agent] ${this.constructor.name} pass rate ${(trend.pass_rate * 100).toFixed(1)}% — escalating to MiniMax`
-              );
-              model = miniMaxModel(this.env);
-              spendProvider = "minimax";
+            if (!route && (this.env.ANTHROPIC_API_KEY?.trim() || this.env.OPENAI_API_KEY?.trim())) {
+              route = await selectDeepRoute(this.env);
               span.setAttribute("agent.escalated", true);
               span.setAttribute("agent.escalation_reason", "low_pass_rate");
             } else {
-              maxOutputTokens = Math.min(Math.round(maxOutputTokens * 1.5), 2048);
-              console.log(
-                `[agent] ${this.constructor.name} pass rate ${(trend.pass_rate * 100).toFixed(1)}% — boosting tokens to ${maxOutputTokens}`
-              );
+              maxOutputTokens = Math.max(maxOutputTokens, Math.min(Math.round(maxOutputTokens * 1.5), 2048));
               span.setAttribute("agent.boosted_tokens", true);
             }
           }
@@ -350,6 +325,11 @@ export abstract class GlimThinkAgent extends Think<Env> {
           console.warn(`[agent] quality trend lookup failed for ${this.constructor.name}:`, e);
         }
 
+        const model: LanguageModel = route?.model ?? this.getModel();
+        if (route) {
+          span.setAttribute("llm.provider", route.provider);
+          span.setAttribute("llm.model", route.modelId);
+        }
         const result = await generateText({
           model,
           system: opts.systemPrompt ?? this.getSystemPrompt(),
@@ -366,26 +346,6 @@ export abstract class GlimThinkAgent extends Think<Env> {
         const reasoningText = (result.reasoningText ?? "").trim();
         const raw = reasoningText ? `<think>${reasoningText}</think>\n${cleaned}` : cleaned;
 
-        // Direct spend recording — the spendMiddleware closure from
-        // selectModel() doesn't fire in DO context (silent KV write failure
-        // we haven't diagnosed yet). Recording here from the DO ensures
-        // /budget reflects every cron-driven agent invocation. Once the
-        // middleware bug is fixed in Fix A, this becomes a no-op double-
-        // count which we can drop.
-        const usage = result.usage as {
-          inputTokens?: number;
-          outputTokens?: number;
-          reasoningTokens?: number;
-          totalTokens?: number;
-        } | undefined;
-        const totalTokens =
-          (usage?.inputTokens ?? 0) +
-          (usage?.outputTokens ?? 0) +
-          (usage?.reasoningTokens ?? 0);
-        if (totalTokens > 0 && spendProvider === "minimax") {
-          await recordMiniMaxSpend(this.env, totalTokens);
-        }
-
         // ─── Self-evaluation + feedback loop ───
         const activeSpan = trace.getActiveSpan();
         const traceId = activeSpan?.spanContext().traceId;
@@ -400,12 +360,10 @@ export abstract class GlimThinkAgent extends Think<Env> {
 
           // Push eval annotation to Phoenix
           try {
-            const phoenix = new PhoenixApi(
-              this.env.PHOENIX_COLLECTOR_ENDPOINT ?? "",
-              this.env.PHOENIX_API_KEY ?? "",
-              "glim-think"
-            );
-            await phoenix.annotateTraces([{
+            const endpoint = this.env.PHOENIX_COLLECTOR_ENDPOINT?.trim();
+            const key = this.env.PHOENIX_API_KEY?.trim();
+            const phoenix = endpoint && key ? new PhoenixApi(endpoint, key, "glim-think") : undefined;
+            await phoenix?.annotateTraces([{
               trace_id: traceId,
               name: "self-eval.completeness",
               annotator_kind: "CODE",
@@ -417,8 +375,9 @@ export abstract class GlimThinkAgent extends Think<Env> {
               identifier: `self-eval-${traceId}`,
             }]);
 
-            // Retry on low quality
-            if (evalResult.score < 0.5) {
+            // A pinned critique may correctly report missing evidence. Never
+            // retry it just to meet the generic numerical completeness heuristic.
+            if (phoenix && !opts.provider && evalResult.score < 0.5) {
               action = "retried";
               const retryResult = await generateText({
                 model,
@@ -479,6 +438,8 @@ export abstract class GlimThinkAgent extends Think<Env> {
         span.setStatus({ code: SpanStatusCode.OK });
         return {
           text: finalText,
+          provider: route?.provider,
+          modelId: route?.modelId,
           text_with_reasoning: finalRaw,
           usage: result.usage,
           finish_reason: result.finishReason,

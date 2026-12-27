@@ -18,6 +18,9 @@ jobs:
       contents: 'read'
 
     steps:
+      - name: Record deployment start
+        run: echo "JOB_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Checkout Code
         uses: actions/checkout@v4
 
@@ -54,7 +57,7 @@ jobs:
         timeout-minutes: 6
         run: |
           npm test
-          node --test scripts/prepare-public-activity-import.test.mjs scripts/public-activity-archive-migration.test.mjs
+          node --test scripts/prepare-public-activity-import.test.mjs scripts/public-activity-archive-migration.test.mjs scripts/report-ops.test.mjs
           node --test scripts/durable-session-control-migration.test.mjs
 
       # Compile src/registry/prompts/*.md → prompts.gen.ts so Evolver-committed
@@ -107,6 +110,14 @@ jobs:
           workingDirectory: glim-think
           command: d1 execute glim-ledger --remote --file migrations/0025_durable_session_control.sql
 
+      - name: Create critique attempt ledger and outcome view
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: glim-think
+          command: d1 execute glim-ledger --remote --file migrations/0026_critique_outcomes.sql
+
       - name: Verify public activity archive before deployment
         working-directory: glim-think
         env:
@@ -126,7 +137,20 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: glim-think
-          command: deploy
+          command: deploy --var COMMIT_SHA:${{ github.sha }}
+
+      - name: Verify live revision before publishing activity
+        env:
+          WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 10 "$WORKER_URL/health" | jq -e --arg sha "$GITHUB_SHA" '.commit_sha == $sha'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Worker did not serve the deployed revision"
+          exit 1
 
       - name: Publish reviewed public activity records
         uses: cloudflare/wrangler-action@v3
@@ -138,7 +162,10 @@ jobs:
 
       - name: Report deploy status
         if: always()
-        run: |
-          curl -X POST https://glim-think-v1.aw-ab5.workers.dev/ops/report \
-            -H "Content-Type: application/json" \
-            -d "{\"repo\":\"$GITHUB_REPOSITORY\",\"workflow\":\"$GITHUB_WORKFLOW\",\"run_id\":\"$GITHUB_RUN_ID\",\"status\":\"${{ job.status }}\",\"commit_sha\":\"$GITHUB_SHA\",\"branch\":\"$GITHUB_REF_NAME\",\"service\":\"glim-think\",\"run_url\":\"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+        env:
+          WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          JOB_STATUS: ${{ job.status }}
+        run: node glim-think/scripts/report-ops.mjs glim-think

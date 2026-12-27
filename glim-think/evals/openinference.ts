@@ -29,7 +29,7 @@ const DOMAIN_NAME_PATTERNS = [
   "Experiment",
 ] as const;
 
-const DOMAIN_NAME_PREFIXES = ["queue.task"] as const;
+const DOMAIN_NAME_PREFIXES = ["queue.task", "hypothesis."] as const;
 const DOMAIN_NAME_CONTAINS = ["gateway.complete"] as const;
 
 /** Legacy LLM span name fragments, for spans recorded before projection. */

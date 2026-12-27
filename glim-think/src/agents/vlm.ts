@@ -1,11 +1,6 @@
 /**
  * Vision-Language reasoning via Cloudflare Workers AI.
  *
- * MiniMax doesn't expose a VLM on the Max plan's sk-cp- proxy key
- * (probed extensively — every MiniMax-VL-* / MiniMax-Vision / -VL-Pro
- * returns "unknown model"). The coding-plan-vlm line in the dashboard
- * is for MiniMax's internal coding-assistant tooling, not API-callable.
- *
  * Workers AI offers @cf/meta/llama-3.2-11b-vision-instruct for free
  * (zero egress, ~hundred-ms latency). Capable enough for figure
  * explanation on /research.

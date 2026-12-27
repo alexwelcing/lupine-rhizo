@@ -34,7 +34,6 @@ Failed provider calls must remain visible to the operator.
 | --- | --- | --- |
 | `workers-flash` | `@cf/zai-org/glm-5.3-flash` | New interactive fast profile, low reasoning effort |
 | `workers-deep` | `@cf/moonshotai/kimi-k2.6` | Cloudflare deep profile |
-| `minimax` | `MiniMax-M3` | Existing MiniMax deep route and budget |
 | `zai` | `glm-5.3` | Z.ai deep route |
 | `openai` | `gpt-6.1-sol` | OpenAI Responses API |
 | `anthropic` | `claude-sonnet-5-5` | Anthropic Messages API |
@@ -43,21 +42,20 @@ Failed provider calls must remain visible to the operator.
 | `clef` | `@cf/cloudflare/clef-flash` | Typed routing decisions, not a chat profile |
 
 Provider model overrides remain supported: `WORKERS_AI_MODEL`,
-`WORKERS_AI_DEEP_MODEL`, `MINIMAX_MODEL`, `ZAI_MODEL`, `OPENAI_MODEL`,
+`WORKERS_AI_DEEP_MODEL`, `ZAI_MODEL`, `OPENAI_MODEL`,
 `ANTHROPIC_MODEL`, and `GOOGLE_MODEL`. `DEEP_PROVIDER` optionally selects a
-configured provider. Without a preference, deep routing continues to consult
-the model scorecard. The interactive deep-agent hook now uses that same
-asynchronous selector as synthesis, including the MiniMax budget check.
-An exhausted budget can cause a fallback for automatic deep-agent selection.
-An explicit workspace choice fails visibly rather than silently changing models.
+configured provider. Automatic routing prefers the configured Claude and GPT
+models, using the model scorecard when enough samples are available. An
+explicit workspace choice or experiment pin fails visibly if unavailable.
+Weekly critiques use Claude by default and GPT if only OpenAI is configured
+or `DEEP_PROVIDER=openai`. The selected model appears in the critique result.
 
 Model descriptions and current IDs were checked against the official
 [Cloudflare catalog](https://developers.cloudflare.com/workers-ai/models/),
 [OpenAI model guide](https://developers.openai.com/api/docs/guides/latest-model),
 [Anthropic catalog](https://platform.claude.com/docs/en/models/overview),
-[Google catalog](https://ai.google.dev/gemini-api/docs/models),
-[Z.ai guide](https://docs.z.ai/guides/llm/glm-5.3), and
-[MiniMax guide](https://platform.minimax.io/docs/guides/text-generation).
+[Google catalog](https://ai.google.dev/gemini-api/docs/models), and
+[Z.ai guide](https://docs.z.ai/guides/llm/glm-5.3).
 Account availability and performance on Lupine tasks still require validation.
 
 ## Clef as a request planner

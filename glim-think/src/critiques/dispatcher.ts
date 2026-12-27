@@ -28,13 +28,16 @@ export async function respondToCritique(
   id: string,
   response_md: string,
   agent_id?: string,
+  runId?: string,
 ): Promise<RespondResult> {
   if (!id) throw new Error("respondToCritique: missing critique id");
   if (!response_md || !response_md.trim()) {
     throw new Error("respondToCritique: response_md is required");
   }
 
-  const artifactKey = artifactKeyFor(id);
+  // A concurrent operator response owns the canonical manual key. Scheduled
+  // drafts use their own object and only publish while they own the claim.
+  const artifactKey = runId ? `${R2_PREFIX}${id}/${runId}.md` : artifactKeyFor(id);
   const completedAt = new Date().toISOString();
 
   // 1. Write artifact to R2 first (so D1 always points at a real object).
@@ -54,14 +57,18 @@ export async function respondToCritique(
            response_md = ?1,
            response_artifact_key = ?2,
            completed_at = ?3
-     WHERE id = ?4`,
+     WHERE id = ?4
+       AND (?5 IS NULL OR (status = 'in_progress' AND EXISTS (
+         SELECT 1 FROM critique_attempts WHERE critique_id=?4 AND run_id=?5 AND error IS NULL
+       )))`,
   )
-    .bind(response_md, artifactKey, completedAt, id)
+    .bind(response_md, artifactKey, completedAt, id, runId ?? null)
     .run();
 
-  // If no row was updated, the id didn't exist — caller should 404.
+  // A manual resolution may have superseded the draft.
   const changes = (update.meta as { changes?: number } | undefined)?.changes ?? 0;
   if (changes === 0) {
+    if (runId) await env.ARTIFACTS.delete(artifactKey);
     return { critique: null, artifactKey };
   }
 

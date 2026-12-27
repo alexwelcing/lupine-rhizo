@@ -77,10 +77,12 @@ jobs:
           REGION: ${{ secrets.GCP_REGION }}
         run: |
           set -euo pipefail
+          # A regression or missing scorecard must remain visible. An immediate
+          # retry would compare the same spans to themselves and could pass.
           gcloud run jobs deploy "$JOB_NAME" \
             --source glim-think/evals \
             --project="$PROJECT" --region="$REGION" \
-            --tasks=1 --max-retries=1 --task-timeout=900 --memory=1Gi \
+            --tasks=1 --max-retries=0 --task-timeout=900 --memory=1Gi \
             --set-secrets=PHOENIX_API_KEY=PHOENIX_API_KEY:latest,PHOENIX_COLLECTOR_ENDPOINT=PHOENIX_COLLECTOR_ENDPOINT:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest \
             --set-env-vars=PHOENIX_PROJECT_NAME=glim-think,WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10
 

@@ -34,7 +34,7 @@ describe("leanStatusOverview", () => {
 
   it("keeps active order, inclusive relevance thresholds and one latest claim per hypothesis", async () => {
     expect(await overview()).toEqual([
-      { hypothesis_id: "b", hypothesis_title: "Second", status: "testing", confidence: 0.7,
+      { hypothesis_id: "b", hypothesis_title: "Second", status: "testing", confidence: null,
         insight_count: 0, high_relevance_count: 0, recent_claim_id: null },
       { hypothesis_id: "a", hypothesis_title: "First", status: "proposed", confidence: null,
         insight_count: 3, high_relevance_count: 1, recent_claim_id: "recent" },

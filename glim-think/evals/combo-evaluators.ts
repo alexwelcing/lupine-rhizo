@@ -252,23 +252,28 @@ export async function evalManifoldQuality(span: SpanInput): Promise<ComboEvalRes
   const data = parseOutput(span.attributes["output.value"]);
   if (!data) return null;
 
+  // Failed runs and legacy scalar caches have no comparable spectrum. Avoid
+  // rewarding empty arrays or spending a judge call on an abstention.
+  if (data.ok !== true) return null;
   const checks: string[] = [];
   let codeScore = 0;
 
-  const eigenvalues = (data.eigenvalues as number[] | undefined) ?? [];
-  const pr = Number(data.pr ?? 0);
-  const logR2 = Number(data.log_spacing_r2 ?? 0);
+  const eigenvalues = data.eigenvalues;
+  const pr = Number(data.pr);
+  const logR2 = Number(data.log_spacing_r2);
   const hyperRibbon = Boolean(data.hyper_ribbon);
-  const potCount = Number(data.potential_count ?? 0);
-  const propCount = Number(data.property_count ?? 0);
+  const potCount = Number(data.potential_count);
+  const propCount = Number(data.property_count);
+  const noise = data.noise_baseline as { pr_p05?: number; p_value?: number } | undefined;
+  if (!Array.isArray(eigenvalues) || !eigenvalues.length || !eigenvalues.every(Number.isFinite)
+      || !Number.isFinite(noise?.pr_p05) || !Number.isFinite(noise?.p_value)) return null;
 
-  // Check 1: all eigenvalues positive (covariance matrix PSD)
-  const allPositive = eigenvalues.every(v => v > 0);
-  if (allPositive) {
+  // Check 1: zero modes are allowed for a rank-deficient covariance.
+  if (eigenvalues.length === propCount && eigenvalues[0] > 0 && eigenvalues.every(v => v >= 0)) {
     codeScore += 0.2;
-    checks.push("eigenvalues_positive");
+    checks.push("spectrum_psd");
   } else {
-    checks.push("non_positive_eigenvalue");
+    checks.push("invalid_spectrum");
   }
 
   // Check 2: eigenvalues sorted descending
@@ -290,7 +295,7 @@ export async function evalManifoldQuality(span: SpanInput): Promise<ComboEvalRes
   }
 
   // Check 4: sufficient data for covariance
-  if (potCount >= 3 && propCount >= 3) {
+  if (potCount >= 12 && propCount === 3) {
     codeScore += 0.2;
     checks.push("data_sufficient");
   } else {
@@ -313,8 +318,10 @@ Results:
 - Eigenvalues: [${eigenvalues.map(v => v.toFixed(4)).join(", ")}]
 - Participation Ratio: ${pr.toFixed(3)}
 - Log-spacing R²: ${logR2.toFixed(3)}
-- Hyper-ribbon detected: ${hyperRibbon ? "yes" : "no"}
-- Data size: ${potCount} potentials × ${propCount} properties
+- Independent-column shuffle baseline: PR fifth percentile ${noise?.pr_p05}, lower-tail p ${noise?.p_value}
+- Descriptive flag (PR < 2, below fifth percentile, p <= 0.05): ${hyperRibbon ? "yes" : "no"}
+- Data size: ${potCount} complete element/model rows × ${propCount} properties
+- Physical coupling remains uncontrolled. This screen cannot establish universality.
 
 Score the quality of this manifold analysis (0.0–1.0). Consider:
 1. Does the PR correctly indicate dimensionality given the eigenvalue spectrum?
@@ -465,7 +472,8 @@ export async function evalJsonSchemaValidity(span: SpanInput): Promise<ComboEval
       checks.push(`missing_fields:${missing.join(",")}`);
     }
   } else if (span.name.includes("Manifold.runAnalysis")) {
-    const required = ["ok", "pr", "eigenvalues"];
+    const required = parsed.ok === false
+      ? ["ok", "error"] : ["ok", "pr", "eigenvalues", "matrix", "noise_baseline"];
     const missing = required.filter(k => !(k in parsed));
     if (missing.length === 0) {
       codeScore += 0.35;

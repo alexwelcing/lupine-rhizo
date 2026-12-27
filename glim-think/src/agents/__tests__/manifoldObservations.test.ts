@@ -12,7 +12,10 @@ vi.mock("../../research/recurringClaims", async importOriginal => ({
 
 function recordsFor(label: string, e11: number, e12?: number, element = "Cu") {
   const values = [{ property: "C11", reference: 200, predicted: 200 * (1 + e11) }];
-  if (e12 !== undefined) values.push({ property: "C12", reference: 100, predicted: 100 * (1 + e12) });
+  if (e12 !== undefined) values.push(
+    { property: "C12", reference: 100, predicted: 100 * (1 + e12) },
+    { property: "C44", reference: 100, predicted: 100 },
+  );
   return values.map(v => ({
     ...v, element, potential_label: label, unit: "GPa",
     record_id: `${element}:${label}:${v.property}`,
@@ -24,10 +27,9 @@ const incomplete = [
   ...recordsFor("b", 0.1, 0.1).filter(r => r.property === "C12"),
   ...recordsFor("c", -0.1, -0.1),
 ];
-const complete = [
-  ...recordsFor("a", 0, 0), ...recordsFor("b", 0.1, 0),
-  ...recordsFor("c", 0, 0.1), ...recordsFor("d", 0.1, 0.1),
-];
+// Independent equal variance on two axes and a zero residual on the third.
+const complete = Array.from({ length: 12 }, (_, i) =>
+  recordsFor(String(i).padStart(2, "0"), (i % 2) / 10, (Math.floor(i / 2) % 2) / 10)).flat();
 
 function agentFor(records: ManifoldRecord[], cachedClaim?: Record<string, unknown>) {
   const agent = Object.create(Manifold.prototype) as Manifold;
@@ -54,7 +56,7 @@ describe("observed manifold matrix in the actual consumer", () => {
     const agent = agentFor(incomplete);
     await expect(runTool(agent, incomplete)).resolves.toMatchObject({
       error: "insufficient_complete_observations",
-      matrix: { input_row_count: 3, complete_row_count: 1, missing_cell_count: 2 },
+      matrix: { input_row_count: 3, complete_row_count: 1, missing_cell_count: 4 },
     });
     await expect(agent.runAnalysis({ element: "Cu", force: true })).resolves.toMatchObject({
       ok: false, error: "insufficient_complete_observations",
@@ -64,26 +66,36 @@ describe("observed manifold matrix in the actual consumer", () => {
   });
 
   it("retains true zero residuals, excludes missing rows and attaches only used evidence", async () => {
-    const records = [...complete, ...recordsFor("missing", 0.8)];
+    const unrelated = ["a0", "E_coh", "B0", "C66"].map(property => ({
+      ...complete[0], record_id: "other:" + property, property,
+    }));
+    const records = [...unrelated, ...complete, ...recordsFor("missing", 0.8)];
     const agent = agentFor(records);
     const toolResult = await runTool(agent, records);
     expect(toolResult).toMatchObject({
-      participationRatio: 2, potentialCount: 4, propertyCount: 2,
+      participationRatio: 2, potentialCount: 12, propertyCount: 3, hyperRibbon: false,
       descriptiveOnly: true,
-      matrix: { complete_row_count: 4, excluded_row_count: 1, centered_rank_ceiling: 2 },
+      matrix: { complete_row_count: 12, excluded_row_count: 1, centered_rank_ceiling: 3 },
     });
     const result = await agent.runAnalysis({ element: "Cu", force: true });
     expect(result).toMatchObject({
-      ok: true, pr: 2, potential_count: 4, descriptive_only: true,
-      matrix: { input_record_count: 9, complete_row_count: 4, missing_cell_count: 1 },
+      ok: true, pr: 2, potential_count: 12, descriptive_only: true,
+      matrix: { input_record_count: 37, complete_row_count: 12, missing_cell_count: 2 },
     });
     expect(persist).toHaveBeenCalledOnce();
     const saved = persist.mock.calls[0][1] as unknown as {
       claimData: Record<string, unknown>; evidenceIds: string[];
     };
-    expect(saved.claimData).toMatchObject({ evidence_record_count: 8, descriptive_only: true });
-    expect(saved.evidenceIds).toHaveLength(8);
-    expect(saved.evidenceIds.some(id => id.includes("missing"))).toBe(false);
+    expect(saved.claimData).toMatchObject({ evidence_record_count: 36, descriptive_only: true });
+    expect(saved.evidenceIds).toHaveLength(36);
+    expect(saved.evidenceIds.some(id => /missing|other/.test(id))).toBe(false);
+    expect(saved.claimData.noise_baseline).toEqual(result.noise_baseline);
+    expect(toolResult).toMatchObject({ noiseBaseline: result.noise_baseline });
+    expect(result.noise_baseline).toMatchObject({ p_value: 1, below_noise: false });
+    expect(result.eigenvalues?.[2]).toBe(0);
+    expect(result.eigenvalues?.[0]).toBeCloseTo(result.eigenvalues![1], 12);
+    const reversed = await runTool(agent, [...records].reverse());
+    expect(reversed).toEqual(toolResult);
   });
 
   it("uses an element index without reordering duplicate evidence or admitting outliers", async () => {
@@ -98,6 +110,7 @@ describe("observed manifold matrix in the actual consumer", () => {
         ...complete,
         { ...complete[0], record_id: "repeat", pair_style: "alternate" },
         { ...complete[0], record_id: "outlier", predicted: 9999 },
+        { ...complete[0], record_id: "other", property: "a0" },
         ...recordsFor("e", 0.1, 0.2, "Fe"),
       ];
       for (const r of rows) {
@@ -117,7 +130,7 @@ describe("observed manifold matrix in the actual consumer", () => {
         if (index) ledger.exec(index);
         const result = await agent.runAnalysis({ element: "Cu", force: true });
         expect(result).toMatchObject({
-          ok: true, pr: 2, matrix: { input_record_count: 9, complete_row_count: 4, duplicate_record_count: 1 },
+          ok: true, pr: 2, matrix: { input_record_count: 37, complete_row_count: 12, duplicate_record_count: 1 },
         });
         expect(persist.mock.calls.at(-1)?.[1]).toMatchObject({ evidenceIds: evidence });
         const [sql, ...args] = queryLedger.mock.calls.at(-1)!;
@@ -125,13 +138,13 @@ describe("observed manifold matrix in the actual consumer", () => {
         if (index) expect(plan.some(row => String(row.detail).includes("SEARCH records"))).toBe(true);
       }
       await expect(agent.runAnalysis({ element: "all", force: true })).resolves.toMatchObject({
-        matrix: { input_record_count: 11 },
+        matrix: { input_record_count: 40 },
       });
       await expect(agent.runAnalysis({ element: "Cu", family: "fixture", force: true })).resolves.toMatchObject({
-        matrix: { input_record_count: 8 },
+        matrix: { input_record_count: 36 },
       });
       await expect(agent.runAnalysis({ element: "all", family: "fixture", force: true })).resolves.toMatchObject({
-        matrix: { input_record_count: 10 },
+        matrix: { input_record_count: 39 },
       });
     } finally {
       ledger.close();
@@ -141,11 +154,12 @@ describe("observed manifold matrix in the actual consumer", () => {
   it("preserves identical repetitions without creating samples and excludes conflicting cells", () => {
     const duplicate = buildObservedManifoldMatrix([...complete, complete[0]]);
     expect(duplicate).toMatchObject({
-      ok: true, selection: { complete_row_count: 4, duplicate_record_count: 1 },
+      ok: true, selection: { complete_row_count: 12, duplicate_record_count: 1 },
     });
     const conflict = buildObservedManifoldMatrix([...complete, { ...complete[0], predicted: 210 }]);
     expect(conflict).toMatchObject({
-      ok: true, selection: { complete_row_count: 3, excluded_row_count: 1, conflicting_cell_count: 1 },
+      ok: false, error: "insufficient_complete_observations",
+      selection: { complete_row_count: 11, excluded_row_count: 1, conflicting_cell_count: 1 },
     });
   });
 
@@ -155,7 +169,7 @@ describe("observed manifold matrix in the actual consumer", () => {
       ...recordsFor("nonfinite", 0, 0).map(r => r.property === "C12" ? { ...r, predicted: NaN } : r),
     ];
     expect(buildObservedManifoldMatrix([...complete, ...extra])).toMatchObject({
-      ok: true, selection: { complete_row_count: 4, excluded_row_count: 2, invalid_cell_count: 2 },
+      ok: true, selection: { complete_row_count: 12, excluded_row_count: 2, invalid_cell_count: 2 },
     });
   });
 
@@ -163,18 +177,18 @@ describe("observed manifold matrix in the actual consumer", () => {
     const byElement = buildObservedManifoldMatrix([
       ...recordsFor("shared-label", 0, 0, "Cu"), ...recordsFor("shared-label", 0.1, 0.1, "Al"),
     ]);
-    expect(byElement).toMatchObject({ ok: true, selection: { complete_row_count: 2 } });
+    expect(byElement).toMatchObject({ ok: false, error: "insufficient_complete_observations", selection: { complete_row_count: 2 } });
     const byId = buildObservedManifoldMatrix([
       ...recordsFor("shared-label", 0, 0).map(r => ({ ...r, potential_id: "id-a" })),
       ...recordsFor("shared-label", 0.1, 0.1).map(r => ({ ...r, potential_id: "id-b" })),
     ]);
     expect(byId).toMatchObject({
-      ok: true, selection: { complete_row_count: 2, label_identity_row_count: 0 },
+      ok: false, error: "insufficient_complete_observations", selection: { complete_row_count: 2, label_identity_row_count: 0 },
     });
   });
 
-  it("abstains without observed variation or when only a truncated spectrum would be available", async () => {
-    const same = [...recordsFor("a", 0, 0), ...recordsFor("b", 0, 0)];
+  it("abstains without observed variation or when only unrelated properties are available", async () => {
+    const same = complete.map(r => ({ ...r, predicted: r.reference }));
     const agent = agentFor(same);
     await expect(runTool(agent, same)).resolves.toMatchObject({ error: "no_observed_variation" });
     await expect(agent.runAnalysis({ element: "Cu", force: true })).resolves.toMatchObject({
@@ -183,8 +197,30 @@ describe("observed manifold matrix in the actual consumer", () => {
     const wide = Array.from({ length: 6 }, (_, i) => ({
       element: "Cu", potential_label: "a", property: `p${i}`, reference: 1, predicted: 2,
     }));
-    expect(buildObservedManifoldMatrix(wide)).toMatchObject({ ok: false });
+    expect(buildObservedManifoldMatrix(wide)).toMatchObject({
+      ok: false, error: "insufficient_complete_observations", selection: { complete_row_count: 0 },
+    });
     expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("fails closed at eleven complete rows even if there are duplicate records", async () => {
+    const eleven = [...complete.slice(3), ...complete.slice(3)];
+    const agent = agentFor(eleven);
+    for (const result of [await runTool(agent, eleven), await agent.runAnalysis({ element: "Cu" })]) {
+      expect(result).toMatchObject({
+        error: "insufficient_complete_observations",
+        matrix: { complete_row_count: 11, minimum_complete_rows: 12, duplicate_record_count: 33 },
+      });
+      expect(result).not.toHaveProperty("pr");
+    }
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("does not cache success if the ledger write fails", async () => {
+    const agent = agentFor(complete);
+    persist.mockRejectedValueOnce(new Error("ledger offline"));
+    await expect(agent.runAnalysis({ element: "Cu" })).rejects.toThrow("ledger offline");
+    expect(vi.mocked(agent.sql).mock.calls.some(([sql]) => sql.join("").includes("INSERT INTO manifold_runs"))).toBe(false);
   });
 
   it("does not relabel a legacy scalar cache as an observed-matrix result", async () => {
@@ -204,7 +240,8 @@ describe("observed manifold matrix in the actual consumer", () => {
     persist.mockClear();
     await expect(cachedAgent.runAnalysis({ element: "Cu" })).resolves.toMatchObject({
       ok: true, cached: true, pr: 2, descriptive_only: true,
-      matrix: { complete_row_count: 4, centered_rank_ceiling: 2 },
+      matrix: { complete_row_count: 12, centered_rank_ceiling: 3 },
+      noise_baseline: saved.claimData.noise_baseline,
     });
     expect(persist).not.toHaveBeenCalled();
   });

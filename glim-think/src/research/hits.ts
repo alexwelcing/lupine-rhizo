@@ -1,5 +1,5 @@
 /**
- * Research hits — actionable findings extracted from M2.7 reasoning narratives.
+ * Research hits — actionable findings extracted from research narratives.
  *
  * A "hit" is one of:
  *   - missing_experiment: the literature gap that, if filled, would resolve a
@@ -8,7 +8,7 @@
  *   - reinforcement: independent corroboration of a foundation claim (F1..F4)
  *   - surprise: high-relevance insight whose verdict differs from naive expectation
  *
- * Lifecycle: M2.7 emits a HITLIST: block during reasonOnHypothesis, we parse +
+ * Lifecycle: the model emits a HITLIST: block during reasonOnHypothesis, we parse +
  * dedupe + persist, humans triage via /admin/hitlist (status transitions).
  *
  * Dedup strategy: sha-1-ish fingerprint of (hypothesis_id, kind, normalized
@@ -76,7 +76,7 @@ export interface ParsedHit {
 }
 
 /**
- * Parse the HITLIST: block from a M2.7 reason narrative. Expected format
+ * Parse the HITLIST: block from a research narrative. Expected format
  * (one hit per line):
  *
  *   HITLIST:

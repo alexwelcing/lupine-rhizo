@@ -37,13 +37,7 @@ export {
 export type { GroundedChild } from "./groundedDispatch";
 
 export class Orchestrator extends GlimThinkAgent {
-  /**
-   * Orchestrator uses the deep tier (MiniMax-M2.7). Tried fast-deep
-   * (-highspeed variant) but the Max plan's sk-cp- proxy key returns
-   * 2061 "current token plan not support model" for any -highspeed
-   * sibling. Reverted to base deep until the plan exposes -highspeed.
-   * synthesize() routes through the eval-aware multi-provider deep tier.
-   */
+  /** Use the shared, scorecard-aware research route. */
   protected override deepTier = true;
   getModel() {
     return selectModel(this.env, "deep");
