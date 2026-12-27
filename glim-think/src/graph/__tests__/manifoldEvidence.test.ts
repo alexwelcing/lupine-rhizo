@@ -129,6 +129,35 @@ describe("Manifold evidence through the knowledge graph", () => {
     expect(node).not.toHaveProperty("scientific_validation");
   });
 
+  it("keeps graph links and deployment order without fetching unused columns", async () => {
+    claim("c1", { descriptive_only: true });
+    sqlite.exec(`
+      INSERT INTO hypotheses VALUES ('h1', 'Fixture', 'testing', 0.5, '[]', '2026-07-01');
+      CREATE TABLE daily_vignettes (vignette_id, date_key, status, prompt, claim_ids, created_at);
+      INSERT INTO daily_vignettes VALUES ('v1', '2026-07-01', 'complete', 'unused', '["c1"]', NULL);
+      CREATE TABLE critiques (id, source, question, target_hypothesis_id, status, created_at, completed_at);
+      INSERT INTO critiques VALUES ('q1', 'lab', 'Why?', 'h1', 'completed', NULL, '2026-07-01');
+      CREATE TABLE theories (theory_id, observation_claim_id, explanation, prediction, timestamp);
+      INSERT INTO theories VALUES ('t1', 'c1', 'Evidence', 'unused', NULL);
+      CREATE TABLE deployments (id, service, status, branch, commit_sha, started_at, completed_at);
+      INSERT INTO deployments VALUES ('d1', 'worker', 'success', 'main', NULL, '2026-07-02', '2026-07-03'),
+                                     ('d2', 'worker', 'success', 'main', NULL, '2026-07-01', '2026-07-04');
+      CREATE TABLE experiment_runs (run_id, potential_label, element, status, records_count, timestamp);
+      INSERT INTO experiment_runs VALUES ('r1', 'EAM', 'Cu', 'complete', 30, NULL);
+    `);
+    const reads = vi.spyOn(ledger, "prepare");
+    const graph = await snapshot();
+    expect(graph.nodes.map(n => n.id)).toEqual(["h1", "c1", "v1", "q1", "t1", "d2", "d1", "r1"]);
+    expect(graph.edges.map(e => [e.source, e.target])).toEqual([["v1", "c1"], ["q1", "h1"], ["t1", "c1"]]);
+    for (const [sql] of reads.mock.calls) {
+      if (!/FROM (daily_vignettes|critiques|theories|deployments|experiment_runs)/i.test(sql)) continue;
+      const row = sqlite.prepare(sql).get();
+      for (const key of ["prompt", "prediction", "completed_at", "branch", "records_count"]) {
+        expect(row).not.toHaveProperty(key);
+      }
+    }
+  });
+
   it("does not create a graph claim when the actual producer abstains", async () => {
     insertRows();
     sqlite.exec("DELETE FROM records WHERE potential_label != 'model-0'");

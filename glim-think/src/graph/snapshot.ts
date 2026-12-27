@@ -168,7 +168,6 @@ interface VignetteRow {
   vignette_id: string;
   date_key: string;
   status: string | null;
-  prompt: string | null;
   claim_ids: string | null;
   created_at: string | null;
 }
@@ -180,14 +179,12 @@ interface CritiqueRow {
   target_hypothesis_id: string | null;
   status: string | null;
   created_at: string | null;
-  completed_at: string | null;
 }
 
 interface TheoryRow {
   theory_id: string;
   observation_claim_id: string | null;
   explanation: string | null;
-  prediction: string | null;
   timestamp: string | null;
 }
 
@@ -195,10 +192,8 @@ interface DeploymentRow {
   id: string;
   service: string | null;
   status: string | null;
-  branch: string | null;
   commit_sha: string | null;
   started_at: string | null;
-  completed_at: string | null;
 }
 
 interface ExperimentRunRow {
@@ -206,7 +201,6 @@ interface ExperimentRunRow {
   potential_label: string | null;
   element: string | null;
   status: string | null;
-  records_count: number | null;
   timestamp: string | null;
 }
 
@@ -343,7 +337,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<VignetteRow>(
       env.LEDGER.prepare(
-        `SELECT vignette_id, date_key, status, prompt, claim_ids, created_at
+        `SELECT vignette_id, date_key, status, claim_ids, created_at
            FROM daily_vignettes
           ORDER BY created_at DESC
           LIMIT 100`,
@@ -351,7 +345,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<CritiqueRow>(
       env.LEDGER.prepare(
-        `SELECT id, source, question, target_hypothesis_id, status, created_at, completed_at
+        `SELECT id, source, question, target_hypothesis_id, status, created_at
            FROM critiques
           ORDER BY created_at DESC
           LIMIT 200`,
@@ -359,7 +353,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<TheoryRow>(
       env.LEDGER.prepare(
-        `SELECT theory_id, observation_claim_id, explanation, prediction, timestamp
+        `SELECT theory_id, observation_claim_id, explanation, timestamp
            FROM theories
           ORDER BY timestamp DESC
           LIMIT 200`,
@@ -367,7 +361,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<DeploymentRow>(
       env.LEDGER.prepare(
-        `SELECT id, service, status, branch, commit_sha, started_at, completed_at
+        `SELECT id, service, status, commit_sha, started_at
            FROM deployments
           ORDER BY completed_at DESC
           LIMIT 50`,
@@ -375,7 +369,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<ExperimentRunRow>(
       env.LEDGER.prepare(
-        `SELECT run_id, potential_label, element, status, records_count, timestamp
+        `SELECT run_id, potential_label, element, status, timestamp
            FROM experiment_runs
           ORDER BY timestamp DESC
           LIMIT 100`,
