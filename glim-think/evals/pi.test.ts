@@ -15,6 +15,7 @@ test("Pi uses only the approved judge endpoint and accepts a complete streamed r
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     calls++;
     const request = new Request(input, init);
+    assert.equal(request.redirect, "error");
     assert.equal(request.url, "https://gateway.example/v1/chat/completions");
     assert.equal(request.headers.get("authorization"), "Bearer fixture");
     const body = await request.json() as { model: string; stream: boolean };
@@ -37,6 +38,10 @@ test("invalid labels or injection cannot assign credit", async () => {
 });
 
 test("reader checks window, deduplicates, and rejects a partial batch", async t => {
+  process.env.RHIZO_PI_MODELS = JSON.stringify({ providers: { rhizo: {
+    api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", baseUrl: "https://gateway.example/v1",
+    models: [{ id: "primary" }],
+  } } });
   process.env.WORKER_URL = "https://worker.example";
   process.env.INTERNAL_TASK_TOKEN = "fixture";
   const sample = completedHour();
@@ -49,6 +54,7 @@ test("reader checks window, deduplicates, and rejects a partial batch", async t 
   ];
   t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
     assert.equal(url.pathname, "/admin/evals/window");
+    assert.match(new Headers(init.headers).get("x-rhizo-profile")!, /^[0-9a-f]{64}$/);
     assert.equal(init.redirect, "error");
     assert.equal(new Headers(init.headers).get("x-internal-token"), "fixture");
     return Response.json(pages.shift());

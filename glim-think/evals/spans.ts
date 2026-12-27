@@ -1,4 +1,6 @@
 /** Private Worker sample. Only a complete, previous UTC hour may be scored. */
+import { profileFingerprint } from "./piProfile.js";
+
 export interface LLMSpan {
   id: string;
   name: string;
@@ -17,8 +19,9 @@ export async function fetchSpans(limit: number, since: string, until: string): P
   const url = new URL("/admin/evals/window", worker);
   if (url.protocol !== "https:" || url.username || url.password) throw new Error("HTTPS Worker required");
   url.searchParams.set("since", since);
+  const fingerprint = await profileFingerprint({ RHIZO_PI_MODELS: process.env.RHIZO_PI_MODELS });
   const response = await fetch(url, {
-    redirect: "error", headers: { "X-Internal-Token": token }, signal: AbortSignal.timeout(20000),
+    redirect: "error", headers: { "X-Internal-Token": token, "X-Rhizo-Profile": fingerprint }, signal: AbortSignal.timeout(20000),
   });
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("Private sample unavailable");

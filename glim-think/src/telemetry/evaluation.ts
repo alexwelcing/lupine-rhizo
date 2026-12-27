@@ -3,6 +3,7 @@ import type { ResolveConfigFn } from "@microlabs/otel-cf-workers";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 import type { ExportResult } from "@opentelemetry/core";
 import type { Env } from "../types";
+import { profileFingerprint } from "../../evals/piProfile";
 import { completedHour } from "../../evals/evidence";
 import { timingSafeEqual } from "../middleware/access";
 import { makeOpenInferencePostProcessor } from "./openinference";
@@ -92,6 +93,10 @@ export async function readEvaluationWindow(env: Env, request: Request) {
     return respond(403, { error: "forbidden" });
   }
   if (env.RHIZO_EVAL_CAPTURE !== "1") return respond(503, { error: "capture disabled" });
+  const profile = await profileFingerprint(env).catch(() => null);
+  if (!profile || profile !== request.headers.get("X-Rhizo-Profile")) {
+    return respond(409, { error: "Pi profile mismatch" });
+  }
   const sample = completedHour();
   if (new URL(request.url).searchParams.get("since") !== sample.sample_start) {
     return respond(409, { error: "expected previous UTC hour" });

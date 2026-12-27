@@ -56,7 +56,7 @@ export function resolveModelId(env: Env, provider: ModelProviderId): string {
 /** A preference never grants access to a provider or changes its credentials. */
 export function preferredDeepProvider(env: Env): ModelProviderId | null {
   const value = env.DEEP_PROVIDER?.trim();
-  if (piMode(env) && value !== "workers-ai") return configuredProvider(env, "pi") ? "pi" : null;
+  if (piMode(env)) return configuredProvider(env, "pi") ? "pi" : null;
   if (value === "workers-ai" || DEEP_PROVIDERS.some((p) => p === value)) {
     return configuredProvider(env, value as ModelProviderId) ? value as ModelProviderId : null;
   }

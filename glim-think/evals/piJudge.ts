@@ -28,7 +28,10 @@ export async function judgeText(systemPrompt: string, prompt: string) {
   const result = await models.complete(model, {
     systemPrompt,
     messages: [{ role: "user", content: prompt, timestamp: Date.now() }],
-  }, { maxTokens: 256, signal: AbortSignal.timeout(30_000), maxRetries: 0 });
+  }, {
+    maxTokens: 256, signal: AbortSignal.timeout(30_000), maxRetries: 0,
+    fetch: (url, init) => globalThis.fetch(url, { ...init, redirect: "error" }),
+  });
   if (result.stopReason !== "stop") throw new Error("Pi judgement incomplete");
   const text = result.content.map(block => block.type === "text" ? block.text : "").join("").trim();
   if (!text) throw new Error("Pi judgement empty");

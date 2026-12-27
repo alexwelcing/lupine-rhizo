@@ -110,6 +110,24 @@ for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["
     const bucket = await worker.getR2Bucket("ARTIFACTS");
     assert.equal(await (await bucket.get(row.response_artifact_key)).text(), reply);
     assert.deepEqual(calls, [endpoint]);
+    if (provider === "pi") {
+      // Verify the real telemetry wrapper emits the intended private sample.
+      const store = await worker.getKVNamespace("CONFIG");
+      let batches;
+      for (let i = 0; i < 20; i++) {
+        batches = await store.list({ prefix: "internal:eval:v1:" });
+        if (batches.keys.length) break;
+        await delay(50);
+      }
+      assert.ok(batches.keys.length, "missing private sample");
+      const packets = await Promise.all(batches.keys.map(key => store.get(key.name, "json")));
+      const top = packets.flat().filter(row => row.name === "ai.generateText");
+      assert.equal(top.length, 1);
+      assert.ok(top[0].attributes["input.value"]);
+      assert.ok(top[0].attributes["output.value"].includes(reply));
+      assert.doesNotMatch(JSON.stringify(packets), /service-test|pi\.example/);
+      assert.ok(batches.keys.every(k => k.expiration > Date.now() / 1000 + 10000 && k.expiration <= Date.now() / 1000 + 10801));
+    }
   });
 }
 

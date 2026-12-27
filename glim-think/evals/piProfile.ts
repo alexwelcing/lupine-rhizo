@@ -47,3 +47,13 @@ export function requirePi(env: PiSettings) {
   if (!profile || !apiKey || /\s/.test(apiKey)) throw new Error("Pi profile or service credential unavailable");
   return { ...profile, apiKey };
 }
+
+// Compare deployments without sending the endpoint or either service credential.
+// The fingerprint identifies configuration only. Authentication is separate.
+export async function profileFingerprint(env: PiSettings) {
+  const config = piProfile(env);
+  if (!config) throw new Error("Pi configuration unavailable");
+  const bytes = new TextEncoder().encode(JSON.stringify(config));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}

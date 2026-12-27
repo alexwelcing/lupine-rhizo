@@ -433,11 +433,12 @@ async function main() {
       console.log(`[evals] Running ${evalConfig.name}...`);
       await runLLMEvaluator(evalConfig, spans);
     }
-    await emitModelScorecard(sample);
   }
 
   // Phase 3: Scientific-throughput (hypothesis lifecycle — the keystone)
   const throughput = await runThroughputEvaluators(hourlySpans, sample);
+  // Publish routing input only once all the judges have completed.
+  if (spans.length) await emitModelScorecard(sample);
 
   console.log(
     `[evals] All evaluations complete. Combo: ${combo.scored}, ` +
