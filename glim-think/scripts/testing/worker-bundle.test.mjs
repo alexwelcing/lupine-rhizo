@@ -187,6 +187,11 @@ test("private console never calls a model on read, checks only its primary and s
   assert.equal((await worker.dispatchFetch(base + "/admin/evals/window")).status, 403);
   const denied = await worker.dispatchFetch(root + "model-console");
   assert.equal(denied.status, 403);
+  const readyUrl = base + "/admin/model-console-health";
+  assert.equal((await worker.dispatchFetch(readyUrl)).status, 403);
+  const ready = await worker.dispatchFetch(readyUrl, {headers});
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), {ok: true, mode: "pi", capture: true, revision});
   const page = await worker.dispatchFetch(root + "model-console", { headers });
   assert.equal(page.status, 200);
   const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([^']+)'/)[1];

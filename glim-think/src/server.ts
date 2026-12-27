@@ -54,7 +54,7 @@ import { workspaceProgressResponse } from "./workspace/progress";
 import { researchRunsResponse } from "./workspace/researchRuns";
 import { proofJobsResponse } from "./workspace/proofJobs";
 import { researchActivityResponse } from "./workspace/researchActivity";
-import { modelOps } from "./workspace/modelOps";
+import { modelOps, modelConsoleReadiness } from "./workspace/modelOps";
 import { modelConsoleHtml } from "./workspace/modelConsole";
 import { workspaceHtml, workspaceJavaScript } from "./workspace/html";
 import { checkWorkspaceRequest, isWorkspaceRoute, WORKSPACE_PRIVATE_HEADERS } from "./middleware/workspaceAccess";
@@ -2882,6 +2882,16 @@ ${narrative}
           body.artifact_key,
         );
         return Response.json(result);
+      }
+
+      // Authenticated release readiness. The outer Access application may require
+      // a human browser for /workspace. Never return the page, model list,
+      // evaluation results or private history on this route.
+      if (url.pathname === "/admin/model-console-health" && request.method === "GET") {
+        const ready = await modelConsoleReadiness(env);
+        return Response.json({ ...ready, revision: env.COMMIT_SHA ?? null }, {
+          status: ready.ok ? 200 : 503, headers: WORKSPACE_PRIVATE_HEADERS,
+        });
       }
 
       if (url.pathname === "/admin/evals/window" && request.method === "GET") {

@@ -1,3 +1,4 @@
+import { modelConsoleHtml } from "./modelConsole";
 import { generateText } from "ai";
 import type { Env } from "../types";
 import { piMode, piProfile, profileFingerprint } from "../../evals/piProfile";
@@ -24,29 +25,48 @@ async function recent(env: Env): Promise<Receipt[]> {
   return rows.filter((r): r is Receipt => !!r);
 }
 
-export async function modelOps(env: Env, request: Request) {
+async function snapshotForConsole(env: Env) {
   const catalog = getModelCatalog(env);
   const primary = catalog.interactiveDeep;
   const configured = configuredProvider(env, primary.provider);
+  const [snapshot, summary, history] = await Promise.all([
+    getModelQualitySnapshot(env), getEvalSummary(env, 7), recent(env),
+  ]);
+  return {
+    utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
+    capture: env.RHIZO_EVAL_CAPTURE === "1" && !!env.INTERNAL_TASK_TOKEN?.trim(),
+    configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
+    fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
+    profiles: catalog.profiles,
+    quality: Object.entries(snapshot?.scores ?? {}).map(([model, score]) => ({ model, ...score })),
+    provenance: snapshot?.provenance ?? "none", summary, history,
+  };
+}
+
+export async function modelConsoleReadiness(env: Env) {
+  try {
+    const state = await snapshotForConsole(env);
+    const html = modelConsoleHtml();
+    return {
+      ok: html.includes("Model operations") && html.includes("/workspace/model-ops") && state.profiles.length > 0,
+      mode: state.mode, capture: state.capture,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function modelOps(env: Env, request: Request) {
   const url = new URL(request.url);
   if (url.pathname === "/workspace/model-ops" && request.method === "GET") {
     try {
-      const [snapshot, summary, history] = await Promise.all([
-        getModelQualitySnapshot(env), getEvalSummary(env, 7), recent(env),
-      ]);
-      return json({
-        utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
-        capture: env.RHIZO_EVAL_CAPTURE === "1" && !!env.INTERNAL_TASK_TOKEN?.trim(),
-        configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
-        fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
-        profiles: catalog.profiles,
-        quality: Object.entries(snapshot?.scores ?? {}).map(([model, score]) => ({ model, ...score })),
-        provenance: snapshot?.provenance ?? "none", summary, history,
-      });
+      return json(await snapshotForConsole(env));
     } catch {
       return json({ error: "Model history unavailable" }, 503);
     }
   }
+  const primary = getModelCatalog(env).interactiveDeep;
+  const configured = configuredProvider(env, primary.provider);
   if (url.pathname !== "/workspace/model-ops/probe" || request.method !== "POST") {
     return json({ error: "Unknown operation" }, 404);
   }
