@@ -15,7 +15,7 @@ jobs:
   publish:
     if: >-
       (github.event_name == 'create' && github.event.ref_type == 'branch' &&
-       github.event.ref == 'release/rhizo-model-console-239') ||
+       github.event.ref == 'release/rhizo-model-console-240') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/239" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/240" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$GITHUB_SHA"
           for workflow in verify.yml glim-think.yml; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')" = success
           done
@@ -52,4 +52,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs

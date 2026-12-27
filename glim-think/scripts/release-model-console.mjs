@@ -1,4 +1,4 @@
-// Single code-only rollout of #239. Run from the locked Worker project.
+// Single code-only rollout of #240. Run from the locked Worker project.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
@@ -41,7 +41,7 @@ function inventory(resources, sha) {
   requireState(bindings.size === resources.bindings.length && resources.script_runtime &&
     bindings.get("LEDGER")?.type === "d1" && bindings.get("CONFIG")?.type === "kv_namespace" &&
     bindings.get("INTERNAL_TASK_TOKEN")?.type === "secret_text" &&
-    bindings.get("COMMIT_SHA")?.text === sha, "Unexpected binding inventory or revision");
+    bindings.get("COMMIT_SHA")?.type === "plain_text" && bindings.get("COMMIT_SHA")?.text === sha, "Unexpected binding inventory or revision");
   bindings.delete("COMMIT_SHA");
   return { bindings, runtime: resources.script_runtime };
 }
@@ -78,7 +78,7 @@ function stage() {
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "true",
       CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token };
     const result = spawnSync("node_modules/.bin/wrangler", [
-      "versions", "upload", "--config", config, "--message", "Rhizo model console #239", "--var", "COMMIT_SHA:" + revision,
+      "versions", "upload", "--config", config, "--message", "Rhizo model console #240", "--var", "COMMIT_SHA:" + revision,
     ], { timeout: 120000, encoding: "utf8",
       env: { ...env, WRANGLER_SEND_METRICS: "false", WRANGLER_OUTPUT_FILE_PATH: output } });
     requireState(result.status === 0, "Inactive upload failed. Traffic unchanged.");
@@ -90,14 +90,33 @@ function stage() {
   } finally { unlinkSync(config); }
 }
 
+export function serviceHeaders(secret, id, key) {
+  requireState(!!id === !!key, "Incomplete Access service configuration");
+  return { "X-Internal-Token": secret, ...(id ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": key } : {}) };
+}
+
+// A browser Access challenge is healthy only if the same policy is already
+// applied to the old workspace. Never treat a Worker denial or a 404 as healthy.
+export function policy(response) {
+  if (response.status === 302) {
+    const location = new URL(response.headers.get("location") ?? "/", "https://invalid.example");
+    if (location.protocol === "https:" && location.hostname.endsWith(".cloudflareaccess.com") &&
+        location.pathname.startsWith("/cdn-cgi/access/")) return "interactive";
+  }
+  if (response.status === 403 && response.headers.get("content-type")?.includes("text/html") &&
+      response.headers.has("cf-ray")) return "edge-denied";
+  return response.ok ? "readable" : "failed";
+}
+
 async function release() {
   requireState(/^[a-f0-9]{40}$/.test(revision) && /^[a-f0-9]{32}$/.test(account) &&
     token && internal, "Missing release configuration");
   const { subdomain } = await api("subdomain");
   requireState(/^[a-z0-9-]+$/.test(subdomain), "Invalid target");
   const origin = "https://" + worker + "." + subdomain + ".workers.dev";
+  const headers = serviceHeaders(internal, process.env.CF_ACCESS_CLIENT_ID, process.env.CF_ACCESS_CLIENT_SECRET);
   const read = (path, authorized = false) => fetch(origin + path, {
-    headers: authorized ? { "X-Internal-Token": internal } : {},
+    headers: authorized ? headers : {},
     redirect: "manual", signal: AbortSignal.timeout(10000),
   });
   const health = async () => {
@@ -109,6 +128,17 @@ async function release() {
   };
   const prior = await active();
   requireState(await health() === baseline, "Unexpected production baseline");
+  const priorModels = await read("/workspace/models", true);
+  const priorPolicy = policy(priorModels);
+  console.log("Preflight workspace policy", priorPolicy, priorModels.status);
+  requireState(priorPolicy !== "failed", "Baseline workspace rejected service access");
+  if (priorPolicy === "readable") {
+    requireState(Array.isArray((await priorModels.json()).profiles), "Invalid prior catalog");
+  }
+  // Confirm service authentication before changing traffic, separately from
+  // any interactive login policy on workspace routes.
+  const before = await read("/admin/evals/summary?days=1", true);
+  requireState(before.ok && Array.isArray((await before.json()).summary), "Admin preflight failed HTTP " + before.status);
   const previous = (await api(script + "versions/" + prior)).resources;
   inventory(previous, baseline);
   console.log("Verified existing deployment " + prior);
@@ -118,24 +148,37 @@ async function release() {
   await activate({
     active,
     switchTo: id => api(script + "deployments", { strategy: "percentage",
-      versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": "Rhizo model console #239" } }),
+      versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": "Rhizo model console #240" } }),
     verify: async () => {
       for (let i = 0; i < 12; i++) {
         if (await health() === revision) {
           const anon = await read("/workspace/model-console");
           requireState([401, 403, 302].includes(anon.status), "Private console access check failed");
           const page = await read("/workspace/model-console", true);
-          requireState(page.ok && (await page.text()).includes("Model operations"), "Console verification failed");
           const r = await read("/workspace/model-ops", true);
-          requireState(r.ok && r.headers.get("cache-control")?.includes("no-store"), "Console data unavailable");
-          const report = await r.json();
-          requireState(["pi", "direct"].includes(report.mode) && Array.isArray(report.profiles), "Invalid model report");
+          if ((page.status === 404 || r.status === 404) && i < 11) {
+            await wait(5000);
+            continue;
+          }
+          console.log("Workspace policy", policy(page), page.status, "data", policy(r), r.status);
+          requireState(policy(page) === priorPolicy && policy(r) === priorPolicy, "Workspace policy changed");
+          if (priorPolicy === "readable") {
+            requireState((await page.text()).includes("Model operations"), "Console verification failed");
+            requireState(r.headers.get("cache-control")?.includes("no-store") &&
+              Array.isArray((await r.json()).profiles), "Console data unavailable");
+          }
+          const check = await read("/admin/model-console-health", true);
+          requireState(check.ok && check.headers.get("cache-control")?.includes("no-store"),
+            "Private readiness check failed HTTP " + check.status);
+          const report = await check.json();
+          requireState(report.ok === true && report.revision === revision && ["pi", "direct"].includes(report.mode),
+            "Private readiness check failed");
           for (const path of ["/research/causal-geometry", "/research/hits?limit=2", "/feed/swarm", "/knowledge/library/graph?limit=15", "/graph.json"]) {
             const response = await read(path);
             requireState(response.status === 200, "Public route unavailable");
             await response.body?.cancel();
           }
-          console.log("Verified private console and public routes. Mode " + report.mode + ", capture " + !!report.capture);
+          console.log("Verified console readiness and public routes. Mode " + report.mode + ", capture " + !!report.capture);
           return;
         }
         await wait(5000);

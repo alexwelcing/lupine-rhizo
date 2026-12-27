@@ -94,11 +94,11 @@ from the evaluation project. Offline fixture runs never contact a judge.
 
 ## Release boundary
 
-The manual release for PR 239 is pinned to that merge on current main.
-The release branch `release/rhizo-model-console-239` selects the revision
+The follow-up release for PR 240 is pinned to that merge on current main.
+The release branch `release/rhizo-model-console-240` selects the revision
 after both push checks pass. The job repeats Worker tests, compares the
 active version and bindings, stages the new version, and checks private
-access and public reads after switching traffic. It restores the prior
+access and public reads after switching traffic. It checks the pre-existing Access policy before switching. When the browser requires a human login, an authenticated readiness check renders the same page and reads the same data internally, returning only its status, mode, capture flag and revision. It restores the prior
 version on verification failure unless another deployment has taken over.
 It never runs SQL migrations, imports activity, changes billing, populates Pi
 credentials or deploys GCP services. Future changes use the normal deployment
