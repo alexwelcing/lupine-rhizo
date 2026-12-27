@@ -1202,16 +1202,19 @@ export async function recordMlipBaselineBeat(
   const runId = typeof metrics.run_id === "string" ? metrics.run_id : "";
   const cellId = typeof metrics.cell_id === "string" ? metrics.cell_id : "";
   if (!runId || !cellId) return;
-  await ensureMlipBaselineSchema(env);
-  const existingRun = await env.LEDGER.prepare(
-    `SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?1`,
-  ).bind(runId).first<{ run_id: string }>();
-  if (!existingRun && typeof metrics.campaign_id === "string" && metrics.campaign_id) {
-    await ensureMlipCampaignSchema(env);
-    const campaign = await env.LEDGER.prepare(
-      `SELECT campaign_id FROM mlip_campaigns WHERE campaign_id = ?1`,
-    ).bind(metrics.campaign_id).first<{ campaign_id: string }>();
-    if (campaign) return;
+  // Only campaign beats need routing. The result writer sets up baseline tables itself.
+  if (typeof metrics.campaign_id === "string" && metrics.campaign_id) {
+    await ensureMlipBaselineSchema(env);
+    const existingRun = await env.LEDGER.prepare(
+      `SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?1`,
+    ).bind(runId).first<{ run_id: string }>();
+    if (!existingRun) {
+      await ensureMlipCampaignSchema(env);
+      const campaign = await env.LEDGER.prepare(
+        `SELECT campaign_id FROM mlip_campaigns WHERE campaign_id = ?1`,
+      ).bind(metrics.campaign_id).first<{ campaign_id: string }>();
+      if (campaign) return;
+    }
   }
   const accuracy = metrics.accuracy as Record<string, unknown> | undefined;
   const speed = metrics.speed as Record<string, unknown> | undefined;
