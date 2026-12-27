@@ -83,12 +83,15 @@ interface UpsertKnowledgeConceptOptions {
   useBatch?: boolean;
 }
 
+type GraphConceptRow = Pick<KnowledgeConceptRow,
+  "concept_id" | "type" | "title" | "timestamp" | "tags_json" | "source_kind"
+>;
+
 interface KnowledgeEdgeRow {
   from_concept_id: string;
   to_concept_id: string;
   edge_kind: string;
   label: string | null;
-  created_at: string | null;
 }
 
 interface SourceHypothesisRow {
@@ -619,33 +622,35 @@ export async function buildKnowledgeGraph(env: Env, limit = 250): Promise<{
 }> {
   await ensureKnowledgeLibrarySchema(env);
   const capped = Math.min(Math.max(Math.trunc(limit), 1), 500);
-  const rows = await env.LEDGER.prepare(`
-    SELECT *
-    FROM knowledge_documents
-    ORDER BY COALESCE(timestamp, updated_at, created_at) DESC, concept_id ASC
-    LIMIT ?1
-  `).bind(capped).all<KnowledgeConceptRow>();
-  const concepts = (rows.results ?? []).map(rowToConcept);
-  const ids = new Set(concepts.map((concept) => concept.concept_id));
-  const edgesRows = await env.LEDGER.prepare(`
-    SELECT from_concept_id, to_concept_id, edge_kind, label, created_at
-    FROM knowledge_edges
-    ORDER BY created_at DESC
-    LIMIT ?1
-  `).bind(capped * 4).all<KnowledgeEdgeRow>();
+  // Both windows have independent limits. Only the edge filtering needs the node IDs.
+  const [rows, edgesRows] = await env.LEDGER.batch([
+    env.LEDGER.prepare(`
+      SELECT concept_id, type, title, timestamp, tags_json, source_kind
+      FROM knowledge_documents
+      ORDER BY COALESCE(timestamp, updated_at, created_at) DESC, concept_id ASC
+      LIMIT ?1
+    `).bind(capped),
+    env.LEDGER.prepare(`
+      SELECT from_concept_id, to_concept_id, edge_kind, label
+      FROM knowledge_edges
+      ORDER BY created_at DESC
+      LIMIT ?1
+    `).bind(capped * 4),
+  ]) as [D1Result<GraphConceptRow>, D1Result<KnowledgeEdgeRow>];
   const byType: Record<string, number> = {};
-  const nodes = concepts.map((concept) => {
+  const nodes = rows.results.map((concept) => {
     byType[concept.type] = (byType[concept.type] ?? 0) + 1;
     return {
       id: concept.concept_id,
       type: concept.type,
-      label: concept.title,
+      label: concept.title || titleFromConceptId(concept.concept_id),
       timestamp: concept.timestamp,
-      tags: concept.tags,
+      tags: parseJsonArray(concept.tags_json),
       source_kind: concept.source_kind,
     };
   });
-  const edges = (edgesRows.results ?? [])
+  const ids = new Set(nodes.map((node) => node.id));
+  const edges = edgesRows.results
     .filter((edge) => ids.has(edge.from_concept_id) && ids.has(edge.to_concept_id))
     .map((edge) => ({
       id: `${edge.from_concept_id}->${edge.to_concept_id}:${edge.edge_kind}`,
