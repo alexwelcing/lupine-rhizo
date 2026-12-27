@@ -1,15 +1,8 @@
 /**
  * FleetOrchestrator: parallel research fleet commander.
  *
- * REWIRED for Option-C queue-driven dispatch:
- *   runFleet() no longer calls the Orchestrator DO over the broken
- *   /run interface. It enqueues queue tasks (manifold_analysis per
- *   element, causal_screen per grouping) which the queue consumer
- *   dispatches to the corresponding agent DOs via direct RPC.
- *
- *   This kills the silent-failure loop where every hourly alarm
- *   produced 15 status='failed' rows. New rows record the count of
- *   tasks enqueued + status='dispatched'.
+ * Dispatch to the research queue. The local fleet row tracks handoff,
+ * while D1 research_jobs records each manifold execution and its outcome.
  */
 
 import type { Env } from "../types";
@@ -32,8 +25,8 @@ export class FleetOrchestrator implements DurableObject {
 
   async ensureStarted() {
     if (this.started) return;
-    this.started = true;
-    this.state.storage.sql.exec(`
+    const sql = this.state.storage.sql;
+    sql.exec(`
       CREATE TABLE IF NOT EXISTS fleets (
         fleet_id TEXT PRIMARY KEY,
         element TEXT,
@@ -41,9 +34,42 @@ export class FleetOrchestrator implements DurableObject {
         claims_count INTEGER DEFAULT 0,
         records_count INTEGER DEFAULT 0,
         started_at TEXT,
-        completed_at TEXT
+        completed_at TEXT,
+        manifold_job TEXT
       )
     `);
+    // Existing Durable Objects have no join key. Never infer an execution
+    // outcome for those historical dispatches from the element name alone.
+    const columns = sql.exec("PRAGMA table_info(fleets)").toArray();
+    if (!columns.some(column => column.name === "manifold_job")) {
+      sql.exec("ALTER TABLE fleets ADD COLUMN manifold_job TEXT");
+    }
+    this.started = true;
+  }
+
+  private async fleetStatus() {
+    const rows = this.state.storage.sql.exec(
+      "SELECT * FROM fleets ORDER BY started_at DESC, rowid DESC LIMIT 50",
+    ).toArray();
+    const ids = rows.flatMap(row => typeof row.manifold_job === "string" ? [row.manifold_job] : []);
+    if (!ids.length) return rows;
+    // One primary-key lookup batch, independent of the size of the jobs ledger.
+    const jobs = await this.env.LEDGER.prepare(
+      `SELECT job_id, outcome, error, attempts, finished_at FROM research_jobs
+       WHERE kind = 'manifold_analysis' AND job_id IN (${ids.map(() => "?").join(",")})`,
+    ).bind(...ids).all<{
+      job_id: string; outcome: string; error: string | null; attempts: number; finished_at: string | null;
+    }>();
+    const byId = new Map(jobs.results.map(job => [job.job_id, job]));
+    return rows.map(row => {
+      if (typeof row.manifold_job !== "string") return row;
+      const job = byId.get(row.manifold_job);
+      return {
+        ...row, dispatch_status: row.status,
+        status: job?.outcome ?? "unknown", completed_at: job?.finished_at ?? null,
+        attempts: job?.attempts ?? null, error: job ? job.error : "Missing research job",
+      };
+    });
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -67,9 +93,7 @@ export class FleetOrchestrator implements DurableObject {
       }
 
       if (url.pathname === "/fleet/status") {
-        const cursor = this.state.storage.sql.exec(`SELECT * FROM fleets ORDER BY started_at DESC LIMIT 50`);
-        const rows = cursor.toArray();
-        return Response.json({ fleets: rows });
+        return Response.json({ fleets: await this.fleetStatus() });
       }
 
       if (url.pathname === "/fleet/schedule" && request.method === "POST") {
@@ -131,8 +155,7 @@ export class FleetOrchestrator implements DurableObject {
       corpusAudit = { status: "failed", error: String(e) };
     }
 
-    // 0.7 Multi-property seed — recover a0 (2nd property) from MLIP
-    //     provenance so the joint manifold spans Cij + a0. Idempotent.
+    // 0.7 Recover lattice constants for separate multi-property analyses.
     let multiSeed: { status: string; job_id?: string; error?: string };
     try {
       const enq = await enqueueTask(this.env, {
@@ -155,19 +178,16 @@ export class FleetOrchestrator implements DurableObject {
       try {
         const enq = await enqueueTask(this.env, {
           kind: "manifold_analysis",
-          // Per-run dedup + force: manifold is pure local compute (cheap, no
-          // LLM) — recompute every cycle so PR reflects the CURRENT property
-          // set (Cij + a0 + future properties), not a stale single-property
-          // cache. This is the de-myopization: the ribbon is re-tested
-          // against the full property space each run.
+          // Recompute the fixed elastic basis on each sweep so fresh complete
+          // observations can clear the sample floor without using a stale cache.
           dedup_key: `auto-manifold:${el}:${new Date().toISOString()}`,
           enqueued_at: new Date().toISOString(),
           element: el,
           force: true,
         });
         this.state.storage.sql.exec(
-          `UPDATE fleets SET status = 'enqueued', completed_at = datetime('now') WHERE fleet_id = ?`,
-          fleetId
+          `UPDATE fleets SET status = ?, manifold_job = ? WHERE fleet_id = ?`,
+          enq.status, enq.job_id, fleetId
         );
         results.push({ element: el, status: enq.status, manifold_job: enq.job_id });
       } catch (e) {

@@ -5,7 +5,7 @@
  * *single-model selection*: it picks ONE model per request (the RFC's
  * "Waterfall/Specialist" pattern). This module elevates the model layer to
  * true *coordination*: it calls multiple models and reconciles their outputs,
- * because in a pool of near-parity LLMs (MiniMax / GLM / GPT / Workers AI)
+ * because in a pool of near-parity LLMs (Claude / GLM / GPT / Workers AI)
  * the leverage is in *how* they are combined, not *which* one is picked.
  *
  * RFC alignment (Durablestreams + Flue + Hermes §7):

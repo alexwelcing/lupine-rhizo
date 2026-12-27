@@ -1,3 +1,4 @@
+import { CLAIM_CONFIDENCE_SQL, hypothesisTest } from "../research/hypothesisTests";
 import type { Env } from "../types";
 import {
   inferEvidenceIdsFromClaimData,
@@ -365,7 +366,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   const inputs: KnowledgeConceptInput[] = [];
 
   const hypotheses = await env.LEDGER.prepare(`
-    SELECT id, title, status, confidence, evidence_ids, agent_id, created_at, updated_at
+    SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at
     FROM hypotheses
     ORDER BY COALESCE(updated_at, created_at) DESC
     LIMIT ?1
@@ -376,7 +377,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
       concept_id: `hypotheses/${row.id}`,
       type: "Research Hypothesis",
       title: row.title,
-      description: `Status ${row.status ?? "unknown"}; confidence ${row.confidence ?? "unknown"}.`,
+      description: `Status ${row.status ?? "unknown"}.`,
       resource: `/hypotheses/${encodeURIComponent(row.id)}`,
       tags: ["hypothesis", row.status ?? "unknown", ...(row.agent_id ? [`agent:${row.agent_id}`] : [])],
       timestamp: row.updated_at ?? row.created_at,
@@ -386,7 +387,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
         `# ${row.title}`,
         "",
         `- Status: ${row.status ?? "unknown"}`,
-        `- Confidence: ${row.confidence ?? "unknown"}`,
+        `- Named test: ${hypothesisTest(row)?.name ?? "unregistered"}`,
         ...(row.agent_id ? [`- Agent: ${row.agent_id}`] : []),
         ...(evidence.length ? ["", "# Evidence", ...evidence.map((id) => `- [${id}](/claims/${encodeURIComponent(id)}.md)`)] : []),
       ].join("\n"),
@@ -394,7 +395,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   }
 
   const claims = await env.LEDGER.prepare(`
-    SELECT claim_id, claim_type, claim_data, status, confidence, description, evidence_ids, created_at
+    SELECT claim_id, claim_type, claim_data, status, ${CLAIM_CONFIDENCE_SQL}, description, evidence_ids, created_at
     FROM claims
     ORDER BY created_at DESC
     LIMIT ?1

@@ -11,6 +11,7 @@
  *   - Be honest: every node has a type and a stable id; every edge has a kind so
  *     the FE can filter and color.
  */
+import { CLAIM_CONFIDENCE_SQL } from "../research/hypothesisTests";
 import type { Env } from "../types";
 
 // Runtime data nodes — populated by buildGraphSnapshot from D1 rows.
@@ -88,6 +89,9 @@ export interface GraphNode {
   conflicting_cell_count?: number | "not recorded";
   duplicate_record_count?: number | "not recorded";
   centered_rank_ceiling?: number | "not recorded";
+  noise_method?: string;
+  noise_pr_p05?: number | "not recorded";
+  noise_p_value?: number | "not recorded";
   // type-specific scalars (optional — present only when meaningful for that type)
   status?: string | null;
   confidence?: number | null;
@@ -275,6 +279,7 @@ function manifoldQualifications(claim: ClaimRow): Partial<GraphNode> {
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0
       ? value : "not recorded";
   const properties = matrix.properties;
+  const noise = data.noise_baseline as Record<string, unknown> | undefined;
   return {
     analysis_scope: data.descriptive_only === true ? "descriptive only" : "not recorded",
     confidence_basis: text(data.confidence_basis),
@@ -291,6 +296,10 @@ function manifoldQualifications(claim: ClaimRow): Partial<GraphNode> {
     conflicting_cell_count: count(matrix.conflicting_cell_count),
     duplicate_record_count: count(matrix.duplicate_record_count),
     centered_rank_ceiling: count(matrix.centered_rank_ceiling),
+    noise_method: text(noise?.method),
+    noise_pr_p05: typeof noise?.pr_p05 === "number" && Number.isFinite(noise.pr_p05) ? noise.pr_p05 : "not recorded",
+    noise_p_value: typeof noise?.p_value === "number" && noise.p_value >= 0 && noise.p_value <= 1
+      ? noise.p_value : "not recorded",
   };
 }
 
@@ -304,7 +313,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
   ] = await Promise.all([
     safeArray<HypothesisRow>(
       env.LEDGER.prepare(
-        `SELECT id, title, status, confidence, evidence_ids, created_at
+        `SELECT id, title, status, NULL AS confidence, evidence_ids, created_at
            FROM hypotheses
           ORDER BY created_at DESC
           LIMIT 500`,
@@ -312,7 +321,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     ),
     safeArray<ClaimRow>(
       env.LEDGER.prepare(
-        `SELECT claim_id, claim_type, claim_data, confidence, status, description, created_at
+        `SELECT claim_id, claim_type, claim_data, ${CLAIM_CONFIDENCE_SQL}, status, description, created_at
            FROM claims
           ORDER BY created_at DESC
           LIMIT 500`,
@@ -346,7 +355,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
     safeArray<CritiqueRow>(
       env.LEDGER.prepare(
         `SELECT id, source, question, target_hypothesis_id, status, created_at
-           FROM critiques
+           FROM critique_results
           ORDER BY created_at DESC
           LIMIT 200`,
       ).all<CritiqueRow>(),
@@ -363,7 +372,7 @@ export async function buildGraphSnapshot(env: Env): Promise<GraphSnapshot> {
       env.LEDGER.prepare(
         `SELECT id, service, status, commit_sha, started_at
            FROM deployments
-          ORDER BY completed_at DESC
+          ORDER BY julianday(completed_at) DESC, id DESC
           LIMIT 50`,
       ).all<DeploymentRow>(),
     ),

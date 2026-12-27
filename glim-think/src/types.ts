@@ -41,7 +41,7 @@ export interface HypothesisRecord {
  * Row in the `critiques` D1 table — peer-review critique queue with R2-backed
  * markdown responses. See migrations/0002_critiques.sql.
  */
-export type CritiqueStatus = "pending" | "in_progress" | "completed";
+export type CritiqueStatus = "pending" | "in_progress" | "completed" | "failed";
 
 export interface Critique {
   id: string;
@@ -49,6 +49,9 @@ export interface Critique {
   question: string;
   target_hypothesis_id: string | null;
   status: CritiqueStatus;
+  error?: string | null;
+  provider?: string | null;
+  model?: string | null;
   response_md: string | null;
   response_artifact_key: string | null;
   created_at: string;
@@ -179,7 +182,7 @@ export interface Env {
   GOOGLE_MODEL?: string;
   /** Workers AI model. Default @cf/meta/llama-4-scout-17b-16e-instruct. */
   WORKERS_AI_MODEL?: string;
-  /** Optional preferred deep provider: minimax, zai, openai, anthropic,
+  /** Optional preferred deep provider: anthropic, openai, zai,
    * google, or workers-ai. Missing credentials never become implied access. */
   DEEP_PROVIDER?: string;
   /** Explicit Workers AI deep profile. Default @cf/moonshotai/kimi-k2.6;
@@ -206,19 +209,9 @@ export interface Env {
   ZAI_BASE_URL?: string;
   /** Z.ai model. Default glm-5.3. */
   ZAI_MODEL?: string;
-  MINIMAX_API_KEY?: string;
-  /** Override the MiniMax model used by deep-tier agents. Default: MiniMax-M3
-   * (MINIMAX_DEFAULT_MODEL in agents/models.ts). Set via
-   * `wrangler secret put MINIMAX_MODEL` to pin a specific id — e.g. the
-   * "MiniMax-M2.7" A/B baseline, which is also the documented rollback target. */
-  MINIMAX_MODEL?: string;
-  /** Override the MiniMax OpenAI-compatible base URL. Default: api.minimax.io/v1
-   * (used by the /admin diagnostics + model-list probes). */
-  MINIMAX_BASE_URL?: string;
-  /** Override the MiniMax Anthropic-compatible base URL (Messages API). Default:
-   * api.minimax.io/anthropic/v1 — MUST include /v1 (@ai-sdk/anthropic POSTs to
-   * `${baseURL}/messages`). The endpoint the deep-tier agents call M3 through. */
-  MINIMAX_ANTHROPIC_BASE_URL?: string;
+  /** Supplied at deploy time, independent of the deployments table. */
+  COMMIT_SHA?: string;
+  OPENAI_IMAGE_MODEL?: string;
   HF_API_KEY?: string;
   /** HF Inference Providers model id (router.huggingface.co). Default:
    * meta-llama/Llama-3.1-8B-Instruct. The legacy api-inference endpoint is
@@ -333,6 +326,8 @@ export interface Env {
   MANIFOLD_AGENT: DurableObjectNamespace;
   CAUSAL_AGENT: DurableObjectNamespace;
   THEORIST_AGENT: DurableObjectNamespace;
+  LITERATURIST_AGENT: DurableObjectNamespace;
+  CORPUS_INDEX?: VectorizeIndex;
   EXPERIMENT_AGENT: DurableObjectNamespace;
   FLEET_ORCHESTRATOR: DurableObjectNamespace;
   DASHBOARD: DurableObjectNamespace;

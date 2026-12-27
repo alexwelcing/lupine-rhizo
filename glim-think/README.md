@@ -3,6 +3,8 @@
 Durable research control plane that owns the agenda, ledger, feed, evals,
 hypotheses, and agent workflows for the Lupine Science closed scientific loop.
 
+See [Hypothesis tests](docs/hypothesis-tests.md) for registered measurements and unscored outcomes.
+
 ## What lives inside
 
 | Path | Purpose |
@@ -75,7 +77,9 @@ avoid PowerShell process-tree hangs.
 
 The shared model catalog lives in `src/agents/modelProfiles.ts`. Interactive
 deep-agent turns and synthesis use the same asynchronous provider selector,
-with provider overrides, scorecard evidence, and MiniMax budget checks.
+with provider overrides and scorecard evidence. Automatic routing prefers
+Claude and GPT when configured. The weekly critique uses Claude by default
+and GPT when OpenAI is the only available key or the configured preference.
 
 The private `/workspace` adds named, persistent conversations, visible model
 selection, bounded research evidence tools, and a link to Lupine Library.
@@ -247,11 +251,43 @@ npm run lint:profile  # writes target/lint-profile.json with timing evidence
 npm test
 ```
 
+## Research outcomes
+
+- The nightly fleet records dispatch separately from execution. Check
+  `/fleet/status` for individual queue outcomes and errors.
+- Manifold analysis uses complete C11, C12 and C44 rows. It requires at least
+  12 observations and compares the participation ratio against 5,000
+  independent column permutations. An insufficient sample yields a reason.
+  Run `npx vitest run src/agents/__tests__/manifoldObservations.test.ts` to
+  replay [Distill's elastic benchmark](../distill/benchmarks/nist_populated_all.csv)
+  through the fleet query in local SQLite. Each model uses its full KIM identifier.
+  Live ledger coverage can differ.
+- [Hypothesis tests](docs/hypothesis-tests.md) report descriptive measurements
+  or abstentions. Unsupported hypotheses have no score. The weekly reply
+  uses current evidence and stores failures for operator review.
+- [Eval regression checks](docs/PHOENIX_EVALS_CASE_STUDY.md) require two
+  comparable production scorecards within 24 hours. Exit codes are 0 for
+  pass, 1 for regression and 2 for inconclusive.
+
 ## Deploy
 
-```bash
-npx wrangler deploy
-```
+1. Verify the [Worker and workflow secrets](docs/secrets.md) and model access.
+2. Run **Deploy Glim Think Worker** on the reviewed commit. It applies the
+   additive `0026_critique_outcomes.sql` migration before deploying, sets
+   `COMMIT_SHA`, checks `/health` and sends an authenticated report.
+   Verify `commit_sha` against the intended revision and check `/ops/deployments`.
+   A missing revision appears as null. Reporting can fail after a successful deploy.
+3. Run **Deploy Glim Eval Cloud Run Job** separately to update the hourly
+   harness. Expect an inconclusive result until two recent runs contain
+   observations for the same model and metric.
+4. Before Monday at 09:00 UTC, verify the selected provider with the
+   authenticated `GET /ops/llm-selftest` if a paid check is authorized.
+   Review failures under `/critiques`. Failed attempts can be answered
+   manually and are never automatically billed again.
+
+For a direct deployment from a clean checkout, apply the migrations first,
+then run `npm run deploy -- --var "COMMIT_SHA:$(git rev-parse HEAD)"`.
+Direct deployments do not send the GitHub Actions report.
 
 ## How it connects to the rest of the repo
 

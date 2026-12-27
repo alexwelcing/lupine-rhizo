@@ -12,7 +12,7 @@
  * the right unit to pin behaviour around.
  *
  * We assert:
- *   1. With a fresh KV state and one stale proposed hypothesis, the
+ *   1. With a fresh KV state and one registered hypothesis, the
  *      tick enqueues exactly three tasks: round + evaluate + literature.
  *   2. Each enqueued task carries the expected dedup_key shape so the
  *      consumer's idempotency check fires correctly.
@@ -23,7 +23,7 @@ import { runOrchestratorTick } from "../../research/orchestrator";
 import { buildStubEnv, stubLedger, stubConfig, stubQueue } from "../../testing/envStub";
 
 describe("runOrchestratorTick", () => {
-  it("enqueues round + evaluate + literature when a stale proposed hypothesis exists", async () => {
+  it("enqueues round + evaluate + literature when a registered hypothesis exists", async () => {
     const queue = stubQueue();
     const config = stubConfig();
     const env = buildStubEnv({
@@ -37,14 +37,8 @@ describe("runOrchestratorTick", () => {
             first: null,
           },
           {
-            match: "FROM hypotheses\n        WHERE status = 'proposed'",
-            all: [
-              {
-                id: "h-aluminium-1",
-                title: "Aluminium MEAM under-predicts E_coh by 4%",
-                updated_at: "2025-12-01T00:00:00.000Z",
-              },
-            ],
+            match: "FROM hypotheses",
+            first: { id: "h_lam_consistency_Al", title: "MACE+CHGNet+Orb agree on Al elastic constants" },
           },
         ],
       }),
@@ -64,18 +58,18 @@ describe("runOrchestratorTick", () => {
     // dedup_keys follow the auto-* naming convention.
     const dedupKeys = result.enqueued.map((e) => e.dedup_key);
     expect(dedupKeys.some((k) => k.startsWith("auto-round:"))).toBe(true);
-    expect(dedupKeys.some((k) => k.startsWith("auto-eval:h-aluminium-1:"))).toBe(true);
-    expect(dedupKeys.some((k) => k.startsWith("auto-lit:h-aluminium-1:"))).toBe(true);
+    expect(dedupKeys.some((k) => k.startsWith("auto-eval:h_lam_consistency_Al:"))).toBe(true);
+    expect(dedupKeys.some((k) => k.startsWith("auto-lit:h_lam_consistency_Al:"))).toBe(true);
   });
 
-  it("skips evaluate + literature when no proposed hypothesis is available", async () => {
+  it("skips evaluate + literature when no active hypothesis is available", async () => {
     const queue = stubQueue();
     const env = buildStubEnv({
       RESEARCH_QUEUE: queue,
       LEDGER: stubLedger({
         queries: [
           { match: "FROM research_jobs", first: null },
-          { match: "FROM hypotheses\n        WHERE status = 'proposed'", all: [] },
+          { match: "FROM hypotheses", first: null },
         ],
       }),
     });
@@ -84,7 +78,18 @@ describe("runOrchestratorTick", () => {
 
     expect(result.enqueued).toHaveLength(1);
     expect(result.enqueued[0].kind).toBe("round");
-    expect(result.notes.some((n) => n.includes("no proposed hypotheses"))).toBe(true);
+    expect(result.notes.some((n) => n.includes("no active hypotheses"))).toBe(true);
+  });
+
+  it("keeps literature running without sending unregistered hypotheses to a nonexistent test", async () => {
+    const result = await runOrchestratorTick(buildStubEnv({
+      LEDGER: stubLedger({ queries: [
+        { match: "FROM hypotheses", first: { id: "custom", title: "Aluminium MEAM under-predicts E_coh by 4%" } },
+      ] }),
+    }));
+    expect(result.enqueued.map(task => task.kind)).toEqual(["round", "literature"]);
+    expect(result.notes.join(" ")).toContain("no registered test");
+    expect(result.rotation.hypothesis_idx).toBe(1);
   });
 
   it("advances rotation state in KV so the next tick picks a different element", async () => {
@@ -94,7 +99,7 @@ describe("runOrchestratorTick", () => {
       LEDGER: stubLedger({
         queries: [
           { match: "FROM research_jobs", first: null },
-          { match: "FROM hypotheses\n        WHERE status = 'proposed'", all: [] },
+          { match: "FROM hypotheses", first: null },
         ],
       }),
     });

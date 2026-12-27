@@ -16,9 +16,9 @@
  *   npx tsx evals/ab-oracle.ts --agent <Class> --baseline <v> --candidate <v> \
  *     --dataset <name> --limit N [--axis provider|prompt|model] [--json] [--dry-run]
  *
- *   # M2.7 → M3 deep-tier model comparison (Theorist hypothesis generation):
+ *   # Deep-tier model comparison (Theorist hypothesis generation):
  *   npx tsx evals/ab-oracle.ts --agent Theorist --axis model \
- *     --baseline MiniMax-M2.7 --candidate MiniMax-M3 \
+ *     --baseline claude-sonnet-5-5 --candidate gpt-6.1-sol \
  *     --dataset glim-ribbon-theorems --limit 20 --json
  *
  * Env (loaded from ../.env and ./.dev.vars, like run-evals.ts):
@@ -32,6 +32,7 @@
  */
 
 import { config } from "dotenv";
+import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
 import * as fs from "fs";
 import * as path from "path";
@@ -86,8 +87,7 @@ function numEnv(name: string, fallback: number): number {
 }
 
 // ─── CLI parsing ───
-// "model" pins a specific MiniMax id per call (baseline=MiniMax-M2.7,
-// candidate=MiniMax-M3) via /ops/experiment-generate's `model` field.
+// "model" pins a specific model id per call via /ops/experiment-generate's `model` field.
 type Axis = "provider" | "prompt" | "model";
 
 interface Args {
@@ -481,20 +481,25 @@ async function persistScorecard(v: Verdict, acc: Map<string, Accum>): Promise<vo
     return;
   }
   const now = new Date().toISOString();
-  const row: Record<string, { n: number; mean_score: number }> = {};
+  // Keep both paired measurements. A candidate-only card would let a losing
+  // model be the only scored route after the experiment.
+  type Row = Record<string, { n: number; mean_score: number }>;
+  const baseline: Row = {};
+  const candidate: Row = {};
   for (const [ev, a] of acc) {
     if (a.n === 0) continue;
-    row[ev] = { n: a.n, mean_score: Math.round((a.candidateSum / a.n) * 1000) / 1000 };
+    baseline[ev] = { n: a.n, mean_score: Math.round((a.baselineSum / a.n) * 1000) / 1000 };
+    candidate[ev] = { n: a.n, mean_score: Math.round((a.candidateSum / a.n) * 1000) / 1000 };
   }
   const claim = {
     claim_id: `ab_oracle_${Date.now()}`,
     agent_id: "agent_eval_harness",
-    claim_type: "ModelScorecard",
+    claim_type: "ModelScorecard" as const,
     claim_data: JSON.stringify({
       window: "experiment",
       dataset: v.dataset,
       generated_at: now,
-      scorecard: { [v.candidate]: row },
+      scorecard: { [v.baseline]: baseline, [v.candidate]: candidate },
       ab: {
         agent: v.agent,
         axis: v.axis,
@@ -512,16 +517,8 @@ async function persistScorecard(v: Verdict, acc: Map<string, Accum>): Promise<vo
     description: `A/B oracle — ${v.agent} ${v.axis} ${v.baseline}→${v.candidate} on ${v.dataset}: ${v.verdict} (n=${v.n}).`,
     created_at: now,
   };
-  try {
-    const r = await fetch(`${WORKER_URL}/claims/ingest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Internal-Token": token },
-      body: JSON.stringify({ claims: [claim] }),
-    });
-    log(`ModelScorecard persisted: HTTP ${r.status}`);
-  } catch (e) {
-    log(`ModelScorecard persist failed: ${String((e as Error).message ?? e)}`);
-  }
+  await persistEvalClaim(WORKER_URL, token, claim);
+  log("ModelScorecard persisted.");
 }
 
 // ─── Dry-run fixture (no network) ───

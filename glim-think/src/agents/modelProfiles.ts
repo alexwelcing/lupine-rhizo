@@ -4,14 +4,13 @@
  */
 import type { Env } from "../types";
 
-export const DEEP_PROVIDERS = ["minimax", "zai", "openai", "anthropic", "google"] as const;
+export const DEEP_PROVIDERS = ["anthropic", "openai", "zai", "google"] as const;
 export type DeepProviderId = typeof DEEP_PROVIDERS[number];
 export type ModelProviderId = DeepProviderId | "workers-ai";
 export type ModelRole = "fast" | "deep" | "decision";
 
 export const MODEL_DEFAULTS = {
   "workers-ai": "@cf/meta/llama-4-scout-17b-16e-instruct",
-  minimax: "MiniMax-M3",
   zai: "glm-5.3",
   openai: "gpt-6.1-sol",
   anthropic: "claude-sonnet-5-5",
@@ -22,16 +21,15 @@ export const WORKERS_DEEP_PROFILE = "@cf/moonshotai/kimi-k2.6";
 export const CLEF_DECISION_MODEL = "@cf/cloudflare/clef-flash";
 
 const MODEL_ENV = {
-  "workers-ai": "WORKERS_AI_MODEL", minimax: "MINIMAX_MODEL", zai: "ZAI_MODEL",
+  "workers-ai": "WORKERS_AI_MODEL", zai: "ZAI_MODEL",
   openai: "OPENAI_MODEL", anthropic: "ANTHROPIC_MODEL", google: "GOOGLE_MODEL",
 } as const;
 const KEY_ENV = {
-  minimax: "MINIMAX_API_KEY", zai: "ZAI_API_KEY", openai: "OPENAI_API_KEY",
+  zai: "ZAI_API_KEY", openai: "OPENAI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY", google: "GOOGLE_API_KEY",
 } as const;
 const SOURCES = {
   "workers-ai": "https://developers.cloudflare.com/workers-ai/models/llama-4-scout-17b-16e-instruct/",
-  minimax: "https://platform.minimax.io/docs/guides/text-generation",
   zai: "https://docs.z.ai/guides/llm/glm-5.3",
   openai: "https://developers.openai.com/api/docs/guides/latest-model",
   anthropic: "https://platform.claude.com/docs/en/models/overview",
@@ -55,13 +53,21 @@ export function preferredDeepProvider(env: Env): ModelProviderId | null {
   return null;
 }
 
+type CritiqueProvider = "anthropic" | "openai";
+
+export function critiqueProvider(env: Env): CritiqueProvider | undefined {
+  const providers: CritiqueProvider[] = env.DEEP_PROVIDER?.trim() === "openai"
+    ? ["openai", "anthropic"] : ["anthropic", "openai"];
+  return providers.find(p => configuredProvider(env, p));
+}
+
 export interface ModelSelection {
   provider: ModelProviderId;
   modelId: string;
   reason: string;
 }
 
-/** Synchronous Think getModel selection; async turns additionally check budget/evals. */
+/** Synchronous Think getModel selection; async turns additionally check evals. */
 export function getInteractiveDeepSelection(env: Env): ModelSelection {
   const preferred = preferredDeepProvider(env);
   const provider = preferred ?? DEEP_PROVIDERS.find((p) => configuredProvider(env, p)) ?? "workers-ai";
@@ -95,7 +101,7 @@ export function getModelCatalog(env: Env) {
       availability: configured ? "configured-unverified" : "not-configured", sourceUrl };
   };
   return {
-    catalogVersion: "2026-10-05",
+    catalogVersion: "2026-12-27",
     accountAvailability: "unverified" as const,
     preferredDeepProvider: preferredDeepProvider(env),
     selectionStrategy: preferredDeepProvider(env) ? "preferred-provider" : "eval-aware" as const,

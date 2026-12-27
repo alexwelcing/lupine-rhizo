@@ -1,165 +1,54 @@
-/**
- * MiniMax image-01 — supporting images for research claims.
- *
- * Endpoint: POST {base}/image_generation
- * Body: {
- *   model: "image-01",
- *   prompt: string,
- *   aspect_ratio: "1:1" | "16:9" | "4:3" | "3:2" | "2:3" | "3:4" | "9:16" | "21:9",
- *   n: 1..9,
- *   response_format: "url" | "base64",
- *   prompt_optimizer: boolean
- * }
- * Returns: { data: { image_urls: ["https://..."] }, metadata: {...}, base_resp: {status_code, status_msg} }
- *
- * Budget: 120/day. The hourly orchestrator emits ~1 evaluate/hour →
- * ~24 images/day even if every claim gets an image, leaving generous
- * headroom for ad-hoc generation.
- *
- * Caching: image URLs returned by MiniMax expire (~24h). We immediately
- * mirror to R2 (`claim-images/{claim_id}.png`) and serve from our own
- * domain. R2 reads are free egress for Workers.
- */
 import type { Env } from "../types";
 
-const IMAGE_MODEL = "image-01";
-
-interface MiniMaxImageResponse {
-  data?: { image_urls?: string[] };
-  metadata?: Record<string, unknown>;
-  base_resp?: { status_code: number; status_msg: string };
-}
-
-function imageBaseUrl(env: Env): string {
-  return env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-}
-
-/**
- * Generate one image from a prompt. Returns the public R2 URL after
- * mirroring (or null on failure). Best-effort — failures are logged
- * and return null so callers can fall back to no-image rendering.
- */
-export async function generateAndStoreImage(
-  env: Env,
-  opts: {
-    prompt: string;
-    storageKey: string;
-    aspect_ratio?: string;
-    prompt_optimizer?: boolean;
-  },
-): Promise<{ ok: boolean; r2_key?: string; r2_url?: string; error?: string; latency_ms: number }> {
+/** One GPT Image request, including finished animated GIFs. Never send the
+ * Worker key to a caller-supplied URL or fetch a remote result to mirror. */
+export async function generateAndStoreImage(env: Env, opts: {
+  prompt: string;
+  storageKey: string;
+  aspect_ratio?: string;
+  prompt_optimizer?: boolean;
+  animation?: { duration: number; firstFrame?: string };
+  model?: string;
+}): Promise<{ ok: boolean; r2_key?: string; r2_url?: string; model?: string; error?: string; latency_ms: number }> {
   const start = Date.now();
-  if (!env.MINIMAX_API_KEY) {
-    return { ok: false, error: "MINIMAX_API_KEY unset", latency_ms: 0 };
-  }
-
+  const failure = (error: string) => ({ ok: false, error, latency_ms: Date.now() - start });
+  const key = env.OPENAI_API_KEY?.trim();
+  if (!key) return failure("OPENAI_API_KEY unset");
+  const model = opts.model || env.OPENAI_IMAGE_MODEL?.trim() || "gpt-image-2.6-flare";
+  if (!model.startsWith("gpt-image-")) return failure("Expected a GPT Image model");
+  const animation = opts.animation;
+  const reference = animation?.firstFrame;
+  if (reference && !/^https:\/\//.test(reference)) return failure("Expected HTTPS image reference");
+  const [w, h] = (opts.aspect_ratio ?? "16:9").split(":").map(Number);
+  const format = animation ? "gif" : "png";
   try {
-    const res = await fetch(`${imageBaseUrl(env)}/image_generation`, {
+    const response = await fetch("https://api.openai.com/v1/images/" + (reference ? "edits" : "generations"), {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.MINIMAX_API_KEY}`,
-        "Content-Type": "application/json",
-      },
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: IMAGE_MODEL,
-        prompt: opts.prompt.slice(0, 1500),
-        aspect_ratio: opts.aspect_ratio ?? "16:9",
-        n: 1,
-        response_format: "url",
-        prompt_optimizer: opts.prompt_optimizer ?? true,
+        model, prompt: opts.prompt, n: 1, output_format: format,
+        size: animation ? "auto" : w === h ? "1024x1024" : w > h ? "1536x1024" : "1024x1536",
+        ...(reference ? { images: [{ image_url: reference }] } : {}),
+        ...(animation ? { frame_count: 15, frame_duration_ms: Math.round(animation.duration * 100 / 15) * 10 } : {}),
       }),
+      signal: AbortSignal.timeout(150_000),
     });
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: `HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`,
-        latency_ms: Date.now() - start,
-      };
+    if (!response.ok) return failure(`OpenAI image HTTP ${response.status}`);
+    const data = (await response.json() as { data?: { b64_json?: string }[] }).data?.[0]?.b64_json;
+    if (!data) return failure("Missing OpenAI image output");
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const signature = animation ? "GIF8" : "\x89PNG\r\n\x1a\n";
+    if (bytes.length <= signature.length || !bytes.subarray(0, signature.length).every((b,i) => b === signature.charCodeAt(i))) {
+      return failure(`Invalid ${format} output`);
     }
-    const json = (await res.json()) as MiniMaxImageResponse;
-    if (json.base_resp && json.base_resp.status_code !== 0) {
-      return {
-        ok: false,
-        error: `MiniMax error ${json.base_resp.status_code}: ${json.base_resp.status_msg}`,
-        latency_ms: Date.now() - start,
-      };
-    }
-    const url = json.data?.image_urls?.[0];
-    if (!url) {
-      return {
-        ok: false,
-        error: "MiniMax returned no image URL",
-        latency_ms: Date.now() - start,
-      };
-    }
-
-    // Mirror to R2 immediately — MiniMax URLs expire
-    const imageRes = await fetch(url);
-    if (!imageRes.ok) {
-      return {
-        ok: false,
-        error: `Image fetch failed: HTTP ${imageRes.status}`,
-        latency_ms: Date.now() - start,
-      };
-    }
-    const buf = await imageRes.arrayBuffer();
-    await env.ARTIFACTS.put(opts.storageKey, buf, {
-      httpMetadata: {
-        contentType: imageRes.headers.get("content-type") ?? "image/png",
-        cacheControl: "public, max-age=31536000, immutable",
-      },
+    await env.ARTIFACTS.put(opts.storageKey, bytes, {
+      httpMetadata: { contentType: `image/${format}`, cacheControl: "public, max-age=31536000, immutable" },
+      customMetadata: { model },
     });
-
-    return {
-      ok: true,
-      r2_key: opts.storageKey,
-      r2_url: `https://glim-think-v1.aw-ab5.workers.dev/artifacts/${opts.storageKey}`,
-      latency_ms: Date.now() - start,
-    };
-  } catch (e) {
-    return {
-      ok: false,
-      error: e instanceof Error ? e.message : String(e),
-      latency_ms: Date.now() - start,
-    };
+    return { ok: true, model, r2_key: opts.storageKey, r2_url: `/artifacts/${opts.storageKey}`, latency_ms: Date.now() - start };
+  } catch (error) {
+    return failure(error instanceof Error ? error.message : "Image generation failed");
   }
-}
-
-/**
- * Build an image prompt from a hypothesis-evaluation summary. The goal
- * is an abstract scientific visualization that conveys the verdict
- * without literal text — a viewer should sense whether the hypothesis
- * is supported, refuted, or weak from the imagery alone.
- */
-export function promptForEvaluationClaim(opts: {
-  hypothesisTitle: string;
-  verdict: string;
-  pooled_r: number | null;
-  within_min_r: number | null;
-  within_max_r: number | null;
-  target_element: string | null;
-  n_records: number;
-}): string {
-  const verdictMood =
-    opts.verdict === "supports_dichotomy"
-      ? "split into two distinct clusters with sharp boundary, dramatic separation, aggregation-reversal visualization"
-      : opts.verdict === "supports_universal"
-        ? "tightly aligned cloud of points along a single axis, harmonious convergence"
-        : opts.verdict === "weak"
-          ? "diffuse scattered cloud, no clear structure, ambiguous"
-          : "minimal sparse data, exploratory";
-  const elementContext = opts.target_element
-    ? `representing the element ${opts.target_element}`
-    : "across multiple chemical elements";
-
-  return [
-    "Abstract scientific data visualization in cyanotype monochrome with cyan accents,",
-    "high-contrast minimalist style suited for a research dashboard.",
-    `${verdictMood}.`,
-    `${elementContext}.`,
-    `${opts.n_records.toLocaleString()} data points implied through density patterns.`,
-    "No text, no labels, no human figures.",
-    "Composition: 16:9, dark navy / charcoal background,",
-    "geometric clarity, scientific paper aesthetic, technical precision.",
-  ].join(" ");
 }

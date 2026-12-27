@@ -287,6 +287,7 @@ export function isGatedRoute(pathname: string, method: string): boolean {
   // Include GET/WebSocket upgrades and SDK-normalized repeated slashes.
   if (isWorkspaceRoute(pathname)) return true;
   if (pathname.startsWith("/admin/") || pathname === "/admin") return true;
+  if (pathname === "/ops/llm-selftest") return method !== "OPTIONS";
   if (pathname.startsWith("/ops/") || pathname === "/ops") {
     // OPTIONS preflights for CORS must pass through unguarded; the browser
     // sends them without credentials.
@@ -326,6 +327,10 @@ export function isGatedRoute(pathname: string, method: string): boolean {
     pathname === "/run" ||
     pathname === "/fleet/run" ||
     pathname === "/ingest/batch" ||
+    pathname === "/claims/ingest" ||
+    pathname === "/critiques" ||
+    /^\/critiques\/[^/]+\/respond$/.test(pathname) ||
+    pathname === "/research/vignette/submit" ||
     pathname === "/broadcasts/trigger"
   );
 }

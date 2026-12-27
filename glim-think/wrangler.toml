@@ -163,12 +163,11 @@ limits = { steps = 200 }
 # ANTHROPIC_API_KEY
 # GOOGLE_API_KEY
 # ZAI_API_KEY
-# MINIMAX_API_KEY
 # HF_API_KEY
 #
 # Deep tier is eval-aware (src/agents/models.ts selectDeepRoute): the hourly
-# ModelScorecard balances MiniMax/GLM/OpenAI/Anthropic/Google and reserves
-# OpenAI as the last decider. Set API keys for the providers you want
+# ModelScorecard ranks configured Claude and OpenAI models.
+# Set API keys for the providers you want
 # to use. When AI_GATEWAY_ACCOUNT_ID and AI_GATEWAY_ID are set, OpenAI,
 # Anthropic, and Google calls route through Cloudflare AI Gateway for unified
 # caching, retries, and cost tracking.
@@ -183,7 +182,6 @@ limits = { steps = 200 }
 #   wrangler secret put ANTHROPIC_API_KEY
 #   wrangler secret put GOOGLE_API_KEY
 #   wrangler secret put ZAI_API_KEY
-#   wrangler secret put MINIMAX_API_KEY
 #   wrangler secret put HF_API_KEY
 
 # ─── Cloudflare Access gating (unit 10) ───

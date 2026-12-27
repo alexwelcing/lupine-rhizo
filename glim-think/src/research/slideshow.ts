@@ -1,11 +1,11 @@
 /**
- * Slideshow image batch — generates ~100 diverse MiniMax image-01
+ * Slideshow image batch — generates ~100 diverse GPT Image
  * stills for the public /slideshow surface. Categorized prompts span
  * scientific paper figures, crystal structures, manifold geometry,
  * causal-inference visuals, architecture diagrams, lupine-brand
  * portraits, and cinematic abstract aesthetics.
  *
- * Concurrency-bounded (default 5 in flight) to respect the MiniMax
+ * Concurrency-bounded (default 5 in flight) to respect the OpenAI
  * shared budget. Each call writes to R2 under `slideshow/{slug}.png`
  * and persists a row in `slideshow_images` with prompt + category +
  * status. The /research/slideshow.json endpoint serves the manifest.
@@ -17,7 +17,7 @@ export interface SlideshowPrompt {
   slug: string;
   category: string;
   palette: string;
-  aspect: "1:1" | "16:9" | "9:16" | "4:3" | "3:4";
+  aspect: "1:1" | "16:9" | "9:16" | "4:3" | "3:4" | "21:9";
   prompt: string;
 }
 

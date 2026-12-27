@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildStubEnv, stubQueue, stubArtifacts } from "../testing/envStub";
+import { createSqliteD1 } from "../testing/sqliteD1";
+import { scheduled } from "../scheduled";
+import { consumeBatch, enqueueTask } from "../research/queue";
+import { checkAccess, isGatedRoute } from "../middleware/access";
+import type { Env } from "../types";
+
+const { synthesize, named, search } = vi.hoisted(() => ({
+  synthesize: vi.fn(), named: vi.fn(), search: vi.fn(),
+}));
+vi.mock("../agents/named-stub", () => ({ getNamedAgentStub: named }));
+vi.mock("../literature", async original => ({
+  ...await original<typeof import("../literature")>(), searchLiterature: search,
+}));
+
+const fs = (globalThis as unknown as {
+  process: { getBuiltinModule(name: string): { readFileSync(path: string, encoding: string): string } };
+}).process.getBuiltinModule("node:fs");
+const schema = fs.readFileSync("schema.sql", "utf8");
+const migration = fs.readFileSync("migrations/0026_critique_outcomes.sql", "utf8");
+let db: ReturnType<typeof createSqliteD1>;
+let env: Env;
+let artifacts: R2Bucket;
+const row = (sql: string) => db.raw.prepare(sql).get();
+
+beforeEach(() => {
+  db = createSqliteD1({ bootstrapEvaluations: false });
+  db.exec(schema + migration);
+  artifacts = stubArtifacts();
+  env = buildStubEnv({ LEDGER: db.db, ARTIFACTS: artifacts, ANTHROPIC_API_KEY: "configured", OPENAI_API_KEY: "available" });
+  named.mockReset().mockResolvedValue({ synthesize });
+  synthesize.mockReset().mockResolvedValue({ text: "  Draft reply  " });
+  search.mockReset();
+});
+afterEach(() => db.close());
+
+async function trigger(cron: string) {
+  const tasks: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (p: Promise<unknown>) => tasks.push(p) } as unknown as ExecutionContext;
+  await scheduled({ cron, scheduledTime: Date.now() } as ScheduledController, env, ctx);
+  return Promise.all(tasks);
+}
+
+describe("weekly critiques", () => {
+  const monday = "0 9 * * MON";
+  beforeEach(() => db.exec(`
+    INSERT INTO critiques (id, source, question, target_hypothesis_id, created_at)
+      VALUES ('c1', 'review', 'What was measured?', 'h_property_split_Cu', '2026-12-26');
+    INSERT INTO hypotheses (id, title, status, created_at, updated_at) VALUES
+      ('h_property_split_Cu', 'Cu ribbon behavior splits across PR axes', 'testing', '2026-12-25', '2026-12-25');
+    INSERT INTO claims (claim_id, description, claim_type, claim_data) VALUES
+      ('auto_eval_v1_h_property_split_Cu_measured', 'measurement', 'AutoHypothesisEvaluation',
+        '{"hypothesis_id":"h_property_split_Cu","test_name":"axis_sensitivity","descriptive_only":true,"verdict":"measured","metrics":{"pr":1.234},"n_records":12}'),
+      ('b', 'obsolete score', 'AutoHypothesisEvaluation', '{"hypothesis_id":"h_property_split_Cu"}');
+  `));
+
+  it("uses a named Orchestrator, supplies real observations and stores a single clean reply", async () => {
+    await trigger(monday);
+    await trigger(monday);
+    expect(named).toHaveBeenCalledWith(env.ORCHESTRATOR, "critique-drain-c1");
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    const call = synthesize.mock.calls[0][0];
+    expect(call.provider).toBe("anthropic");
+    expect(call.prompt).toContain("1.234");
+    expect(call.prompt).not.toContain("obsolete score");
+    expect(row("SELECT * FROM critique_results")).toMatchObject({
+      provider: "anthropic", status: "completed", response_md: "Draft reply", response_artifact_key: expect.stringMatching(/^critiques\/c1\/critique-drain-.+\.md$/), error: null,
+    });
+    expect(artifacts.put).toHaveBeenCalledWith(expect.stringMatching(/^critiques\/c1\/critique-drain-.+\.md$/), "Draft reply", expect.anything());
+  });
+
+  it("chooses configured OpenAI and propagates partial failure through both status tables", async () => {
+    env.DEEP_PROVIDER = "openai";
+    db.exec("INSERT INTO critiques (id, source, question, created_at) VALUES ('c2','test','why?','2026-12-27')");
+    synthesize.mockResolvedValueOnce({ text: "" });
+    await expect(trigger(monday)).rejects.toThrow("orchestrator_empty_response");
+    expect(row("SELECT * FROM critique_results WHERE id='c1'")).toMatchObject({
+      provider: "openai", status: "failed", error: "orchestrator_empty_response", response_md: null,
+    });
+    expect(row("SELECT status FROM critique_results WHERE id='c2'")).toEqual({ status: "completed" });
+    expect(row("SELECT status FROM deployments")?.status).toBe("failure");
+    expect(row("SELECT outcome FROM cron_runs")?.outcome).toBe("failed");
+  });
+
+  it("does not call an unconfigured provider", async () => {
+    env.OPENAI_API_KEY = env.ANTHROPIC_API_KEY = undefined;
+    await expect(trigger(monday)).rejects.toThrow("Configure ANTHROPIC_API_KEY");
+    expect(named).not.toHaveBeenCalled();
+    expect(row("SELECT status FROM critique_results")?.status).toBe("failed");
+  });
+
+  it("keeps a manual resolution if an operator replies during synthesis", async () => {
+    synthesize.mockImplementationOnce(async () => {
+      db.exec("UPDATE critiques SET status='completed',response_md='manual',response_artifact_key='critiques/c1.md'");
+      return { text: "Draft" };
+    });
+    await expect(trigger(monday)).rejects.toThrow("persistence failed");
+    expect(row("SELECT * FROM critique_results")).toMatchObject({ provider: null, status: "completed", response_md: "manual" });
+    expect(artifacts.delete).toHaveBeenCalledOnce();
+  });
+
+  it("does not supply an older measurement superseded by an abstention", async () => {
+    db.exec(`INSERT INTO claims (claim_id, claim_type, claim_data) VALUES
+      ('auto_eval_v1_h_property_split_Cu_insufficient','HypothesisEvaluationAbstention',
+        '{"hypothesis_id":"h_property_split_Cu","test_name":"axis_sensitivity","descriptive_only":true,"verdict":"insufficient_data","reason":"missing cells"}')`);
+    await trigger(monday);
+    expect(synthesize.mock.calls[0][0].prompt).not.toContain("1.234");
+    expect(synthesize.mock.calls[0][0].prompt).toContain("missing cells");
+  });
+
+  it.each([true, false])("checks for superseding manifold failures when a queue exists (%s)", async queued => {
+    db.exec(`INSERT INTO claims (claim_id, claim_type, claim_data, timestamp, description) VALUES
+      ('current:test','ManifoldAnalysis',
+       '{"element":"Al","family":"all","matrix":{"contract":"elastic-complete-cases-v2"},"current_state":{"canonical":true}}',
+       strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour'),'Al measurement')`);
+    if (queued) db.exec(`
+      CREATE TABLE research_jobs (payload, kind, outcome, enqueued_at, finished_at);
+      INSERT INTO research_jobs VALUES ('{"element":"Al"}','manifold_analysis','failed',
+        strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))`);
+    await trigger(monday);
+    expect(synthesize.mock.calls[0][0].prompt.includes("Al measurement")).toBe(!queued);
+  });
+
+  it("does not expose raw provider errors", async () => {
+    synthesize.mockRejectedValue(new Error("private provider payload"));
+    await expect(trigger(monday)).rejects.toThrow("synthesis failed");
+    expect(row("SELECT error FROM critique_results")?.error).toBe("anthropic critique synthesis failed");
+    expect(row("SELECT error FROM cron_runs")?.error).not.toContain("private provider");
+  });
+});
+
+describe("nightly fleet", () => {
+  const elements = "Al Cu Ni Ag Au Pt Pd Pb Fe Cr Mo W V Nb Ta".split(" ");
+  const results = elements.map(element => ({ element, status: "enqueued", manifold_job: "job-" + element }));
+  function fleet(response: object) {
+    env.FLEET_ORCHESTRATOR = {
+      idFromName: vi.fn(), get: () => ({ fetch: async () => Response.json(response) }),
+    } as unknown as DurableObjectNamespace;
+  }
+  it("records dispatch separately from completion, without counting 15 failures", async () => {
+    fleet({ results });
+    await trigger("0 7 * * *");
+    expect(row("SELECT * FROM deployments")).toMatchObject({ status: "dispatched", logs: expect.stringContaining("enqueued=15 duplicates=0 failed=0") });
+    expect(row("SELECT outcome FROM cron_runs")?.outcome).toBe("success");
+    expect(artifacts.put).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("job-Al"), expect.anything());
+  });
+  it.each([{ results: [] }, { results, data_purge: { status: "failed" } }])("fails on missing elements or auxiliary dispatch failures", async response => {
+    fleet(response);
+    await expect(trigger("0 7 * * *")).rejects.toThrow("fleet enqueued");
+    expect(row("SELECT status FROM deployments")?.status).toBe("failed");
+    expect(row("SELECT outcome FROM cron_runs")?.outcome).toBe("failed");
+  });
+});
+
+describe("queued literature", () => {
+  it.each([false, true])("uses direct search, with total outage=%s", async outage => {
+    const queue = stubQueue();
+    env.RESEARCH_QUEUE = queue;
+    search.mockResolvedValue({ results: {}, errors: outage ? { arxiv: "offline", openalex: "offline" } : { openalex: "offline" } });
+    await enqueueTask(env, {
+      kind: "literature", dedup_key: "search", enqueued_at: new Date().toISOString(),
+      query: "elastic constants", max: 4, sources: ["arxiv", "openalex"],
+    });
+    const message = { body: queue.sent[0], attempts: 4, ack: vi.fn(), retry: vi.fn() };
+    await consumeBatch({ messages: [message] } as unknown as Parameters<typeof consumeBatch>[0], env);
+    expect(search).toHaveBeenCalledWith(env, "elastic constants", { max: 4, sources: ["arxiv", "openalex"] });
+    expect(row("SELECT outcome FROM research_jobs")?.outcome).toBe(outage ? "failed" : "success");
+  });
+});
+
+it("protects scorecard and deployment writes with service auth", async () => {
+  env.INTERNAL_TASK_TOKEN = "configured";
+  for (const route of ["/ops/report", "/claims/ingest", "/critiques", "/research/vignette/submit"]) {
+    expect(isGatedRoute(route, "POST")).toBe(true);
+    const request = new Request("https://worker.example" + route, { method: "POST" });
+    expect((await checkAccess(request, env, []))?.status).toBe(403);
+    request.headers.set("X-Internal-Token", "configured");
+    expect(await checkAccess(request, env, [])).toBeNull();
+  }
+});

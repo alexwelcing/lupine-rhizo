@@ -71,16 +71,16 @@ const SMOKETEST_INDEX = `
     ON smoketest_runs(started_at DESC)
 `;
 
-let schemaReady = false;
+const schemaReady = new WeakSet<D1Database>();
 async function ensureSchema(env: Env): Promise<void> {
-  if (schemaReady) return;
+  if (schemaReady.has(env.LEDGER)) return;
   await env.LEDGER.prepare(CRON_RUNS_DDL).run();
   await env.LEDGER.prepare(CRON_RUNS_INDEX).run();
   await env.LEDGER.prepare(OPS_ERRORS_DDL).run();
   await env.LEDGER.prepare(OPS_ERRORS_INDEX).run();
   await env.LEDGER.prepare(SMOKETEST_RUNS_DDL).run();
   await env.LEDGER.prepare(SMOKETEST_INDEX).run();
-  schemaReady = true;
+  schemaReady.add(env.LEDGER);
 }
 
 function newId(prefix: string): string {

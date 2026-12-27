@@ -32,8 +32,6 @@ function env(overrides: Partial<Env> = {}): Env {
   return { AI: {}, CONFIG: { get: vi.fn().mockResolvedValue(null), put: vi.fn() }, ...overrides } as unknown as Env;
 }
 const modelIdentity = (model: unknown) => model as { modelId: string; provider: string; config: { baseURL?: string }; settings?: unknown };
-const exhausted = () => ({ get: vi.fn(async (key: string) => key.startsWith("budget:") ? JSON.stringify({ tokens: 500_000_000 }) : null), put: vi.fn() }) as unknown as KVNamespace;
-
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.quality.mockResolvedValue({});
@@ -47,7 +45,7 @@ describe("safe model catalog", () => {
     expect(catalog.profiles.find(p => p.id === "workers-flash")).toMatchObject({ modelId: WORKERS_FAST_PROFILE, role: "fast", availability: "configured-unverified" });
     expect(catalog.profiles.find(p => p.id === "workers-deep")).toMatchObject({ modelId: WORKERS_DEEP_PROFILE, role: "deep" });
     expect(catalog.profiles.find(p => p.id === "clef")?.role).toBe("decision");
-    expect(MODEL_DEFAULTS).toMatchObject({ minimax: "MiniMax-M3", openai: "gpt-6.1-sol", anthropic: "claude-sonnet-5-5", zai: "glm-5.3", google: "gemini-3.8-flash" });
+    expect(MODEL_DEFAULTS).toMatchObject({ openai: "gpt-6.1-sol", anthropic: "claude-sonnet-5-5", zai: "glm-5.3", google: "gemini-3.8-flash" });
   });
 
   it("reports credential presence without returning secrets or account metadata", () => {
@@ -75,22 +73,42 @@ describe("model selection identity and policy", () => {
   });
 
   it("honors a configured preferred provider and never grants missing credentials", async () => {
-    const configured = env({ MINIMAX_API_KEY: "test", ANTHROPIC_API_KEY: "test", DEEP_PROVIDER: "anthropic", ANTHROPIC_MODEL: "custom-sonnet" });
+    const configured = env({ OPENAI_API_KEY: "test", ANTHROPIC_API_KEY: "test", DEEP_PROVIDER: "anthropic", ANTHROPIC_MODEL: "custom-sonnet" });
     expect(modelIdentity(selectModel(configured, "deep")).modelId).toBe("custom-sonnet");
     expect(await selectDeepRoute(configured)).toMatchObject({ provider: "anthropic", modelId: "custom-sonnet", reason: "preferred-provider" });
     expect(await selectDeepRoute(env({ DEEP_PROVIDER: "openai" }))).toMatchObject({ provider: "workers-ai", reason: "preferred-provider-unavailable" });
   });
 
-  it("guards a preferred MiniMax budget and preserves explicit experiment pins", async () => {
-    const configured = env({ MINIMAX_API_KEY: "test", DEEP_PROVIDER: "minimax", CONFIG: exhausted() });
-    expect(await selectDeepRoute(configured)).toMatchObject({ provider: "workers-ai", reason: "minimax-budget-exhausted" });
-    expect(await selectDeepRoute(configured, { modelOverride: "MiniMax-M2.7" })).toMatchObject({ provider: "minimax", modelId: "MiniMax-M2.7", reason: "experiment-model-override" });
-    await expect(selectModelProfile(configured, "minimax")).rejects.toThrow("budget is exhausted");
+  it("ignores retired credentials, stale defaults and stale scorecards", async () => {
+    const configured = env({ DEEP_PROVIDER: "minimax", OPENAI_API_KEY: "test", ZAI_API_KEY: "z", ...{ MINIMAX_API_KEY: "old" } });
+    mocks.quality.mockResolvedValue({ minimax: { score: 1, n: 80 }, zai: { score: 1, n: 80 } });
+    expect(getModelCatalog(configured).profiles.map(p => p.id)).not.toContain("minimax");
+    expect(await selectDeepRoute(configured)).toMatchObject({ provider: "openai", reason: "preferred-provider-unavailable" });
+    await expect(selectDeepRoute(configured, { modelOverride: "MiniMax-M3" })).rejects.toThrow("Claude or GPT");
+    await expect(selectModelProfile(configured, "minimax")).rejects.toThrow("Unknown");
+  });
+
+  it.each([["anthropic", "claude-test"], ["openai", "gpt-test"]])("pins %s through the actual gateway adapter", async (provider, modelOverride) => {
+    const configured = env({ OPENAI_API_KEY: "test", ANTHROPIC_API_KEY: "a", AI_GATEWAY_ACCOUNT_ID: "account", AI_GATEWAY_ID: "gateway" });
+    const route = await selectDeepRoute(configured, { modelOverride });
+    expect(route).toMatchObject({ provider, modelId: modelOverride, model: { modelId: modelOverride } });
+    mocks.generate.mockRejectedValueOnce(new Error("experiment failed"));
+    await expect(generateResearchText(configured, { prompt: "test", agentClass: "Test", modelOverride })).rejects.toThrow("experiment failed");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
   });
 
   it("keeps scorecard routing and reports its reason", async () => {
     mocks.quality.mockResolvedValue({ openai: { score: 0.95, n: 10 }, zai: { score: 0.7, n: 10 } });
     expect(await selectDeepRoute(env({ OPENAI_API_KEY: "test", ZAI_API_KEY: "test" }))).toMatchObject({ provider: "openai", reason: "quality-scorecard" });
+  });
+
+  it("ranks current model IDs ahead of legacy provider-level scores", async () => {
+    mocks.quality.mockResolvedValue({
+      openai: { score: 1, n: 90 }, [MODEL_DEFAULTS.openai]: { score: 0.3, n: 10 },
+      [MODEL_DEFAULTS.anthropic]: { score: 0.83, n: 12 },
+    });
+    const route = await selectDeepRoute(env({ OPENAI_API_KEY: "test", ANTHROPIC_API_KEY: "test" }));
+    expect(route).toMatchObject({ provider: "anthropic", reason: "quality-scorecard" });
   });
 
   it("keeps modern Workers profiles explicit and chooses low reasoning for Flash", async () => {
@@ -105,15 +123,15 @@ describe("model selection identity and policy", () => {
 });
 
 describe("runtime fallback", () => {
-  it("does not reopen an exhausted MiniMax budget after another provider fails", async () => {
+  it("fails visibly when no other supported provider is configured", async () => {
     mocks.generate.mockRejectedValue(new Error("primary failed"));
-    await expect(generateResearchText(env({ OPENAI_API_KEY: "test", MINIMAX_API_KEY: "test", CONFIG: exhausted() }), { prompt: "test", agentClass: "Test" })).rejects.toThrow("primary failed");
+    await expect(generateResearchText(env({ OPENAI_API_KEY: "test", ...{ MINIMAX_API_KEY: "old" } }), { prompt: "test", agentClass: "Test" })).rejects.toThrow("primary failed");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
   });
 
-  it("reports the actual fallback provider and model when a budgeted fallback succeeds", async () => {
+  it("reports the actual fallback provider and model when a Claude fallback succeeds", async () => {
     mocks.generate.mockRejectedValueOnce(new Error("primary failed")).mockResolvedValueOnce({ text: "fallback", usage: {} });
-    expect(await generateResearchText(env({ OPENAI_API_KEY: "test", MINIMAX_API_KEY: "test", MINIMAX_MODEL: "MiniMax-M2.7", DEEP_PROVIDER: "openai" }), { prompt: "test", agentClass: "Test" })).toMatchObject({ provider: "minimax", model: "MiniMax-M2.7", routing: { reason: "provider-failure", fallbackFrom: "openai" } });
+    expect(await generateResearchText(env({ OPENAI_API_KEY: "test", ANTHROPIC_API_KEY: "test", ANTHROPIC_MODEL: "claude-custom", DEEP_PROVIDER: "openai" }), { prompt: "test", agentClass: "Test" })).toMatchObject({ provider: "anthropic", model: "claude-custom", routing: { reason: "provider-failure", fallbackFrom: "openai" } });
     expect(mocks.generate).toHaveBeenCalledTimes(2);
   });
 });

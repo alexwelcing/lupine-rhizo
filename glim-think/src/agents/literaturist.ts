@@ -5,7 +5,7 @@
  * - Workers AI default model (Llama 4 Scout 17B)
  * - SQLite-backed session memory (Think provides this)
  * - D1 ledger access via this.queryLedger / this.env.LEDGER
- * - Tool registration pattern using `tool({ description, parameters, execute })`
+ * - Tool registration pattern using `tool({ description, inputSchema, execute })`
  *
  * Behavior on a critique question:
  *   1. Extract keywords from the prompt
@@ -20,53 +20,8 @@ import { createWorkersAI } from "workers-ai-provider";
 import { tool } from "ai";
 import { z } from "zod";
 import type { ToolSet } from "ai";
-import type { Env } from "../types";
-import type { LiteratureSearchResponse } from "../literature/stub";
-
-/**
- * Resolve the literature search implementation at call time.
- *
- * Tries the real `../literature` module first (unit 4). If that import
- * fails (module missing, throws at load, etc.), falls back to the
- * always-available stub. We resolve lazily so the agent module loads
- * cleanly even when unit 4 has not landed.
- */
-type SearchLiteratureFn = (
-  env: Env,
-  query: string,
-  sources?: string[],
-  max?: number,
-) => Promise<LiteratureSearchResponse>;
-
-async function resolveSearchLiterature(): Promise<SearchLiteratureFn> {
-  try {
-    // Dynamic import — falls back to stub if unit 4's module is absent.
-    // The path is intentionally not type-resolvable until unit 4 lands.
-    // @ts-expect-error — '../literature' index module is provided by unit 4
-    const mod = (await import("../literature")) as {
-      searchLiterature?: SearchLiteratureFn;
-    };
-    if (typeof mod.searchLiterature === "function") {
-      return mod.searchLiterature;
-    }
-  } catch {
-    // fall through to stub
-  }
-  const stub = await import("../literature/stub");
-  return stub.searchLiterature;
-}
-
-interface PaperRow {
-  paper_id: string;
-  doi: string | null;
-  arxiv_id: string | null;
-  title: string | null;
-  authors: string | null;
-  year: number | null;
-  abstract: string | null;
-  source: string | null;
-  url: string | null;
-}
+import { ALL_SOURCES, searchLiterature, rowToPaper } from "../literature";
+import { respondToCritique } from "../critiques/dispatcher";
 
 interface ClaimRow {
   claim_id: string;
@@ -121,11 +76,11 @@ export class Literaturist extends GlimThinkAgent {
     return {
       search_papers: tool({
         description:
-          "Search the literature corpus for papers matching a query. Sources default to arxiv+semantic_scholar+openkim; pass an explicit list to restrict.",
-        parameters: z.object({
+          "Search the literature corpus for papers matching a query. Sources default to arxiv+semantic_scholar+openalex; pass an explicit list to restrict.",
+        inputSchema: z.object({
           query: z.string().describe("Search query — keywords or natural language"),
           sources: z
-            .array(z.string())
+            .array(z.enum(ALL_SOURCES))
             .optional()
             .describe("Restrict to these sources (e.g. ['arxiv', 'semantic_scholar'])"),
           max: z
@@ -137,46 +92,25 @@ export class Literaturist extends GlimThinkAgent {
             .describe("Maximum papers per source (default 10)"),
         }),
         execute: async ({ query, sources, max }) => {
-          try {
-            const search = await resolveSearchLiterature();
-            const result = await search(this.env, query, sources, max);
-            return result;
-          } catch (e) {
-            return {
-              ok: false,
-              message: `literature search failed: ${String(e)}`,
-              results: {},
-            } satisfies LiteratureSearchResponse;
-          }
+          return searchLiterature(this.env, query, { sources, max });
         },
       }),
 
       summarize_paper: tool({
         description:
           "Summarize a paper from the literature_papers D1 table by arXiv id or DOI in 3–5 bullet points.",
-        parameters: z.object({
+        inputSchema: z.object({
           arxivIdOrDoi: z
             .string()
             .describe("arXiv id (e.g. '2401.12345') or DOI (e.g. '10.1038/...')"),
         }),
         execute: async ({ arxivIdOrDoi }) => {
           const id = arxivIdOrDoi.trim();
-          let rows: PaperRow[] = [];
-          try {
-            rows = await this.queryLedger<PaperRow>(
-              `SELECT paper_id, doi, arxiv_id, title, authors, year, abstract, source, url
-               FROM literature_papers
-               WHERE doi = ?1 OR arxiv_id = ?1 OR paper_id = ?1
-               LIMIT 1`,
-              id,
-            );
-          } catch (e) {
-            // Table may not exist yet (unit 4 pending).
-            return {
-              ok: false,
-              message: `literature_papers table unavailable (${String(e)}); run search_papers first or wait for unit 4`,
-            };
-          }
+          const rows = await this.queryLedger<Record<string, unknown>>(
+            `SELECT doi, arxiv_id, title, authors_json, year, abstract, source, venue, fetched_at, raw_artifact_key
+               FROM literature_papers WHERE doi = ?1 OR arxiv_id = ?1 LIMIT 1`,
+            id,
+          );
 
           if (rows.length === 0) {
             return {
@@ -186,7 +120,7 @@ export class Literaturist extends GlimThinkAgent {
             };
           }
 
-          const paper = rows[0];
+          const paper = rowToPaper(rows[0]);
           const abstract = paper.abstract?.trim();
           if (!abstract) {
             return {
@@ -204,16 +138,8 @@ export class Literaturist extends GlimThinkAgent {
           // do the bullet extraction in the next reasoning step.
           return {
             ok: true,
-            paper: {
-              paper_id: paper.paper_id,
-              doi: paper.doi,
-              arxiv_id: paper.arxiv_id,
-              title: paper.title,
-              authors: paper.authors,
-              year: paper.year,
-              source: paper.source,
-              url: paper.url,
-            },
+            paper: { doi: paper.doi, arxiv_id: paper.arxivId, title: paper.title,
+              authors: paper.authors, year: paper.year, source: paper.source },
             abstract,
             instruction:
               "Summarize the abstract above in 3–5 bullet points covering: (1) problem, (2) method, (3) key result, (4) limitation, (5) relevance to interatomic potentials.",
@@ -224,7 +150,7 @@ export class Literaturist extends GlimThinkAgent {
       find_related_to_claim: tool({
         description:
           "Find literature related to a claim in the D1 claims table. Extracts keywords from the claim description, searches, and returns top 5.",
-        parameters: z.object({
+        inputSchema: z.object({
           claimId: z.string().describe("claim_id from the claims table"),
           max: z.number().int().positive().max(20).optional(),
         }),
@@ -256,24 +182,13 @@ export class Literaturist extends GlimThinkAgent {
           const keywords = extractKeywords(text);
           const query = keywords.join(" ");
 
-          let response: LiteratureSearchResponse;
-          try {
-            const search = await resolveSearchLiterature();
-            response = await search(this.env, query, undefined, max ?? 5);
-          } catch (e) {
-            return {
-              ok: false,
-              message: `literature search failed: ${String(e)}`,
-              keywords,
-            };
-          }
-
+          const response = await searchLiterature(this.env, query, { max: max ?? 5 });
           const cap = max ?? 5;
           const related = Object.values(response.results).flat().slice(0, cap);
 
           return {
-            ok: response.ok,
-            message: response.message,
+            ok: Object.keys(response.errors).length < ALL_SOURCES.length,
+            errors: response.errors,
             claimId,
             keywords,
             query,
@@ -284,8 +199,8 @@ export class Literaturist extends GlimThinkAgent {
 
       cite_in_response: tool({
         description:
-          "Append a formatted citation block (DOIs/arXiv ids) to a critique's response_md field. Falls back to a queue message if the critiques table is absent.",
-        parameters: z.object({
+          "Append a formatted citation block (DOIs/arXiv ids) to a completed critique response in the ledger and artifact store.",
+        inputSchema: z.object({
           critiqueId: z.string().describe("critique_id from the critiques table"),
           paperDois: z
             .array(z.string())
@@ -293,37 +208,13 @@ export class Literaturist extends GlimThinkAgent {
             .describe("DOIs or arXiv ids to cite"),
         }),
         execute: async ({ critiqueId, paperDois }) => {
-          const block = this.formatCitationBlock(paperDois);
-
-          try {
-            const result = await this.env.LEDGER.prepare(
-              `UPDATE critiques
-               SET response_md = COALESCE(response_md, '') || ?2
-               WHERE critique_id = ?1`,
-            )
-              .bind(critiqueId, block)
-              .run();
-
-            const changes = result.meta?.changes ?? 0;
-            if (changes === 0) {
-              return {
-                ok: false,
-                queued: true,
-                message: `critique ${critiqueId} not found; citations not appended`,
-                citationBlock: block,
-              };
-            }
-            return { ok: true, critiqueId, appended: paperDois.length };
-          } catch (e) {
-            // critiques table may not exist (unit 2 pending).
-            return {
-              ok: false,
-              queued: true,
-              message: `critiques table unavailable (${String(e)}); citations queued elsewhere`,
-              critiqueId,
-              citationBlock: block,
-            };
-          }
+          const critique = await this.env.LEDGER.prepare(
+            "SELECT response_md FROM critiques WHERE id=?1 AND status='completed'",
+          ).bind(critiqueId).first<{ response_md: string }>();
+          if (!critique?.response_md) return { ok: false, message: "No completed response found" };
+          const saved = await respondToCritique(this.env, critiqueId,
+            critique.response_md + this.formatCitationBlock(paperDois), "literaturist");
+          return { ok: Boolean(saved.critique), critiqueId, appended: paperDois.length };
         },
       }),
     };
@@ -333,8 +224,7 @@ export class Literaturist extends GlimThinkAgent {
    * Initialize agent-local SQLite state.
    *
    * The agent only needs a small history of search queries for its own
-   * memory — actual papers live in the D1 `literature_papers` table that
-   * unit 4 will provision.
+   * memory — actual papers live in the D1 `literature_papers` table.
    */
   async onStart() {
     this.sql`

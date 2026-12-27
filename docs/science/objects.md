@@ -74,26 +74,32 @@ two properties, but only one complete row yielded PR 1.6, `hyper_ribbon=true` an
 a claim write. This demonstrates a consumer defect, not an observed historical
 scientific result or evidence that any particular published PR used those records.
 
-The current
-[observed-matrix contract](https://github.com/alexwelcing/lupine-rhizo/blob/main/glim-think/src/research/observedManifoldMatrix.ts)
-is shared by the tool and deterministic entry points. It keeps the input property
-set fixed, retains only complete finite rows with nonzero references, rejects
-conflicting repeated cells, and separates elements and supplied potential IDs.
-Label fallback is disclosed; it does not verify model-artifact equivalence.
-True measured zero residuals remain zero. Missing values are never filled.
+The Worker tool, deterministic RPC and `POST /run` now use the
+[elastic complete-case matrix](../../glim-think/src/research/observedManifoldMatrix.ts).
+They select C11, C12 and C44 before counting samples. Additional properties
+cannot drop an element or contribute to its elastic spectrum. An element and
+potential ID identify one row. A label is a disclosed fallback where the ID
+is missing. Each cell must be finite and have a nonzero reference. Identical
+repetitions contribute one observation, conflicting cells exclude the row,
+and missing cells stay missing. A measured zero residual stays zero.
 
-Both paths expose sample selection, relative-error scaling and the centered-rank
-ceiling. Insufficient complete observations, no observed variation or more than
-five properties cause abstention; the existing eigenvalue routine must not report
-full-spectrum PR after computing only five components. Only included records
-become claim evidence. Legacy caches do not acquire the new contract by relabeling
-a scalar PR; explicit recomputation is required. Regression checks exercise the
-actual tool and deterministic paths with synthetic inputs and I/O doubles.
+At least 12 complete rows with observed variation are required. The
+[descriptive screen](../../glim-think/src/research/elasticManifold.ts) computes
+PR from the full centered covariance. It compares the result with 5,000
+seeded permutations that independently shuffle property columns across the
+same rows. This preserves the sample size and each marginal distribution.
+The reported lower-tail p-value is `(1 + count(null PR <= observed PR)) / 5001`,
+counting numerical ties conservatively. The legacy `hyper_ribbon` flag now
+requires PR below 2, PR strictly below the permutation fifth percentile, and
+a lower-tail p-value at most 0.05. A valid result above the noise threshold
+is still a completed measurement. A failed precondition yields no PR or claim.
 
-This fixes fabricated observations and row-key collisions. It does not eliminate
-complete-case selection bias, establish compatible reference states, verify
-independent model artifacts, certify the approximate eigensolver, or calibrate
-the retained confidence heuristic. Results remain descriptive.
+Only included records become evidence. Older cache entries require a fresh
+computation. The nightly queue forces this automatically. The shuffled
+baseline does not account for elastic coupling, reference compatibility,
+model dependence, pooled element effects, selection bias or multiple testing.
+No flag constitutes a physical or universality claim. The existing confidence
+heuristic remains uncalibrated.
 
 ## Existing controls and outstanding interpretation
 

@@ -24,7 +24,9 @@
  */
 
 import { trace, SpanStatusCode, type Span } from "@opentelemetry/api";
+import { searchLiterature, isLiteratureSource, ALL_SOURCES } from "../literature";
 import { getNamedAgentStub } from "../agents/named-stub";
+import type { ManifoldResult } from "../agents/manifold";
 import type { Env } from "../types";
 import { traceEnv } from "../telemetry/storage";
 import { withTaskPipeline } from "../telemetry/pipeline";
@@ -102,7 +104,7 @@ export interface ClaimImageTask extends ResearchTaskBase {
 
 /**
  * Async TTS narration for a claim. ~5-15s latency at speech-02-hd, so
- * fire-and-forget like claim-image. Plays back as MP3 from R2.
+ * fire-and-forget like claim-image. Plays back as WAV from R2.
  */
 export interface ClaimAudioTask extends ResearchTaskBase {
   kind: "claim-audio";
@@ -313,17 +315,8 @@ export async function enqueueTask(
   try {
     await env.RESEARCH_QUEUE.send({ ...task, job_id: jobId });
   } catch (error) {
-    try {
-      await env.LEDGER.prepare(
-        "DELETE FROM research_jobs WHERE job_id = ?1 AND outcome = 'pending'",
-      ).bind(jobId).run();
-    } catch {
-      await env.LEDGER.prepare(
-        `UPDATE research_jobs
-           SET outcome = 'failed', finished_at = ?1, error = ?2
-         WHERE job_id = ?3 AND outcome = 'pending'`,
-      ).bind(new Date().toISOString(), `queue send failed: ${String(error)}`, jobId).run();
-    }
+    // Failed rows remain inspectable and do not block a fresh enqueue.
+    await markFinished(env, jobId, "failed", `queue send failed: ${jobError(error)}`);
     throw error;
   }
 
@@ -339,15 +332,21 @@ export async function enqueueTask(
 /**
  * Mark a job as started — increments attempt counter.
  */
-async function markStarted(env: Env, jobId: string): Promise<void> {
-  await env.LEDGER.prepare(
+async function markStarted(env: Env, jobId: string): Promise<boolean> {
+  const started = await env.LEDGER.prepare(
     `UPDATE research_jobs
        SET started_at = COALESCE(started_at, ?1),
            attempts = attempts + 1
-     WHERE job_id = ?2`,
+     WHERE job_id = ?2 AND outcome = 'pending'`,
   )
     .bind(new Date().toISOString(), jobId)
     .run();
+  if (started.meta.changes !== 0) return true;
+  // Already finished deliveries are idempotent, missing jobs need investigation.
+  const row = await env.LEDGER.prepare("SELECT outcome FROM research_jobs WHERE job_id = ?1")
+    .bind(jobId).first();
+  if (!row) throw new Error("Missing research job");
+  return false;
 }
 
 async function markFinished(
@@ -359,7 +358,7 @@ async function markFinished(
   await env.LEDGER.prepare(
     `UPDATE research_jobs
        SET finished_at = ?1, outcome = ?2, error = ?3
-     WHERE job_id = ?4`,
+     WHERE job_id = ?4 AND outcome = 'pending'`,
   )
     .bind(new Date().toISOString(), outcome, error ?? null, jobId)
     .run();
@@ -685,27 +684,25 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   }
 
   if (task.kind === "literature") {
-    const url = "https://glim-think-v1.aw-ab5.workers.dev/literature/search";
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Internal-Token": env.INTERNAL_TASK_TOKEN ?? "",
-      },
-      body: JSON.stringify({
-        query: task.query,
-        max: task.max ?? 10,
-        sources: task.sources,
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`/literature/search returned ${res.status}`);
+    const sources = task.sources?.length
+      ? [...new Set(task.sources.filter(isLiteratureSource))]
+      : [...ALL_SOURCES];
+    if (!sources.length || !task.query.trim()) throw new Error("Invalid literature query or sources");
+    const { errors } = await searchLiterature(env, task.query, { max: task.max ?? 10, sources });
+    // A successful search may legitimately find no papers. A transport failure
+    // on every requested source is a failed job, even with empty result lists.
+    if (sources.every(source => errors[source])) {
+      throw new Error(`Literature search failed: ${sources.map(s => s + ": " + errors[s]).join(", ").slice(0, 500)}`);
     }
     return;
   }
 
   if (task.kind === "evaluate") {
-    await evaluateHypothesis(env, task.hypothesis_id);
+    const result = await evaluateHypothesis(env, task.hypothesis_id);
+    if (result.verdict !== "measured") {
+      const reason = "reason" in result ? result.reason : "No measurement";
+      throw new PermanentTaskError(`Hypothesis evaluation abstained (${result.verdict}): ${reason}`);
+    }
     return;
   }
 
@@ -838,10 +835,13 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     // routeAgentRequest; the queue path must do it explicitly.
     const stub = await getNamedAgentStub(env.MANIFOLD_AGENT, `manifold-${task.element}`);
     const result = (await (stub as unknown as {
-      runAnalysis: (opts: { element: string; family?: string; force?: boolean }) => Promise<{ ok: boolean; error?: string }>;
+      runAnalysis: (opts: { element: string; family?: string; force?: boolean }) => Promise<ManifoldResult>;
     }).runAnalysis({ element: task.element, family: task.family, force: task.force }));
     if (!result.ok) {
-      throw new Error(`Manifold.runAnalysis failed: ${result.error ?? "unknown"}`);
+      const rows = result.matrix
+        ? ` (complete rows ${result.matrix.complete_row_count}, minimum ${result.matrix.minimum_complete_rows})`
+        : "";
+      throw new PermanentTaskError(`Manifold.runAnalysis failed: ${result.error ?? "unknown"}${rows}`);
     }
     return;
   }
@@ -925,7 +925,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   }
 
   if (task.kind === "claim-audio") {
-    const storageKey = `claim-audio/${task.claim_id}.mp3`;
+    const storageKey = `claim-audio/${task.claim_id}.wav`;
     const result = await generateAndStoreAudio(env, {
       text: task.text,
       storageKey,
@@ -936,6 +936,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     }
     await patchClaimData(env, task.claim_id, {
       audio_key: storageKey,
+      audio_disclosure: "AI-generated narration",
       audio_bytes: result.bytes ?? null,
     });
     return;
@@ -945,48 +946,37 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   throw new Error(`Unknown task kind: ${(task as ResearchTask).kind}`);
 }
 
-/**
- * Merge keys into a claim row's claim_data JSON. No-op if the row is
- * missing or claim_data isn't valid JSON. Used by claim-image and
- * claim-audio to attach asset keys.
- */
+/** Merge asset keys atomically so concurrent image and narration jobs cannot
+ * overwrite each other's additions. A missing or corrupt claim is a failed job. */
 async function patchClaimData(
   env: Env,
   claimId: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  try {
-    const row = await env.LEDGER
-      .prepare(`SELECT claim_data FROM claims WHERE claim_id = ?1`)
-      .bind(claimId)
-      .first<{ claim_data: string }>();
-    if (!row) return;
-    const data = (() => {
-      try { return JSON.parse(row.claim_data); } catch { return {}; }
-    })();
-    Object.assign(data, patch);
-    await env.LEDGER
-      .prepare(`UPDATE claims SET claim_data = ?1 WHERE claim_id = ?2`)
-      .bind(JSON.stringify(data), claimId)
-      .run();
-  } catch (e) {
-    console.error(`patchClaimData: failed for ${claimId}:`, e);
-  }
+  const result = await env.LEDGER
+    .prepare(`UPDATE claims SET claim_data = json_patch(claim_data, ?1)
+              WHERE claim_id = ?2 AND CASE WHEN json_valid(claim_data)
+                THEN json_type(claim_data) = 'object' ELSE 0 END`)
+    .bind(JSON.stringify(patch), claimId)
+    .run();
+  if (!result.meta.changes) throw new PermanentTaskError("Missing or invalid claim for media attachment");
 }
 
-/**
- * Queue consumer. Wired from the `queue` export in server.ts.
- *
- * Per-message error handling:
- *   - Transient (network, 5xx)  → message.retry() to re-enqueue
- *   - Permanent (4xx, type)     → message.ack() and mark failed
- *   - Unknown                   → throw, queue runtime retries up to 3 then DLQ
- */
-/**
- * Deterministic failures that will NOT succeed within the 3-retry window —
- * retrying just wastes compute + floods telemetry. Ack + mark failed (→DLQ)
- * instead of bubbling to the queue retry policy.
- */
+// Cloudflare's message.attempts counts the original delivery plus the
+// max_retries = 3 configured in wrangler.toml. Retain a failed final attempt
+// in D1 before asking Queues to route the exhausted message to its DLQ.
+const MAX_DELIVERIES = 4;
+
+class PermanentTaskError extends Error {}
+
+// Job errors are visible to readers. Never persist auth headers or signed URLs.
+function jobError(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/(https?:\/\/[^?\s]+)\?[^\s]+/gi, "$1?[redacted]")
+    .replace(/(bearer|api[-_ ]?key|token|authorization)[:=\s]+(?:bearer\s+)?[^\s]+/gi, "$1 [redacted]")
+    .slice(0, 1000);
+}
+
 function isPermanentTaskError(msg: string): boolean {
   const m = msg.toLowerCase();
   return (
@@ -994,7 +984,7 @@ function isPermanentTaskError(msg: string): boolean {
     /\b(400|401|403|404)\b/.test(m) ||
     m.includes("usage limit") || m.includes("quota") ||
     m.includes("insufficient balance") || m.includes("no resource package") ||
-    m.includes("2056") || m.includes("1113") ||           // MiniMax / ZAI caps
+    m.includes("1113") || // ZAI cap
     m.includes("invalid api key") || m.includes("invalid token") ||
     m.includes("not found on this server")
   );
@@ -1011,6 +1001,7 @@ export async function consumeBatch(
     try {
       await ensureSchema(env);
 
+      let failed = false;
       for (const message of batch.messages) {
         const task = message.body;
         const jobId = task.job_id;
@@ -1018,35 +1009,40 @@ export async function consumeBatch(
           msgSpan.setAttribute("queue.message.job_id", jobId);
           msgSpan.setAttribute("queue.message.kind", task.kind);
           try {
-            await markStarted(env, jobId);
+            if (!await markStarted(env, jobId)) {
+              message.ack();
+              return;
+            }
             await withTaskPipeline(task.kind, task.dedup_key, async () => runTask(env, task));
             await markFinished(env, jobId, "success");
             message.ack();
             msgSpan.setStatus({ code: SpanStatusCode.OK });
           } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
+            failed = true;
+            const msg = jobError(e);
             console.error(`research queue: job ${jobId} failed:`, msg);
-            msgSpan.recordException(e as Error);
+            msgSpan.recordException(new Error(msg));
             msgSpan.setStatus({ code: SpanStatusCode.ERROR, message: msg });
-            // Permanent (won't succeed within the 3-retry/minutes window):
-            // shape errors, 4xx auth/not-found, and DETERMINISTIC external
-            // quota/rate caps (e.g. MiniMax 2056 "5-hour usage limit",
-            // ZAI 1113 "insufficient balance"). Phoenix showed these were
-            // burning 3 retries + cascading 5× error spans each. Fail fast
-            // to DLQ instead. Transient (network/5xx/timeout) still retries.
-            if (isPermanentTaskError(msg)) {
+            if (e instanceof PermanentTaskError || isPermanentTaskError(msg)) {
               await markFinished(env, jobId, "failed", msg);
               message.ack();
             } else {
-              // Bubble up so queue runtime applies retry / DLQ policy
-              throw e;
+              if (message.attempts >= MAX_DELIVERIES) {
+                await markFinished(env, jobId, "failed", msg);
+              } else {
+                // Keep the dedup key active during the retry window.
+                await env.LEDGER.prepare(
+                  "UPDATE research_jobs SET error = ?1 WHERE job_id = ?2 AND outcome = 'pending'",
+                ).bind(msg, jobId).run();
+              }
+              message.retry();
             }
           } finally {
             msgSpan.end();
           }
         });
       }
-      batchSpan.setStatus({ code: SpanStatusCode.OK });
+      batchSpan.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
     } catch (err) {
       batchSpan.recordException(err as Error);
       batchSpan.setStatus({ code: SpanStatusCode.ERROR, message: String(err) });

@@ -14,44 +14,24 @@
  *   npx tsx evals/regression-gate.ts [--threshold 0.10] [--dry-run]
  *                                    [--seed-regression]
  *
- * Sources scorecards from the worker's public /feed/recent-claims (no new
- * endpoint, no secrets needed for the read).
+ * Exit codes: 0 pass, 1 regression, 2 inconclusive (includes read failures).
+ * Jobs set EVAL_RUN_ID to prevent reusing old cards when no new spans arrive.
  */
+import { appendFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+import { compareScorecards, readEvalClaims, type EvalClaim } from "./scorecards.js";
 
 const WORKER_URL =
   process.env.WORKER_URL ?? "https://glim-think-v1.aw-ab5.workers.dev";
 const THRESHOLD = (() => {
   const i = process.argv.indexOf("--threshold");
-  if (i >= 0 && process.argv[i + 1]) return Number(process.argv[i + 1]);
-  return Number(process.env.EVAL_REGRESSION_THRESHOLD) || 0.1;
+  if (i >= 0) return Number(process.argv[i + 1]);
+  return Number(process.env.EVAL_REGRESSION_THRESHOLD?.trim() || "0.10");
 })();
 const DRY_RUN = process.argv.includes("--dry-run");
 const SEED_REGRESSION = process.argv.includes("--seed-regression");
 const AUTO_REVERT = process.env.AUTO_REVERT === "1";
 const ALLOWLIST_PREFIX = "glim-think/src/registry/";
-
-type Cell = { n: number; pass_rate: number };
-type Scorecard = Record<string, Record<string, Cell>>;
-interface ClaimRow {
-  claim_type?: string;
-  claim_data?: string;
-  created_at?: string;
-}
-
-/** Mean pass-rate per model bucket (skip model|agent, workers-ai, unknown). */
-function modelMeans(sc: Scorecard): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const [bucket, evs] of Object.entries(sc)) {
-    if (bucket.includes("|") || bucket === "workers-ai" || bucket === "unknown")
-      continue;
-    const cells = Object.values(evs);
-    if (cells.length === 0) continue;
-    out[bucket] =
-      cells.reduce((s, c) => s + (c.pass_rate ?? 0), 0) / cells.length;
-  }
-  return out;
-}
 
 function summary(lines: string[]): void {
   const text = lines.join("\n") + "\n";
@@ -60,56 +40,25 @@ function summary(lines: string[]): void {
   if (f) {
     try {
       // Append, don't clobber other steps' summaries.
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      require("node:fs").appendFileSync(f, text);
+      appendFileSync(f, text);
     } catch {
       /* non-fatal */
     }
   }
 }
 
-async function fetchScorecards(): Promise<
-  { scorecard: Scorecard; created_at: string }[]
-> {
-  if (DRY_RUN) {
-    const base: Scorecard = {
-      "MiniMax-M2.7": { completeness: { n: 20, pass_rate: 0.82 } },
-      "glm-5.1": { completeness: { n: 20, pass_rate: 0.79 } },
-    };
-    const newer: Scorecard = SEED_REGRESSION
-      ? {
-          "MiniMax-M2.7": { completeness: { n: 20, pass_rate: 0.6 } }, // -0.22
-          "glm-5.1": { completeness: { n: 20, pass_rate: 0.8 } },
-        }
-      : {
-          "MiniMax-M2.7": { completeness: { n: 20, pass_rate: 0.85 } },
-          "glm-5.1": { completeness: { n: 20, pass_rate: 0.81 } },
-        };
-    return [
-      { scorecard: newer, created_at: "2026-01-02T00:00:00Z" },
-      { scorecard: base, created_at: "2026-01-01T00:00:00Z" },
-    ];
-  }
-  const res = await fetch(`${WORKER_URL}/feed/recent-claims`);
-  if (!res.ok) throw new Error(`/feed/recent-claims ${res.status}`);
-  const body = (await res.json()) as ClaimRow[] | { claims?: ClaimRow[] };
-  const rows: ClaimRow[] = Array.isArray(body) ? body : body.claims ?? [];
-  return rows
-    .filter((r) => r.claim_type === "ModelScorecard" && r.claim_data)
-    .map((r) => {
-      try {
-        const d = JSON.parse(r.claim_data as string) as {
-          scorecard?: Scorecard;
-        };
-        return d.scorecard
-          ? { scorecard: d.scorecard, created_at: r.created_at ?? "" }
-          : null;
-      } catch {
-        return null;
-      }
-    })
-    .filter((x): x is { scorecard: Scorecard; created_at: string } => !!x)
-    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+function dryRunClaims(): EvalClaim[] {
+  const now = Date.now();
+  return [SEED_REGRESSION ? 0.60 : 0.85, 0.82].map((pass_rate, i) => ({
+    claim_id: `dry_${i}`,
+    claim_type: "ModelScorecard",
+    agent_id: "agent_eval_harness",
+    created_at: new Date(now - i * 3_600_000).toISOString(),
+    claim_data: JSON.stringify({
+      window: "per_run",
+      scorecard: { "gpt-6.1-sol": { completeness: { n: 20, pass_rate } } },
+    }),
+  }));
 }
 
 function revertLastEvolverCommit(): void {
@@ -143,61 +92,38 @@ function revertLastEvolverCommit(): void {
   summary([`↩️ Auto-reverted \`evolver:auto\` commit ${sha.slice(0, 9)}.`]);
 }
 
+function inconclusive(reason: string): void {
+  summary(["## Eval regression gate — INCONCLUSIVE", "", reason]);
+  process.exitCode = 2;
+}
+
 async function main(): Promise<void> {
-  const cards = await fetchScorecards();
-  if (cards.length < 2) {
-    summary([
-      "## Eval regression gate",
-      "",
-      `Only ${cards.length} ModelScorecard(s) available — need 2 to compare. Pass.`,
-    ]);
-    return;
-  }
-  const cur = modelMeans(cards[0].scorecard);
-  const prev = modelMeans(cards[1].scorecard);
-
-  const regressions: string[] = [];
-  const rows: string[] = ["| model | prev | cur | Δ |", "|---|---|---|---|"];
-  for (const [model, curScore] of Object.entries(cur)) {
-    const prevScore = prev[model];
-    if (prevScore === undefined) continue;
-    const delta = curScore - prevScore;
-    rows.push(
-      `| ${model} | ${prevScore.toFixed(3)} | ${curScore.toFixed(3)} | ${
-        delta >= 0 ? "+" : ""
-      }${delta.toFixed(3)} |`,
-    );
-    if (delta < -THRESHOLD)
-      regressions.push(
-        `${model}: ${prevScore.toFixed(3)} → ${curScore.toFixed(3)} (${delta.toFixed(3)})`,
-      );
-  }
-
-  if (regressions.length === 0) {
-    summary([
-      "## ✅ Eval regression gate — PASS",
-      "",
-      `Threshold: ${THRESHOLD}`,
-      ...rows,
-    ]);
-    return;
-  }
+  const claims = DRY_RUN ? dryRunClaims() : await readEvalClaims(WORKER_URL, "ModelScorecard");
+  const runId = process.env.EVAL_RUN_ID;
+  const result = compareScorecards(claims, {
+    threshold: THRESHOLD,
+    expectedId: !DRY_RUN && runId ? `model_scorecard_${runId}` : undefined,
+  });
+  if (result.status === "inconclusive") return inconclusive(result.reason);
 
   summary([
-    "## ❌ Eval regression gate — FAIL",
+    `## Eval regression gate — ${result.status === "pass" ? "PASS" : "FAIL (REGRESSION)"}`,
     "",
-    `Threshold: ${THRESHOLD}. Regressed:`,
-    ...regressions.map((r) => `- ${r}`),
+    `${result.previousAt} → ${result.currentAt} (threshold ${THRESHOLD})`,
     "",
-    ...rows,
+    "| model | prev | cur | Δ | result |",
+    "|---|---|---|---|---|",
+    ...result.comparisons.map(({ model, previous, current, delta, regressed }) =>
+      `| ${model} | ${previous.toFixed(3)} | ${current.toFixed(3)} | ${delta.toFixed(3)} | ${regressed ? "regressed" : "pass"} |`,
+    ),
   ]);
-  if (AUTO_REVERT) revertLastEvolverCommit();
-  process.exit(1);
+  if (result.status === "regression") {
+    process.exitCode = 1;
+    if (AUTO_REVERT) revertLastEvolverCommit();
+  }
 }
 
 main().catch((e) => {
-  // Infra failure (worker down, etc.) must not silently pass the gate, but
-  // also must not block deploys on a transient — warn and pass non-fatally.
-  summary([`## ⚠️ Eval regression gate — could not evaluate: ${String(e)}`]);
-  process.exit(0);
+  if (process.exitCode === 1) summary([`Auto-revert failed: ${String(e)}`]);
+  else inconclusive(`Could not evaluate: ${String(e)}`);
 });

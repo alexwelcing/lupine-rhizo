@@ -128,15 +128,20 @@ everything downstream:
   attributable to a real model×agent pair, not a guess.
 
 **Combo + Phase-2 evaluators.** The Node eval runner
-([`evals/run-evals.ts`](../evals/run-evals.ts)) scores spans in two phases:
+([`evals/run-evals.ts`](../evals/run-evals.ts)) reads the last hour of spans
+once and scores them in three phases.
 
 - **Phase 1 — combo** ([`evals/combo-evaluators.ts`](../evals/combo-evaluators.ts)):
   domain spans get code-level validation (Simpson's-paradox sign,
   eigenvalue/PR bounds, CI consistency) *and* an LLM judge, combined with
   domain weights.
 - **Phase 2 — generic**: completeness / hallucination / reasoning LLM judges
-  on every LLM span. Annotations are written back via
-  `POST /v1/span_annotations`.
+  on production LLM spans, excluding telemetry probes.
+- **Phase 3 — throughput** evaluates `hypothesis.*` lifecycle spans, skipping
+  unregistered tests. The runner records these metrics as a separate
+  `ScienceThroughput` claim.
+
+The runner writes annotations to `POST /v1/span_annotations`.
 
 **The ModelScorecard claim.** The hourly harness aggregates pass-rates into a
 `ModelScorecard` claim persisted in D1. `getModelQualityTrend`
@@ -150,17 +155,12 @@ as a quality signal.
 
 ## 5. Routing actuation — `selectDeepRoute` consumes the scorecard
 
-`selectDeepRoute` ([`src/agents/models.ts`](../src/agents/models.ts) line
-~539) is the first actuator. It:
-
-1. Builds the candidate pool from credentialed deep providers
-   (`minimax`, `zai` glm-5.1, `openai` gpt-5.5).
-2. Drops MiniMax when the monthly token budget is exhausted (always
-   budget-guards down to Workers AI).
-3. Reads `getModelQualityTrend`, filters to providers with `n ≥ 8`, sorts by
-   score, and **routes to the highest-scoring well-sampled provider**.
-4. Until the scorecard has signal, round-robins MiniMax/GLM and reserves
-   OpenAI gpt-5.5 as the strength-first "last decider".
+[`selectDeepRoute`](../src/agents/models.ts) honors explicit model choices and
+deployment preferences. For automatic selection, the Worker uses configured
+Claude and OpenAI models when available. It checks each resolved model id
+and then its provider in the scorecard. A model needs at least eight samples
+per evaluator to steer routing. When the scorecard has no usable signal, the
+Worker rotates through the configured pool.
 
 **The sampling-bias trap it must avoid.** Production traffic is *not* a fair
 sample. If `selectDeepRoute` already prefers provider A, then provider A
@@ -169,9 +169,10 @@ never gets enough samples to ever be re-evaluated — the router freezes on a
 possibly-stale winner and starves its own evidence. The fix is
 **experiment-window provenance**: scorecard cells produced during a
 deliberate, balanced experiment window (each provider forced an equal share of
-traffic) are tagged and **outrank** organically-collected production cells for
-the same model×evaluator. The router trusts the unbiased measurement over the
-self-reinforcing one. This is why the `n` gate is conservative and why the
+traffic) are tagged. A fresh paired model or provider experiment takes
+priority over production sampling. The router skips prompt variants,
+candidate-only comparisons and expired experiments. Hourly production
+cards expire after 24 hours. This is why the `n` gate is conservative and why the
 A/B oracle (below) uses fixed golden datasets rather than production spans —
 both deliberately break the feedback bias.
 
@@ -233,13 +234,18 @@ pull request. The rails are non-negotiable and layered:
 - **Circuit breaker** — after a bounded number of adopted patches per window
   (or any oracle/gate error), the Evolver halts and requires manual re-arm.
   Prevents a runaway loop from flooding the registry.
-- **Regression-gate auto-revert** — `npx tsx evals/regression-gate.ts` runs
-  independently (CI/cron) over the golden datasets, attributes any pass-rate
-  regression to the responsible commit, and **auto-reverts commits whose
-  message is prefixed `evolver:auto`** (and only those). A self-applied patch
-  that looked good at adoption but degrades on a later, larger run is rolled
-  back automatically — the loop is allowed to be wrong as long as it
-  self-corrects.
+- **Regression gate** — The hourly job and manual workflow read the two latest
+  production `ModelScorecard` claims from `GET /claims`. Each job uses its
+  own `EVAL_RUN_ID` to verify that the latest card came from this run. Only
+  LLM spans from the last hour enter the card, excluding the telemetry probe.
+  The gate compares each shared model’s mean pass rate across identical
+  evaluator sets. It skips A/B windows and model-by-agent breakdowns.
+  A drop over `EVAL_REGRESSION_THRESHOLD` (default 0.10) exits 1. A measured
+  pass exits 0. Missing, unreadable or incomparable data, or a card older
+  than 24 hours, returns **INCONCLUSIVE** and exits 2. Both nonzero codes
+  fail the job. Only a measured regression can activate the manual workflow’s
+  optional `EVAL_AUTO_REVERT=1` backstop for a registry-only `evolver:auto`
+  commit. A change in production pass rate alone cannot establish its cause.
 
 > **Resolved follow-up (b):** *"feed low-scoring failure clusters back into
 > agent prompts/criteria and measure the delta — automation pending."*
@@ -287,7 +293,7 @@ the golden datasets. The honest version of "self-improving" is a system that
 
 Sensing & routing (live):
 
-- Generate a trace on demand: `GET /ops/llm-selftest`
+- Operators can generate a paid test trace with authenticated `GET /ops/llm-selftest`.
 - Confirm projection reached Phoenix:
   `cd evals && npx tsx verify-openinference.ts --since=<ISO>`
 - Run the full eval pass (writes scorecard): `cd evals && npx tsx run-evals.ts`
@@ -303,7 +309,7 @@ Self-improving loop (sibling units; commands as designed):
   `cd evals && npx tsx evolver.ts --dry-run --since=<ISO>`
 - Evolver, armed (explicit opt-in only): set `EVOLVER_ENABLED=1` and drop
   `--dry-run`; writes restricted to `src/registry/`, committed `evolver:auto …`.
-- Regression gate (CI/cron) — auto-reverts regressing `evolver:auto` commits:
+- Regression gate (CI/cron), with auto-revert off by default:
   `cd evals && npx tsx regression-gate.ts`
 
 ## 10. Remaining follow-ups

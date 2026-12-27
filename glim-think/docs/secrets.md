@@ -1,6 +1,6 @@
 # glim-think deployment secrets
 
-`wrangler.toml` must not contain production runtime values in `[vars]`. Put every value below in Cloudflare Worker secrets (or bind them from Cloudflare Secrets Store) before deploying `glim-think-v1`.
+`wrangler.toml` must not contain production runtime values in `[vars]`. Put the values for enabled features in Cloudflare Worker secrets (or bind them from Cloudflare Secrets Store) before deploying `glim-think-v1`.
 
 Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler deploy`. If the Worker is recreated, re-run the same `wrangler secret put` commands.
 
@@ -12,8 +12,19 @@ Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler dep
 - `ANTHROPIC_API_KEY`
 - `GOOGLE_API_KEY`
 - `ZAI_API_KEY`
-- `MINIMAX_API_KEY`
 - `HF_API_KEY`
+
+Weekly critiques require at least one of `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
+Check the selected account's model access before scheduling paid work.
+Use `ANTHROPIC_MODEL` or `OPENAI_MODEL` to override the [catalog](research-workspace.md).
+The authenticated `GET /ops/llm-selftest` exercises the critique provider and can incur charges.
+
+The daily illustration and narration require `OPENAI_API_KEY`. New animations
+use [GPT Image GIF output](https://developers.openai.com/api/docs/guides/image-generation#generate-animated-gif-output)
+with `gpt-image-2.6-flare` by default. An `OPENAI_IMAGE_MODEL` override must
+support GIF output. Existing MP4s remain readable. [Realtime narration](https://developers.openai.com/api/docs/guides/text-to-speech)
+produces a WAV file. The separate hourly eval job needs its own OpenAI key and
+Phoenix configuration in the deployment workflow.
 
 ### Cloudflare Access gate
 
@@ -21,8 +32,15 @@ Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler dep
 - `CF_ACCESS_AUD` — Access application audience tag
 - `ADMIN_EMAIL` — allowed administrator email for gated write/admin routes
 - `PUBLIC_ACTIVITY_PRIVATE_TERMS` — optional comma-separated denylist (for example private host or device names) that a public research-activity import must not contain; keep it in the deploy environment, never in the repository
-- `INTERNAL_TASK_TOKEN` — shared secret for internal queue-to-Worker subrequests
+- `INTERNAL_TASK_TOKEN` — shared secret for trusted internal requests, including deployment reports and scorecard writes
 - `HERDR_BRIDGE_TOKEN` — bearer for herdr-bridge daemons; scoped to `/bridge/*` and `POST /feed/beats` only (`docs/herdr-bridge.md`)
+
+Set the same `INTERNAL_TASK_TOKEN` in the Worker and GitHub Actions secrets.
+The reporting script sends it as `X-Internal-Token` on `POST /ops/report`.
+If an upstream Access application protects this route, also supply the
+authorized service token pair `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`
+in GitHub Actions. Redirects, failed writes and missing acknowledgements fail
+the reporting step. Keep all three values out of job logs.
 
 Do not set `DEV_MODE` in production. Use `DEV_MODE=true` only in local `.dev.vars`.
 
@@ -70,7 +88,7 @@ Run from `glim-think/` with `CLOUDFLARE_API_TOKEN` set in the shell. Enter each 
 export CLOUDFLARE_API_TOKEN=... # do not commit or print this value
 
 for name in \
-  OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY ZAI_API_KEY MINIMAX_API_KEY HF_API_KEY \
+  OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY ZAI_API_KEY HF_API_KEY \
   CF_ACCESS_TEAM_DOMAIN CF_ACCESS_AUD ADMIN_EMAIL INTERNAL_TASK_TOKEN HERDR_BRIDGE_TOKEN \
   PHOENIX_COLLECTOR_ENDPOINT PHOENIX_API_KEY PHOENIX_PROJECT_NAME PHOENIX_SYNC_TOKEN PHOENIX_RELAY_URL PHOENIX_RELAY_TOKEN \
   PROOF_TELEMETRY_CONFIG META_ATLAS_REVISION MATHLIB_REVISION \

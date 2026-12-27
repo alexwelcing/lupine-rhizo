@@ -29,6 +29,7 @@
 import { instrument } from "@microlabs/otel-cf-workers";
 import { routeAgentRequest } from "agents";
 import { traceEnv } from "./telemetry/storage";
+import { CLAIM_CONFIDENCE_SQL, latestHypothesisTest, publicHypothesis } from "./research/hypothesisTests";
 import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
 import { Orchestrator as OrchestratorDO } from "./agents/orchestrator";
@@ -45,7 +46,8 @@ import { CampaignConsole as CampaignConsoleDO } from "./console/campaignConsole"
 import { DashboardAgent as DashboardAgentDO } from "./dashboard/stream";
 import { ExtensionManager as ExtensionManagerDO } from "./extensions/manager";
 import { ResearchWorkspace as ResearchWorkspaceDO } from "./workspace/ResearchWorkspace";
-import { getModelCatalog } from "./agents/modelProfiles";
+import { getNamedAgentStub } from "./agents/named-stub";
+import { getModelCatalog, DEEP_PROVIDERS } from "./agents/modelProfiles";
 import { listWorkspaceConversations } from "./workspace/registry";
 import { workspaceProgressResponse } from "./workspace/progress";
 import { researchRunsResponse } from "./workspace/researchRuns";
@@ -81,14 +83,15 @@ import { runOrchestratorTick } from "./research/orchestrator";
 import { handleFeedRoute } from "./feed/split";
 import { handleBeatsPost, handleBeatsOptions, handleBeatsGet } from "./feed/beats";
 import { getHealthSnapshot, runSmoketest } from "./ops/observability";
-import { testMiniMaxCall, listMiniMaxModels, sweepMiniMaxEndpoints, exerciseDeepTier } from "./agents/models";
+
 import { coordinate, loadStrategyRegistry, setStrategyRegistry } from "./agents/coordinator";
 import { getCoordinationKpis, getRecentCoordinationTraces } from "./agents/coordinatorTraces";
-import { runDiag, probeDOSynthesize, probeDOKV } from "./admin/diag";
+import { runDiag, probeDOSynthesize, probeDOKV, exerciseDeepTier } from "./admin/diag";
 import { probeGateway } from "./agents/gateway";
 import { generateAndStoreImage } from "./agents/image";
 import { generateAndStoreAudio } from "./agents/tts";
-import { submitDailyVignette, pollPendingVignettes, submitCustomVignette } from "./research/vignette";
+import { consultMemoryEdge } from "./agents/memoryClientEdge";
+import { submitDailyVignette, submitCustomVignette } from "./research/vignette";
 import { explainFigure } from "./agents/vlm";
 import { comprehendPaper, reasonOnHypothesis, topInsightsForHypothesis, iterateOnHypothesis, promoteInsight, leanStatusOverview } from "./research/insights";
 import { listHits, updateHitStatus, type HitKind, type HitStatus } from "./research/hits";
@@ -155,7 +158,7 @@ const JSON_CORS_HEADERS = {
 } as const;
 
 const HYPOTHESIS_SELECT =
-  `SELECT id, title, status, confidence, evidence_ids, agent_id, created_at, updated_at FROM hypotheses`;
+  `SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at FROM hypotheses`;
 
 function selectHypothesisById(env: Env, id: string): Promise<HypothesisRecord | null> {
   return env.LEDGER.prepare(`${HYPOTHESIS_SELECT} WHERE id = ?1`)
@@ -285,7 +288,8 @@ const baseHandler = {
 
         const snapshot = await getHealthSnapshot(env);
         const status =
-          snapshot.last_smoketest?.overall_outcome === "fail"
+          snapshot.last_smoketest?.overall_outcome === "fail" ||
+          snapshot.cron_runs.some(run => ["failed", "failure", "fail"].includes(run.last_outcome))
             ? "degraded"
             : "ok";
 
@@ -293,6 +297,7 @@ const baseHandler = {
           status,
           service: "glim-think-v2",
           version: "2.2.0",
+          commit_sha: env.COMMIT_SHA ?? null,
           runtime: "think",
           research_mode: "causal-geometry",
           research_direction: "Error Manifold Invariance & Causal Benchmarking",
@@ -386,23 +391,13 @@ const baseHandler = {
       // the Phoenix secrets at runtime and whether the OTLP endpoint is
       // reachable + accepts the auth header — without leaking secret values.
       // Distinguishes: secrets-not-seen vs auth-rejected vs wrong-path.
-      // Public LLM self-test: deterministically produces ONE AI SDK
+      // Authenticated LLM self-test: deterministically produces ONE AI SDK
       // generateText span so the OpenInference projection + Phoenix export
       // chain can be verified on demand (research rounds are an unreliable
       // span source). Permanent ops/verification tool.
       if (url.pathname === "/ops/llm-selftest" && request.method === "GET") {
-        try {
-          const result = await exerciseDeepTier(env);
-          return Response.json(
-            { ok: true, note: "generateText span emitted — check Phoenix glim-think for openinference.span.kind=LLM", result },
-            { headers: JSON_CORS_HEADERS },
-          );
-        } catch (e) {
-          return Response.json(
-            { ok: false, error: String(e) },
-            { headers: JSON_CORS_HEADERS },
-          );
-        }
+        const result = await exerciseDeepTier(env);
+        return Response.json(result, { status: result.ok ? 200 : 502, headers: JSON_CORS_HEADERS });
       }
 
       if (url.pathname === "/ops/phoenix-selftest" && request.method === "GET") {
@@ -593,14 +588,10 @@ const baseHandler = {
             { status: 400, headers: JSON_CORS_HEADERS },
           );
         }
-        const provider =
-          body.provider === "minimax" || body.provider === "zai" || body.provider === "openai"
-            ? (body.provider as DeepProvider)
-            : undefined;
-        // Model axis (M2.7→M3 A/B): pin a specific MiniMax model id for this
-        // call. Implies the minimax provider inside selectDeepRoute. Kept
-        // distinct from `provider` so the oracle can sweep ids without changing
-        // provider credentials.
+        const provider = body.provider as DeepProvider | undefined;
+        if (provider !== undefined && !DEEP_PROVIDERS.includes(provider)) {
+          return jsonError("Unknown experiment provider", 400);
+        }
         const modelOverride =
           typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
         const promptVariant =
@@ -783,11 +774,11 @@ const baseHandler = {
           }
           if (!kind || kind === "hypothesis") {
             const r = await env.LEDGER.prepare(
-              `SELECT id, title, status, confidence, agent_id, updated_at
+              `SELECT id, title, status, NULL AS confidence, agent_id, updated_at
                FROM hypotheses
                ORDER BY updated_at DESC LIMIT ?`,
-            ).bind(limit).all();
-            out.hypotheses = r.results ?? [];
+            ).bind(limit).all<Pick<HypothesisRecord, "id" | "title" | "status" | "confidence" | "agent_id" | "updated_at">>();
+            out.hypotheses = (r.results ?? []).map(publicHypothesis);
           }
           return Response.json(
             { count: (out.coordination_traces?.length ?? 0) + (out.hypotheses?.length ?? 0), ...out },
@@ -1011,7 +1002,7 @@ ${narrative}
           return jsonError(`graph arch snapshot failed: ${String(e)}`, 500);
         }
       }
-      // Slideshow batch generation — kicks off N image-01 calls under
+      // Slideshow batch generation — kicks off N GPT Image calls under
       // ctx.waitUntil so the response is immediate. Each generation writes
       // its bytes to R2 (slideshow/{slug}.png) and updates a row in the
       // slideshow_images D1 table.
@@ -1211,9 +1202,9 @@ ${narrative}
         }
 
         await env.LEDGER.prepare(
-          `INSERT INTO deployments (repo, workflow, run_id, status, commit_sha, branch, service, run_url, started_at, logs)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
-        ).bind(repo, workflow, runId, status, commitSha, branch, service, runUrl, startedAt, logs).run();
+          `INSERT INTO deployments (repo, workflow, run_id, status, commit_sha, branch, service, run_url, started_at, logs, completed_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`
+        ).bind(repo, workflow, runId, status, commitSha, branch, service, runUrl, startedAt, logs, new Date().toISOString()).run();
 
         return Response.json({ reported: true }, {
           headers: {
@@ -1255,11 +1246,11 @@ ${narrative}
         let rows;
         if (service) {
           rows = await env.LEDGER.prepare(
-            `SELECT * FROM deployments WHERE service = ?1 ORDER BY completed_at DESC LIMIT ?2`
+            `SELECT * FROM deployments WHERE service = ?1 ORDER BY julianday(completed_at) DESC, id DESC LIMIT ?2`
           ).bind(service, limit).all();
         } else {
           rows = await env.LEDGER.prepare(
-            `SELECT * FROM deployments ORDER BY completed_at DESC LIMIT ?1`
+            `SELECT * FROM deployments ORDER BY julianday(completed_at) DESC, id DESC LIMIT ?1`
           ).bind(limit).all();
         }
 
@@ -1412,7 +1403,7 @@ ${narrative}
           const rows = await env.LEDGER.prepare(
             `${HYPOTHESIS_SELECT} ORDER BY created_at`
           ).all<HypothesisRecord>();
-          return Response.json(rows.results ?? [], { headers: JSON_CORS_HEADERS });
+          return Response.json((rows.results ?? []).map(publicHypothesis), { headers: JSON_CORS_HEADERS });
         }
 
         if (url.pathname === "/hypotheses" && request.method === "POST") {
@@ -1461,7 +1452,7 @@ ${narrative}
           }
 
           const created = await selectHypothesisById(env, id);
-          return Response.json(created, { status: 201, headers: JSON_CORS_HEADERS });
+          return Response.json(created && publicHypothesis(created), { status: 201, headers: JSON_CORS_HEADERS });
         }
 
         const idMatch = url.pathname.match(/^\/hypotheses\/([^/]+)$/);
@@ -1471,7 +1462,7 @@ ${narrative}
           if (request.method === "GET") {
             const row = await selectHypothesisById(env, id);
             if (!row) return jsonError(`Hypothesis '${id}' not found`, 404);
-            return Response.json(row, { headers: JSON_CORS_HEADERS });
+            return Response.json({ ...publicHypothesis(row), latest_test: await latestHypothesisTest(env.LEDGER, row) }, { headers: JSON_CORS_HEADERS });
           }
 
           if (request.method === "PATCH") {
@@ -1516,7 +1507,7 @@ ${narrative}
 
             const updated = await selectHypothesisById(env, id);
             if (!updated) return jsonError(`Hypothesis '${id}' not found`, 404);
-            return Response.json(updated, { headers: JSON_CORS_HEADERS });
+            return Response.json(publicHypothesis(updated), { headers: JSON_CORS_HEADERS });
           }
 
           return new Response("Method Not Allowed", { status: 405, headers: { ...JSON_CORS_HEADERS, "Allow": "GET, PATCH, OPTIONS" } });
@@ -1530,8 +1521,8 @@ ${narrative}
       // D1 table `critiques` (see migrations/0002_critiques.sql) and
       // R2 artifacts at `critiques/{id}.md`.
       const CRITIQUE_COLS = `id, source, question, target_hypothesis_id, status,
-             response_md, response_artifact_key, created_at, completed_at`;
-      const VALID_CRITIQUE_STATUSES: readonly CritiqueStatus[] = ["pending", "in_progress", "completed"];
+             response_md, response_artifact_key, created_at, completed_at, provider, model, error`;
+      const VALID_CRITIQUE_STATUSES: readonly CritiqueStatus[] = ["pending", "in_progress", "completed", "failed"];
 
       // GET /critiques/pending?limit=N — list status=pending (default 50)
       if (url.pathname === "/critiques/pending" && request.method === "GET") {
@@ -1541,7 +1532,7 @@ ${narrative}
           : 50;
         const rows = await env.LEDGER.prepare(
           `SELECT ${CRITIQUE_COLS}
-             FROM critiques
+             FROM critique_results
             WHERE status = 'pending'
             ORDER BY created_at ASC
             LIMIT ?1`,
@@ -1622,7 +1613,7 @@ ${narrative}
         const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
         const rows = await env.LEDGER.prepare(
           `SELECT ${CRITIQUE_COLS}
-             FROM critiques
+             FROM critique_results
              ${whereSql}
              ORDER BY created_at ASC`,
         ).bind(...binds).all<Critique>();
@@ -1663,7 +1654,7 @@ ${narrative}
         const id = decodeURIComponent(singleMatch[1]);
         const row = await env.LEDGER.prepare(
           `SELECT ${CRITIQUE_COLS}
-             FROM critiques
+             FROM critique_results
             WHERE id = ?1`,
         ).bind(id).first<Critique>();
         if (!row) {
@@ -1847,7 +1838,7 @@ ${narrative}
       // Distill is the producer (cross-style-pc1, rank-correlation, theorize-cycle, ...);
       // the worker is the consumer for the Theorist agent and /lab dashboard.
       const CLAIM_COLS =
-        `claim_id, agent_id, claim_type, claim_data, evidence_ids, confidence, status, description, created_at`;
+        `claim_id, agent_id, claim_type, claim_data, evidence_ids, ${CLAIM_CONFIDENCE_SQL}, status, description, created_at`;
 
       if (url.pathname === "/claims/ingest" && request.method === "POST") {
         const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
@@ -1880,13 +1871,13 @@ ${narrative}
           const createdAt = typeof c.created_at === "string" ? c.created_at : new Date().toISOString();
 
           try {
-            await env.LEDGER.prepare(
+            const write = await env.LEDGER.prepare(
               `INSERT INTO claims
                  (claim_id, agent_id, claim_type, claim_data, evidence_ids, confidence, status, description, created_at, timestamp)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
                ON CONFLICT(claim_id) DO NOTHING`
             ).bind(claimId, agentId, claimType, claimData, evidenceIds, confidence, status, description, createdAt).run();
-            inserted++;
+            inserted += write.meta.changes;
           } catch (e) {
             errors.push({ claim_id: claimId, error: String(e) });
           }
@@ -2027,7 +2018,7 @@ ${narrative}
               ? Math.trunc(body.max)
               : 10;
           const sources = Array.isArray(body.sources)
-            ? (body.sources as string[])
+            ? body.sources.filter(isLiteratureSource)
             : undefined;
           const dedupKey =
             typeof body.dedup_key === "string"
@@ -2055,7 +2046,7 @@ ${narrative}
           const dedupKey =
             typeof body.dedup_key === "string"
               ? body.dedup_key
-              : `evaluate:${hypothesisId}:${iterations}:${alpha}`;
+              : `evaluate:v1:${hypothesisId}:${nowIso().slice(0, 10)}`;
           return enqueueResponse({
             kind: "evaluate",
             dedup_key: dedupKey,
@@ -2265,13 +2256,13 @@ ${narrative}
             );
           } catch (e) {
             return Response.json(
-              { jobs: [], count: 0, error: String(e) },
-              { headers: JSON_CORS_HEADERS },
+              { error: String(e) },
+              { status: 500, headers: JSON_CORS_HEADERS },
             );
           }
         }
 
-        // === One-off Hailuo video with a custom prompt ===
+        // === One-off GPT Image animation with a custom prompt ===
         // Bypasses the cron auto-aggregation so a research round can
         // submit a video tuned to its actual narrative findings.
         if (url.pathname === "/research/vignette/submit" && request.method === "POST") {
@@ -2294,10 +2285,10 @@ ${narrative}
             model: body.model,
             duration: body.duration,
           });
-          return Response.json(result, { headers: JSON_CORS_HEADERS });
+          return Response.json(result, { status: result.ok ? 200 : 502, headers: JSON_CORS_HEADERS });
         }
 
-        // === Hitlist: actionable findings extracted from M2.7 narratives ===
+        // === Hitlist: actionable findings extracted from model narratives ===
         // Public read so the live research surface can render open findings;
         // PATCH is also public on this worker (same auth posture as the rest
         // of /research/*). Both /research/hitlist and /research/hits map here —
@@ -2343,32 +2334,8 @@ ${narrative}
         return jsonError("Unknown /research/* route", 404);
       }
 
-      // === MiniMax connectivity probe — verify which model your plan supports
-      if (url.pathname === "/admin/test-minimax" && (request.method === "POST" || request.method === "GET")) {
-        const result = await testMiniMaxCall(env, {
-          baseURL: url.searchParams.get("base_url") ?? undefined,
-          model: url.searchParams.get("model") ?? undefined,
-        });
-        return Response.json(result, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/list-minimax-models" && request.method === "GET") {
-        const result = await listMiniMaxModels(env, {
-          baseURL: url.searchParams.get("base_url") ?? undefined,
-        });
-        return Response.json(result, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/sweep-minimax" && request.method === "GET") {
-        const extra = url.searchParams.get("extra_urls");
-        const extraUrls = extra ? extra.split(",").map((s) => s.trim()).filter(Boolean) : [];
-        const results = await sweepMiniMaxEndpoints(env, extraUrls);
-        return Response.json({ results, key_prefix: env.MINIMAX_API_KEY?.slice(0, 8) }, { headers: JSON_CORS_HEADERS });
-      }
-
       if (url.pathname === "/admin/exercise-deep-tier" && (request.method === "POST" || request.method === "GET")) {
-        // Runs the full selectModel('deep') + spendMiddleware + generateText
-        // pipeline. /budget should tick by the returned token count.
+        // Check the configured route with a bounded synthetic request.
         const result = await exerciseDeepTier(env);
         return Response.json(result, { headers: JSON_CORS_HEADERS });
       }
@@ -2426,17 +2393,17 @@ ${narrative}
       if (url.pathname === "/admin/test-tts" && (request.method === "POST" || request.method === "GET")) {
         const text =
           url.searchParams.get("text") ??
-          "This is a probe of the MiniMax text to speech narration pipeline for glim think.";
+          "This is a probe of the OpenAI text to speech narration pipeline for glim think.";
         const voice = url.searchParams.get("voice") ?? undefined;
         const model = url.searchParams.get("model") ?? undefined;
-        const storageKey = `claim-audio/probe-${Date.now()}.mp3`;
+        const storageKey = `claim-audio/probe-${Date.now()}.wav`;
         const result = await generateAndStoreAudio(env, { text, storageKey, voice_id: voice, model });
         return Response.json(result, { headers: JSON_CORS_HEADERS });
       }
 
       if (url.pathname === "/admin/submit-vignette" && request.method === "POST") {
         const r = await submitDailyVignette(env);
-        return Response.json(r, { headers: JSON_CORS_HEADERS });
+        return Response.json(r, { status: r.ok ? 200 : 502, headers: JSON_CORS_HEADERS });
       }
 
       // Public VLM endpoint — explain a figure. CORS-enabled so the
@@ -2476,104 +2443,6 @@ ${narrative}
         return new Response(body, {
           headers: { ...JSON_CORS_HEADERS, "Cache-Control": result.ok ? "public, max-age=86400" : "no-cache", "X-Cache": "miss" },
         });
-      }
-
-      if (url.pathname === "/admin/probe-vlm-file-upload" && request.method === "GET") {
-        // Step 1: try uploading a file to /v1/files with several purpose values
-        // Step 2: if upload succeeds, try chat completions with file_id reference
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const imageKey = url.searchParams.get("image_key") ?? "claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const obj = await env.ARTIFACTS.get(imageKey);
-        if (!obj) return jsonError(`R2 image not found: ${imageKey}`, 404);
-        const imageBuf = await obj.arrayBuffer();
-
-        const purposes = ["retrieval", "vision_input", "image", "vision", "file-extract", "fine-tune", "knowledge"];
-        const uploadResults: unknown[] = [];
-        for (const purpose of purposes) {
-          const fd = new FormData();
-          fd.append("purpose", purpose);
-          fd.append("file", new Blob([imageBuf], { type: "image/png" }), "probe.png");
-          try {
-            const res = await fetch(`${baseURL}/files`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}` },
-              body: fd,
-            });
-            const text = await res.text();
-            uploadResults.push({ purpose, status: res.status, body: text.slice(0, 250) });
-          } catch (e) {
-            uploadResults.push({ purpose, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, image_key: imageKey, upload_results: uploadResults }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-vlm-with-file" && request.method === "GET") {
-        // Try chat/completions with a known file_id and various content shapes
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const fileId = url.searchParams.get("file_id");
-        const model = url.searchParams.get("model") ?? "MiniMax-VL-01";
-        if (!fileId) return jsonError("Missing file_id", 400);
-        const shapes = [
-          { name: "image_file ref", content: [{ type: "text", text: "Describe this image" }, { type: "image_file", image_file: { file_id: fileId } }] },
-          { name: "image_url with file_id", content: [{ type: "text", text: "Describe this image" }, { type: "image_url", image_url: { url: `file://${fileId}` } }] },
-          { name: "input_image with file_id", content: [{ type: "text", text: "Describe this image" }, { type: "input_image", file_id: fileId }] },
-          { name: "image with file_id", content: [{ type: "text", text: "Describe this image" }, { type: "image", file_id: fileId }] },
-        ];
-        const results: unknown[] = [];
-        for (const shape of shapes) {
-          try {
-            const res = await fetch(`${baseURL}/chat/completions`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify({ model, messages: [{ role: "user", content: shape.content }], max_tokens: 64 }),
-            });
-            const text = await res.text();
-            results.push({ shape: shape.name, status: res.status, body: text.slice(0, 280) });
-          } catch (e) {
-            results.push({ shape: shape.name, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, model, file_id: fileId, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-m27-native-image" && request.method === "GET") {
-        // Single call to /text/chatcompletion_pro with M2.7 + image media.
-        // Use sparingly — 1 RPM limit on this endpoint.
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const imageKey = url.searchParams.get("image_key") ?? "claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const obj = await env.ARTIFACTS.get(imageKey);
-        if (!obj) return jsonError(`R2 image not found: ${imageKey}`, 404);
-        const buf = await obj.arrayBuffer();
-        const publicImageUrl = `https://glim-think-v1.aw-ab5.workers.dev/artifacts/${imageKey}`;
-
-        const start = Date.now();
-        const res = await fetch(`${baseURL}/text/chatcompletion_pro`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: "MiniMax-M2.7",
-            messages: [{
-              sender_type: "USER",
-              sender_name: "user",
-              text: "Describe this image in one sentence — what do you see?",
-              media: [{ type: "image", url: publicImageUrl }],
-            }],
-            bot_setting: [{ bot_name: "Vision", content: "You analyze images concretely and concisely." }],
-            reply_constraints: { sender_type: "BOT", sender_name: "Vision" },
-            tokens_to_generate: 100,
-          }),
-        });
-        const text = await res.text();
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(text); } catch {}
-        return Response.json({
-          status: res.status,
-          latency_ms: Date.now() - start,
-          image_size: buf.byteLength,
-          public_image_url: publicImageUrl,
-          response: parsed ?? text.slice(0, 500),
-        }, { headers: JSON_CORS_HEADERS });
       }
 
       // === Manual research loop — harvest, comprehend, reason, review ===
@@ -2666,13 +2535,12 @@ ${narrative}
         const family = body.family ?? "all";
         const results: Array<{ element: string; ok: boolean; pr?: number; potential_count?: number; error?: string }> = [];
         for (const el of els) {
-          const id = env.MANIFOLD_AGENT.idFromName(`manifold-${el}`);
-          const stub = env.MANIFOLD_AGENT.get(id);
           try {
+            const stub = await getNamedAgentStub(env.MANIFOLD_AGENT, `manifold-${el}`);
             const r = await (stub as unknown as {
               runAnalysis: (opts: { element: string; family?: string; force?: boolean }) => Promise<{ ok: boolean; pr?: number; potential_count?: number; error?: string }>;
             }).runAnalysis({ element: el, family, force: true });
-            results.push({ element: el, ok: r.ok, pr: r.pr, potential_count: r.potential_count, error: r.error });
+            results.push({ element: el, ...r });
           } catch (e) {
             results.push({ element: el, ok: false, error: String(e) });
           }
@@ -2687,8 +2555,7 @@ ${narrative}
       // DBandClosure claim to env.LEDGER on success.
       if (url.pathname === "/admin/d-band-analysis" && request.method === "POST") {
         const body = JSON.parse(bodyText || "{}") as { bootstrap_n?: number; permutation_n?: number };
-        const id = env.CAUSAL_AGENT.idFromName("causal-main");
-        const stub = env.CAUSAL_AGENT.get(id);
+        const stub = await getNamedAgentStub(env.CAUSAL_AGENT, "causal-main");
         const result = await (stub as unknown as {
           runDBandAnalysis: (opts: { bootstrap_n?: number; permutation_n?: number }) => Promise<unknown>;
         }).runDBandAnalysis({
@@ -2937,502 +2804,6 @@ ${narrative}
         }, { headers: JSON_CORS_HEADERS });
       }
 
-      if (url.pathname === "/admin/probe-vlm-native-pro" && request.method === "GET") {
-        // Probe /text/chatcompletion_pro with a proper bot_setting + various
-        // image-bearing message shapes. This is MiniMax's native multimodal
-        // chat endpoint (the OpenAI-compat one strips images).
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const imageKey = url.searchParams.get("image_key") ?? "claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const obj = await env.ARTIFACTS.get(imageKey);
-        if (!obj) return jsonError(`R2 image not found: ${imageKey}`, 404);
-        const buf = await obj.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 8192) {
-          binary += String.fromCharCode.apply(null, Array.from(bytes.slice(i, i + 8192)));
-        }
-        const dataUrl = `data:image/png;base64,${btoa(binary)}`;
-        const publicImageUrl = `https://glim-think-v1.aw-ab5.workers.dev/artifacts/${imageKey}`;
-
-        const botSetting = [{ bot_name: "Vision", content: "You are a vision assistant. Describe images concretely." }];
-        const replyConstraints = { sender_type: "BOT", sender_name: "Vision" };
-        const baseMessage = { sender_type: "USER", sender_name: "user", text: "Describe this image in one sentence." };
-
-        const probes = [
-          {
-            name: "media field in message (data url)",
-            body: {
-              model: "MiniMax-VL-01",
-              messages: [{ ...baseMessage, media: [{ type: "image", url: dataUrl }] }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-          {
-            name: "media field in message (public url)",
-            body: {
-              model: "MiniMax-VL-01",
-              messages: [{ ...baseMessage, media: [{ type: "image", url: publicImageUrl }] }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-          {
-            name: "image_url field on message",
-            body: {
-              model: "MiniMax-VL-01",
-              messages: [{ ...baseMessage, image_url: publicImageUrl }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-          {
-            name: "M2.7 with media field",
-            body: {
-              model: "MiniMax-M2.7",
-              messages: [{ ...baseMessage, media: [{ type: "image", url: publicImageUrl }] }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-          {
-            name: "M2.7 with image inline content",
-            body: {
-              model: "MiniMax-M2.7",
-              messages: [{
-                sender_type: "USER",
-                sender_name: "user",
-                text: "Describe this image",
-                content: [
-                  { type: "text", text: "Describe" },
-                  { type: "image", image_url: publicImageUrl },
-                ],
-              }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-          {
-            name: "abab6.5s-chat (legacy multimodal)",
-            body: {
-              model: "abab6.5s-chat",
-              messages: [{ ...baseMessage, media: [{ type: "image", url: publicImageUrl }] }],
-              bot_setting: botSetting,
-              reply_constraints: replyConstraints,
-            },
-          },
-        ];
-
-        const results: unknown[] = [];
-        for (const probe of probes) {
-          try {
-            const res = await fetch(`${baseURL}/text/chatcompletion_pro`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify(probe.body),
-            });
-            const text = await res.text();
-            results.push({
-              name: probe.name,
-              model: (probe.body as { model: string }).model,
-              status: res.status,
-              body: text.slice(0, 320),
-            });
-          } catch (e) {
-            results.push({ name: probe.name, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, image_size: buf.byteLength, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-vlm-native-paths" && request.method === "GET") {
-        // The OpenAI-compat /chat/completions path on this proxy
-        // strips multimodal content. Try MiniMax's native paths that
-        // a proxy is more likely to forward untouched: /text/chatcompletion_v2,
-        // /multimodal/chat, /vision/chat, etc.
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const imageKey = url.searchParams.get("image_key") ?? "claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const obj = await env.ARTIFACTS.get(imageKey);
-        if (!obj) return jsonError(`R2 image not found: ${imageKey}`, 404);
-        const buf = await obj.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 8192) {
-          binary += String.fromCharCode.apply(null, Array.from(bytes.slice(i, i + 8192)));
-        }
-        const dataUrl = `data:image/png;base64,${btoa(binary)}`;
-
-        const probes = [
-          {
-            name: "text-chatcompletion_v2",
-            path: "/text/chatcompletion_v2",
-            body: {
-              model: "MiniMax-M2.7",
-              messages: [{
-                sender_type: "USER",
-                sender_name: "user",
-                text: "Describe this image",
-              }],
-              tokens_to_generate: 64,
-            },
-          },
-          {
-            name: "text-chatcompletion_pro",
-            path: "/text/chatcompletion_pro",
-            body: {
-              model: "MiniMax-M2.7",
-              messages: [{
-                sender_type: "USER",
-                text: "Describe this image",
-                image: dataUrl,
-              }],
-            },
-          },
-          {
-            name: "multimodal-generation",
-            path: "/multimodal/generation",
-            body: {
-              model: "MiniMax-VL-01",
-              prompt: "Describe this image",
-              image_url: dataUrl,
-            },
-          },
-          {
-            name: "vision-completion",
-            path: "/vision/completion",
-            body: { model: "MiniMax-VL-01", messages: [{ role: "user", content: "Describe", image: dataUrl }] },
-          },
-          {
-            name: "vlm-completion",
-            path: "/vlm/chat/completions",
-            body: { model: "MiniMax-VL-01", messages: [{ role: "user", content: [{ type: "text", text: "Describe" }, { type: "image_url", image_url: { url: dataUrl } }] }] },
-          },
-          {
-            name: "openai-vision-detail",
-            path: "/chat/completions",
-            body: {
-              model: "MiniMax-M2.7",
-              messages: [{
-                role: "user",
-                content: [
-                  { type: "text", text: "Describe what you see in this image. The image is attached. If you cannot see it, say 'NO_IMAGE_RECEIVED'." },
-                  { type: "image_url", image_url: { url: dataUrl, detail: "high" } },
-                ],
-              }],
-              max_tokens: 100,
-            },
-          },
-        ];
-        const results: unknown[] = [];
-        for (const probe of probes) {
-          try {
-            const res = await fetch(`${baseURL}${probe.path}`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify(probe.body),
-            });
-            const text = await res.text();
-            results.push({
-              name: probe.name,
-              path: probe.path,
-              status: res.status,
-              body_preview: text.slice(0, 280),
-            });
-          } catch (e) {
-            results.push({ name: probe.name, path: probe.path, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, image_size: buf.byteLength, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-vlm-base64" && request.method === "GET") {
-        // Try base64 inline data URLs across several models
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const imageKey = url.searchParams.get("image_key") ?? "claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const obj = await env.ARTIFACTS.get(imageKey);
-        if (!obj) return jsonError(`R2 image not found: ${imageKey}`, 404);
-        const imageBuf = await obj.arrayBuffer();
-        // Convert to base64 data URL
-        const bytes = new Uint8Array(imageBuf);
-        let binary = "";
-        const chunkSize = 8192;
-        for (let i = 0; i < bytes.length; i += chunkSize) {
-          binary += String.fromCharCode.apply(null, Array.from(bytes.slice(i, i + chunkSize)));
-        }
-        const dataUrl = `data:image/png;base64,${btoa(binary)}`;
-        const models = (url.searchParams.get("models") ?? "MiniMax-VL-01,MiniMax-M2.7,MiniMax-M2.1,MiniMax-M2.5").split(",").map(s => s.trim());
-        const results: unknown[] = [];
-        for (const model of models) {
-          try {
-            const res = await fetch(`${baseURL}/chat/completions`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify({
-                model,
-                messages: [{
-                  role: "user",
-                  content: [
-                    { type: "text", text: "Describe this image in one sentence." },
-                    { type: "image_url", image_url: { url: dataUrl } },
-                  ],
-                }],
-                max_tokens: 100,
-              }),
-            });
-            const text = await res.text();
-            results.push({ model, status: res.status, body: text.slice(0, 280) });
-          } catch (e) {
-            results.push({ model, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, image_key: imageKey, image_size: imageBuf.byteLength, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-vlm" && request.method === "GET") {
-        // Try several VLM model IDs via /chat/completions with an image input
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const candidates = (url.searchParams.get("models") ?? "MiniMax-VL-01,MiniMax-VL-2.5,MiniMax-VL-2.7,MiniMax-Vision,MiniMax-VL-Pro,MiniMax-VL-M2,MiniMax-M2-VL,MiniMax-M2.7-VL,abab6.5-vision,MiniMax-VL")
-          .split(",").map(s => s.trim()).filter(Boolean);
-        const testImage = url.searchParams.get("image") ?? "https://glim-think-v1.aw-ab5.workers.dev/artifacts/claim-images/auto_eval_hyp_meam_anomaly_1777770170424.png";
-        const results = [];
-        for (const model of candidates) {
-          try {
-            const res = await fetch(`${baseURL}/chat/completions`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify({
-                model,
-                messages: [
-                  { role: "user", content: [
-                    { type: "text", text: "Describe this image in one sentence." },
-                    { type: "image_url", image_url: { url: testImage } },
-                  ]},
-                ],
-                max_tokens: 64,
-              }),
-            });
-            const text = await res.text();
-            results.push({ model, status: res.status, ok: res.ok, body: text.slice(0, 220) });
-          } catch (e) {
-            results.push({ model, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-search" && request.method === "GET") {
-        // Try several search invocations: chat completion with web_search tool,
-        // dedicated /search endpoint, etc.
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const query = url.searchParams.get("q") ?? "MEAM interatomic potential elastic constants benchmark";
-        const probes = [
-          {
-            name: "chat-with-web_search-tool",
-            path: "/chat/completions",
-            body: {
-              model: env.MINIMAX_MODEL?.trim() || "MiniMax-M2.7",
-              messages: [{ role: "user", content: query }],
-              tools: [{ type: "web_search" }],
-            },
-          },
-          {
-            name: "chat-with-search-tool",
-            path: "/chat/completions",
-            body: {
-              model: env.MINIMAX_MODEL?.trim() || "MiniMax-M2.7",
-              messages: [{ role: "user", content: query }],
-              tools: [{ type: "search" }],
-            },
-          },
-          {
-            name: "dedicated-search",
-            path: "/search",
-            body: { query, limit: 5 },
-          },
-          {
-            name: "chat-with-coding-plan-search",
-            path: "/chat/completions",
-            body: {
-              model: "coding-plan-search",
-              messages: [{ role: "user", content: query }],
-            },
-          },
-          {
-            name: "web-search",
-            path: "/web_search",
-            body: { query, limit: 5 },
-          },
-        ];
-        const results = [];
-        for (const probe of probes) {
-          try {
-            const res = await fetch(`${baseURL}${probe.path}`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify(probe.body),
-            });
-            const text = await res.text();
-            results.push({
-              name: probe.name,
-              path: probe.path,
-              status: res.status,
-              ok: res.ok,
-              body: text.slice(0, 280),
-            });
-          } catch (e) {
-            results.push({ name: probe.name, path: probe.path, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/seed-vignette" && request.method === "POST") {
-        // Used to verify the polling/download path with an existing
-        // task_id when the Hailuo daily budget is exhausted.
-        const body = JSON.parse(bodyText || "{}") as { task_id?: string; date?: string };
-        if (!body.task_id) return jsonError("Missing task_id", 400);
-        const dateKey = body.date ?? new Date().toISOString().slice(0, 10);
-        const vignetteId = `seed-${dateKey}-${Date.now().toString(36)}`;
-        await env.LEDGER.prepare(
-          `CREATE TABLE IF NOT EXISTS daily_vignettes (
-             vignette_id TEXT PRIMARY KEY, date_key TEXT NOT NULL,
-             task_id TEXT, file_id TEXT, r2_key TEXT,
-             prompt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'submitted',
-             claim_ids TEXT, error TEXT,
-             poll_attempts INTEGER NOT NULL DEFAULT 0,
-             created_at TEXT NOT NULL, completed_at TEXT
-           )`,
-        ).run();
-        await env.LEDGER.prepare(
-          `INSERT INTO daily_vignettes
-             (vignette_id, date_key, task_id, prompt, status, claim_ids, created_at)
-           VALUES (?1, ?2, ?3, ?4, 'submitted', ?5, ?6)`,
-        )
-          .bind(vignetteId, dateKey, body.task_id, "(seeded)", "[]", new Date().toISOString())
-          .run();
-        return Response.json({ ok: true, vignette_id: vignetteId, task_id: body.task_id, date: dateKey }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/poll-vignettes" && request.method === "POST") {
-        const r = await pollPendingVignettes(env);
-        return Response.json(r, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-video-status" && request.method === "GET") {
-        // Poll a video_generation task by id, and also try downloading
-        // the file once status is "Success".
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const taskId = url.searchParams.get("task_id");
-        if (!taskId) return jsonError("Missing task_id", 400);
-        const res = await fetch(`${baseURL}/query/video_generation?task_id=${taskId}`, {
-          headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}` },
-        });
-        const text = await res.text();
-        let parsed: unknown = null;
-        try { parsed = JSON.parse(text); } catch {}
-        // If file_id present, also try retrieving the file URL
-        let fileResult: unknown = null;
-        const p = parsed as { file_id?: string };
-        if (p?.file_id) {
-          const fres = await fetch(`${baseURL}/files/retrieve?file_id=${p.file_id}`, {
-            headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}` },
-          });
-          fileResult = await fres.json().catch(() => null);
-        }
-        return Response.json({ status_code: res.status, parsed, file: fileResult }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-video-models" && request.method === "GET") {
-        // Test Hailuo / video_generation endpoint with several model IDs
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const candidates = (url.searchParams.get("models") ?? "MiniMax-Hailuo-02,Hailuo-2.3,Hailuo-2.3-Fast,Hailuo-2.3-768P,T2V-01,video-01,video-2.6")
-          .split(",").map(s => s.trim()).filter(Boolean);
-        const results = [];
-        for (const model of candidates) {
-          try {
-            const res = await fetch(`${baseURL}/video_generation`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify({
-                model,
-                prompt: "A serene cyanotype aurora drifts across a dark night sky.",
-                duration: 6,
-                resolution: "768P",
-              }),
-            });
-            const text = await res.text();
-            results.push({ model, status: res.status, ok: res.ok, body_preview: text.slice(0, 280) });
-          } catch (e) {
-            results.push({ model, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/probe-tts-paths" && request.method === "GET") {
-        // Try alternate TTS endpoint paths in case the proxy key uses
-        // OpenAI-style /v1/audio/speech instead of MiniMax /v1/t2a_v2
-        const baseURL = env.MINIMAX_BASE_URL?.trim() || "https://api.minimax.io/v1";
-        const paths = [
-          { path: "/audio/speech", body: { model: "tts-1", input: "ok", voice: "alloy" }, name: "openai-compat-tts-1" },
-          { path: "/audio/speech", body: { model: "tts-1-hd", input: "ok", voice: "alloy" }, name: "openai-compat-tts-1-hd" },
-          { path: "/audio/speech", body: { model: "speech-2.5-hd-preview", input: "ok", voice: "alloy" }, name: "openai-compat-2.5" },
-          { path: "/audio/speech", body: { model: "MiniMax-Speech", input: "ok", voice: "alloy" }, name: "openai-compat-MiniMax-Speech" },
-          { path: "/text/audio", body: { model: "speech-01", text: "ok", voice_id: "male-qn-qingse" }, name: "legacy-text-audio" },
-        ];
-        const results = [];
-        for (const probe of paths) {
-          try {
-            const res = await fetch(`${baseURL}${probe.path}`, {
-              method: "POST",
-              headers: { Authorization: `Bearer ${env.MINIMAX_API_KEY}`, "Content-Type": "application/json" },
-              body: JSON.stringify(probe.body),
-            });
-            const text = await res.text();
-            results.push({
-              ...probe,
-              status: res.status,
-              ok: res.ok,
-              body_preview: text.slice(0, 250),
-            });
-          } catch (e) {
-            results.push({ ...probe, error: e instanceof Error ? e.message : String(e) });
-          }
-        }
-        return Response.json({ base_url: baseURL, results }, { headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/admin/sweep-tts-models" && request.method === "GET") {
-        // Try a list of plausible TTS model IDs to find what the plan accepts
-        const extraParam = url.searchParams.get("models");
-        const candidates = extraParam
-          ? extraParam.split(",").map(s => s.trim()).filter(Boolean)
-          : [
-              "speech-2.7-hd",
-              "speech-2.7-turbo",
-              "speech-02-hd",
-              "speech-2.6-hd",
-              "speech-2.5-hd-preview",
-              "speech-2.5-hd",
-              "speech-2.5-turbo-preview",
-              "speech-01-hd",
-              "speech-01-turbo-preview",
-              "speech-01-240228",
-              "speech-2.5-25-hd",
-              "speech-02-turbo",
-            ];
-        const results = [];
-        for (const model of candidates) {
-          const r = await generateAndStoreAudio(env, {
-            text: "ok",
-            storageKey: `claim-audio/sweep-${Date.now()}-${model.replace(/[^a-z0-9]/gi, "_")}.mp3`,
-            model,
-          });
-          results.push({ model, ok: r.ok, error: r.error?.slice(0, 200) });
-        }
-        return Response.json({ results }, { headers: JSON_CORS_HEADERS });
-      }
-
       // === Public R2 artifact serving (claim images, diary attachments) ===
       if (url.pathname.startsWith("/artifacts/") && (request.method === "GET" || request.method === "HEAD")) {
         const key = decodeURIComponent(url.pathname.slice("/artifacts/".length));
@@ -3463,7 +2834,7 @@ ${narrative}
       if (url.pathname === "/budget" && request.method === "GET") {
         const month =
           url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
-        const providers = ["minimax", "zai", "huggingface"];
+        const providers = [...DEEP_PROVIDERS, "huggingface"];
         const usage: Record<string, unknown> = { month };
         for (const provider of providers) {
           const raw = await env.CONFIG.get(`budget:${month}:${provider}`);
@@ -3836,13 +3207,15 @@ function buildAnalysisArticlePrompt(results: Record<string, any>): string {
     lines += `\n`;
   }
 
+  if (results.manifold?.error) lines += `Manifold unavailable: ${results.manifold.error}\n`;
   if (results.manifold && !results.manifold.error) {
     const m = results.manifold as any;
     lines += `=== Manifold Error Geometry ===\n`;
     lines += `- Vectors Analyzed: ${m.vectorCount}\n`;
     lines += `- Properties Space: ${m.properties.join(", ")}\n`;
     lines += `- Participation Ratio (PR): ${m.participationRatio}\n`;
-    lines += `- Descriptive PR < 2.0 flag: ${m.hyperRibbon ? "Yes" : "No"}\n`;
+    lines += `- PR < 2 and below shuffled baseline: ${m.hyperRibbon ? "Yes" : "No"}\n`;
+    if (m.noiseBaseline) lines += `- Shuffled PR 5th percentile: ${m.noiseBaseline.pr_p05}, p: ${m.noiseBaseline.p_value}\n`;
     lines += Array.isArray(m.principalDirection)
       ? `- Legacy power-iteration direction estimate: [${m.principalDirection.join(", ")}]\n`
       : "- Legacy power-iteration direction estimate: unavailable\n";

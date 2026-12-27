@@ -96,12 +96,15 @@ export async function getAgentQualityTrend(
 type ScorecardData = {
   window?: "experiment" | "per_run";
   generated_at?: string;
-  scorecard?: Record<string, Record<string, { n: number; pass_rate: number }>>;
+  ab?: { axis?: "model" | "provider" | "prompt"; baseline?: string; candidate?: string };
+  scorecard?: Record<string, Record<string, { n: number; pass_rate?: number; mean_score?: number }>>;
 };
 
 export type ScorecardProvenance = "experiment" | "per_run" | "none";
 
 const DEFAULT_EXPERIMENT_FRESH_HOURS = 168; // 7 days
+
+type ModelScores = Record<string, { score: number; n: number }>;
 
 /**
  * Pick the authoritative ModelScorecard from recent claims.
@@ -115,46 +118,53 @@ const DEFAULT_EXPERIMENT_FRESH_HOURS = 168; // 7 days
  */
 async function selectScorecard(
   env: Env,
-): Promise<{ data: ScorecardData; provenance: ScorecardProvenance } | null> {
+): Promise<{ scores: ModelScores; provenance: ScorecardProvenance } | null> {
   const { results } = await env.LEDGER.prepare(
-    `SELECT claim_data FROM claims WHERE claim_type = 'ModelScorecard'
+    `SELECT claim_data, created_at FROM claims
+      WHERE claim_type = 'ModelScorecard' AND agent_id = 'agent_eval_harness'
       ORDER BY created_at DESC LIMIT 10`,
-  ).all<{ claim_data: string }>();
-  const rows = (results ?? [])
-    .map((r) => {
-      try {
-        return JSON.parse(r.claim_data) as ScorecardData;
-      } catch {
-        return null;
-      }
-    })
-    .filter((d): d is ScorecardData => !!d && !!d.scorecard);
-  if (rows.length === 0) return null;
-
-  const freshH =
-    Number(env.EXPERIMENT_FRESH_HOURS) || DEFAULT_EXPERIMENT_FRESH_HOURS;
-  const cutoff = Date.now() - freshH * 3_600_000;
-  const freshExperiment = rows.find(
-    (d) =>
-      d.window === "experiment" &&
-      d.generated_at !== undefined &&
-      new Date(d.generated_at).getTime() >= cutoff,
-  );
-  if (freshExperiment) return { data: freshExperiment, provenance: "experiment" };
-  return { data: rows[0], provenance: "per_run" };
+  ).all<{ claim_data: string; created_at: string }>();
+  const freshH = Number(env.EXPERIMENT_FRESH_HOURS) || DEFAULT_EXPERIMENT_FRESH_HOURS;
+  const now = Date.now();
+  let production: ModelScores | undefined;
+  for (const row of results ?? []) {
+    let data: ScorecardData;
+    try {
+      data = JSON.parse(row.claim_data) as ScorecardData;
+    } catch {
+      continue;
+    }
+    if (!data?.scorecard) continue;
+    const age = now - Date.parse(data.generated_at ?? row.created_at);
+    if (!Number.isFinite(age) || age < 0) continue;
+    if (data.window === "experiment") {
+      // A prompt variant or a candidate-only experiment cannot rank providers.
+      if (age > freshH * 3_600_000 || data.ab?.axis === "prompt") continue;
+      const scores = aggregate(data);
+      if (Object.keys(scores).length < 2) continue;
+      if (data.ab && (!scores[data.ab.baseline ?? ""] || !scores[data.ab.candidate ?? ""])) continue;
+      return { scores, provenance: "experiment" };
+    }
+    if (!production && (data.window === undefined || data.window === "per_run") && age <= 24 * 3_600_000) {
+      const scores = aggregate(data);
+      if (Object.keys(scores).length > 0) production = scores;
+    }
+  }
+  return production ? { scores: production, provenance: "per_run" } : null;
 }
 
-function aggregate(
-  data: ScorecardData,
-): Record<string, { score: number; n: number }> {
-  const out: Record<string, { score: number; n: number }> = {};
+function aggregate(data: ScorecardData): ModelScores {
+  const out: ModelScores = {};
   for (const [bucket, evs] of Object.entries(data.scorecard ?? {})) {
-    if (bucket.includes("|") || bucket === "workers-ai" || bucket === "unknown") continue;
+    if (!bucket.trim() || bucket.includes("|") || bucket === "workers-ai" || bucket.startsWith("@cf/") || bucket === "unknown") continue;
+    if (!evs || typeof evs !== "object" || Array.isArray(evs)) continue;
     const cells = Object.values(evs);
-    if (cells.length === 0) continue;
+    if (!cells.length || cells.some(c => !c || !Number.isSafeInteger(c.n) || c.n < 1)) continue;
+    const scores = cells.map(c => data.window === "experiment" ? c.mean_score ?? c.pass_rate : c.pass_rate);
+    if (!scores.every((v): v is number => typeof v === "number" && v >= 0 && v <= 1)) continue;
     out[bucket] = {
-      score: cells.reduce((s, c) => s + (c.pass_rate ?? 0), 0) / cells.length,
-      n: Math.min(...cells.map((c) => c.n ?? 0)),
+      score: scores.reduce((sum, score) => sum + score, 0) / scores.length,
+      n: Math.min(...cells.map(c => c.n)),
     };
   }
   return out;
@@ -163,7 +173,7 @@ function aggregate(
 /**
  * Per-model quality, provenance-ranked: a fresh controlled-experiment
  * scorecard outranks production sampling. Returns model → { score, n }
- * where score is the mean pass-rate across evaluators and n is the MIN
+ * where score averages the measured rates or experiment means and n is the MIN
  * evaluator sample size (conservative). model|agent buckets and the
  * workers-ai floor are excluded. Return shape is unchanged (callers like
  * selectDeepRoute consume the flat map) — use getModelQualityProvenance
@@ -174,7 +184,7 @@ export async function getModelQualityTrend(
 ): Promise<Record<string, { score: number; n: number }>> {
   try {
     const sel = await selectScorecard(env);
-    return sel ? aggregate(sel.data) : {};
+    return sel?.scores ?? {};
   } catch {
     return {};
   }
