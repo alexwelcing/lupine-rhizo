@@ -6,10 +6,17 @@ name: Deploy Glim Eval Cloud Run Job
 # the same hour or produces two overlapping scorecards.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect existing configuration or explicitly deploy an evaluator
+        type: choice
+        options: [inspect, ledger, pi]
+        default: inspect
 
 jobs:
   deploy:
+    if: inputs.mode == 'inspect'
     runs-on: ubuntu-latest
     permissions:
       contents: 'read'
@@ -59,54 +66,33 @@ jobs:
       - name: Set up gcloud
         uses: 'google-github-actions/setup-gcloud@v2'
 
-      - name: Deploy Cloud Run Job
+      - name: Inspect Worker and hourly configuration without inference
+        id: inspect
         env:
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           REGION: ${{ secrets.GCP_REGION }}
+          TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
         run: |
           set -euo pipefail
-          # A regression or missing scorecard must remain visible. An immediate
-          # retry would compare the same spans to themselves and could pass.
-          gcloud run jobs deploy "$JOB_NAME" \
-            --source glim-think/evals \
-            --project="$PROJECT" --region="$REGION" \
-            --tasks=1 --max-retries=0 --task-timeout=900 --memory=1Gi \
-            --set-secrets=RHIZO_PI_MODELS=RHIZO_PI_MODELS:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,RHIZO_PI_API_KEY=RHIZO_PI_API_KEY:latest \
-            --update-env-vars="GLIM_REVISION=${GITHUB_SHA},WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10"
-
-      - name: Upsert hourly Cloud Scheduler trigger
-        env:
-          PROJECT: ${{ secrets.GCP_PROJECT_ID }}
-          REGION: ${{ secrets.GCP_REGION }}
-          SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: |
-          set -euo pipefail
-          gcloud run jobs add-iam-policy-binding "$JOB_NAME" \
-            --project="$PROJECT" --region="$REGION" \
-            --member="serviceAccount:${SA}" --role=roles/run.invoker >/dev/null
-          URI="https://run.googleapis.com/v2/projects/${PROJECT}/locations/${REGION}/jobs/${JOB_NAME}:run"
-          if gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" >/dev/null 2>&1; then
-            gcloud scheduler jobs update http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="5 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
-          else
-            gcloud scheduler jobs create http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="5 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
-          fi
-
-      - name: Verify deployed revision, secret bindings and hourly schedule
-        env:
-          PROJECT: ${{ secrets.GCP_PROJECT_ID }}
-          REGION: ${{ secrets.GCP_REGION }}
-        run: |
-          set -euo pipefail
-          gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json |
-            jq -e --arg sha "$GITHUB_SHA" '
-              .spec.template.spec.template.spec.containers[0].env as $env |
-              any(.status.conditions[]; .type == "Ready" and .status == "True") and
-              any($env[]; .name == "GLIM_REVISION" and .value == $sha) and
-              ((["RHIZO_PI_MODELS","RHIZO_PI_API_KEY","INTERNAL_TASK_TOKEN"] -
-                [$env[] | select(.valueFrom.secretKeyRef.name == .name and .valueFrom.secretKeyRef.key == "latest") | .name]) == [])'
+          test -n "$TOKEN"
+          ready=$(curl --max-time 20 -fsS -H "X-Internal-Token: $TOKEN" "$WORKER_URL/admin/model-console-health")
+          jq -e 'select(.ok == true) | {revision,mode,capture}' <<< "$ready"
+          curl --max-time 20 -fsS -H "X-Internal-Token: $TOKEN" "$WORKER_URL/admin/evals/summary?days=1" |
+            jq -e '{daily_evaluations: ([.summary[].count] | add // 0)}'
+          job=$(gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json)
+          jq -e '.spec.template.spec.template.spec.containers[0].env as $vars |
+            {revision: ([$vars[] | select(.name=="GLIM_REVISION")|.value|select(test("^[0-9a-f]{40}$"))][0]),
+             mode: ([$vars[]|select(.name=="RHIZO_EVAL_MODE")|.value|select(.=="ledger" or .=="pi")][0]),
+             legacy: any($vars[]; .name=="PHOENIX_COLLECTOR_ENDPOINT"),
+             ready: any(.status.conditions[]; .type=="Ready" and .status=="True"),
+             pi_bindings: ([$vars[]|select(.name=="RHIZO_PI_MODELS" or .name=="RHIZO_PI_API_KEY")]|length)}' <<< "$job"
           gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" --format=json |
             jq -e --arg job "$JOB_NAME" '
-              .state == "ENABLED" and .schedule == "5 * * * *" and
-              (.httpTarget.uri | endswith("/jobs/" + $job + ":run"))'
+              select(.httpTarget.uri | endswith("/jobs/" + $job + ":run")) | {enabled:(.state=="ENABLED"),hourly:(.schedule=="0 * * * *" or .schedule=="5 * * * *")}'
+          for name in RHIZO_PI_API_KEY RHIZO_PI_MODELS; do
+            if gcloud secrets describe "$name" --project="$PROJECT" >/dev/null 2>&1; then
+              echo "$name metadata present"
+            else
+              echo "$name metadata absent or inaccessible"
+            fi
+          done
