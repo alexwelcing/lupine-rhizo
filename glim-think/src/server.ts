@@ -34,6 +34,7 @@ import { withPipelineSpan } from "./telemetry/pipeline";
 import { Orchestrator as OrchestratorDO } from "./agents/orchestrator";
 import { phoenixConfig } from "./telemetry/phoenix";
 import { Manifold as ManifoldDO } from "./agents/manifold";
+import { analyzeRunCausal } from "./research/runCausal";
 import { analyzeRunManifold } from "./research/runManifold";
 import { Causal as CausalDO } from "./agents/causal";
 import { Theorist as TheoristDO } from "./agents/theorist";
@@ -832,74 +833,7 @@ const baseHandler = {
 
         // Causal analysis: screen for Simpson's Paradox
         if (analysisTypes.includes("causal")) {
-          const causalConditions: string[] = ["property IN ('C11', 'C12', 'C44')", "reference != 0"];
-          if (element) causalConditions.push(`element = '${element}'`);
-          if (excludeStyles.length > 0) causalConditions.push(`pair_style NOT IN (${excludeStyles.map(s => `'${s}'`).join(',')})`);
-          if (onlyStyles.length > 0) causalConditions.push(`pair_style IN (${onlyStyles.map(s => `'${s}'`).join(',')})`);
-          const causalWhere = `WHERE ${causalConditions.join(' AND ')}`;
-
-          const pooled = await env.LEDGER.prepare(
-            `SELECT reference, predicted FROM records ${causalWhere}`
-          ).all();
-          const pooledRows = pooled.results as Array<{ reference: number; predicted: number }>;
-
-          // Pearson correlation helper
-          const pearson = (data: Array<{ reference: number; predicted: number }>) => {
-            const n = data.length;
-            if (n < 3) return NaN;
-            const mx = data.reduce((s, r) => s + r.reference, 0) / n;
-            const my = data.reduce((s, r) => s + r.predicted, 0) / n;
-            let num = 0, dx = 0, dy = 0;
-            for (const r of data) {
-              num += (r.reference - mx) * (r.predicted - my);
-              dx += (r.reference - mx) ** 2;
-              dy += (r.predicted - my) ** 2;
-            }
-            return dx > 0 && dy > 0 ? num / Math.sqrt(dx * dy) : NaN;
-          };
-
-          const pooledR = pearson(pooledRows);
-
-          // Within-element correlations
-          const elements = [...new Set(pooledRows.map(() => ""))]; // need actual query
-          const elementGroups = await env.LEDGER.prepare(
-            `SELECT element, reference, predicted FROM records ${causalWhere}`
-          ).all();
-          const byElement: Record<string, Array<{ reference: number; predicted: number }>> = {};
-          for (const row of elementGroups.results as Array<{ element: string; reference: number; predicted: number }>) {
-            if (!byElement[row.element]) byElement[row.element] = [];
-            byElement[row.element].push({ reference: row.reference, predicted: row.predicted });
-          }
-          const withinElement = Object.entries(byElement).map(([el, data]) => ({
-            element: el, n: data.length, r: +pearson(data).toFixed(4),
-          }));
-
-          // Within-pair_style correlations
-          const styleGroups = await env.LEDGER.prepare(
-            `SELECT pair_style, reference, predicted FROM records ${causalWhere}`
-          ).all();
-          const byStyle: Record<string, Array<{ reference: number; predicted: number }>> = {};
-          for (const row of styleGroups.results as Array<{ pair_style: string; reference: number; predicted: number }>) {
-            if (!byStyle[row.pair_style]) byStyle[row.pair_style] = [];
-            byStyle[row.pair_style].push({ reference: row.reference, predicted: row.predicted });
-          }
-          const withinStyle = Object.entries(byStyle).map(([style, data]) => ({
-            pair_style: style, n: data.length, r: +pearson(data).toFixed(4),
-          }));
-
-          // Detect reversals (Simpson's Paradox)
-          const paradoxes = withinElement
-            .filter(w => !isNaN(w.r) && !isNaN(pooledR) && Math.sign(w.r) !== Math.sign(pooledR))
-            .map(w => ({ element: w.element, withinR: w.r, pooledR: +pooledR.toFixed(4) }));
-
-          results.causal = {
-            pooledCorrelation: +pooledR.toFixed(4),
-            pooledN: pooledRows.length,
-            withinElement,
-            withinPairStyle: withinStyle,
-            simpsonsParadoxes: paradoxes,
-            paradoxDetected: paradoxes.length > 0,
-          };
+          results.causal = await analyzeRunCausal(env.LEDGER, { element, excludeStyles, onlyStyles });
         }
 
         // === AUTO-DIARY: Every analysis produces a research article ===
