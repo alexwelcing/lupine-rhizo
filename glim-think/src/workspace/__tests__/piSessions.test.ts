@@ -87,7 +87,8 @@ describe("managed Pi", () => {
     for (const [failure, statusCode] of [
       [{ httpStatus: 401 }, 403], [{ statusCode: 402 }, 402],
       [{ statusCode: 429, data: { error: { code: "insufficient_quota" } } }, 402],
-      [{ statusCode: 429 }, 502], [{ message: "billing ambiguous" }, 502],
+      [{ statusCode: 429 }, 429], [{ httpStatus: 429 }, 429],
+      [{ message: "billing ambiguous" }, 502], [{ statusCode: 504 }, 502],
     ] as const) {
       run.mockRejectedValueOnce(failure);
       await expect(generateText({ model: selectModel(env, "deep"), prompt: "Test", maxRetries: 0 }))
