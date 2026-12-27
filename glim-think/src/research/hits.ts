@@ -225,7 +225,7 @@ export async function listHits(
   const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   binds.push(limit);
 
-  const rows = await env.LEDGER
+  const page = env.LEDGER
     .prepare(
       `SELECT h.id, h.hypothesis_id, h.kind, h.summary, h.proposed_action,
               h.source_insight_ids, h.source_claim_id, h.status, h.dedup_key,
@@ -244,24 +244,32 @@ export async function listHits(
            h.created_at DESC
          LIMIT ?${binds.length}`,
     )
-    .bind(...binds)
-    .all<ResearchHit & { hypothesis_title: string | null }>()
-    .catch(() => ({ results: [] as Array<ResearchHit & { hypothesis_title: string | null }> }));
+    .bind(...binds);
+  const counts = env.LEDGER.prepare(
+    `SELECT kind, COUNT(*) AS n FROM research_hits
+      WHERE status IN ('open','pursuing')
+      GROUP BY kind`,
+  );
+
+  type HitRow = Omit<HitListEntry, "age_hours">;
+  type CountRow = { kind: HitKind; n: number };
+  let rows: { results: HitRow[] };
+  let totals: { results: CountRow[] };
+  try {
+    [rows, totals] = await env.LEDGER.batch([page, counts]) as [D1Result<HitRow>, D1Result<CountRow>];
+  } catch {
+    // A missing hypotheses table rejects the whole batch. Keep the two reads independent on failure.
+    [rows, totals] = await Promise.all([
+      page.all<HitRow>().catch(() => ({ results: [] })),
+      counts.all<CountRow>().catch(() => ({ results: [] })),
+    ]);
+  }
 
   const now = Date.now();
   const enriched: HitListEntry[] = (rows.results ?? []).map((r) => ({
     ...r,
     age_hours: Math.round((now - new Date(r.created_at).getTime()) / 3600_000),
   }));
-
-  const totals = await env.LEDGER
-    .prepare(
-      `SELECT kind, COUNT(*) AS n FROM research_hits
-        WHERE status IN ('open','pursuing')
-        GROUP BY kind`,
-    )
-    .all<{ kind: HitKind; n: number }>()
-    .catch(() => ({ results: [] as Array<{ kind: HitKind; n: number }> }));
 
   const totalsByKind: Record<HitKind, number> = {
     missing_experiment: 0,
