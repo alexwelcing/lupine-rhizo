@@ -584,9 +584,48 @@ export async function getMlipBaselineRun(env: Env, runId: string): Promise<MlipB
   return { run, cells, summary: summarizeMlipBaselineRun(run, cells) };
 }
 
+export async function getMlipBaselinePollState(
+  env: Env,
+  runId: string,
+): Promise<{ run: Pick<MlipBaselineRunRecord, "max_poll_waves"> } | null> {
+  try {
+    const run = await env.LEDGER.prepare(
+      `SELECT max_poll_waves FROM mlip_baseline_runs WHERE run_id = ?1`,
+    ).bind(runId).first<Pick<MlipBaselineRunRecord, "max_poll_waves">>();
+    return run ? { run } : null;
+  } catch (error) {
+    if (isMissingSqliteTableError(error)) return null;
+    throw error;
+  }
+}
+
+type SummaryRun = Pick<MlipBaselineRunRecord, "cost_estimate_json" | "started_at" | "finished_at">;
+type SummaryCell = Pick<MlipBaselineCellRecord, "status" | "accuracy_score" | "speed_score">;
+
+export async function getMlipBaselineSummary(env: Env, runId: string): Promise<MlipBaselineSummary | null> {
+  try {
+    const [runs, cells] = await env.LEDGER.batch([
+      env.LEDGER.prepare(
+        `SELECT cost_estimate_json, started_at, finished_at FROM mlip_baseline_runs
+          WHERE run_id = ?1`,
+      ).bind(runId),
+      env.LEDGER.prepare(
+        `SELECT status, accuracy_score, speed_score FROM mlip_baseline_cells
+          WHERE run_id = ?1 ORDER BY row_id, mlip_id`,
+      ).bind(runId),
+    ]) as [D1Result<SummaryRun>, D1Result<SummaryCell>];
+    const run = runs.results[0];
+    return run ? summarizeMlipBaselineRun(run, cells.results) : null;
+  } catch (error) {
+    // D1 rejects the whole batch if the cells table is missing on a fresh ledger.
+    if (!isMissingSqliteTableError(error)) throw error;
+    return (await getMlipBaselineRun(env, runId))?.summary ?? null;
+  }
+}
+
 export function summarizeMlipBaselineRun(
-  run: MlipBaselineRunRecord,
-  cells: MlipBaselineCellRecord[],
+  run: SummaryRun,
+  cells: SummaryCell[],
 ): MlipBaselineSummary {
   const completed = cells.filter((cell) => cell.status === "completed");
   const accuracies = completed
