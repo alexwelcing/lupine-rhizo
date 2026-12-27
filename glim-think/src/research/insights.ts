@@ -104,26 +104,39 @@ export async function comprehendPaper(
   await ensureSchema(env);
   const start = Date.now();
 
+  type InputRow = PaperRow & (
+    | { hypothesis_id: null }
+    | { hypothesis_id: string; hypothesis_title: string; status: string; confidence: number | null }
+  );
+  const paperSql = `SELECT doi, arxiv_id, title, abstract, authors_json, year, venue, source
+                      FROM literature_papers WHERE doi = ?1`;
   const paper = await env.LEDGER
     .prepare(
-      `SELECT doi, arxiv_id, title, abstract, authors_json, year, venue, source
-         FROM literature_papers WHERE doi = ?1`,
+      `SELECT p.*, h.id AS hypothesis_id, h.title AS hypothesis_title, h.status, h.confidence
+         FROM (${paperSql}) AS p
+         LEFT JOIN hypotheses h ON h.id = ?2`,
     )
-    .bind(opts.paper_doi)
-    .first<PaperRow>()
-    .catch(() => null);
+    .bind(opts.paper_doi, opts.hypothesis_id)
+    .first<InputRow>()
+    .catch(async (error: unknown) => {
+      // A broken hypotheses table can mask a missing paper. Probe only for that
+      // schema error, and never use a diagnostic read to generate an insight.
+      if (!/no such (?:table:\s*hypotheses\b|column:\s*h\.)/i.test(String(error))) return null;
+      const row = await env.LEDGER.prepare(paperSql).bind(opts.paper_doi).first<PaperRow>().catch(() => null);
+      return row && { ...row, hypothesis_id: null };
+    });
   if (!paper) {
     return { ok: false, error: `paper not found: ${opts.paper_doi}`, latency_ms: Date.now() - start, tokens_spent: 0 };
   }
-
-  const hyp = await env.LEDGER
-    .prepare(`SELECT id, title, status, confidence FROM hypotheses WHERE id = ?1`)
-    .bind(opts.hypothesis_id)
-    .first<HypothesisRow>()
-    .catch(() => null);
-  if (!hyp) {
+  if (paper.hypothesis_id === null) {
     return { ok: false, error: `hypothesis not found: ${opts.hypothesis_id}`, latency_ms: Date.now() - start, tokens_spent: 0 };
   }
+  const hyp = {
+    id: paper.hypothesis_id,
+    title: paper.hypothesis_title,
+    status: paper.status,
+    confidence: paper.confidence,
+  };
 
   const prompt = [
     "You are a materials-science research assistant comprehending a paper.",
