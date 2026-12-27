@@ -700,6 +700,33 @@ interface LeanStatusEntry {
   recent_claim_id: string | null;
 }
 
+async function latestClaims(env: Env, ids: string[]): Promise<Map<string, string | null>> {
+  // On small agendas, indexed lookups beat sorting every matching claim.
+  // Larger batches rank in one pass instead of rescanning claims for each ID.
+  const sql = ids.length <= 8
+    ? `WITH active(hypothesis_id) AS (VALUES ${ids.map(() => "(?)").join(", ")})
+       SELECT hypothesis_id, (
+         SELECT claim_id FROM claims
+          WHERE claim_type = 'LiteratureGroundedReasoning'
+            AND json_extract(claim_data, '$.hypothesis_id') = active.hypothesis_id
+          ORDER BY created_at DESC, rowid ASC LIMIT 1
+       ) AS claim_id FROM active`
+    : `SELECT hypothesis_id, claim_id FROM (
+         SELECT json_extract(claim_data, '$.hypothesis_id') AS hypothesis_id, claim_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY json_extract(claim_data, '$.hypothesis_id')
+                  ORDER BY created_at DESC, rowid ASC
+                ) AS rank
+           FROM claims
+          WHERE claim_type = 'LiteratureGroundedReasoning'
+            AND json_extract(claim_data, '$.hypothesis_id') IN (${ids.map(() => "?").join(", ")})
+       ) WHERE rank = 1`;
+  const rows = await env.LEDGER.prepare(sql).bind(...ids)
+    .all<{ hypothesis_id: string; claim_id: string | null }>()
+    .catch(() => ({ results: [] }));
+  return new Map(rows.results.map(row => [row.hypothesis_id, row.claim_id]));
+}
+
 /**
  * Cross-hypothesis snapshot for the lean-readiness gate. Doesn't run
  * iterate (cheap read-only DB query). Useful for spotting which
@@ -716,39 +743,40 @@ export async function leanStatusOverview(env: Env): Promise<LeanStatusEntry[]> {
     .all<HypothesisRow>()
     .catch(() => ({ results: [] as HypothesisRow[] }));
 
+  // Reserve one of D1's 100 bind parameters for the relevance threshold.
+  // Keep the reads independent so a missing claims table cannot erase counts.
+  const batchSize = 99;
+  const active = hypotheses.results ?? [];
   const out: LeanStatusEntry[] = [];
-  for (const h of hypotheses.results ?? []) {
+  for (let start = 0; start < active.length; start += batchSize) {
+    const batch = active.slice(start, start + batchSize);
+    const ids = batch.map(h => h.id);
+    const slots = ids.map(() => "?").join(", ");
     const counts = await env.LEDGER
       .prepare(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN relevance_score >= ?2 THEN 1 ELSE 0 END) AS high_rel
+        `SELECT hypothesis_id, COUNT(*) AS total,
+                SUM(CASE WHEN relevance_score >= ? THEN 1 ELSE 0 END) AS high_rel
            FROM literature_insights
-          WHERE hypothesis_id = ?1 AND relevance_score >= 0.15`,
+          WHERE hypothesis_id IN (${slots}) AND relevance_score >= 0.15
+          GROUP BY hypothesis_id`,
       )
-      .bind(h.id, HIGH_RELEVANCE_THRESHOLD)
-      .first<{ total: number; high_rel: number }>()
-      .catch(() => ({ total: 0, high_rel: 0 }));
-
-    const recentClaim = await env.LEDGER
-      .prepare(
-        `SELECT claim_id FROM claims
-          WHERE claim_type = 'LiteratureGroundedReasoning'
-            AND json_extract(claim_data, '$.hypothesis_id') = ?1
-          ORDER BY created_at DESC LIMIT 1`,
-      )
-      .bind(h.id)
-      .first<{ claim_id: string }>()
-      .catch(() => null);
-
-    out.push({
-      hypothesis_id: h.id,
-      hypothesis_title: h.title,
-      status: h.status,
-      confidence: h.confidence,
-      insight_count: counts?.total ?? 0,
-      high_relevance_count: counts?.high_rel ?? 0,
-      recent_claim_id: recentClaim?.claim_id ?? null,
-    });
+      .bind(HIGH_RELEVANCE_THRESHOLD, ...ids)
+      .all<{ hypothesis_id: string; total: number; high_rel: number }>()
+      .catch(() => ({ results: [] }));
+    const claimById = await latestClaims(env, ids);
+    const countsById = new Map(counts.results.map(row => [row.hypothesis_id, row]));
+    for (const h of batch) {
+      const count = countsById.get(h.id);
+      out.push({
+        hypothesis_id: h.id,
+        hypothesis_title: h.title,
+        status: h.status,
+        confidence: h.confidence,
+        insight_count: count?.total ?? 0,
+        high_relevance_count: count?.high_rel ?? 0,
+        recent_claim_id: claimById.get(h.id) ?? null,
+      });
+    }
   }
   return out;
 }
