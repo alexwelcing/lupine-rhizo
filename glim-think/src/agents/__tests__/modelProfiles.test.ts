@@ -26,6 +26,7 @@ vi.mock("../../evals/store", () => ({ getModelQualityTrend: mocks.quality }));
 
 import { getModelCatalog, MODEL_DEFAULTS, WORKERS_FAST_PROFILE, WORKERS_DEEP_PROFILE } from "../modelProfiles";
 import { fastModel, generateForProvider, generateResearchText, selectDeepRoute, selectModel, selectModelProfile } from "../models";
+import { exerciseDeepTier } from "../../admin/diag";
 import { gatewayModel } from "../gateway";
 
 function env(overrides: Partial<Env> = {}): Env {
@@ -123,6 +124,16 @@ describe("model selection identity and policy", () => {
 });
 
 describe("runtime fallback", () => {
+  it("probes the alternate critique route and only returns bounded failure details", async () => {
+    mocks.generate.mockRejectedValueOnce(Object.assign(new Error("credit balance private details"), { statusCode: 400 }))
+      .mockResolvedValueOnce({ text: "OK" });
+    const verdict = await exerciseDeepTier(env({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "b" }));
+    expect(verdict).toMatchObject({
+      ok: true, provider: "openai", failures: [{ provider: "anthropic", status: 400, reason: "billing" }],
+    });
+    expect(JSON.stringify(verdict)).not.toContain("private details");
+  });
+
   it("fails visibly when no other supported provider is configured", async () => {
     mocks.generate.mockRejectedValue(new Error("primary failed"));
     await expect(generateResearchText(env({ OPENAI_API_KEY: "test", ...{ MINIMAX_API_KEY: "old" } }), { prompt: "test", agentClass: "Test" })).rejects.toThrow("primary failed");

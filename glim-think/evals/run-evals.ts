@@ -28,7 +28,7 @@ import { COMBO_EVALUATORS } from "./combo-evaluators.js";
 import { THROUGHPUT_EVALUATORS } from "./throughput-evaluators.js";
 import { fetchSpans, type LLMSpan as EvalSpan } from "./spans.js";
 import { classifySpan, extractIO, extractLLMMeta } from "./openinference.js";
-import { logAnnotations, type SpanAnnotation } from "./phoenixRest.js";
+import { PhoenixResponseError, logAnnotations, type SpanAnnotation } from "./phoenixRest.js";
 
 const PROJECT_NAME = process.env.PHOENIX_PROJECT_NAME ?? "glim-think";
 
@@ -184,8 +184,10 @@ async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
     name: evalConfig.name,
   });
 
-  const spanAnnotations: SpanAnnotation[] = await Promise.all(
-    spans.map(async (sp) => {
+  // Bound concurrent judge calls. An incomplete batch must never produce a scorecard.
+  const spanAnnotations: SpanAnnotation[] = [];
+  for (let i = 0; i < spans.length; i += 5) {
+    const batch = await Promise.all(spans.slice(i, i + 5).map(async (sp) => {
       const { label, score, explanation } = await evaluator.evaluate({ input: sp.input, output: sp.output });
       const passed = label === evalConfig.positiveLabel;
       const numScore = typeof score === "number" ? score : passed ? 1 : 0;
@@ -205,8 +207,9 @@ async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
           input: sp.input.slice(0, 500), output: sp.output.slice(0, 500),
         },
       };
-    }),
-  );
+    }));
+    spanAnnotations.push(...batch);
+  }
 
   await logAnnotations(spanAnnotations);
   const passRate =
@@ -309,7 +312,7 @@ async function runComboEvaluators(comboSpans: EvalSpan[]) {
           },
         });
       } catch (e) {
-        console.warn(`[evals] Evaluator ${evaluator.name} failed for span ${span.id}: ${(e as Error).message}`);
+        console.warn(`[evals] Evaluator ${evaluator.name} failed for span ${span.id}`);
       }
     }
   }
@@ -381,7 +384,7 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
         // the model scorecard's pass-rate semantics.
         if (result.score >= 0.6) a.pass++;
       } catch (e) {
-        console.warn(`[evals] Throughput evaluator ${evaluator.name} failed for span ${span.id}: ${(e as Error).message}`);
+        console.warn(`[evals] Throughput evaluator ${evaluator.name} failed for span ${span.id}`);
       }
     }
   }
@@ -464,6 +467,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e);
+  // SDK exceptions may include private prompt text or request headers.
+  const status = typeof e?.statusCode === "number" ? ` HTTP ${e.statusCode}` : "";
+  console.error(e instanceof PhoenixResponseError ? e.message : `Evaluation failed${status}`);
   process.exit(1);
 });

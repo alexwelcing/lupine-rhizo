@@ -2,7 +2,7 @@
 import type { Env } from "../types";
 import { getNamedAgentStub } from "../agents/named-stub";
 import { generateResearchText } from "../agents/models";
-import { getModelCatalog, critiqueProvider } from "../agents/modelProfiles";
+import { getModelCatalog, critiqueProviders } from "../agents/modelProfiles";
 
 export async function runDiag(env: Env) {
   const catalog = getModelCatalog(env);
@@ -11,16 +11,29 @@ export async function runDiag(env: Env) {
 
 export async function exerciseDeepTier(env: Env) {
   const start = Date.now();
-  const forceProvider = critiqueProvider(env);
-  if (!forceProvider) return { ok: false, error: "Claude or OpenAI credentials required" };
-  try {
-    const { provider, model, routing } = await generateResearchText(env, {
-      forceProvider, prompt: "Reply only with OK.", agentClass: "models.health-check", maxOutputTokens: 256,
-    });
-    return { ok: true, provider, model, routing, latency_ms: Date.now() - start };
-  } catch {
-    return { ok: false, error: "Deep model generation failed", latency_ms: Date.now() - start };
+  const providers = critiqueProviders(env);
+  if (!providers.length) return { ok: false, error: "Claude or OpenAI credentials required" };
+  const failures: { provider: string; status?: number; reason: string }[] = [];
+  for (const forceProvider of providers) {
+    try {
+      const { provider, model, routing } = await generateResearchText(env, {
+        forceProvider, prompt: "Reply only with OK.", agentClass: "models.health-check", maxOutputTokens: 256,
+      });
+      return { ok: true, provider, model, routing, failures, latency_ms: Date.now() - start };
+    } catch (error) {
+      const e = error as { statusCode?: unknown; message?: unknown } | null;
+      const status = typeof e?.statusCode === "number" ? e.statusCode : undefined;
+      // Only return fixed categories. Messages can contain credentials or private input.
+      const msg = typeof e?.message === "string" ? e.message : "";
+      const reason = /billing|quota|credit balance|balance is too low/i.test(msg) ? "billing"
+        : status === 401 || status === 403 ? "access"
+        : status === 404 ? "model_unavailable"
+        : status === 429 ? "rate_limit"
+        : /empty|no output/i.test(msg) ? "empty_output" : "generation";
+      failures.push({ provider: forceProvider, status, reason });
+    }
   }
+  return { ok: false, error: "Deep model generation failed", failures, latency_ms: Date.now() - start };
 }
 
 export async function probeDOKV(env: Env) {

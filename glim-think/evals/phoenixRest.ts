@@ -11,10 +11,11 @@
  * This module is the single source of truth for Phoenix I/O in evals/.
  */
 
-const SORT_DESC = "-start_time";
+export class PhoenixResponseError extends Error {}
 
 function apiBase(): string {
-  const e = process.env.PHOENIX_COLLECTOR_ENDPOINT;
+  const e = (process.env.PHOENIX_ENDPOINT?.trim() || process.env.PHOENIX_COLLECTOR_ENDPOINT?.trim())
+    ?.replace(/^['"]|['"]$/g, "");
   if (!e) throw new Error("PHOENIX_COLLECTOR_ENDPOINT must be set");
   return e.replace(/\/$/, "").replace(/\/v1\/traces$/, "");
 }
@@ -24,13 +25,11 @@ function project(): string {
 }
 
 function authHeaders(json = false): Record<string, string> {
-  const key = process.env.PHOENIX_API_KEY?.trim();
+  const key = process.env.PHOENIX_API_KEY?.trim().replace(/^['"]|['"]$/g, "");
   if (!key) throw new Error("PHOENIX_API_KEY not set");
-  // Do NOT set a custom User-Agent. Phoenix Cloud's WAF redirects
-  // "glim-think/*"-style product User-Agents to /login (HTML), which is why
-  // the eval runner historically saw HTML / "0 spans". The default runtime
-  // UA is allowed.
+  // Explicit Node identity avoids HTML redirects (Arize Phoenix #13742).
   return {
+    "User-Agent": "node",
     Authorization: `Bearer ${key}`,
     accept: "application/json",
     ...(json ? { "content-type": "application/json" } : {}),
@@ -66,18 +65,26 @@ export async function fetchProjectSpans(
   while (out.length < max) {
     const u = new URL(`${apiBase()}/v1/projects/${encodeURIComponent(project())}/spans`);
     u.searchParams.set("limit", String(Math.min(100, max - out.length)));
-    u.searchParams.set("sort", SORT_DESC);
+    if (opts.since) u.searchParams.set("start_time", new Date(since).toISOString());
+    if (opts.until) u.searchParams.set("end_time", new Date(until).toISOString());
     if (cursor) u.searchParams.set("cursor", cursor);
 
-    const r = await fetch(u, { headers: authHeaders() });
+    const r = await fetch(u, { headers: authHeaders(), redirect: "manual", signal: AbortSignal.timeout(30_000) });
     if (!r.ok) {
-      throw new Error(`Phoenix spans REST ${r.status}: ${(await r.text()).slice(0, 200)}`);
+      const location = r.headers.get("location") ?? "";
+      const redirect = r.status >= 300 && r.status < 400
+        ? (/\/(login|sign-in|auth)\b/i.test(location) ? " sign-in redirect" : " redirect") : "";
+      throw new PhoenixResponseError(`Phoenix spans REST ${r.status}${redirect}`);
     }
-    const j = (await r.json()) as {
+    if (!r.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      throw new PhoenixResponseError("Phoenix spans REST non-JSON response");
+    }
+    const j = (await r.json().catch(() => null)) as {
       data?: Array<Record<string, unknown>>;
       next_cursor?: string | null;
-    };
-    const batch = j.data ?? [];
+    } | null;
+    if (!Array.isArray(j?.data)) throw new PhoenixResponseError("Phoenix spans REST invalid page");
+    const batch = j.data;
     if (batch.length === 0) break;
 
     let reachedWindow = false;
@@ -151,11 +158,13 @@ export async function uploadDataset(
     };
     const r = await fetch(`${apiBase()}/v1/datasets/upload`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
       headers: authHeaders(true),
       body: JSON.stringify(body),
     });
     if (!r.ok) {
-      throw new Error(`Phoenix dataset upload REST ${r.status}: ${(await r.text()).slice(0, 200)}`);
+      throw new PhoenixResponseError(`Phoenix dataset upload REST ${r.status}`);
     }
   }
 }
@@ -177,11 +186,13 @@ export async function logAnnotations(annotations: SpanAnnotation[]): Promise<num
     }));
     const r = await fetch(`${apiBase()}/v1/span_annotations`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
       headers: authHeaders(true),
       body: JSON.stringify({ data: batch }),
     });
     if (!r.ok) {
-      throw new Error(`Phoenix annotations REST ${r.status}: ${(await r.text()).slice(0, 200)}`);
+      throw new PhoenixResponseError(`Phoenix annotations REST ${r.status}`);
     }
     written += batch.length;
   }
