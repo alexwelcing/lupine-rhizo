@@ -1,15 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { completedHour } from "./evidence.js";
-import { classify, judgeModel, judgeText } from "./piJudge.js";
+import { completedHour, measuredModel } from "./evidence.js";
+import { classify, judgeIdentity, judgeModel, judgeText } from "./piJudge.js";
+import { compareScorecards, type EvalClaim } from "./scorecards.js";
 import { fetchSpans } from "./spans.js";
+
+function profile(ids: string[], baseUrl = "https://gateway.example/v1") {
+  return JSON.stringify({ providers: { rhizo: {
+    api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", baseUrl,
+    models: ids.map(id => ({ id })),
+  } } });
+}
+
+test("a retired primary or judge invalidates the whole Pi profile", () => {
+  process.env.RHIZO_PI_API_KEY = "fixture";
+  for (const id of ["MiniMax-M3", "minimax/M2", "gateway:MiniMaxAI/M2", "vendor.minimax_m2"]) {
+    assert.equal(measuredModel(id), false);
+    for (const ids of [[id, "judge"], ["primary", id]]) {
+      process.env.RHIZO_PI_MODELS = profile(ids);
+      assert.throws(judgeModel, /Pi profile/);
+    }
+  }
+});
+
+test("judge identity follows the configured route across key rotations and blocks cross-profile passes", async () => {
+  const ids = ["primary", "judge"];
+  process.env.RHIZO_PI_API_KEY = "fixture";
+  process.env.RHIZO_PI_MODELS = profile(ids);
+  const first = await judgeIdentity();
+  assert.match(first, /^pi\/judge@[0-9a-f]{64}$/);
+  process.env.RHIZO_PI_API_KEY = "rotated";
+  assert.equal(await judgeIdentity(), first);
+  process.env.RHIZO_PI_MODELS = profile(ids, "https://other.example/v1");
+  const second = await judgeIdentity();
+  assert.notEqual(first, second);
+  const now = Date.parse("2026-04-16T12:32:12Z");
+  const card = (at: number, judge_model: string): EvalClaim => ({
+    claim_id: "run_" + at, claim_type: "ModelScorecard", agent_id: "agent_eval_harness",
+    created_at: new Date(at).toISOString(),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: new Date(at).toISOString(), ...completedHour(at),
+      judge_model, scorecard: { primary: { completeness: { n: 10, pass_rate: 1 } } } }),
+  });
+  const compare = (judge: string) => compareScorecards([card(now, judge), card(now - 3600000, first)], { now, threshold: 0.1 });
+  assert.equal(compare(first).status, "pass");
+  assert.equal(compare(second).status, "inconclusive");
+  assert.equal(compare("pi/judge").status, "inconclusive");
+});
 
 test("Pi uses only the approved judge endpoint and accepts a complete streamed reply", async t => {
   process.env.RHIZO_PI_API_KEY = "fixture";
-  process.env.RHIZO_PI_MODELS = JSON.stringify({ providers: { rhizo: {
-    api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", baseUrl: "https://gateway.example/v1",
-    models: [{ id: "primary" }, { id: "judge" }],
-  } } });
+  process.env.RHIZO_PI_MODELS = profile(["primary", "judge"]);
   assert.equal(judgeModel(), "judge");
   let calls = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -38,10 +78,7 @@ test("invalid labels or injection cannot assign credit", async () => {
 });
 
 test("reader checks window, deduplicates, and rejects a partial batch", async t => {
-  process.env.RHIZO_PI_MODELS = JSON.stringify({ providers: { rhizo: {
-    api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY", baseUrl: "https://gateway.example/v1",
-    models: [{ id: "primary" }],
-  } } });
+  process.env.RHIZO_PI_MODELS = profile(["primary"]);
   process.env.WORKER_URL = "https://worker.example";
   process.env.INTERNAL_TASK_TOKEN = "fixture";
   const sample = completedHour();

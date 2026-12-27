@@ -2,7 +2,16 @@ name: Deploy Glim Think Worker
 
 on:
   # Manual dispatch publishes the selected revision to production.
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      check_providers:
+        description: After deployment, test the configured critique routes with a fixed prompt (may incur charges)
+        type: boolean
+        default: false
+
+concurrency:
+  group: production-glim-think
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -121,7 +130,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: glim-think
-          command: deploy --var COMMIT_SHA:${{ github.sha }}
+          command: deploy --keep-vars --var COMMIT_SHA:${{ github.sha }}
 
       - name: Verify live revision before publishing activity
         env:
@@ -153,3 +162,23 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           JOB_STATUS: ${{ job.status }}
         run: node glim-think/scripts/report-ops.mjs glim-think
+
+  check-providers:
+    if: inputs.check_providers
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
+      TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+    steps:
+      - name: Check the live revision and bounded critique routes
+        run: |
+          set -euo pipefail
+          curl --max-time 15 -fsS "$WORKER_URL/health?check=$GITHUB_RUN_ID" |
+            jq -e --arg sha "$GITHUB_SHA" 'select(.commit_sha == $sha) | {commit_sha,status}'
+          test -n "$TOKEN"
+          response=$(curl --max-time 55 -sS -H "X-Internal-Token: $TOKEN" "$WORKER_URL/ops/llm-selftest")
+          jq -e '{ok,provider,failures:[.failures[]? | {provider,status,reason}]} | ., (.ok == true)' <<< "$response"

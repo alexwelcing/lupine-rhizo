@@ -3,6 +3,10 @@ import { generateText } from "ai";
 import type { Env } from "../types";
 import { piMode, piProfile, profileFingerprint } from "../../evals/piProfile";
 import { getModelCatalog, configuredProvider } from "../agents/modelProfiles";
+import { imageConfig } from "../agents/image";
+import { providerRefusal } from "../agents/providerRefusal";
+import { dailyVignetteStatus } from "../research/vignette";
+import { evaluationCaptureEnabled } from "../telemetry/evaluationWindow";
 import { selectModel } from "../agents/models";
 import { getEvalSummary, getModelQualitySnapshot } from "../evals/store";
 import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
@@ -29,12 +33,13 @@ async function snapshotForConsole(env: Env) {
   const catalog = getModelCatalog(env);
   const primary = catalog.interactiveDeep;
   const configured = configuredProvider(env, primary.provider);
-  const [snapshot, summary, history] = await Promise.all([
-    getModelQualitySnapshot(env), getEvalSummary(env, 7), recent(env),
+  const [snapshot, summary, history, latest] = await Promise.all([
+    getModelQualitySnapshot(env), getEvalSummary(env, 7), recent(env), dailyVignetteStatus(env),
   ]);
   return {
     utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
-    capture: env.RHIZO_EVAL_CAPTURE === "1" && !!env.INTERNAL_TASK_TOKEN?.trim(),
+    capture: evaluationCaptureEnabled(env),
+    image: { ...imageConfig(env), latest },
     configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
     fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
     profiles: catalog.profiles,
@@ -89,11 +94,10 @@ export async function modelOps(env: Env, request: Request) {
     receipt.ok = /^ok[.!]?$/i.test(result.text.trim());
     receipt.reason = receipt.ok ? "answered" : "unexpected_reply";
   } catch (error) {
-    const detail = error as { statusCode?: number; name?: string; message?: string };
+    const detail = error as { statusCode?: number; name?: string };
     const status = detail?.statusCode;
-    receipt.reason = /billing|credit|quota/i.test(detail?.message ?? "") ? "billing"
-      : status === 401 || status === 403 ? "access" : status === 429 ? "rate_limit"
-      : status === 404 ? "model_unavailable" : /Abort|Timeout/.test(detail?.name ?? "") ? "timeout" : "generation";
+    receipt.reason = providerRefusal(error) ?? (status === 429 ? "rate_limit"
+      : status === 404 ? "model_unavailable" : /Abort|Timeout/.test(detail?.name ?? "") ? "timeout" : "generation");
   }
   receipt.latencyMs = Date.now() - started;
   try {

@@ -3,6 +3,8 @@
  * Role order is fixed: primary text, then optional independent judge.
  * No command substitution, inline keys, custom headers or remote discovery.
  */
+import { retiredModel } from "./evidence.js";
+
 export interface PiSettings {
   RHIZO_PI_MODELS?: string;
   RHIZO_PI_API_KEY?: string;
@@ -32,7 +34,8 @@ export function piProfile(env: PiSettings) {
     const ids: string[] = [];
     for (const model of p.models) {
       if (!exact(model, ["id"]) || typeof model.id !== "string" ||
-          !/^[a-zA-Z0-9@][a-zA-Z0-9@_.:/-]{0,127}$/.test(model.id) || ids.includes(model.id)) return null;
+          !/^[a-zA-Z0-9@][a-zA-Z0-9@_.:/-]{0,127}$/.test(model.id) ||
+          retiredModel(model.id) || ids.includes(model.id)) return null;
       ids.push(model.id);
     }
     return { baseURL: p.baseUrl.replace(/\/$/, ""), primary: ids[0], judge: ids[1] ?? ids[0] };

@@ -1,4 +1,5 @@
 /** Admin probes share production routing and never return credentials. */
+import { providerRefusal } from "../agents/providerRefusal";
 import type { Env } from "../types";
 import { getNamedAgentStub } from "../agents/named-stub";
 import { generateResearchText } from "../agents/models";
@@ -16,20 +17,21 @@ export async function exerciseDeepTier(env: Env) {
   const failures: { provider: string; status?: number; reason: string }[] = [];
   for (const forceProvider of providers) {
     try {
-      const { provider, model, routing } = await generateResearchText(env, {
+      const { text, provider, model, routing } = await generateResearchText(env, {
         forceProvider, prompt: "Reply only with OK.", agentClass: "models.health-check", maxOutputTokens: 256,
       });
-      return { ok: true, provider, model, routing, failures, latency_ms: Date.now() - start };
+      if (/^ok[.!]?$/i.test(text.trim())) {
+        return { ok: true, provider, model, routing, failures, latency_ms: Date.now() - start };
+      }
+      failures.push({ provider: forceProvider, reason: "unexpected_reply" });
     } catch (error) {
       const e = error as { statusCode?: unknown; message?: unknown } | null;
       const status = typeof e?.statusCode === "number" ? e.statusCode : undefined;
       // Only return fixed categories. Messages can contain credentials or private input.
       const msg = typeof e?.message === "string" ? e.message : "";
-      const reason = /billing|quota|credit balance|balance is too low/i.test(msg) ? "billing"
-        : status === 401 || status === 403 ? "access"
-        : status === 404 ? "model_unavailable"
+      const reason = providerRefusal(error) ?? (status === 404 ? "model_unavailable"
         : status === 429 ? "rate_limit"
-        : /empty|no output/i.test(msg) ? "empty_output" : "generation";
+        : /empty|no output/i.test(msg) ? "empty_output" : "generation");
       failures.push({ provider: forceProvider, status, reason });
     }
   }

@@ -1,3 +1,4 @@
+import { providerKey } from "./providerKey";
 /** Model identities shared by runtime routing, Gateway and the operator UI.
  * This module never constructs clients, exposes credentials, or makes requests.
  * `configured` checks presence only; provider account entitlement is unverified.
@@ -45,7 +46,8 @@ export function configuredProvider(env: Env, provider: ModelProviderId): boolean
     const key = env.RHIZO_PI_API_KEY?.trim();
     return !!key && !/\s/.test(key) && !!piProfile(env);
   }
-  return !piMode(env) && Boolean(env[KEY_ENV[provider]]?.trim());
+  const key = env[KEY_ENV[provider]];
+  return !piMode(env) && Boolean(provider === "anthropic" || provider === "openai" ? providerKey(key) : key?.trim());
 }
 
 export function resolveModelId(env: Env, provider: ModelProviderId): string {

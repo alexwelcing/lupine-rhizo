@@ -62,7 +62,7 @@ function validCell(value: unknown): value is { n: number; pass_rate: number } {
 /** Compare consecutive production runs, never A/B means or duplicate model|agent buckets. */
 export function compareScorecards(
   claims: EvalClaim[],
-  { threshold, expectedId, now = Date.now() }: { threshold: number; expectedId?: string; now?: number },
+  { threshold, expectedId, expectedEnd, now = Date.now() }: { threshold: number; expectedId?: string; expectedEnd?: string; now?: number },
 ): GateResult {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
     return { status: "inconclusive", reason: "Regression threshold must be between 0 and 1." };
@@ -85,6 +85,14 @@ export function compareScorecards(
     const period = evidencePeriod(data, row.created_at, now);
     if (!period) {
       return { status: "inconclusive", reason: "Need valid hourly scorecards from the last 24 hours." };
+    }
+    // Read-only monitoring has no run ID. Require an explicitly measured,
+    // attributed and aligned period, never legacy rolling-window estimates.
+    if (expectedEnd && (!period.judge || data.window !== "per_run" ||
+        (runs.length === 0 && data.sample_end !== expectedEnd) ||
+        typeof data.sample_start !== "string" || typeof data.sample_end !== "string" ||
+        period.end % 3_600_000 !== 0)) {
+      return { status: "inconclusive", reason: "Need a judged scorecard for the latest closed UTC hour and a comparable baseline." };
     }
     runs.push({ id: row.claim_id, ...period, scores: data.scorecard });
     if (runs.length === 2) break;

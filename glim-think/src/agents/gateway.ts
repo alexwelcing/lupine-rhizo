@@ -1,3 +1,4 @@
+import { providerKey } from "./providerKey";
 /**
  * Cloudflare AI Gateway integration for glim-think.
  *
@@ -51,10 +52,10 @@ function gatewayHeaders(env: Env): Record<string, string> | undefined {
 /** OpenAI via AI Gateway. */
 export function openaiViaGateway(env: Env, modelId?: string): LanguageModel | undefined {
   const baseURL = gatewayBaseURL(env, "openai");
-  if (!baseURL || !env.OPENAI_API_KEY) return undefined;
+  if (!baseURL || !providerKey(env.OPENAI_API_KEY)) return undefined;
   const headers = gatewayHeaders(env);
   return createOpenAI({
-    apiKey: env.OPENAI_API_KEY,
+    apiKey: providerKey(env.OPENAI_API_KEY),
     baseURL,
     ...(headers ? { headers } : {}),
   }).responses(modelId || resolveModelId(env, "openai"));
@@ -63,10 +64,10 @@ export function openaiViaGateway(env: Env, modelId?: string): LanguageModel | un
 /** Anthropic via AI Gateway. */
 export function anthropicViaGateway(env: Env, modelId?: string): LanguageModel | undefined {
   const baseURL = gatewayBaseURL(env, "anthropic");
-  if (!baseURL || !env.ANTHROPIC_API_KEY) return undefined;
+  if (!baseURL || !providerKey(env.ANTHROPIC_API_KEY)) return undefined;
   const headers = gatewayHeaders(env);
   return createAnthropic({
-    apiKey: env.ANTHROPIC_API_KEY,
+    apiKey: providerKey(env.ANTHROPIC_API_KEY),
     baseURL: `${baseURL}/v1`,
     ...(headers ? { headers } : {}),
   }).languageModel(modelId || resolveModelId(env, "anthropic"));
@@ -183,10 +184,10 @@ export async function probeGatewayProvider(
     };
 
     // Attach provider API key
-    if (provider === "openai" && env.OPENAI_API_KEY) {
-      headers["Authorization"] = `Bearer ${env.OPENAI_API_KEY}`;
-    } else if (provider === "anthropic" && env.ANTHROPIC_API_KEY) {
-      headers["x-api-key"] = env.ANTHROPIC_API_KEY;
+    if (provider === "openai" && providerKey(env.OPENAI_API_KEY)) {
+      headers["Authorization"] = `Bearer ${providerKey(env.OPENAI_API_KEY)}`;
+    } else if (provider === "anthropic" && providerKey(env.ANTHROPIC_API_KEY)) {
+      headers["x-api-key"] = providerKey(env.ANTHROPIC_API_KEY);
       headers["anthropic-version"] = "2023-06-01";
     } else if (google && env.GOOGLE_API_KEY) {
       headers["x-goog-api-key"] = env.GOOGLE_API_KEY;

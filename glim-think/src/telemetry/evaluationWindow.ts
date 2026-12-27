@@ -1,5 +1,5 @@
 import type { Env } from "../types";
-import { profileFingerprint } from "../../evals/piProfile";
+import { profileFingerprint, requirePi } from "../../evals/piProfile";
 import { completedHour } from "../../evals/evidence";
 import { timingSafeEqual } from "../middleware/access";
 
@@ -12,6 +12,16 @@ export interface EvaluationSpan {
 }
 
 export const prefix = (start: string) => "internal:eval:v1:" + start.slice(0, 13) + ":";
+export function evaluationCaptureEnabled(env: Env): boolean {
+  if (env.RHIZO_EVAL_CAPTURE !== "1" || !env.INTERNAL_TASK_TOKEN?.trim() || !env.CONFIG) return false;
+  try {
+    requirePi(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const time = ([s, ns]: [number, number]) => new Date(s * 1000 + Math.floor(ns / 1e6)).toISOString();
 const selected = new Set([
   "ai.model.provider", "ai.model.id", "ai.response.model", "ai.telemetry.functionId",
@@ -60,7 +70,7 @@ export async function readEvaluationWindow(env: Env, request: Request) {
   if (!token || !timingSafeEqual(request.headers.get("X-Internal-Token") ?? "", token)) {
     return respond(403, { error: "forbidden" });
   }
-  if (env.RHIZO_EVAL_CAPTURE !== "1") return respond(503, { error: "capture disabled" });
+  if (!evaluationCaptureEnabled(env)) return respond(503, { error: "capture disabled" });
   const profile = await profileFingerprint(env).catch(() => null);
   if (!profile || profile !== request.headers.get("X-Rhizo-Profile")) {
     return respond(409, { error: "Pi profile mismatch" });
@@ -70,8 +80,14 @@ export async function readEvaluationWindow(env: Env, request: Request) {
     return respond(409, { error: "expected previous UTC hour" });
   }
   try {
-    const page = await env.CONFIG.list({ prefix: prefix(sample.sample_start), limit: 64 });
+    const hour = prefix(sample.sample_start);
+    const page = await env.CONFIG.list({ prefix: hour, limit: 64 });
     if (!page.list_complete) return respond(413, { error: "evaluation window exceeds batch limit" });
+    // Inspect the whole hour before reading any content. A profile change or
+    // an older, untagged batch makes the entire window ineligible.
+    if (page.keys.some(({ name }) => !name.startsWith(hour + profile + ":"))) {
+      return respond(409, { error: "evaluation window profile mismatch" });
+    }
     const rows: unknown[] = [];
     for (const { name } of page.keys) {
       const group = await env.CONFIG.get(name, "json");

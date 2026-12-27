@@ -103,3 +103,18 @@ version on verification failure unless another deployment has taken over.
 It never runs SQL migrations, imports activity, changes billing, populates Pi
 credentials or deploys GCP services. Future changes use the normal deployment
 process. Existing Phoenix data and opt-in local analysis tools remain intact.
+
+## Recover from provider outages
+
+The private console reports GPT Image configuration and the latest daily attempt separately from the text probe. A configured key alone cannot establish access or credit. Update invalid provider credentials through Worker secrets. Resolve a billing refusal with the provider for the API project that owns the key. Keep credentials out of source, Actions logs and chat.
+
+The Monday drain tries each eligible provider at most once per critique. An explicit authentication or hard billing refusal skips that provider for the remaining batch. If every route refuses before generation, the cron records a failure and leaves the work pending. Timeouts and ambiguous failures require review. The optional Worker deployment probe uses a fixed prompt and may incur a charge. It neither processes pending critiques nor renders an image.
+
+## Hourly deployment modes
+
+Run **Deploy Glim Eval Cloud Run Job** on main. The default **inspect** checks configuration and aggregate activity without changing resources or requesting inference.
+
+- **ledger** replaces the legacy Phoenix consumer with read-only monitoring. It uses only the internal Worker secret. It reads the last day's D1 evaluation count and compares stored scorecards. It requires a judged scorecard for the last closed UTC hour and a comparable earlier hour. It cannot produce new scores. The optional one-time ledger check runs the same gate.
+- **pi** enables the private hourly judge only after a valid Worker profile, explicit capture and both Cloud Run Pi secrets are provisioned. A routing change makes prior private batches ineligible. The next comparison needs two matching judge identities.
+
+Both deployments reuse the existing enabled scheduler, runtime identity and secret grants. They replace job bindings without deleting or rotating the underlying secrets. The gate returns 0 for a measured pass, 1 for a regression or operational failure, and 2 for insufficient evidence. Cloud Run marks nonzero outcomes unsuccessful. Inspect the logged status to distinguish missing evidence from an execution error.

@@ -1,7 +1,7 @@
 /** Evaluate one bounded, private Rhizo window with Pi. Persist aggregate claims only. */
 
 import { completedHour, measuredModel } from "./evidence.js";
-import { judgeModel, classify } from "./piJudge.js";
+import { judgeIdentity, judgeModel, classify } from "./piJudge.js";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
@@ -239,7 +239,7 @@ async function emitModelScorecard(sample: ReturnType<typeof completedHour>) {
     claim_id: `model_scorecard_${process.env.EVAL_RUN_ID || Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ModelScorecard" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: "pi/" + judgeModel(), scorecard: table }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: await judgeIdentity(), scorecard: table }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",
@@ -393,7 +393,7 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
     claim_id: `science_throughput_${Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ScienceThroughput" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: "pi/" + judgeModel(), scorecard }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: await judgeIdentity(), scorecard }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",

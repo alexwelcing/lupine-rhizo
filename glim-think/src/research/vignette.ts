@@ -45,6 +45,11 @@ interface VignetteOptions {
   duration?: number;
 }
 
+function recordedStatus(row: { status: string; stored: number | null }) {
+  if (row.status === "complete" && !row.stored) return "missing_artifact";
+  return ["complete", "processing", "submitted", "failed"].includes(row.status) ? row.status : "unknown";
+}
+
 async function generate(env: Env, date: string, opts: VignetteOptions, daily: boolean) {
   await ensureSchema(env);
   const duration = opts.duration ?? 6;
@@ -67,10 +72,13 @@ async function generate(env: Env, date: string, opts: VignetteOptions, daily: bo
   ).bind(id, date, opts.prompt, JSON.stringify(opts.claim_ids ?? []), now, daily ? 1 : 0).run();
   if (!insert.meta.changes) {
     const existing = await env.LEDGER.prepare(
-      "SELECT vignette_id, status FROM daily_vignettes WHERE date_key=?1 AND status IN ('processing','complete') LIMIT 1",
-    ).bind(date).first<{ vignette_id: string; status: string }>();
+      `SELECT vignette_id, status, length(trim(r2_key)) AS stored FROM daily_vignettes
+       WHERE date_key=?1 AND status IN ('processing','complete') ORDER BY rowid DESC LIMIT 1`,
+    ).bind(date).first<{ vignette_id: string; status: string; stored: number | null }>();
     if (!existing) throw new Error("Vignette reservation lost");
-    return { ok: existing.status === "complete", ...existing, date, date_key: date, error: existing.status === "processing" ? "Generation in progress" : undefined };
+    const status = recordedStatus(existing);
+    const error = status === "processing" ? "Generation in progress" : status === "missing_artifact" ? "Missing artifact key" : undefined;
+    return { ok: status === "complete", status, vignette_id: existing.vignette_id, date, date_key: date, error };
   }
   const result = await generateAndStoreImage(env, {
     prompt: opts.prompt,
@@ -113,6 +121,39 @@ export async function submitCustomVignette(env: Env, opts: VignetteOptions & { r
   return generate(env, new Date().toISOString().slice(0, 10) + "-" + (slug || "custom"), opts, false);
 }
 
+// Only return known labels. Historical errors can include raw provider output.
+function failureReason(error: string | null) {
+  switch (error) {
+    case "OpenAI image billing": case "OpenAI image HTTP 402": return "billing";
+    case "OpenAI image access": case "OpenAI image HTTP 401": case "OpenAI image HTTP 403": return "access";
+    case "OpenAI image HTTP 429": return "rate_limit_or_quota";
+    case "OpenAI image HTTP 404": return "model_unavailable";
+    case "OPENAI_API_KEY unset": case "Expected a GPT Image model": return "configuration";
+    case "Invalid gif output": case "Missing OpenAI image output": return "invalid_output";
+    case "storage unavailable": return "storage";
+    case "Image timeout": return "timeout";
+    case "provider retired or generation interrupted": return "interrupted";
+    default: return "generation";
+  }
+}
+
+/** The console must not create media tables or confuse custom renders with the daily job. */
+export async function dailyVignetteStatus(env: Env) {
+  try {
+    const row = await env.LEDGER.prepare(
+      `SELECT date_key, status, error, length(trim(r2_key)) AS stored
+       FROM daily_vignettes WHERE date(date_key) = date_key
+       ORDER BY date_key DESC, rowid DESC LIMIT 1`,
+    ).first<{ date_key: string; status: string; error: string | null; stored: number | null }>();
+    if (!row) return null;
+    const status = recordedStatus(row);
+    return { date: row.date_key, status, reason: status === "failed" ? failureReason(row.error) : null };
+  } catch (error) {
+    if (error instanceof Error && /no such table: daily_vignettes/i.test(error.message)) return null;
+    return { status: "unavailable" };
+  }
+}
+
 export interface VignetteSummary {
   vignette_id: string;
   date_key: string;
@@ -131,7 +172,7 @@ export async function latestVignette(env: Env): Promise<VignetteSummary | null> 
       `SELECT vignette_id, date_key, status, error, r2_key, claim_ids,
               created_at, completed_at
          FROM daily_vignettes
-        ORDER BY created_at DESC LIMIT 1`,
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     )
     .first<{
       vignette_id: string;

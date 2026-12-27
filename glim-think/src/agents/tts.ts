@@ -1,3 +1,4 @@
+import { providerKey } from "./providerKey";
 import type { Env } from "../types";
 
 /** OpenAI Realtime emits mono 24 kHz, signed 16-bit little-endian samples. */
@@ -67,7 +68,7 @@ export async function generateAndStoreAudio(env: Env, opts: {
   text: string; storageKey: string; voice_id?: string; model?: string;
 }): Promise<{ ok: boolean; r2_key?: string; r2_url?: string; bytes?: number; latency_ms: number; error?: string }> {
   const start = Date.now();
-  const key = env.OPENAI_API_KEY?.trim();
+  const key = providerKey(env.OPENAI_API_KEY);
   const model = opts.model ?? "gpt-realtime-2.1-mini";
   if (!key) return { ok: false, error: "OPENAI_API_KEY unset", latency_ms: 0 };
   if (!opts.text.trim() || !model.startsWith("gpt-realtime")) return { ok: false, error: "Invalid narration request", latency_ms: 0 };

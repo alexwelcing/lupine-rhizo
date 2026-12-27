@@ -18,6 +18,7 @@ import type { TurnConfig } from "@cloudflare/think";
 import { generateText, type LanguageModel, type ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
+import { providerRefusal } from "./providerRefusal";
 import { critiqueProviders, type CritiqueProvider } from "./modelProfiles";
 import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
@@ -291,6 +292,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
   }): Promise<{
     text: string;
     text_with_reasoning: string;
+    refusal?: "access" | "billing";
     provider?: string;
     modelId?: string;
     usage?: {
@@ -335,12 +337,25 @@ export abstract class GlimThinkAgent extends Think<Env> {
           system: opts.systemPrompt ?? this.getSystemPrompt(),
           prompt: opts.prompt,
           maxOutputTokens,
+          // The cron owns fallback. Keep each pinned provider to one bounded
+          // request, even when the SDK considers a 429 or 5xx retryable.
+          ...(opts.provider ? { maxRetries: 0, abortSignal: AbortSignal.timeout(30_000) } : {}),
           experimental_telemetry: {
             isEnabled: true,
             functionId: `agent.${this.constructor.name}`,
             metadata: { agent: this.constructor.name },
           },
+        }).catch((error: unknown) => {
+          const refusal = opts.provider && providerRefusal(error);
+          if (!refusal) throw error;
+          // Error properties can disappear over DO RPC. Return only a fixed
+          // category and never score a rejected request as an empty response.
+          return { refusal };
         });
+        if ("refusal" in result) {
+          span.setStatus({ code: SpanStatusCode.ERROR, message: result.refusal });
+          return { text: "", text_with_reasoning: "", refusal: result.refusal, latency_ms: Date.now() - start };
+        }
         // Anthropic Messages API: text is already clean; thinking is structured.
         const cleaned = (result.text ?? "").trim();
         const reasoningText = (result.reasoningText ?? "").trim();

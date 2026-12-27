@@ -1,3 +1,4 @@
+import { providerKey } from "./providerKey";
 /**
  * Tiered model selection for GLIM agents.
  *
@@ -267,11 +268,11 @@ function buildDeepRoute(env: Env, provider: DeepProvider, modelOverride?: string
     case "google": model = googleModel(env); break;
     case "openai":
       model = openaiViaGateway(env, modelId)
-        ?? createOpenAI({ apiKey: env.OPENAI_API_KEY! }).responses(modelId);
+        ?? createOpenAI({ apiKey: providerKey(env.OPENAI_API_KEY) }).responses(modelId);
       break;
     case "anthropic":
       model = anthropicViaGateway(env, modelId)
-        ?? createAnthropic({ apiKey: env.ANTHROPIC_API_KEY! }).languageModel(modelId);
+        ?? createAnthropic({ apiKey: providerKey(env.ANTHROPIC_API_KEY) }).languageModel(modelId);
       break;
   }
   if (typeof model !== "string" && model.specificationVersion === "v3") {
@@ -423,6 +424,8 @@ export async function generateResearchText(
       system: opts.system,
       prompt: opts.prompt,
       maxOutputTokens: opts.maxOutputTokens ?? 2048,
+      ...(opts.agentClass === "models.health-check"
+        ? { maxRetries: 0, abortSignal: AbortSignal.timeout(20_000) } : {}),
       // Reasoning models may reject sampling settings; omit for OpenAI.
       ...(route.provider === "openai" || opts.temperature === undefined
         ? {}
