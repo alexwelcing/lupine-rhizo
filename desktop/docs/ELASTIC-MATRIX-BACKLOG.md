@@ -59,8 +59,8 @@ Checked against each maker's own release page on 26 December 2026. Work through 
       show it: there the energy and the stress give the same answer everywhere.
 - [x] **A rule for this case.** A reference vibration that is negative, for a crystal that is stable in experiment and in PBE, is never settled
       by a borrowed mesh error.
-- [x] **And one for the size.** Where nothing published gives a size, a reference that every model trained on that functional contradicts by more
-      than 2% to the same side is not settled. It catches lead in r2SCAN (all seven 2.5 to 4.4% larger) and no other crystal that was marked settled,
+- [x] **And one for the size.** Where nothing published gives a size, a reference that every model trained on that functional contradicts to the same
+      side, typically by more than 2%, is not settled. It catches lead in r2SCAN (all seven 2.5 to 4.4% larger) and no other crystal that was marked settled,
       so all of lead's r2SCAN cells are unsettled until the rerun decides.
 - [x] Recompile, look at the view, run the checks in section 6 of `V110-SPATIAL-ARCHITECTURE.md`.
 
@@ -86,10 +86,11 @@ Newer versions of families already in the matrix:
 | GRACE-3L-OMAT-large-ft-AM | PBE | 7 Jul 2026 | `AMS-ICAMS-RUB/grace-foundation-models` | Academic Software License |
 | MACE-MH-1, PBE and r2SCAN heads | both | 2025 | `mace-foundations/mace-mh-1` | see its card |
 
-- [ ] The GRACE-3L models run in FP32 only. Say so, and check the step error before trusting their curvature.
-- [ ] CHGNet: MatGL pull request 843 (27 Sep 2026) fixed crystals small enough for an atom to neighbour its own image, which is every one-atom
-      cell here. Check that the two CHGNet MatPES rows give the same energy and stress in the one-atom cell and in a 3x3x3 supercell. If not, rerun or flag them.
-      Pull request 840 fixed a smaller indexing fault in M3GNet.
+- [x] The GRACE-3L models run in FP32 only. The panel says so. Halving the step moves their stiffness by under 0.1 GPa in most crystals and 0.7 at worst,
+      so their curvature can be trusted. HyFF and DPA are FP32 only as well: 1.5 GPa at worst.
+- [x] CHGNet: MatGL pull request 843 (27 Sep 2026) fixed crystals small enough for an atom to neighbour its own image, which is every one-atom
+      cell here. It does not change the CHGNet MatPES rows, nor the M3GNet ones: every one-atom crystal, strained or not, gives the same energy and stress alone and in
+      3x3x3, and the same as stored, to rounding. The other new models were checked the same way on iron, lead, vanadium and gold.
 
 Open families that are missing:
 

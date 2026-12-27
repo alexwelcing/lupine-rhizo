@@ -63,6 +63,8 @@ def main():
             t = time.time()
             path = a.out / f"{key}-fp{bits}.json"
             try:
+                if bits == 32 and 64 in a.bits and MODELS[key].kind in ("sevennet", "equiformer"):
+                    raise ValueError("run --bits 32 on its own: the FP64 run has changed what these codes mean by float")
                 calc = load(key, bits)
             except Exception as ex:
                 print("CANNOT LOAD", key, bits, repr(ex)[:300], flush=True)

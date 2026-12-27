@@ -264,7 +264,7 @@ impl Layout {
             columns.push(x + step / 2.0);
             x += step;
         }
-        let high = step.min(35.0);
+        let high = step.min(28.0); // thirty models on one screen
         let mut y = 40.0;
         let mut rows = Vec::new();
         let mut groups = Vec::new();
