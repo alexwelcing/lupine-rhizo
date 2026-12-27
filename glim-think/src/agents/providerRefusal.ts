@@ -18,3 +18,12 @@ export function providerRefusal(error: unknown): "access" | "billing" | null {
   return e.statusCode === 400 && typeof e.message === "string"
     && /^Your credit balance is too low\b/i.test(e.message) ? "billing" : null;
 }
+
+export type CritiqueRefusal = "access" | "billing" | "rate_limit_or_quota";
+
+/** HTTP 429 rejects the request before generation even when the service
+ * omits a billing code. Defer until a later drain without guessing why. */
+export function critiqueRefusal(error: unknown): CritiqueRefusal | null {
+  return providerRefusal(error) ??
+    ((error as { statusCode?: unknown } | null)?.statusCode === 429 ? "rate_limit_or_quota" : null);
+}

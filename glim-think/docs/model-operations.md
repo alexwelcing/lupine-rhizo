@@ -108,7 +108,7 @@ process. Existing Phoenix data and opt-in local analysis tools remain intact.
 
 The private console reports GPT Image configuration and the latest daily attempt separately from the text probe. A configured key alone cannot establish access or credit. Update invalid provider credentials through Worker secrets. Resolve a billing refusal with the provider for the API project that owns the key. Keep credentials out of source, Actions logs and chat.
 
-The Monday drain tries each eligible provider at most once per critique. An explicit authentication or hard billing refusal skips that provider for the remaining batch. If every route refuses before generation, the cron records a failure and leaves the work pending. Timeouts and ambiguous failures require review. The optional Worker deployment probe uses a fixed prompt and may incur a charge. It neither processes pending critiques nor renders an image.
+The Monday drain tries each eligible provider at most once per critique. An explicit authentication refusal, billing refusal or HTTP 429 skips that provider for the remaining batch. If every route refuses before generation, the cron records a failure and leaves the work pending. Timeouts and ambiguous failures require review. The optional Worker deployment probe uses a fixed prompt and may incur a charge. It neither processes pending critiques nor renders an image.
 
 ## Hourly deployment modes
 

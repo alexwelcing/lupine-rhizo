@@ -18,7 +18,7 @@ import type { TurnConfig } from "@cloudflare/think";
 import { generateText, type LanguageModel, type ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
-import { providerRefusal } from "./providerRefusal";
+import { critiqueRefusal, type CritiqueRefusal } from "./providerRefusal";
 import { critiqueProviders, type CritiqueProvider } from "./modelProfiles";
 import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
@@ -292,7 +292,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
   }): Promise<{
     text: string;
     text_with_reasoning: string;
-    refusal?: "access" | "billing";
+    refusal?: CritiqueRefusal;
     provider?: string;
     modelId?: string;
     usage?: {
@@ -346,7 +346,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
             metadata: { agent: this.constructor.name },
           },
         }).catch((error: unknown) => {
-          const refusal = opts.provider && providerRefusal(error);
+          const refusal = opts.provider && critiqueRefusal(error);
           if (!refusal) throw error;
           // Error properties can disappear over DO RPC. Return only a fixed
           // category and never score a rejected request as an empty response.
