@@ -1,0 +1,86 @@
+import { generateText } from "ai";
+import type { Env } from "../types";
+import { piMode, piProfile, profileFingerprint } from "../../evals/piProfile";
+import { getModelCatalog, configuredProvider } from "../agents/modelProfiles";
+import { selectModel } from "../agents/models";
+import { getEvalSummary, getModelQualitySnapshot } from "../evals/store";
+import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
+
+const prefix = "internal:model-probe:v1:";
+const json = (value: unknown, status = 200) => Response.json(value, { status, headers: WORKSPACE_PRIVATE_HEADERS });
+const recordKey = (at: number) => prefix + String(9999999999999 - at).padStart(13, "0") + ":" + crypto.randomUUID();
+
+interface Receipt {
+  at: string;
+  model: string;
+  ok: boolean;
+  latencyMs: number;
+  reason: string;
+}
+
+async function recent(env: Env): Promise<Receipt[]> {
+  const { keys } = await env.CONFIG.list({ prefix, limit: 12 });
+  const rows = await Promise.all(keys.map(k => env.CONFIG.get<Receipt>(k.name, "json")));
+  return rows.filter((r): r is Receipt => !!r);
+}
+
+export async function modelOps(env: Env, request: Request) {
+  const catalog = getModelCatalog(env);
+  const primary = catalog.interactiveDeep;
+  const configured = configuredProvider(env, primary.provider);
+  const url = new URL(request.url);
+  if (url.pathname === "/workspace/model-ops" && request.method === "GET") {
+    try {
+      const [snapshot, summary, history] = await Promise.all([
+        getModelQualitySnapshot(env), getEvalSummary(env, 7), recent(env),
+      ]);
+      return json({
+        utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
+        capture: env.RHIZO_EVAL_CAPTURE === "1" && !!env.INTERNAL_TASK_TOKEN?.trim(),
+        configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
+        fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
+        profiles: catalog.profiles,
+        quality: Object.entries(snapshot?.scores ?? {}).map(([model, score]) => ({ model, ...score })),
+        provenance: snapshot?.provenance ?? "none", summary, history,
+      });
+    } catch {
+      return json({ error: "Model history unavailable" }, 503);
+    }
+  }
+  if (url.pathname !== "/workspace/model-ops/probe" || request.method !== "POST") {
+    return json({ error: "Unknown operation" }, 404);
+  }
+  // Browser-only explicit action. Never forward an operator-supplied prompt,
+  // model or endpoint. The surrounding workspace Access check runs first.
+  if (request.headers.get("Origin") !== url.origin ||
+      request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") {
+    return json({ error: "Same-origin JSON request required" }, 403);
+  }
+  if (!configured) return json({ error: "No primary model configured" }, 409);
+  if (env.DEV_MODE === "true") return json({ error: "Probe disabled in development" }, 403);
+  const started = Date.now();
+  const receipt: Receipt = { at: new Date(started).toISOString(), model: primary.modelId,
+    ok: false, latencyMs: 0, reason: "generation" };
+  try {
+    const result = await generateText({
+      model: selectModel(env, "deep"), prompt: "Reply with OK only.",
+      maxRetries: 0, maxOutputTokens: 128, abortSignal: AbortSignal.timeout(20_000),
+    });
+    receipt.ok = /^ok[.!]?$/i.test(result.text.trim());
+    receipt.reason = receipt.ok ? "answered" : "unexpected_reply";
+  } catch (error) {
+    const detail = error as { statusCode?: number; name?: string; message?: string };
+    const status = detail?.statusCode;
+    receipt.reason = /billing|credit|quota/i.test(detail?.message ?? "") ? "billing"
+      : status === 401 || status === 403 ? "access" : status === 429 ? "rate_limit"
+      : status === 404 ? "model_unavailable" : /Abort|Timeout/.test(detail?.name ?? "") ? "timeout" : "generation";
+  }
+  receipt.latencyMs = Date.now() - started;
+  try {
+    await env.CONFIG.put(recordKey(started), JSON.stringify(receipt), { expirationTtl: 7 * 86400 });
+  } catch {
+    // The call already ran. Do not encourage anyone to repeat it to save a receipt.
+    return json({ ...receipt, saved: false });
+  }
+  return json({ ...receipt, saved: true });
+}

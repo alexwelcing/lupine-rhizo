@@ -261,109 +261,19 @@ describe("mlip baseline grid workflow", () => {
     expect(body.release_gate.blockers[0]).toContain("missing V2 fixture");
   });
 
-  it("syncs Phoenix dataset examples, experiment runs, and evaluator rows in the configured project", async () => {
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    let uploadBody: Record<string, unknown> | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      const rawBody = typeof init?.body === "string" ? JSON.parse(init.body) as unknown : init?.body;
-      requests.push({ url, method, body: rawBody });
-      if (url.includes("/v1/datasets/upload")) {
-        uploadBody = rawBody as Record<string, unknown>;
-        return Response.json({ data: { dataset_id: "dataset-1", version_id: "version-1" } });
-      }
-      if (url.includes("/v1/datasets/dataset-1/examples")) {
-        const exampleIds = (uploadBody?.metadata as Array<{ example_id: string }> | undefined)
-          ?.map((metadata) => metadata.example_id) ?? [];
-        return Response.json({
-          data: exampleIds.map((exampleId) => ({
-            id: exampleId,
-            input: {},
-            output: {},
-            metadata: { example_id: exampleId },
-          })),
-          next_cursor: null,
-        });
-      }
-      if (url.includes("/v1/datasets/dataset-1/experiments") && method === "GET") {
-        return Response.json({ data: [] });
-      }
-      if (url.includes("/v1/datasets/dataset-1/experiments") && method === "POST") {
-        return Response.json({
-          data: {
-            id: "experiment-1",
-            dataset_id: "dataset-1",
-            dataset_version_id: "version-1",
-            name: "baseline/baseline-run",
-            project_name: "glim-think",
-          },
-        });
-      }
-      if (url.includes("/v1/experiments/experiment-1/runs")) {
-        return Response.json({ data: { id: `run-${requests.length}` } });
-      }
-      if (url.includes("/v1/experiment_evaluations")) {
-        return Response.json({ data: { id: `eval-${requests.length}` } });
-      }
-      return Response.json({ data: [] });
-    }));
-
+  it("retires network sync even if a legacy Phoenix credential remains", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
     const response = await handleResearchWorkflowRoute(
-      envWithBaseline(undefined, {
-        cells: [
-          cell({
-            status: "completed",
-            accuracy_score: 0.82,
-            accuracy_unit: "row_native_physical_score",
-            speed_score: 12.5,
-            speed_unit: "structures_per_second",
-            artifact_uri: "gs://outputs/cell_result.json",
-            trace_id: "trace-1",
-            span_id: "span-1",
-            completed_at: "2026-05-22T00:01:00.000Z",
-            metrics_json: JSON.stringify({
-              profile: "lab-gcp-gpu",
-              fixture_id: "canonical-structures-v2",
-              manifest_url: "gs://inputs/canonical-structures-v2/manifest.json",
-              n_structures: 5,
-              fixture_contract: {
-                schema: "lupine.mlip.fixture_manifest.v2",
-                release_ready: true,
-                manifest_hash: "sha256:test",
-              },
-            }),
-          }),
-        ],
-      }, {
-        PHOENIX_COLLECTOR_ENDPOINT: "https://app.phoenix.arize.com/s/alexwelcing/v1/traces",
-        PHOENIX_API_KEY: "test-key",
-        PHOENIX_PROJECT_NAME: "glim-think",
+      envWithBaseline(undefined, { cells: [] }, {
+        PHOENIX_COLLECTOR_ENDPOINT: "https://legacy.example",
+        PHOENIX_API_KEY: "fixture",
       }),
       new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/phoenix-sync`),
-      "POST",
-      JSON.stringify({ reuse_experiments: true }),
+      "POST", "{}",
     );
-    const body = await response?.json() as {
-      project: { name: string; verified: boolean };
-      dataset: { examples_submitted: number; examples_resolved: number };
-      experiments: Array<{ evaluations_written: number }>;
-    };
-
-    expect(response?.status).toBe(200);
-    expect(body.project).toMatchObject({ name: "glim-think", verified: true });
-    expect(body.dataset.examples_submitted).toBe(25);
-    expect(body.dataset.examples_resolved).toBe(25);
-    expect(body.experiments[0].evaluations_written).toBeGreaterThan(0);
-    expect(uploadBody).not.toBeNull();
-    const uploaded = uploadBody as unknown as Record<string, unknown>;
-    expect((uploaded.metadata as Array<{ example_id?: string }>).map((metadata) => metadata.example_id))
-      .toContain("canonical-structures-v2:elastic_constants:mace-mp-0");
-    expect((uploaded.outputs as Array<{ metric_contract?: unknown }>)[0].metric_contract).toBeTruthy();
-    const createExperimentBody = requests.find((entry) =>
-      entry.url.includes("/v1/datasets/dataset-1/experiments") && entry.method === "POST"
-    )?.body as { metadata?: Record<string, unknown> } | undefined;
-    expect(createExperimentBody?.metadata?.phoenix_project_name).toBe("glim-think");
+    expect(response?.status).toBe(410);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("renders a public HTML baseline summary with verdict and evidence sections", async () => {
@@ -463,7 +373,7 @@ describe("mlip baseline grid workflow", () => {
     expect(isGatedRoute("/research/workflows/mlip-baseline-grid/campaigns/r/report", "GET")).toBe(false);
   });
 
-  it("allows the route-scoped Phoenix sync token without opening other workflow writes", async () => {
+  it("rejects the retired Phoenix token on both sync and other workflow writes", async () => {
     const syncRequest = new Request(
       "https://worker.test/research/workflows/mlip-baseline-grid/campaigns/r/phoenix-sync",
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
@@ -473,7 +383,7 @@ describe("mlip baseline grid workflow", () => {
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
     );
 
-    await expect(checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), [])).resolves.toBeNull();
+    expect((await checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []))?.status).toBe(403);
     const denial = await checkAccess(deniedRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []);
     expect(denial?.status).toBe(403);
   });

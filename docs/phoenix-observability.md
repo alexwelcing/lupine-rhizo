@@ -1,3 +1,6 @@
+> Historical Phoenix implementation. For current Worker and hourly evaluation
+> operations, see [Rhizo model operations](../glim-think/docs/model-operations.md).
+
 # Phoenix: Making the Research Loop Observable
 
 **Featured.** This is the story of wiring [Arize Phoenix](https://phoenix.arize.com)

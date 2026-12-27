@@ -3,7 +3,7 @@
  *
  * Pipeline (DIAGNOSE → SYNTHESIZE → A/B → DECIDE) with hard safety rails:
  *   1. DIAGNOSE   pull recent low-score / fail eval annotations for the
- *                 target agent(s) from Phoenix, cluster by failure mode on
+ *                 target agent(s) from Rhizo, cluster by failure mode on
  *                 the evaluator `explanation` text, pick the worst cluster.
  *   2. SYNTHESIZE read the agent's active prompt, ask the deep tier (via the
  *                 worker `POST /ops/experiment-generate`, keeping provider
@@ -32,8 +32,7 @@
  *   - Unit 4 ab-oracle CLI: `npx tsx evals/ab-oracle.ts --agent <Class>
  *     --baseline <v> --candidate <v> --dataset <name> --limit N --axis prompt
  *     --json` → stdout JSON `{verdict:"adopt"|"reject",regression:bool,n,...}`.
- *   - Phoenix annotations (read): phoenixRest.ts conventions (Bearer key,
- *     base from PHOENIX_COLLECTOR_ENDPOINT, NO custom User-Agent).
+ *   - GET /admin/evals/recent with the internal token.
  *
  * CLI: npx tsx evals/evolver.ts [--agent <Class>] [--dataset glim-research-qa]
  *      [--limit N] [--dry-run] [--self-test]
@@ -151,27 +150,6 @@ function toRepoRel(absPath: string): string {
     .replace(/^\//, "");
 }
 
-// ─── Phoenix annotation fetch (slim, inline) ─────────────────────────────
-// TODO consolidate onto phoenixExperiments.ts
-
-function phoenixBase(): string {
-  const e = process.env.PHOENIX_COLLECTOR_ENDPOINT;
-  if (!e) throw new Error("PHOENIX_COLLECTOR_ENDPOINT must be set");
-  return e.replace(/\/$/, "").replace(/\/v1\/traces$/, "");
-}
-
-function phoenixProject(): string {
-  return process.env.PHOENIX_PROJECT_NAME || "glim-think";
-}
-
-function phoenixAuth(): Record<string, string> {
-  const key = process.env.PHOENIX_API_KEY?.trim();
-  if (!key) throw new Error("PHOENIX_API_KEY not set");
-  // NO custom User-Agent — Phoenix Cloud's WAF redirects product UAs to
-  // /login (HTML). The default runtime UA is allowed.
-  return { Authorization: `Bearer ${key}`, accept: "application/json" };
-}
-
 interface FailureRecord {
   spanId: string;
   agent: string;
@@ -181,132 +159,31 @@ interface FailureRecord {
   explanation: string;
 }
 
-/**
- * Pull recent spans for the target agent and their eval annotations,
- * keeping only low-score / fail-labelled ones. Defensive: tolerates the
- * span list lacking embedded annotations and falls back to the
- * span_annotations list endpoint.
- */
-async function fetchFailures(
-  agentFilter: string | undefined,
-  max: number,
-): Promise<FailureRecord[]> {
-  const base = phoenixBase();
-  const proj = encodeURIComponent(phoenixProject());
+/** D1 heuristic results only. Keep low grades distinct from research evidence. */
+async function fetchFailures(agent: string | undefined, max: number): Promise<FailureRecord[]> {
+  const token = process.env.INTERNAL_TASK_TOKEN?.trim();
+  if (!token || !agent || !Object.hasOwn(readActiveMap(), agent)) throw new Error("Unknown agent or missing token");
+  const url = new URL("/admin/evals/recent", process.env.WORKER_URL || DEFAULT_WORKER_URL);
+  if (url.protocol !== "https:") throw new Error("HTTPS Worker required");
+  url.searchParams.set("agent", agent);
+  url.searchParams.set("limit", String(Math.min(max, 500)));
+  const response = await fetch(url, { redirect: "error", headers: { "X-Internal-Token": token },
+    signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error("Recent evaluations unavailable");
+  const { rows } = await response.json() as { rows: Record<string, unknown>[] };
+  if (!Array.isArray(rows) || rows.length > 500) throw new Error("Invalid evaluations");
   const out: FailureRecord[] = [];
-
-  const u = new URL(`${base}/v1/projects/${proj}/spans`);
-  u.searchParams.set("limit", String(Math.min(500, Math.max(50, max * 10))));
-  u.searchParams.set("sort", "-start_time");
-
-  const r = await fetch(u, { headers: phoenixAuth() });
-  if (!r.ok) {
-    throw new Error(
-      `Phoenix spans REST ${r.status}: ${(await r.text()).slice(0, 200)}`,
-    );
+  for (const row of rows) {
+    const age = Date.now() - Date.parse(String(row.created_at));
+    if (!(age >= 0 && age <= 7 * 86400000) || row.agent_class !== agent ||
+        row.evaluator_name !== "self-eval.completeness" ||
+        typeof row.score !== "number" || !(row.score >= 0 && row.score < 0.5)) continue;
+    out.push({
+      agent, evaluator: row.evaluator_name, spanId: String(row.span_id ?? row.trace_id),
+      score: row.score, label: "fail", explanation: String(row.explanation ?? "").slice(0, 400),
+    });
   }
-  const j = (await r.json()) as { data?: Array<Record<string, unknown>> };
-  const spans = j.data ?? [];
-
-  for (const s of spans) {
-    const attrs = (s.attributes as Record<string, unknown>) ?? {};
-    const ctx = (s.context as { span_id?: string }) ?? {};
-    const spanId = String(ctx.span_id ?? s.span_id ?? s.id ?? "");
-    if (!spanId) continue;
-    const agent = String(
-      attrs["gateway.agent_class"] ??
-        attrs["agent.class"] ??
-        attrs["agent"] ??
-        "",
-    );
-    if (agentFilter && agent && agent !== agentFilter) continue;
-
-    // Annotations may be embedded on the span (Phoenix Cloud sometimes
-    // projects them) or only reachable via the list endpoint. Try embedded.
-    const embedded = (s.annotations ??
-      (s as Record<string, unknown>)["span_annotations"]) as
-      | Array<Record<string, unknown>>
-      | undefined;
-    if (Array.isArray(embedded)) {
-      for (const ann of embedded) {
-        const rec = toFailure(ann, spanId, agent || agentFilter || "?");
-        if (rec) out.push(rec);
-      }
-    }
-  }
-
-  // Fallback / supplement: query the span_annotations list endpoint for the
-  // span ids we collected (best effort — endpoint shape varies by version).
-  if (out.length === 0 && spans.length > 0) {
-    const ids = spans
-      .map((s) => {
-        const ctx = (s.context as { span_id?: string }) ?? {};
-        return String(ctx.span_id ?? s.span_id ?? s.id ?? "");
-      })
-      .filter(Boolean)
-      .slice(0, 100);
-    try {
-      const au = new URL(`${base}/v1/projects/${proj}/span_annotations`);
-      for (const id of ids) au.searchParams.append("span_ids", id);
-      au.searchParams.set("limit", "1000");
-      const ar = await fetch(au, { headers: phoenixAuth() });
-      if (ar.ok) {
-        const aj = (await ar.json()) as {
-          data?: Array<Record<string, unknown>>;
-        };
-        for (const ann of aj.data ?? []) {
-          const sid = String(ann.span_id ?? "");
-          if (!sid) continue;
-          const rec = toFailure(ann, sid, agentFilter || "?");
-          if (rec) out.push(rec);
-        }
-      }
-    } catch {
-      // List endpoint absent on this Phoenix version — embedded path only.
-    }
-  }
-
-  return out.slice(0, Math.max(max, 200));
-}
-
-const FAIL_LABELS = new Set([
-  "incomplete",
-  "hallucinated",
-  "flawed",
-  "fail",
-  "incorrect",
-  "wrong",
-]);
-
-function toFailure(
-  ann: Record<string, unknown>,
-  spanId: string,
-  agent: string,
-): FailureRecord | null {
-  const result = (ann.result as Record<string, unknown>) ?? ann;
-  const label = String(result.label ?? ann.label ?? "").toLowerCase();
-  const rawScore = result.score ?? ann.score;
-  const score =
-    rawScore == null || rawScore === ""
-      ? Number.NaN
-      : Number(rawScore);
-  const explanation = String(
-    result.explanation ?? ann.explanation ?? "",
-  ).trim();
-  const evaluator = String(ann.name ?? ann.evaluator ?? "unknown");
-
-  const isLowScore = Number.isFinite(score) && score < 0.5;
-  const isFailLabel = FAIL_LABELS.has(label);
-  if (!isLowScore && !isFailLabel) return null;
-
-  return {
-    spanId,
-    agent,
-    evaluator,
-    label: label || "fail",
-    score: Number.isFinite(score) ? score : 0,
-    explanation,
-  };
+  return out;
 }
 
 // ─── DIAGNOSE: cluster failures by mode ──────────────────────────────────
@@ -551,7 +428,7 @@ async function synthesizeAmendment(
   ].join("\n");
 
   const res = await fetch(`${workerUrl}/ops/experiment-generate`, {
-    method: "POST",
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(60_000),
     headers: {
       "content-type": "application/json",
       "X-Internal-Token": token,
@@ -564,7 +441,7 @@ async function synthesizeAmendment(
   });
   if (!res.ok) {
     throw new Error(
-      `worker /ops/experiment-generate ${res.status}: ${(await res.text()).slice(0, 200)}`,
+      `worker /ops/experiment-generate ${res.status}`,
     );
   }
   const body = (await res.json()) as Record<string, unknown>;

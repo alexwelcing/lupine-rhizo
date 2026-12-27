@@ -11,8 +11,5 @@ export EVAL_RUN_ID
 echo "[eval-job] run-evals.ts"
 npx tsx run-evals.ts
 
-echo "[eval-job] verify-openinference.ts (health signal, informational)"
-npx tsx verify-openinference.ts || echo "  verify non-fatal"
-
 echo "[eval-job] regression-gate.ts"
 exec npx tsx regression-gate.ts

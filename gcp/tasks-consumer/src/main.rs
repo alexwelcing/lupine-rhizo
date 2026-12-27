@@ -1546,8 +1546,10 @@ mod tests {
         let consumer_build = std::fs::read_to_string(root.join("cloudbuild.yaml")).unwrap();
         assert!(consumer_build.contains("policies/nightly-baseline.yml"));
         assert!(consumer_build.contains("policies/on-proof-complete.yml"));
-        assert!(consumer_build.contains("OTLP_RELAY_URL=${_OTLP_RELAY_URL}"));
-        assert!(consumer_build.contains("OTLP_RELAY_TOKEN=PHOENIX_RELAY_TOKEN:latest"));
+        assert!(!consumer_build.contains("OTLP_RELAY_URL"));
+        assert!(!consumer_build.contains("PHOENIX_"));
+        assert!(!consumer_build.contains("OTLP_RELAY_TOKEN="));
+        assert!(consumer_build.contains("--remove-secrets=OTLP_RELAY_TOKEN"));
         assert!(consumer_build.contains("--update-env-vars=\"SERVICE_URL=$$URL\""));
         assert_eq!(consumer_build.matches("--set-env-vars=").count(), 1);
         assert!(consumer_build.contains("--no-cpu-throttling"));

@@ -164,3 +164,41 @@ describe("gateway model identity", () => {
     expect(gatewayModel(configured, "google-vertex-ai")?.provider).toBe("google-ai-studio");
   });
 });
+
+describe("shared Pi and Pi Roam routing", () => {
+  const route = {
+    baseUrl: "https://gateway.example/v1", api: "openai-completions",
+    apiKey: "$RHIZO_PI_API_KEY", models: [{ id: "vendor/model" }, { id: "judge" }],
+  };
+  const settings = (change = {}) => env({
+    RHIZO_PI_MODELS: JSON.stringify({ providers: { rhizo: { ...route, ...change } } }),
+    RHIZO_PI_API_KEY: "private-test-token",
+    OPENAI_API_KEY: "old", ANTHROPIC_API_KEY: "old", DEEP_PROVIDER: "openai",
+  });
+  it("uses the same model for async, interactive, pinned and critique requests without exposing the endpoint", async () => {
+    const e = settings();
+    const catalog = getModelCatalog(e);
+    expect(catalog.interactiveDeep.provider).toBe("pi");
+    expect(catalog.profiles.filter(p => p.provider !== "workers-ai").map(p => p.id)).toEqual(["pi"]);
+    expect(JSON.stringify(catalog)).not.toMatch(/private-test-token|gateway.example/);
+    expect(modelIdentity(selectModel(e, "deep"))).toMatchObject({ provider: "compatible", modelId: "vendor/model" });
+    expect(await selectModelProfile(e, "pi")).toMatchObject({ provider: "pi", modelId: "vendor/model" });
+    expect(await exerciseDeepTier(e)).toMatchObject({ ok: true, provider: "pi", model: "vendor/model" });
+    await expect(selectDeepRoute(e, { force: "anthropic" })).rejects.toThrow(/not configured/);
+    await expect(selectDeepRoute(e, { modelOverride: "gpt-test" })).rejects.toThrow(/not configured/);
+    await expect(generateForProvider(e, "openai", { agentClass: "Test", prompt: "fixture" })).rejects.toThrow(/disabled/);
+  });
+
+  it("never retries a failed Pi call directly with old keys", async () => {
+    mocks.generate.mockRejectedValueOnce(new Error("down"));
+    await expect(generateResearchText(settings(), { prompt: "x", agentClass: "Test" })).rejects.toThrow("down");
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ apiKey: "!unsafe" }, { apiKey: "inline" }, { headers: {} },
+    { baseUrl: "http://gateway.example" }, { baseUrl: "https://gateway.example/?private=1" },
+    { models: [] }, { models: [{ id: "x|y" }] }])("fails closed on malformed config %j", async change => {
+    await expect(selectDeepRoute(settings(change))).rejects.toThrow(/Pi profile/);
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
+});

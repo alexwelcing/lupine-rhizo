@@ -1,4 +1,4 @@
-name: Glim Think Phoenix Evals
+name: Rhizo private hourly evaluation
 
 on:
   # The hourly cron MIGRATED to a Cloud Run Job + Cloud Scheduler
@@ -36,30 +36,15 @@ jobs:
         run: |
           npm ci --prefer-offline --no-audit
 
-      - name: Run Phoenix evals
+      - name: Evaluate Rhizo samples with Pi
         working-directory: glim-think/evals
         env:
-          PHOENIX_API_KEY: ${{ secrets.PHOENIX_API_KEY }}
-          PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
-          PHOENIX_PROJECT_NAME: glim-think
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_EVAL_MODEL: ${{ vars.OPENAI_EVAL_MODEL }}
+          RHIZO_PI_MODELS: ${{ secrets.RHIZO_PI_MODELS }}
+          RHIZO_PI_API_KEY: ${{ secrets.RHIZO_PI_API_KEY }}
           # Lets the runner persist the per-model ModelScorecard claim
           # through the Access gate (POST /claims/ingest).
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
         run: npx tsx run-evals.ts
-
-      # Health gate: surfaces projection/export/relay breakage as a CI signal.
-      # Informational (continue-on-error) so a genuinely quiet hour with no
-      # LLM spans doesn't red the run — the metric is the trend, not one tick.
-      - name: Verify OpenInference projection (health signal)
-        continue-on-error: true
-        working-directory: glim-think/evals
-        env:
-          PHOENIX_API_KEY: ${{ secrets.PHOENIX_API_KEY }}
-          PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
-          PHOENIX_PROJECT_NAME: glim-think
-        run: npx tsx verify-openinference.ts
 
       # Regression (1) and inconclusive (2) both prevent a green job.
       # Only a measured regression can reach the opt-in revert path.

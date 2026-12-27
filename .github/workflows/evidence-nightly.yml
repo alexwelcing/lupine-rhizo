@@ -2,7 +2,7 @@ name: Evidence Index Nightly
 
 # Nightly freshness + health for the evidence index:
 #   1. collect live worker evidence + sync the deployed Library + drift +
-#      site guides + Phoenix agent traces (each best-effort, never fails the job)
+#      site guides (each best-effort, never fails the job)
 #   2. rebuild the index and its vec0/FTS5 sidecars
 #   3. run the retrieval eval and publish the metrics + drift as artifacts
 #
@@ -94,9 +94,6 @@ jobs:
       EVIDENCE_REQUIRE_REAL_EMBEDDINGS: '1'
       HF_HOME: ${{ github.workspace }}/.cache/huggingface
       HF_HUB_DISABLE_XET: '1'
-      PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
-      PHOENIX_API_KEY: ${{ secrets.PHOENIX_API_KEY }}
-      PHOENIX_PROJECT_NAME: ${{ secrets.PHOENIX_PROJECT_NAME }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

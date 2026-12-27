@@ -2,15 +2,17 @@
  * This module never constructs clients, exposes credentials, or makes requests.
  * `configured` checks presence only; provider account entitlement is unverified.
  */
+import { piMode, piProfile } from "../../evals/piProfile";
 import type { Env } from "../types";
 
-export const DEEP_PROVIDERS = ["anthropic", "openai", "zai", "google"] as const;
+export const DEEP_PROVIDERS = ["anthropic", "openai", "zai", "google", "pi"] as const;
 export type DeepProviderId = typeof DEEP_PROVIDERS[number];
 export type ModelProviderId = DeepProviderId | "workers-ai";
 export type ModelRole = "fast" | "deep" | "decision";
 
 export const MODEL_DEFAULTS = {
   "workers-ai": "@cf/meta/llama-4-scout-17b-16e-instruct",
+  pi: "", // Pi model IDs come only from the shared profile.
   zai: "glm-5.3",
   openai: "gpt-6.1-sol",
   anthropic: "claude-sonnet-5-5",
@@ -29,6 +31,7 @@ const KEY_ENV = {
   anthropic: "ANTHROPIC_API_KEY", google: "GOOGLE_API_KEY",
 } as const;
 const SOURCES = {
+  pi: "https://github.com/earendil-works/pi",
   "workers-ai": "https://developers.cloudflare.com/workers-ai/models/llama-4-scout-17b-16e-instruct/",
   zai: "https://docs.z.ai/guides/llm/glm-5.3",
   openai: "https://developers.openai.com/api/docs/guides/latest-model",
@@ -37,25 +40,33 @@ const SOURCES = {
 } as const;
 
 export function configuredProvider(env: Env, provider: ModelProviderId): boolean {
-  return provider === "workers-ai" ? Boolean(env.AI) : Boolean(env[KEY_ENV[provider]]?.trim());
+  if (provider === "workers-ai") return Boolean(env.AI);
+  if (provider === "pi") {
+    const key = env.RHIZO_PI_API_KEY?.trim();
+    return !!key && !/\s/.test(key) && !!piProfile(env);
+  }
+  return !piMode(env) && Boolean(env[KEY_ENV[provider]]?.trim());
 }
 
 export function resolveModelId(env: Env, provider: ModelProviderId): string {
+  if (provider === "pi") return piProfile(env)?.primary ?? "";
   return env[MODEL_ENV[provider]]?.trim() || MODEL_DEFAULTS[provider];
 }
 
 /** A preference never grants access to a provider or changes its credentials. */
 export function preferredDeepProvider(env: Env): ModelProviderId | null {
   const value = env.DEEP_PROVIDER?.trim();
+  if (piMode(env)) return configuredProvider(env, "pi") ? "pi" : null;
   if (value === "workers-ai" || DEEP_PROVIDERS.some((p) => p === value)) {
     return configuredProvider(env, value as ModelProviderId) ? value as ModelProviderId : null;
   }
   return null;
 }
 
-type CritiqueProvider = "anthropic" | "openai";
+export type CritiqueProvider = "anthropic" | "openai" | "pi";
 
 export function critiqueProviders(env: Env): CritiqueProvider[] {
+  if (piMode(env)) return configuredProvider(env, "pi") ? ["pi"] : [];
   const providers: CritiqueProvider[] = env.DEEP_PROVIDER?.trim() === "openai"
     ? ["openai", "anthropic"] : ["anthropic", "openai"];
   return providers.filter(p => configuredProvider(env, p));
@@ -70,6 +81,9 @@ export interface ModelSelection {
 /** Synchronous Think getModel selection; async turns additionally check evals. */
 export function getInteractiveDeepSelection(env: Env): ModelSelection {
   const preferred = preferredDeepProvider(env);
+  if (piMode(env) && !preferred) {
+    return { provider: "pi", modelId: resolveModelId(env, "pi"), reason: "pi-configuration-incomplete" };
+  }
   const provider = preferred ?? DEEP_PROVIDERS.find((p) => configuredProvider(env, p)) ?? "workers-ai";
   return {
     provider,
@@ -110,7 +124,7 @@ export function getModelCatalog(env: Env) {
       profile("fast", "Configured fast model", "fast", "workers-ai", resolveModelId(env, "workers-ai"), MODEL_DEFAULTS["workers-ai"], SOURCES["workers-ai"]),
       profile("workers-flash", "GLM 5.3 Flash · fast", "fast", "workers-ai", WORKERS_FAST_PROFILE, WORKERS_FAST_PROFILE, "https://developers.cloudflare.com/workers-ai/models/glm-5.3-flash/"),
       profile("workers-deep", "Kimi K2.6 · deep", "deep", "workers-ai", env.WORKERS_AI_DEEP_MODEL?.trim() || WORKERS_DEEP_PROFILE, WORKERS_DEEP_PROFILE, "https://developers.cloudflare.com/workers-ai/models/kimi-k2.6/"),
-      ...DEEP_PROVIDERS.map((p) => profile(p, p, "deep", p, resolveModelId(env, p), MODEL_DEFAULTS[p], SOURCES[p])),
+      ...DEEP_PROVIDERS.filter(p => piMode(env) ? p === "pi" : p !== "pi").map((p) => profile(p, p === "pi" ? "Pi · shared primary" : p, "deep", p, resolveModelId(env, p), p === "pi" ? resolveModelId(env, p) : MODEL_DEFAULTS[p], SOURCES[p])),
       profile("clef", "Clef Flash · decisions only", "decision", "workers-ai", CLEF_DECISION_MODEL, CLEF_DECISION_MODEL, "https://developers.cloudflare.com/workers-ai/models/clef-flash/"),
     ],
   };

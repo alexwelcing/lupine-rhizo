@@ -1,4 +1,4 @@
-# Cloud Run Job image for the glim-think Phoenix eval pass.
+# Cloud Run Job image for the Rhizo private Pi evaluation pass.
 # Replaces the hourly GitHub Actions cron with a Scheduler-triggered job
 # (no 6h CI limits, reliable cadence, heavier eval budget).
 FROM node:24-slim

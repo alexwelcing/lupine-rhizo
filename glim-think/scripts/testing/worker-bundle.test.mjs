@@ -30,16 +30,29 @@ async function boot(t, provider) {
     bindings: {
       INTERNAL_TASK_TOKEN: token, COMMIT_SHA: revision,
       [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "fixture",
+      ...(provider === "pi" ? {
+        OPENAI_API_KEY: "old", RHIZO_PI_API_KEY: "service-test", RHIZO_EVAL_CAPTURE: "1",
+        RHIZO_PI_MODELS: JSON.stringify({ providers: { rhizo: {
+          api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY",
+          baseUrl: "https://pi.example/v1", models: [{ id: "vendor/research" }],
+        } } }),
+      } : {}),
     },
     outboundService: async request => {
       const url = new URL(request.url);
-      if (url.pathname === "/v1/traces") return Response.json({});
       const target = url.hostname + url.pathname;
       calls.push(target);
       if (target === "api.openalex.org/works") {
         return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
       }
       const model = (await request.json().catch(() => ({}))).model;
+      if (target === "pi.example/v1/chat/completions") {
+        assert.equal(model, "vendor/research");
+        assert.equal(request.headers.get("Authorization"), "Bearer service-test");
+        return Response.json({ id: "reply", model, object: "chat.completion", created: 1,
+          choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } });
+      }
       if (target === "api.anthropic.com/v1/messages") {
         return Response.json({ id: "msg_fixture", model, type: "message", role: "assistant",
           content: [{ type: "text", text: reply }], stop_reason: "end_turn", stop_sequence: null,
@@ -77,7 +90,7 @@ async function boot(t, provider) {
   return { worker, db, api, calls, reply };
 }
 
-for (const [provider, endpoint] of [["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
+for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
   test("Monday cron reaches " + provider + " once through a named Orchestrator and persists the reply", async t => {
     const { worker, db, calls, reply } = await boot(t, provider);
     const cron = "0 9 * * MON";
@@ -88,7 +101,7 @@ for (const [provider, endpoint] of [["anthropic", "api.anthropic.com/v1/messages
     const isolate = await worker.getWorker();
     for (let i = 0; i < 2; i++) {
       const result = await isolate.scheduled({ cron, scheduledTime: Date.now() });
-      assert.equal(result.outcome, "ok");
+      assert.equal(result.outcome, "ok", JSON.stringify({ calls, errors: (await db.prepare("SELECT error FROM critique_attempts WHERE critique_id=?1").bind(id).all()).results }));
     }
     const row = await db.prepare("SELECT * FROM critique_results WHERE id=?1").bind(id).first();
     assert.equal(row.status, "completed", row.error);
@@ -97,6 +110,24 @@ for (const [provider, endpoint] of [["anthropic", "api.anthropic.com/v1/messages
     const bucket = await worker.getR2Bucket("ARTIFACTS");
     assert.equal(await (await bucket.get(row.response_artifact_key)).text(), reply);
     assert.deepEqual(calls, [endpoint]);
+    if (provider === "pi") {
+      // Verify the real telemetry wrapper emits the intended private sample.
+      const store = await worker.getKVNamespace("CONFIG");
+      let batches;
+      for (let i = 0; i < 20; i++) {
+        batches = await store.list({ prefix: "internal:eval:v1:" });
+        if (batches.keys.length) break;
+        await delay(50);
+      }
+      assert.ok(batches.keys.length, "missing private sample");
+      const packets = await Promise.all(batches.keys.map(key => store.get(key.name, "json")));
+      const top = packets.flat().filter(row => row.name === "ai.generateText");
+      assert.equal(top.length, 1);
+      assert.ok(top[0].attributes["input.value"]);
+      assert.ok(top[0].attributes["output.value"].includes(reply));
+      assert.doesNotMatch(JSON.stringify(packets), /service-test|pi\.example/);
+      assert.ok(batches.keys.every(k => k.expiration > Date.now() / 1000 + 10000 && k.expiration <= Date.now() / 1000 + 10801));
+    }
   });
 }
 
@@ -146,4 +177,39 @@ test("partial writes are retryable and a new conflict withdraws the current meas
   await api("/ingest/batch", { records: [{ ...records[0], recordId: randomUUID(), predicted: 110 }] });
   assert.equal((await recompute()).error, "insufficient_complete_observations");
   assert.equal((await current()).length, 0);
+});
+
+test("private console never calls a model on read, checks only its primary and stores a redacted result", async t => {
+  const { worker, calls } = await boot(t, "pi");
+  const headers = { "X-Internal-Token": token };
+  const root = base + "/workspace/";
+  const inspect = () => worker.dispatchFetch(root + "model-ops", { headers });
+  assert.equal((await worker.dispatchFetch(base + "/admin/evals/window")).status, 403);
+  const denied = await worker.dispatchFetch(root + "model-console");
+  assert.equal(denied.status, 403);
+  const page = await worker.dispatchFetch(root + "model-console", { headers });
+  assert.equal(page.status, 200);
+  const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([^']+)'/)[1];
+  assert.ok((await page.text()).includes('<script nonce="' + nonce + '">'));
+  const response = await inspect();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Cache-Control"), /private, no-store/);
+  const report = await response.json();
+  assert.equal(report.mode, "pi");
+  assert.equal(report.primary, "vendor/research");
+  assert.deepEqual(report.history, []);
+  assert.doesNotMatch(JSON.stringify(report), /service-test|pi\.example/);
+  const post = origin => worker.dispatchFetch(root + "model-ops/probe", {
+    method: "POST", headers: { ...headers, Origin: origin, "Content-Type": "application/json" }, body: "{}",
+  });
+  assert.equal((await post("https://other.example")).status, 403);
+  assert.equal((await inspect()).status, 200);
+  assert.deepEqual(calls, []);
+  const result = await (await post(base)).json();
+  assert.equal(result.reason, "unexpected_reply", JSON.stringify({ calls, result }));
+  assert.equal(result.saved, true);
+  const history = (await (await inspect()).json()).history;
+  assert.equal(history[0].reason, "unexpected_reply");
+  assert.doesNotMatch(JSON.stringify(history), /fixture|service-test|measurements|pi\.example/);
+  assert.deepEqual(calls, ["pi.example/v1/chat/completions"]);
 });

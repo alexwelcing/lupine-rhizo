@@ -10,8 +10,6 @@ export function workflowRuntimeContext(
   env: Env,
   descriptor: ResearchWorkflowDescriptor,
 ): Pick<WorkflowOpsSnapshot, "cloudflare" | "phoenix" | "git"> {
-  const phoenixEndpoint = env.PHOENIX_COLLECTOR_ENDPOINT?.trim().replace(/^['"]|['"]$/g, "") ?? "";
-  const phoenixApiKey = env.PHOENIX_API_KEY?.trim().replace(/^['"]|['"]$/g, "") ?? "";
   return {
     cloudflare: {
       bindings: {
@@ -25,7 +23,7 @@ export function workflowRuntimeContext(
       routes_ready: descriptor.cloudflare.routes,
     },
     phoenix: {
-      configured: Boolean(phoenixEndpoint && phoenixApiKey),
+      configured: false,
       project_name: env.PHOENIX_PROJECT_NAME?.trim().replace(/^['"]|['"]$/g, "") || "glim-think",
       expected_evaluators: descriptor.phoenix.evaluators,
       expected_annotations: descriptor.phoenix.annotations,

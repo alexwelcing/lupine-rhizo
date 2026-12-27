@@ -5,6 +5,9 @@ hypotheses, and agent workflows for the Lupine Science closed scientific loop.
 
 See [Hypothesis tests](docs/hypothesis-tests.md) for registered measurements and unscored outcomes.
 
+See [Model operations](docs/model-operations.md) for Pi and Pi Roam configuration,
+private evaluation and the operator console.
+
 ## What lives inside
 
 | Path | Purpose |
@@ -107,7 +110,7 @@ durable hypothesis loop:
 
 1. The request names a `hypothesis_id` plus a `fixture_url` for a tidy
    model dump.
-2. `glim-think` enqueues `model_geometry_distill`, records a Phoenix
+2. `glim-think` enqueues `model_geometry_distill`, records a local
    `hypothesis.compute_dispatch` span, and writes a dispatch evaluator row.
 3. The task dispatches `distill model-geometry` through the same
    Cloud Tasks/tasks-consumer path as other heavy work.
@@ -155,7 +158,7 @@ Each result cell records `accuracy_score` and `speed_score`. Beats emitted by
 `distill model-geometry` automatically project back into the campaign
 when they carry `campaign_id` and `cell_id`.
 
-Phoenix evaluation cadence runs by triplet: one observable row, one MLIP
+Rhizo evaluates a triplet covering one observable row, one MLIP
 column, and the three variants needed for a durable verdict.
 
 ```bash
@@ -169,9 +172,7 @@ curl -X POST "$WORKER_URL/research/workflows/mlip-5x5x3/campaigns/mlip-5x5x3-YYY
 ```
 
 The triplet evaluator emits `experiment_design`, `compute_dispatch`,
-`evidence`, and `verdict` hypothesis spans, writes a local evaluator row, and
-adds a Phoenix trace annotation when `PHOENIX_COLLECTOR_ENDPOINT` and
-`PHOENIX_API_KEY` are configured.
+`evidence`, and `verdict` hypothesis spans and records the evaluation in D1.
 
 The old `/research/mlip-campaign/...` URLs remain as compatibility aliases,
 but new problem families should register adapters under `/research/workflows`.
@@ -180,7 +181,7 @@ but new problem families should register adapters under `/research/workflows`.
 
 `mlip-baseline-grid` is the real baseline lane for committee-facing MLIP
 evidence. Cloudflare remains the research control plane: D1 run state, Workflow
-progress, Phoenix evaluator rows, R2 report artifacts, ops actions, and public
+progress, evaluator rows, R2 report artifacts, ops actions, and public
 report routes. GCP is the governed compute instrument: Cloud Tasks reaches the
 allowlisted `tasks-consumer`, which starts one MLIP-specific Cloud Run Job per
 cell.
@@ -229,7 +230,7 @@ curl -X POST "$WORKER_URL/research/workflows/mlip-5x5x3/campaigns/mlip-5x5x3-YYY
   -d '{"mode": "agenda", "limit": 5}'
 ```
 
-`/ops` returns the git files, Cloudflare routes/bindings, Phoenix evaluators,
+`/ops` returns the git files, Cloudflare routes/bindings, local evaluators,
 campaign counters, and next executable actions. `/maintain` turns those
 actions into durable `intelligence_tasks`, so the control plane can continue
 the fight without waiting for a human to read the dashboard first.

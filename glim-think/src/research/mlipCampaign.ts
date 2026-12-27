@@ -1,7 +1,6 @@
 import type { Env } from "../types";
 import { ensureAgendaSchema } from "../agenda";
 import { insertEval } from "../evals/store";
-import { PhoenixApi } from "../phoenix/api";
 import {
   annotateHypothesisVerdict,
   traceHypothesisStage,
@@ -909,35 +908,6 @@ async function persistTripletEvaluation(
   ).run();
 }
 
-async function maybeAnnotatePhoenixTrace(
-  env: Env,
-  traceId: string,
-  evaluation: MlipTripletEvaluation,
-): Promise<void> {
-  const endpoint = env.PHOENIX_COLLECTOR_ENDPOINT?.trim().replace(/^['"]|['"]$/g, "");
-  const apiKey = env.PHOENIX_API_KEY?.trim().replace(/^['"]|['"]$/g, "");
-  if (!endpoint || !apiKey) return;
-  const project = env.PHOENIX_PROJECT_NAME?.trim().replace(/^['"]|['"]$/g, "") || "glim-think";
-  const phoenix = new PhoenixApi(endpoint, apiKey, project);
-  await phoenix.annotateTraces([
-    {
-      trace_id: traceId,
-      name: "mlip_triplet.delta_verdict",
-      annotator_kind: "CODE",
-      result: {
-        score: evaluation.score,
-        label: evaluation.verdict,
-        explanation: evaluation.explanation,
-      },
-      identifier: evaluation.triplet_id,
-      metadata: {
-        campaign_id: evaluation.campaign_id,
-        row_id: evaluation.row_id,
-        mlip_id: evaluation.mlip_id,
-      },
-    },
-  ]);
-}
 
 export async function traceMlipTripletEvaluation(
   env: Env,
@@ -1033,11 +1003,6 @@ export async function traceMlipTripletEvaluation(
             created_at: new Date().toISOString(),
           });
           await persistTripletEvaluation(env, evaluation, ctx.traceId, ctx.spanId);
-          try {
-            await maybeAnnotatePhoenixTrace(env, ctx.traceId, evaluation);
-          } catch (e) {
-            console.error("Phoenix triplet annotation failed:", e);
-          }
           return evaluation;
         },
       );

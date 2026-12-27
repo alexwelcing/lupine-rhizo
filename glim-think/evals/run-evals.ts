@@ -1,36 +1,23 @@
-/**
- * Phoenix Cloud evaluation runner for glim-think.
- *
- * Runs outside the Cloudflare Worker (Node.js) because Phoenix eval
- * libraries depend on Node.js APIs. Pulls traces from Phoenix Cloud,
- * scores them with LLM-as-a-judge across multiple dimensions, and
- * pushes annotations back.
- *
- * Three-phase evaluation:
- *   Phase 1: Combo evaluators (code validation + LLM judgment) for
- *            domain-specific spans (Causal, Manifold, DBand, etc.)
- *   Phase 2: Generic LLM evaluators (completeness, hallucination,
- *            reasoning) for production LLM spans
- *   Phase 3: Hypothesis lifecycle throughput
- *
- * Usage:
- *   PHOENIX_API_KEY=xxx OPENAI_API_KEY=xxx PHOENIX_PROJECT_NAME=glim-think npx tsx run-evals.ts
- */
+/** Evaluate one bounded, private Rhizo window with Pi. Persist aggregate claims only. */
 
 import { completedHour, measuredModel } from "./evidence.js";
-import { judgeModel } from "./judge.js";
+import { judgeModel, classify } from "./piJudge.js";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
 config({ path: "../.env" });
-import { createClassificationEvaluator } from "@arizeai/phoenix-evals";
-import { openai } from "@ai-sdk/openai";
 import { COMBO_EVALUATORS } from "./combo-evaluators.js";
 import { THROUGHPUT_EVALUATORS } from "./throughput-evaluators.js";
 import { fetchSpans, type LLMSpan as EvalSpan } from "./spans.js";
 import { classifySpan, extractIO, extractLLMMeta } from "./openinference.js";
-import { PhoenixResponseError, logAnnotations, type SpanAnnotation } from "./phoenixRest.js";
-
-const PROJECT_NAME = process.env.PHOENIX_PROJECT_NAME ?? "glim-think";
+interface SpanAnnotation {
+  span_id: string;
+  name: string;
+  annotator_kind: "CODE" | "LLM";
+  label?: string;
+  score?: number;
+  explanation?: string;
+  metadata?: Record<string, unknown>;
+}
 
 // ─── Phase 2: Generic LLM evaluators ───
 
@@ -177,18 +164,12 @@ function recordScore(bucket: string, evaluator: string, passed: boolean, score: 
 }
 
 async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
-  const evaluator = createClassificationEvaluator({
-    model: openai.responses(judgeModel()) as Parameters<typeof createClassificationEvaluator>[0]["model"],
-    promptTemplate: evalConfig.template,
-    choices: evalConfig.choices,
-    name: evalConfig.name,
-  });
 
   // Bound concurrent judge calls. An incomplete batch must never produce a scorecard.
   const spanAnnotations: SpanAnnotation[] = [];
   for (let i = 0; i < spans.length; i += 5) {
     const batch = await Promise.all(spans.slice(i, i + 5).map(async (sp) => {
-      const { label, score, explanation } = await evaluator.evaluate({ input: sp.input, output: sp.output });
+      const { label, score } = await classify(evalConfig.template, evalConfig.choices, sp.input, sp.output);
       const passed = label === evalConfig.positiveLabel;
       const numScore = typeof score === "number" ? score : passed ? 1 : 0;
       // Attribute to model (and model|agent) for the scorecard + trend.
@@ -199,19 +180,16 @@ async function runLLMEvaluator(evalConfig: EvalConfig, spans: LLMSpan[]) {
         name: evalConfig.name,
         label,
         score,
-        explanation,
         annotator_kind: "LLM" as const,
         metadata: {
           evaluator: evalConfig.name,
           model: sp.model, provider: sp.provider, agent: sp.agent,
-          input: sp.input.slice(0, 500), output: sp.output.slice(0, 500),
         },
       };
     }));
     spanAnnotations.push(...batch);
   }
 
-  await logAnnotations(spanAnnotations);
   const passRate =
     spanAnnotations.filter((a) => a.label === evalConfig.positiveLabel).length /
     Math.max(1, spanAnnotations.length);
@@ -261,7 +239,7 @@ async function emitModelScorecard(sample: ReturnType<typeof completedHour>) {
     claim_id: `model_scorecard_${process.env.EVAL_RUN_ID || Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ModelScorecard" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: judgeModel(), scorecard: table }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: "pi/" + judgeModel(), scorecard: table }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",
@@ -312,14 +290,13 @@ async function runComboEvaluators(comboSpans: EvalSpan[]) {
           },
         });
       } catch (e) {
-        console.warn(`[evals] Evaluator ${evaluator.name} failed for span ${span.id}`);
+        throw new Error("Incomplete evaluation batch");
       }
     }
   }
 
   if (comboAnnotations.length > 0) {
-    console.log(`[evals] Pushing ${comboAnnotations.length} combo annotations...`);
-    await logAnnotations(comboAnnotations);
+    console.log(`[evals] Summarizing ${comboAnnotations.length} combo annotations...`);
 
     // Summary by evaluator
     const byName: Record<string, { count: number; avgScore: number; avgCode: number; avgLLM: number }> = {};
@@ -384,7 +361,7 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
         // the model scorecard's pass-rate semantics.
         if (result.score >= 0.6) a.pass++;
       } catch (e) {
-        console.warn(`[evals] Throughput evaluator ${evaluator.name} failed for span ${span.id}`);
+        throw new Error("Incomplete evaluation batch");
       }
     }
   }
@@ -394,7 +371,6 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
     return { scored: 0 };
   }
 
-  await logAnnotations(annotations);
   const scorecard: Record<string, { n: number; pass_rate: number; mean_score: number }> = {};
   console.log("[evals] ── Scientific-throughput scorecard ──");
   for (const [name, s] of Object.entries(agg)) {
@@ -417,7 +393,7 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
     claim_id: `science_throughput_${Date.now()}`,
     agent_id: "agent_eval_harness",
     claim_type: "ScienceThroughput" as const,
-    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: judgeModel(), scorecard }),
+    claim_data: JSON.stringify({ window: "per_run", generated_at: now, ...sample, judge_model: "pi/" + judgeModel(), scorecard }),
     evidence_ids: "[]",
     confidence: 0.9,
     status: "proposed",
@@ -432,7 +408,8 @@ async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<
 // ─── Main ───
 
 async function main() {
-  console.log(`[evals] Fetching spans from Phoenix project: ${PROJECT_NAME}`);
+  judgeModel(); // Validate the shared profile before reading private research.
+  console.log("[evals] Reading the completed UTC hour from Rhizo");
 
   // Use the same hourly window for all phases. A quiet hour must not turn
   // old spans into a fresh ModelScorecard or ScienceThroughput claim.
@@ -440,6 +417,8 @@ async function main() {
   const hourlySpans = await fetchSpans(500, sample.sample_start, sample.sample_end);
 
   // Phase 1: Combo evaluators (domain-specific)
+  // Bound inference spend and reject incomplete batches before the first model call.
+  if (hourlySpans.length > 64) throw new Error("Hourly sample exceeds judge budget");
   const combo = await runComboEvaluators(hourlySpans);
 
   // Phase 2: Generic LLM evaluators
@@ -454,11 +433,12 @@ async function main() {
       console.log(`[evals] Running ${evalConfig.name}...`);
       await runLLMEvaluator(evalConfig, spans);
     }
-    await emitModelScorecard(sample);
   }
 
   // Phase 3: Scientific-throughput (hypothesis lifecycle — the keystone)
   const throughput = await runThroughputEvaluators(hourlySpans, sample);
+  // Publish routing input only once all the judges have completed.
+  if (spans.length) await emitModelScorecard(sample);
 
   console.log(
     `[evals] All evaluations complete. Combo: ${combo.scored}, ` +
@@ -469,6 +449,6 @@ async function main() {
 main().catch((e) => {
   // SDK exceptions may include private prompt text or request headers.
   const status = typeof e?.statusCode === "number" ? ` HTTP ${e.statusCode}` : "";
-  console.error(e instanceof PhoenixResponseError ? e.message : `Evaluation failed${status}`);
+  console.error(`Evaluation failed${status}`);
   process.exit(1);
 });

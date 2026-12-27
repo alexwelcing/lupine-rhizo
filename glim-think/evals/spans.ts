@@ -1,14 +1,5 @@
-/**
- * Phoenix span fetcher (REST).
- *
- * Uses the REST client in ./phoenixRest — `@arizeai/phoenix-client` 301s→HTML
- * against space-scoped Phoenix Cloud URLs. Keeps only evaluable spans:
- * OpenInference-classified LLM spans + the manual domain spans the combo
- * evaluators score; plumbing (storage/rpc/http) is skipped.
- */
-
-import { classifySpan } from "./openinference.js";
-import { fetchProjectSpans } from "./phoenixRest.js";
+/** Private Worker sample. Only a complete, previous UTC hour may be scored. */
+import { profileFingerprint } from "./piProfile.js";
 
 export interface LLMSpan {
   id: string;
@@ -21,30 +12,33 @@ export interface LLMSpan {
   attributes: Record<string, unknown>;
 }
 
-export async function fetchSpans(limit = 500, since?: string, until?: string): Promise<LLMSpan[]> {
-  const projectName = process.env.PHOENIX_PROJECT_NAME || "glim-think";
-  const spans = await fetchProjectSpans({ max: limit, since, until });
-
-  const items: LLMSpan[] = [];
-  for (const s of spans) {
-    // Phoenix normalizes openinference.span.kind into the top-level
-    // span_kind; surface it to attributes so classifySpan keys off it.
-    const attrs: Record<string, unknown> = { ...s.attributes };
-    if (s.span_kind && s.span_kind !== "UNKNOWN") {
-      attrs["openinference.span.kind"] = s.span_kind;
-    }
-    if (classifySpan(s.name, attrs) === "skip") continue;
-
-    items.push({
-      id: s.span_id || s.id,
-      name: s.name,
-      traceId: s.trace_id,
-      projectName,
-      startTime: s.start_time,
-      endTime: s.end_time,
-      spanKind: s.span_kind,
-      attributes: attrs,
-    });
+export async function fetchSpans(limit: number, since: string, until: string): Promise<LLMSpan[]> {
+  const token = process.env.INTERNAL_TASK_TOKEN?.trim();
+  const worker = process.env.WORKER_URL;
+  if (!token || !worker) throw new Error("Worker URL and internal access required");
+  const url = new URL("/admin/evals/window", worker);
+  if (url.protocol !== "https:" || url.username || url.password) throw new Error("HTTPS Worker required");
+  url.searchParams.set("since", since);
+  const fingerprint = await profileFingerprint({ RHIZO_PI_MODELS: process.env.RHIZO_PI_MODELS });
+  const response = await fetch(url, {
+    redirect: "error", headers: { "X-Internal-Token": token, "X-Rhizo-Profile": fingerprint }, signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
+    throw new Error("Private sample unavailable");
   }
-  return items;
+  const window = await response.json() as { sample_start: string; sample_end: string; rows: LLMSpan[] };
+  if (window.sample_start !== since || window.sample_end !== until ||
+      !Array.isArray(window.rows) || window.rows.length > limit) throw new Error("Invalid sample window");
+  const unique = new Map<string, LLMSpan>();
+  for (const row of window.rows) {
+    const at = Date.parse(row.startTime);
+    if (!row.id || !row.traceId || typeof row.name !== "string" || !row.attributes ||
+        typeof row.attributes !== "object" || Array.isArray(row.attributes) ||
+        !(at >= Date.parse(since) && at < Date.parse(until))) throw new Error("Invalid sample row");
+    const key = row.traceId + ":" + row.id;
+    const prior = unique.get(key);
+    if (prior && JSON.stringify(prior) !== JSON.stringify(row)) throw new Error("Conflicting sample rows");
+    unique.set(key, row);
+  }
+  return [...unique.values()];
 }
