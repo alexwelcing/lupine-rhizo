@@ -660,7 +660,36 @@ function workerBeatEmitUrl(env: Env): string {
   return base.endsWith("/feed/beats") ? base : `${base.replace(/\/+$/, "")}/feed/beats`;
 }
 
-function cellArtifactPrefix(run: MlipBaselineRunRecord, cell: MlipBaselineCellRecord): string {
+type DispatchRun = Pick<MlipBaselineRunRecord,
+  "run_id" | "workflow_instance_id" | "hypothesis_id" | "profile" | "fixture_id" |
+  "manifest_url" | "artifact_prefix" | "max_active_gpu_cells">;
+type DispatchCell = Pick<MlipBaselineCellRecord, "cell_id" | "row_id" | "mlip_id" | "status" | "target_job">;
+type DispatchState<Cell extends DispatchCell = DispatchCell> = { run: DispatchRun; cells: Cell[] };
+
+// Read fresh capacity on every wave without transferring previous cells' metrics and traces.
+async function readDispatchState(env: Env, runId: string): Promise<DispatchState | null> {
+  try {
+    const [runs, cells] = await env.LEDGER.batch([
+      env.LEDGER.prepare(
+        `SELECT run_id, workflow_instance_id, hypothesis_id, profile, fixture_id, manifest_url,
+                artifact_prefix, max_active_gpu_cells
+           FROM mlip_baseline_runs WHERE run_id = ?1`,
+      ).bind(runId),
+      env.LEDGER.prepare(
+        `SELECT cell_id, row_id, mlip_id, status, target_job
+           FROM mlip_baseline_cells WHERE run_id = ?1 ORDER BY row_id, mlip_id`,
+      ).bind(runId),
+    ]) as [D1Result<DispatchRun>, D1Result<DispatchCell>];
+    const run = runs.results[0];
+    return run ? { run, cells: cells.results } : null;
+  } catch (error) {
+    if (!isMissingSqliteTableError(error)) throw error;
+    // The existing reader distinguishes an absent run from a missing cells table.
+    return getMlipBaselineRun(env, runId);
+  }
+}
+
+function cellArtifactPrefix(run: DispatchRun, cell: DispatchCell): string {
   return [
     run.artifact_prefix.replace(/\/+$/, ""),
     cell.row_id,
@@ -668,7 +697,7 @@ function cellArtifactPrefix(run: MlipBaselineRunRecord, cell: MlipBaselineCellRe
   ].join("/");
 }
 
-function buildCellPayload(run: MlipBaselineRunRecord, cell: MlipBaselineCellRecord, env: Env): TaskPayload {
+function buildCellPayload(run: DispatchRun, cell: DispatchCell, env: Env): TaskPayload {
   return {
     fixture_url: run.manifest_url,
     target_job: cell.target_job ?? undefined,
@@ -709,7 +738,7 @@ type MlipBaselinePreflightCheck =
   | { ok: true; profile: MlipBaselineProfile; checked: string[] }
   | { ok: false; profile: MlipBaselineProfile; missing: string[] };
 
-function evaluateMlipBaselinePreflight(state: MlipBaselineState, env: Env): MlipBaselinePreflightCheck {
+function evaluateMlipBaselinePreflight(state: DispatchState, env: Env): MlipBaselinePreflightCheck {
   const checked = ["D1:mlip_baseline_runs", "D1:mlip_baseline_cells"];
   if (state.run.profile === "smoke") {
     return { ok: true, profile: state.run.profile, checked };
@@ -735,7 +764,7 @@ export async function preflightMlipBaselineRun(
   runId: string,
   opts: { dryRun?: boolean } = {},
 ): Promise<{ ok: boolean; profile: MlipBaselineProfile; checked: string[] }> {
-  const state = await getMlipBaselineRun(env, runId);
+  const state = await readDispatchState(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
   const evaluation = evaluateMlipBaselinePreflight(state, env);
   if (!evaluation.ok) {
@@ -802,19 +831,19 @@ export async function completeSmokeMlipBaselineRun(
   return { completed };
 }
 
-interface PlannedMlipCellDispatch {
-  cell: MlipBaselineCellRecord;
+interface PlannedMlipCellDispatch<Cell> {
+  cell: Cell;
   targetJob: string;
   payload: TaskPayload;
 }
 
-type MlipBaselineDispatchPlan =
-  | { kind: "smoke"; candidates: MlipBaselineCellRecord[] }
+type MlipBaselineDispatchPlan<Cell = MlipBaselineCellRecord> =
+  | { kind: "smoke"; candidates: Cell[] }
   | { kind: "preflight_failed"; missing: string[] }
   | { kind: "full_capacity"; active: number; capacity: number; skipped: MlipBaselineDispatchRecord[] }
   | {
     kind: "ready";
-    items: PlannedMlipCellDispatch[];
+    items: PlannedMlipCellDispatch<Cell>[];
     skipped: MlipBaselineDispatchRecord[];
     active: number;
     capacity: number;
@@ -825,6 +854,14 @@ export function planMlipBaselineDispatch(
   env: Env,
   opts: { limit?: number; onlyCellId?: string; allowFailed?: boolean } = {},
 ): MlipBaselineDispatchPlan {
+  return planDispatch(state, env, opts);
+}
+
+function planDispatch<Cell extends DispatchCell>(
+  state: DispatchState<Cell>,
+  env: Env,
+  opts: { limit?: number; onlyCellId?: string; allowFailed?: boolean },
+): MlipBaselineDispatchPlan<Cell> {
   if (state.run.profile === "smoke") {
     const requested = Math.max(1, Math.trunc(opts.limit ?? Math.max(1, state.cells.length)));
     const candidates = state.cells
@@ -858,7 +895,7 @@ export function planMlipBaselineDispatch(
     .slice(0, limit);
 
   const skipped: MlipBaselineDispatchRecord[] = [];
-  const items: PlannedMlipCellDispatch[] = [];
+  const items: PlannedMlipCellDispatch<Cell>[] = [];
   for (const cell of candidates) {
     if (!cell.target_job) {
       skipped.push({ cell_id: cell.cell_id, reason: "missing_target_job" });
@@ -877,10 +914,10 @@ export async function dispatchQueuedMlipBaselineCells(
   runId: string,
   opts: { limit?: number; dryRun?: boolean; onlyCellId?: string; allowFailed?: boolean } = {},
 ): Promise<MlipBaselineDispatchResult> {
-  const state = await getMlipBaselineRun(env, runId);
+  const state = await readDispatchState(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
 
-  const plan = planMlipBaselineDispatch(state, env, opts);
+  const plan = planDispatch(state, env, opts);
 
   if (plan.kind === "preflight_failed") {
     if (!opts.dryRun) {

@@ -13,6 +13,7 @@ import { handleResearchWorkflowRoute } from "../workflows";
 import { MlipBaselineGridWorkflow } from "../mlipBaselineCloudflareWorkflow";
 import {
   buildMlipBaselineGrid,
+  dispatchQueuedMlipBaselineCells,
   ensureMlipBaselineSchema,
   estimateMlipBaselineCost,
   finalizeMlipBaselineRun,
@@ -20,6 +21,7 @@ import {
   getMlipBaselinePollState,
   getMlipBaselineSummary,
   MLIP_BASELINE_WORKFLOW_ID,
+  preflightMlipBaselineRun,
   recordMlipBaselineBeat,
   writeMlipBaselineReportArtifacts,
   type MlipBaselineCellRecord,
@@ -97,6 +99,7 @@ function envWithBaseline(
   records: { run?: MlipBaselineRunRecord; cells?: MlipBaselineCellRecord[] } = {},
   overrides: Partial<Env> = {},
 ) {
+  const runRow = (records.run ?? run()) as unknown as Record<string, unknown>;
   return buildStubEnv({
     TASKS_CONSUMER_URL: "https://tasks.example.run.app",
     MLIP_BASELINE_GRID: {
@@ -107,7 +110,7 @@ function envWithBaseline(
     LEDGER: stubLedger({
       onPrepare,
       queries: [
-        { match: "FROM mlip_baseline_runs", first: (records.run ?? run()) as unknown as Record<string, unknown> },
+        { match: "FROM mlip_baseline_runs", first: runRow, all: [runRow] },
         { match: "FROM mlip_baseline_cells", all: (records.cells ?? [cell()]) as unknown as Record<string, unknown>[] },
       ],
     }),
@@ -1225,6 +1228,48 @@ describe("mlip baseline read-only preview invariants", () => {
 
     expect(fixture.snapshotLedger()).toEqual(before);
     expect(() => fixture.assertZeroMutationsAndCalls(before)).toThrow();
+  });
+});
+
+describe("MLIP baseline dispatch reads", () => {
+  const runId = "baseline-run";
+
+  it("batches narrow preflight and dispatch reads and rechecks capacity on each wave", async () => {
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 1 },
+      cells: [cell({ cell_id: "b", row_id: "forces" }), cell({ cell_id: "a" })],
+    });
+    const { d1, env } = fixture;
+    const batch = vi.spyOn(d1.db, "batch");
+    const before = fixture.snapshotLedger();
+    expect(await preflightMlipBaselineRun(env, runId)).toMatchObject({ ok: true });
+    const preview = await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true });
+    expect(preview.dispatched).toEqual([{ cell_id: "a", target_job: "mlip-cell-mace", dry_run: true }]);
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(d1.readQueries()).toHaveLength(4);
+    for (const { sql } of d1.readQueries()) {
+      expect(sql).not.toMatch(/SELECT \*|metrics_json|cost_estimate_json/i);
+    }
+    fixture.assertZeroMutationsAndCalls(before);
+
+    d1.exec("UPDATE mlip_baseline_cells SET status = 'running' WHERE cell_id = 'a'");
+    const next = await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true });
+    expect(next).toMatchObject({ active: 1, capacity: 0, dispatched: [] });
+    expect(batch).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps missing-table handling and propagates other failures before dispatch", async () => {
+    const { d1, env, fetchSpy, devDispatchLogs } = await buildInitializedSqliteBaselineFixture();
+    vi.spyOn(d1.db, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
+    await expect(dispatchQueuedMlipBaselineCells(env, runId)).rejects.toThrow("D1 unavailable");
+    await expect(dispatchQueuedMlipBaselineCells(env, "absent")).rejects.toThrow("not found");
+    d1.exec("DROP TABLE mlip_baseline_cells");
+    expect(await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true })).toMatchObject({ dispatched: [] });
+    d1.exec("DROP TABLE mlip_baseline_runs");
+    await expect(preflightMlipBaselineRun(env, runId)).rejects.toThrow("not found");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(devDispatchLogs).toEqual([]);
+    expect(d1.businessWrites()).toEqual([]);
   });
 });
 
