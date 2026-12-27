@@ -9,7 +9,8 @@ import {
   completeSmokeMlipBaselineRun,
   dispatchQueuedMlipBaselineCells,
   finalizeMlipBaselineRun,
-  getMlipBaselineRun,
+  getMlipBaselinePollState,
+  getMlipBaselineSummary,
   markMlipBaselineRunStatus,
   preflightMlipBaselineRun,
   retireStaleMlipBaselineCells,
@@ -131,12 +132,12 @@ export class MlipBaselineGridWorkflow extends WorkflowEntrypoint<Env, MlipBaseli
       },
     );
 
-    // Load the initial grid state (cells, summary, run record)
+    // Keep the nested run shape so older load-state checkpoints still replay.
     const initialState = await step.do(
       `load-state ${runId}`,
       { retries: DEFAULT_RETRY, timeout: "15 seconds" },
       async () => {
-        const state = await getMlipBaselineRun(this.env, runId);
+        const state = await getMlipBaselinePollState(this.env, runId);
         if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
         return state;
       },
@@ -159,9 +160,9 @@ export class MlipBaselineGridWorkflow extends WorkflowEntrypoint<Env, MlipBaseli
         `inspect-wave-${wave + 1} ${runId}`,
         { retries: DEFAULT_RETRY, timeout: "15 seconds" },
         async () => {
-          const current = await getMlipBaselineRun(this.env, runId);
+          const current = await getMlipBaselineSummary(this.env, runId);
           if (!current) throw new Error(`MLIP baseline run '${runId}' not found`);
-          return current.summary;
+          return current;
         },
       );
 

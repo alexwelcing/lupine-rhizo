@@ -17,6 +17,8 @@ import {
   estimateMlipBaselineCost,
   finalizeMlipBaselineRun,
   getMlipBaselineRun,
+  getMlipBaselinePollState,
+  getMlipBaselineSummary,
   MLIP_BASELINE_WORKFLOW_ID,
   recordMlipBaselineBeat,
   writeMlipBaselineReportArtifacts,
@@ -1223,5 +1225,65 @@ describe("mlip baseline read-only preview invariants", () => {
 
     expect(fixture.snapshotLedger()).toEqual(before);
     expect(() => fixture.assertZeroMutationsAndCalls(before)).toThrow();
+  });
+});
+
+describe("MLIP baseline workflow polling", () => {
+  const runId = "baseline-run";
+
+  it("loads only the wave limit and batches the partial grid summary without changing scores", async () => {
+    const statuses = ["completed", "failed", "running", "enqueued", "queued", "retired"] as const;
+    const cells = buildMlipBaselineGrid(runId, run().manifest_url, "lab-gcp-gpu")
+      .map((entry, i) => cell({
+        ...entry,
+        status: statuses[i % statuses.length],
+        accuracy_score: i === 0 ? null : i / 25,
+        speed_score: i === 6 ? null : i + 1,
+      }));
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_poll_waves: 3, started_at: run().started_at, finished_at: "2026-05-22T00:01:00.000Z" },
+      cells,
+    });
+    const { d1, env } = fixture;
+    const before = fixture.snapshotLedger();
+    const full = await getMlipBaselineRun(env, runId);
+    const batch = vi.spyOn(d1.db, "batch");
+    d1.resetQueryLog();
+
+    const initial = await getMlipBaselinePollState(env, runId);
+    expect(initial).toEqual({ run: { max_poll_waves: 3 } });
+    expect(d1.readQueries()).toHaveLength(1);
+    expect(batch).not.toHaveBeenCalled();
+    d1.resetQueryLog();
+
+    const summary = await getMlipBaselineSummary(env, runId);
+    expect(summary).toEqual(full?.summary);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(d1.readQueries()).toHaveLength(2);
+    expect(d1.readQueries()[0].sql).toContain("SELECT cost_estimate_json, started_at, finished_at FROM");
+    expect(d1.readQueries()[1].sql).toContain("SELECT status, accuracy_score, speed_score FROM");
+    expect(d1.readQueries()[1].sql).toContain("ORDER BY row_id, mlip_id");
+    fixture.assertZeroMutationsAndCalls(before);
+  });
+
+  it("preserves empty grids, absent runs and missing-table behavior", async () => {
+    const { d1, env } = await buildInitializedSqliteBaselineFixture({ cells: [] });
+    const empty = await getMlipBaselineRun(env, runId);
+    expect(await getMlipBaselineSummary(env, runId)).toEqual(empty?.summary);
+    expect(await getMlipBaselineSummary(env, "absent")).toBeNull();
+    expect(await getMlipBaselinePollState(env, "absent")).toBeNull();
+
+    d1.exec("DROP TABLE mlip_baseline_cells");
+    expect(await getMlipBaselineSummary(env, runId)).toEqual(empty?.summary);
+    d1.exec("DROP TABLE mlip_baseline_runs");
+    expect(await getMlipBaselineSummary(env, runId)).toBeNull();
+    expect(await getMlipBaselinePollState(env, runId)).toBeNull();
+  });
+
+  it("propagates other D1 failures to workflow retry handling", async () => {
+    const { d1, env } = await buildInitializedSqliteBaselineFixture();
+    vi.spyOn(d1.db, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
+    await expect(getMlipBaselineSummary(env, runId)).rejects.toThrow("D1 unavailable");
+    expect(d1.readQueries()).toHaveLength(0);
   });
 });
