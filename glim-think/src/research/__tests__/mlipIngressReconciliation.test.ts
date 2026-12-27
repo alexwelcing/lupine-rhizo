@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error Node 24 provides node:sqlite; the Worker test tsconfig intentionally excludes Node types.
 import { DatabaseSync } from "node:sqlite";
 import { handleBeatsPost } from "../../feed/beats";
@@ -172,6 +172,36 @@ describe("MLIP beat ingress reconciliation", () => {
       }),
     );
   }
+
+  it.each([undefined, null, "", 42])("ingests campaign_id %s without a routing lookup", async (campaign_id) => {
+    const runId = `direct-${String(campaign_id)}`;
+    const metrics = { ...cellMetrics(runId, "forces", "chgnet", "completed", 0.8), campaign_id };
+    const prepare = vi.spyOn(env.LEDGER, "prepare");
+    try {
+      await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+      const sql = prepare.mock.calls.map(([statement]) => statement.trim());
+      expect(sql.some(q => /^SELECT .* FROM mlip_(baseline_runs|campaigns)/i.test(q))).toBe(false);
+      expect(sql.filter(q => /^CREATE TABLE IF NOT EXISTS mlip_baseline_runs/i.test(q))).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+    await recordMlipBaselineBeat(env, { ...metrics, accuracy: { score: 0.1 } }, "2026-07-13T10:00:00.000Z");
+    expect(db.prepare("SELECT accuracy_score FROM mlip_baseline_cells WHERE run_id = ?").all(runId))
+      .toEqual([{ accuracy_score: 0.8 }]);
+  });
+
+  it("skips campaign results unless a baseline run already owns the cell", async () => {
+    const id = "shared-run";
+    seedCampaign(db, id);
+    const metrics = cellMetrics(id, "elastic_constants", "sevennet", "completed", 0.8);
+    await recordMlipBaselineBeat(env, metrics);
+    expect(db.prepare("SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?").get(id)).toBeUndefined();
+    seedBaselineRun(db, id);
+    await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+    expect(db.prepare("SELECT accuracy_score FROM mlip_baseline_cells WHERE cell_id = ?").get(metrics.cell_id))
+      .toEqual({ accuracy_score: 0.8 });
+  });
 
   it("recovers the July six-cell parent and replays duplicate beats idempotently", async () => {
     const runId = "mlip-cloud-20260713-cand-r1";
