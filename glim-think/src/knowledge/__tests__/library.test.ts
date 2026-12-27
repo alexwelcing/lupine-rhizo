@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { traceD1 } from "../../telemetry/storage";
+import { createSqliteD1 } from "../../testing/sqliteD1";
 import type { Env } from "../../types";
 import { stubLedger, type D1Row } from "../../testing/envStub";
 import {
+  buildKnowledgeGraph,
+  ensureKnowledgeLibrarySchema,
   exportOkfBundle,
   listKnowledgeConcepts,
   syncKnowledgeLibraryFromLedger,
@@ -42,6 +46,40 @@ const row: KnowledgeConceptRow = {
 };
 
 describe("knowledge library", () => {
+  it("batches graph metadata without document bodies and filters edges after the limit", async () => {
+    const ledger = createSqliteD1();
+    try {
+      const batch = vi.spyOn(ledger.db, "batch");
+      const env = { LEDGER: traceD1(ledger.db) } as Env;
+      await ensureKnowledgeLibrarySchema(env);
+      ledger.exec(`
+        INSERT INTO knowledge_documents (concept_id, type, title, timestamp, updated_at, tags_json, body_md)
+        VALUES ('claims/fe-stability', 'claim', '', NULL, '2026-02-01', '{', 'private text'),
+               ('claims/cu', 'claim', 'Cu', '2026-01-01', '2026-03-01', '["C11"]', ''),
+               ('claims/old', 'claim', 'Old', '2025-01-01', '2025-01-01', '[]', '');
+        INSERT INTO knowledge_edges (from_concept_id, to_concept_id, label, created_at)
+        VALUES ('claims/cu', 'claims/fe-stability', 'new', '09'),
+               ('claims/fe-stability', 'claims/cu', 'old', '01');
+        INSERT INTO knowledge_edges (from_concept_id, to_concept_id, edge_kind, created_at)
+        SELECT 'claims/old', 'claims/cu', value, value FROM json_each('["02","03","04","05","06","07","08"]');
+      `);
+      const graph = await buildKnowledgeGraph(env, 2);
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(ledger.readQueries()).toHaveLength(2);
+      expect(ledger.readQueries()[0].sql).not.toMatch(/\*|body_md|description|resource/);
+      expect(graph.nodes).toEqual([
+        { id: "claims/fe-stability", type: "claim", label: "Fe Stability", timestamp: null, tags: [], source_kind: null },
+        { id: "claims/cu", type: "claim", label: "Cu", timestamp: "2026-01-01", tags: ["C11"], source_kind: null },
+      ]);
+      expect(graph.edges.map(e => e.label)).toEqual(["new"]);
+      expect(graph.stats.by_type).toEqual({ claim: 2 });
+      ledger.exec("ALTER TABLE knowledge_edges RENAME COLUMN label TO missing_label");
+      await expect(buildKnowledgeGraph(env, 2)).rejects.toThrow(/no such column: label/);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("lists concepts with timestamp-first sorting and tag/search filters", async () => {
     const prepared: Array<{ sql: string; bindings: readonly unknown[] }> = [];
     const env = envForLedger([row], prepared);
