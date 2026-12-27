@@ -1058,15 +1058,24 @@ async function evaluateCompletedTripletForCell(
   cellId: string,
   source: MlipTripletEvaluationSource,
 ): Promise<void> {
-  const campaign = await getMlipCampaign(env, campaignId);
+  // The result writer has already ensured the schema. Evaluation needs only
+  // this cell's sibling variants and never consumes a previous verdict.
+  const campaign = await env.LEDGER.prepare(
+    `SELECT * FROM mlip_campaigns WHERE campaign_id = ?1`,
+  ).bind(campaignId).first<MlipCampaignRecord>();
   if (!campaign) return;
-  const cell = campaign.cells.find((candidate) => candidate.cell_id === cellId);
-  if (!cell) return;
-  const triplet = campaign.triplets.find(
-    (candidate) => candidate.row_id === cell.row_id && candidate.mlip_id === cell.mlip_id,
-  );
+  const cells = await env.LEDGER.prepare(
+    `SELECT sibling.* FROM mlip_campaign_cells AS target
+       JOIN mlip_campaign_cells AS sibling
+         ON sibling.campaign_id = target.campaign_id
+        AND sibling.row_id = target.row_id
+        AND sibling.mlip_id = target.mlip_id
+      WHERE target.campaign_id = ?1 AND target.cell_id = ?2
+      ORDER BY sibling.variant_id, sibling.row_id, sibling.mlip_id`,
+  ).bind(campaignId, cellId).all<MlipCampaignCell>();
+  const [triplet] = groupMlipCampaignTriplets(cells.results, campaignVariantIds(campaign));
   if (!triplet || triplet.status !== "completed") return;
-  await traceMlipTripletEvaluation(env, campaign.campaign, triplet, source);
+  await traceMlipTripletEvaluation(env, campaign, triplet, source);
 }
 
 export async function recordMlipCampaignBeat(
