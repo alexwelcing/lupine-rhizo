@@ -101,11 +101,18 @@ export function policy(response) {
   if (response.status === 302) {
     const location = new URL(response.headers.get("location") ?? "/", "https://invalid.example");
     if (location.protocol === "https:" && location.hostname.endsWith(".cloudflareaccess.com") &&
-        location.pathname.startsWith("/cdn-cgi/access/")) return "interactive";
+        location.pathname.startsWith("/cdn-cgi/access/login/")) return "interactive";
   }
-  if (response.status === 403 && response.headers.get("content-type")?.includes("text/html") &&
-      response.headers.has("cf-ray")) return "edge-denied";
   return response.ok ? "readable" : "failed";
+}
+
+export function samePolicy(baseline, response) {
+  const expected = policy(baseline);
+  if (expected === "failed" || policy(response) !== expected) return false;
+  if (expected === "readable") return true;
+  const a = new URL(baseline.headers.get("location"));
+  const b = new URL(response.headers.get("location"));
+  return a.origin === b.origin && a.pathname === b.pathname;
 }
 
 async function release() {
@@ -161,7 +168,7 @@ async function release() {
             continue;
           }
           console.log("Workspace policy", policy(page), page.status, "data", policy(r), r.status);
-          requireState(policy(page) === priorPolicy && policy(r) === priorPolicy, "Workspace policy changed");
+          requireState(samePolicy(priorModels, page) && samePolicy(priorModels, r), "Workspace policy changed");
           if (priorPolicy === "readable") {
             requireState((await page.text()).includes("Model operations"), "Console verification failed");
             requireState(r.headers.get("cache-control")?.includes("no-store") &&
