@@ -66,6 +66,10 @@ jobs:
           npx tsc -p evals/tsconfig.json
           cd evals
           node --import tsx --test evidence.test.ts pi.test.ts
+          node --test weekly-review.test.mjs
+
+      - name: Verify model console interactions in Chrome
+        run: node --test scripts/testing/model-console-browser.test.mjs
 
       - name: Test deployment and reporting contracts
         run: node --test scripts/*.test.mjs

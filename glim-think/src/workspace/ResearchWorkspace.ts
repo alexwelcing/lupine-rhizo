@@ -3,6 +3,7 @@ import { callable } from "agents";
 import type { LanguageModel } from "ai";
 import type { Env } from "../types";
 import { fastModel, selectModelProfile } from "../agents/models";
+import { piMode } from "../../evals/piProfile";
 import { getModelCatalog } from "../agents/modelProfiles";
 import { resolveClefRoute, type ClefRouteDecision } from "../agents/clefRouter";
 import { conversationIdSchema, settingsSchema, validateChatProfile, validateWorkspaceStateChange, workspaceRoutingSchema, workspaceDecisionSchema, workspaceRoutingCacheSchema, type WorkspaceSettings, type WorkspaceState, type WorkspaceRouting, type ConversationSummary } from "./contracts";
@@ -71,7 +72,7 @@ export class ResearchWorkspace extends Think<Env, WorkspaceState> {
     const settings = this.settings();
     // Catalog reads must still work after a provider key is removed, so the
     // operator can recover by selecting another configured profile.
-    const selected = getModelCatalog(this.env).profiles.find((profile) => profile.id === (settings.profile === "auto" ? "workers-flash" : settings.profile));
+    const selected = getModelCatalog(this.env).profiles.find((profile) => profile.id === (settings.profile === "auto" ? (piMode(this.env) ? "pi" : "workers-flash") : settings.profile));
     const current = this.state ?? this.initialState;
     const timestamp = new Date().toISOString();
     const metadata = decision ? workspaceRoutingSchema.parse(decision) : undefined;
@@ -128,7 +129,7 @@ export class ResearchWorkspace extends Think<Env, WorkspaceState> {
   @callable()
   async updateWorkspace(input: unknown) {
     const settings = settingsSchema.parse(input);
-    validateChatProfile(getModelCatalog(this.env).profiles, settings.profile === "auto" ? "workers-flash" : settings.profile);
+    validateChatProfile(getModelCatalog(this.env).profiles, settings.profile === "auto" ? (piMode(this.env) ? "pi" : "workers-flash") : settings.profile);
     this.configure<WorkspaceSettings>(settings);
     return this.publishSettings();
   }
@@ -152,7 +153,7 @@ export class ResearchWorkspace extends Think<Env, WorkspaceState> {
     const reuse = Boolean(ctx.continuation && cached.success && cached.data.identity === identity && cached.data.decision.source);
     const decision: ClefRouteDecision = reuse && cached.success
       ? cached.data.decision as ClefRouteDecision
-      : await resolveClefRoute(this.env, { profileId: profile, prompt, defaultProfileId: "workers-flash" });
+      : await resolveClefRoute(this.env, { profileId: profile, prompt, defaultProfileId: piMode(this.env) ? "pi" : "workers-flash" });
     const route = await selectModelProfile(this.env, decision.profileId);
     if (reuse && cached.success && (route.provider !== cached.data.provider || route.modelId !== cached.data.modelId)) {
       throw new Error("The saved reply model changed; start a new turn to select the current model.");

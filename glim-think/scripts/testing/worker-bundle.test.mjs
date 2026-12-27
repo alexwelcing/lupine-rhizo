@@ -30,16 +30,29 @@ async function boot(t, provider) {
     bindings: {
       INTERNAL_TASK_TOKEN: token, COMMIT_SHA: revision,
       [provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"]: "fixture",
+      ...(provider === "pi" ? {
+        OPENAI_API_KEY: "old", RHIZO_PI_API_KEY: "service-test", RHIZO_EVAL_CAPTURE: "1",
+        RHIZO_PI_MODELS: JSON.stringify({ providers: { rhizo: {
+          api: "openai-completions", apiKey: "$RHIZO_PI_API_KEY",
+          baseUrl: "https://pi.example/v1", models: [{ id: "vendor/research" }],
+        } } }),
+      } : {}),
     },
     outboundService: async request => {
       const url = new URL(request.url);
-      if (url.pathname === "/v1/traces") return Response.json({});
       const target = url.hostname + url.pathname;
       calls.push(target);
       if (target === "api.openalex.org/works") {
         return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
       }
       const model = (await request.json().catch(() => ({}))).model;
+      if (target === "pi.example/v1/chat/completions") {
+        assert.equal(model, "vendor/research");
+        assert.equal(request.headers.get("Authorization"), "Bearer service-test");
+        return Response.json({ id: "reply", model, object: "chat.completion", created: 1,
+          choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } });
+      }
       if (target === "api.anthropic.com/v1/messages") {
         return Response.json({ id: "msg_fixture", model, type: "message", role: "assistant",
           content: [{ type: "text", text: reply }], stop_reason: "end_turn", stop_sequence: null,
@@ -77,7 +90,7 @@ async function boot(t, provider) {
   return { worker, db, api, calls, reply };
 }
 
-for (const [provider, endpoint] of [["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
+for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
   test("Monday cron reaches " + provider + " once through a named Orchestrator and persists the reply", async t => {
     const { worker, db, calls, reply } = await boot(t, provider);
     const cron = "0 9 * * MON";
@@ -146,4 +159,38 @@ test("partial writes are retryable and a new conflict withdraws the current meas
   await api("/ingest/batch", { records: [{ ...records[0], recordId: randomUUID(), predicted: 110 }] });
   assert.equal((await recompute()).error, "insufficient_complete_observations");
   assert.equal((await current()).length, 0);
+});
+
+test("private console never calls a model on read, checks only its primary and stores a redacted result", async t => {
+  const { worker, calls } = await boot(t, "pi");
+  const headers = { "X-Internal-Token": token };
+  const root = base + "/workspace/";
+  const inspect = () => worker.dispatchFetch(root + "model-ops", { headers });
+  const denied = await worker.dispatchFetch(root + "model-console");
+  assert.equal(denied.status, 403);
+  const page = await worker.dispatchFetch(root + "model-console", { headers });
+  assert.equal(page.status, 200);
+  const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([^']+)'/)[1];
+  assert.ok((await page.text()).includes('<script nonce="' + nonce + '">'));
+  const response = await inspect();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Cache-Control"), /private, no-store/);
+  const report = await response.json();
+  assert.equal(report.mode, "pi");
+  assert.equal(report.primary, "vendor/research");
+  assert.deepEqual(report.history, []);
+  assert.doesNotMatch(JSON.stringify(report), /service-test|pi\.example/);
+  const post = origin => worker.dispatchFetch(root + "model-ops/probe", {
+    method: "POST", headers: { ...headers, Origin: origin, "Content-Type": "application/json" }, body: "{}",
+  });
+  assert.equal((await post("https://other.example")).status, 403);
+  assert.equal((await inspect()).status, 200);
+  assert.deepEqual(calls, []);
+  const result = await (await post(base)).json();
+  assert.equal(result.reason, "unexpected_reply");
+  assert.equal(result.saved, true);
+  const history = (await (await inspect()).json()).history;
+  assert.equal(history[0].reason, "unexpected_reply");
+  assert.doesNotMatch(JSON.stringify(history), /fixture|service-test|measurements|pi\.example/);
+  assert.deepEqual(calls, ["pi.example/v1/chat/completions"]);
 });

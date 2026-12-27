@@ -174,17 +174,6 @@ export async function checkAccess(
   if (env.DEV_MODE === "true") return null;
 
   const pathname = new URL(request.url).pathname;
-  const phoenixSyncToken = env.PHOENIX_SYNC_TOKEN?.trim();
-  if (
-    phoenixSyncToken &&
-    request.method === "POST" &&
-    pathname.startsWith("/research/workflows/") &&
-    pathname.endsWith("/phoenix-sync")
-  ) {
-    const presented = request.headers.get("X-Phoenix-Sync-Token");
-    if (presented && timingSafeEqual(presented, phoenixSyncToken)) return null;
-  }
-
   // Trusted service bypass. Queue self-fetches retain the existing global
   // X-Internal-Token behavior.
   const internalToken = env.INTERNAL_TASK_TOKEN?.trim();

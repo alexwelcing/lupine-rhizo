@@ -275,6 +275,7 @@ function App() {
         <a className={!room && !proofOpen && researchOpen ? "selected" : ""} aria-current={!room && !proofOpen && researchOpen ? "page" : undefined} href="/workspace?view=research-runs" onClick={(event) => navigate(event, openResearchRuns)}>Research runs <span>↗</span></a>
         <a className={!room && !proofOpen && !researchOpen ? "selected" : ""} aria-current={!room && !proofOpen && !researchOpen ? "page" : undefined} href="/workspace?view=progress" onClick={(event) => navigate(event, openProgress)}>Progress <span>↗</span></a>
         <a className={room ? "selected" : ""} aria-current={room ? "page" : undefined} href={`/workspace?conversation=${lastRoom.current.id}`} onClick={(event) => navigate(event, () => openRoom(lastRoom.current))}>Conversations <span>↗</span></a>
+        <a href="/workspace/model-console">Model console <span>↗</span></a>
       </nav>
       <p className="private-workspace-note"><span aria-hidden="true">◈</span> Private workspace<br /><small>Library publication is on hold.</small></p>
       <div className="sidebar-heading"><h2>Conversations</h2><button className="icon-button" title="Refresh saved conversations" aria-label="Refresh saved conversations" onClick={() => void refresh()}>↻</button></div>

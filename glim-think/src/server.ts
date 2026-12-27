@@ -53,6 +53,8 @@ import { workspaceProgressResponse } from "./workspace/progress";
 import { researchRunsResponse } from "./workspace/researchRuns";
 import { proofJobsResponse } from "./workspace/proofJobs";
 import { researchActivityResponse } from "./workspace/researchActivity";
+import { modelOps } from "./workspace/modelOps";
+import { modelConsoleHtml } from "./workspace/modelConsole";
 import { workspaceHtml, workspaceJavaScript } from "./workspace/html";
 import { checkWorkspaceRequest, isWorkspaceRoute, WORKSPACE_PRIVATE_HEADERS } from "./middleware/workspaceAccess";
 import { generateResearchText } from "./agents/models";
@@ -221,6 +223,18 @@ const baseHandler = {
       // Research imports stream through a bounded reader before generic body parsing.
       const researchRunResponse = await researchRunsResponse(request, env);
       if (researchRunResponse) return researchRunResponse;
+
+      if (url.pathname === "/workspace/model-console" && request.method === "GET") {
+        const nonce = crypto.randomUUID();
+        return new Response(modelConsoleHtml().replace("<script>", `<script nonce="${nonce}">`), { headers: {
+          ...WORKSPACE_PRIVATE_HEADERS,
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+        } });
+      }
+      if (url.pathname === "/workspace/model-ops" || url.pathname === "/workspace/model-ops/probe") {
+        return modelOps(env, request);
+      }
 
       // Pre-read POST/PATCH body so it can be reused after agent routing
       const bodyText = request.method === "POST" || request.method === "PATCH"

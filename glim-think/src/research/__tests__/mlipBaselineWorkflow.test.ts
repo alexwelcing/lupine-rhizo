@@ -373,7 +373,7 @@ describe("mlip baseline grid workflow", () => {
     expect(isGatedRoute("/research/workflows/mlip-baseline-grid/campaigns/r/report", "GET")).toBe(false);
   });
 
-  it("allows the route-scoped Phoenix sync token without opening other workflow writes", async () => {
+  it("rejects the retired Phoenix token on both sync and other workflow writes", async () => {
     const syncRequest = new Request(
       "https://worker.test/research/workflows/mlip-baseline-grid/campaigns/r/phoenix-sync",
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
@@ -383,7 +383,7 @@ describe("mlip baseline grid workflow", () => {
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
     );
 
-    await expect(checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), [])).resolves.toBeNull();
+    expect((await checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []))?.status).toBe(403);
     const denial = await checkAccess(deniedRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []);
     expect(denial?.status).toBe(403);
   });

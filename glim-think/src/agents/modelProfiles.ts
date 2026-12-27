@@ -81,7 +81,9 @@ export interface ModelSelection {
 /** Synchronous Think getModel selection; async turns additionally check evals. */
 export function getInteractiveDeepSelection(env: Env): ModelSelection {
   const preferred = preferredDeepProvider(env);
-  if (piMode(env) && !preferred) throw new Error("Pi profile or service credential unavailable");
+  if (piMode(env) && !preferred) {
+    return { provider: "pi", modelId: resolveModelId(env, "pi"), reason: "pi-configuration-incomplete" };
+  }
   const provider = preferred ?? DEEP_PROVIDERS.find((p) => configuredProvider(env, p)) ?? "workers-ai";
   return {
     provider,
@@ -122,7 +124,7 @@ export function getModelCatalog(env: Env) {
       profile("fast", "Configured fast model", "fast", "workers-ai", resolveModelId(env, "workers-ai"), MODEL_DEFAULTS["workers-ai"], SOURCES["workers-ai"]),
       profile("workers-flash", "GLM 5.3 Flash · fast", "fast", "workers-ai", WORKERS_FAST_PROFILE, WORKERS_FAST_PROFILE, "https://developers.cloudflare.com/workers-ai/models/glm-5.3-flash/"),
       profile("workers-deep", "Kimi K2.6 · deep", "deep", "workers-ai", env.WORKERS_AI_DEEP_MODEL?.trim() || WORKERS_DEEP_PROFILE, WORKERS_DEEP_PROFILE, "https://developers.cloudflare.com/workers-ai/models/kimi-k2.6/"),
-      ...DEEP_PROVIDERS.filter(p => piMode(env) ? p === "pi" : p !== "pi").map((p) => profile(p, p, "deep", p, resolveModelId(env, p), p === "pi" ? resolveModelId(env, p) : MODEL_DEFAULTS[p], SOURCES[p])),
+      ...DEEP_PROVIDERS.filter(p => piMode(env) ? p === "pi" : p !== "pi").map((p) => profile(p, p === "pi" ? "Pi · shared primary" : p, "deep", p, resolveModelId(env, p), p === "pi" ? resolveModelId(env, p) : MODEL_DEFAULTS[p], SOURCES[p])),
       profile("clef", "Clef Flash · decisions only", "decision", "workers-ai", CLEF_DECISION_MODEL, CLEF_DECISION_MODEL, "https://developers.cloudflare.com/workers-ai/models/clef-flash/"),
     ],
   };

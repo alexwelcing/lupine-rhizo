@@ -116,7 +116,7 @@ type ModelScores = Record<string, { score: number; n: number }>;
  * never gets a score, so it never gets picked. Legacy rows without a
  * window are treated as per_run.
  */
-async function selectScorecard(
+export async function getModelQualitySnapshot(
   env: Env,
 ): Promise<{ scores: ModelScores; provenance: ScorecardProvenance } | null> {
   const { results } = await env.LEDGER.prepare(
@@ -187,7 +187,7 @@ export async function getModelQualityTrend(
   env: Env,
 ): Promise<Record<string, { score: number; n: number }>> {
   try {
-    const sel = await selectScorecard(env);
+    const sel = await getModelQualitySnapshot(env);
     return sel?.scores ?? {};
   } catch {
     return {};
@@ -199,7 +199,7 @@ export async function getModelQualityProvenance(
   env: Env,
 ): Promise<ScorecardProvenance> {
   try {
-    const sel = await selectScorecard(env);
+    const sel = await getModelQualitySnapshot(env);
     return sel ? sel.provenance : "none";
   } catch {
     return "none";
