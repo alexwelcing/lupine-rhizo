@@ -171,7 +171,9 @@ def finer_grid(record, path):
     if not path.is_file():
         return record
     pair = json.loads(path.read_text())
-    return dict(record, energy=pair["own"]["energy"], rival=dict(record["rival"], energy=pair["rival"]["energy"]), on_grid=True)
+    moved = {k: pair[k]["energy"] - pair[k]["before"] for k in ("own", "rival")}
+    return dict(record, energy=pair["own"]["energy"], rival=dict(record["rival"], energy=pair["rival"]["energy"]), on_grid=True,
+                grid_error=1000 * abs(moved["rival"] / len(record["rival"]["symbols"]) - moved["own"] / len(record["symbols"])))
 
 
 def reference(prop, material, needs, dft, lit, cohort):
@@ -271,6 +273,8 @@ def reference(prop, material, needs, dft, lit, cohort):
         elif xc == "r2SCAN" and mesh_shift:
             # Mesh error comes from the shape of the Fermi surface, which the two functionals nearly share.
             spread = {k: mesh_shift.get(k, np.nan) * abs(v) for k, v in value.items()}
+        if spread is not None and "grid_error" in best:  # what the finer real-space grid changed bounds what a still finer one would
+            spread = {k: float(np.hypot(v, best["grid_error"])) for k, v in spread.items()}
         second = dft / f"{material}-{STATE.get(material, 'none')}-second-{xc}-coarse.json"
         if needs == "cell" and spread is not None and second.is_file():
             # The same calculation with another family of pseudopotentials.
@@ -307,8 +311,8 @@ def reference(prop, material, needs, dft, lit, cohort):
             reasons.insert(0, f"the crystal rests {abs(off):.0%} too {'large' if off > 0 else 'small'} against published {xc.replace('r2', 'r²')} work, so its potential is not good enough here")
         elif not sizes and len(theirs := [v / mine - 1 for v in cohort.get((material, xc), [])]) > 2:
             # Nothing published to hold the size against. The networks were trained on another code's runs of this functional:
-            # one can be wrong, but all of them wrong to the same side by more than 2% points at our potential.
-            if min(theirs) > 0.02 or max(theirs) < -0.02:
+            # one can be wrong, but all of them wrong to the same side, typically by more than 2%, points at our potential.
+            if (min(theirs) > 0 or max(theirs) < 0) and abs(np.median(theirs)) > 0.02:
                 ok = False
                 low, high = sorted((abs(min(theirs)), abs(max(theirs))))
                 reasons.insert(0, f"all {len(theirs)} models trained on {xc.replace('r2', 'r²')} rest {low:.1%} to {high:.1%} "

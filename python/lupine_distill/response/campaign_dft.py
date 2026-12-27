@@ -70,6 +70,7 @@ def energies(job, home, out, cores):
         old = json.loads((out / file).read_text())
         atoms, _ = _from_record(crystal(job["material"], state, "rival" if shape == "rival" else "primitive"), old)
         c = old["config"]
+        c = dict(c, **{k: s[k] for k in ("pseudo", "ecut") if k in s})
         surf = EspressoSurface(home, out / "points", cores, xc=c["xc"], pseudo=c["pseudo"], ecut=c["ecut"], grid=c["grid"],
                                degauss=c["degauss"], fft=real_space_grid(atoms, c["ecut"], s["finer"]), procs=s.get("procs", 4))
         p = surf.one(atoms)
