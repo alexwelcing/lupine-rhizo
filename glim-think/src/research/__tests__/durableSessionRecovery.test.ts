@@ -9,6 +9,7 @@ vi.mock("cloudflare:workers", () => ({
 
 import { checkAccess, isGatedRoute } from "../../middleware/access";
 import {
+  exportDurableExperimentBundle,
   handleDurableSessionRoute,
   registerDurableExperimentRun,
   rebuildDurableExperimentView,
@@ -1504,6 +1505,30 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(submitB.status).toBe(200);
     expect(submitB.json.run_status).toBe("completed");
 
+    const runId = "partner-pilot-01";
+    const inspected = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01", "GET", undefined, { operatorId: "partner-lab-1" },
+    );
+    expect(inspected.status).toBe(200);
+    const { input_r2_key: inputKey, spec_json } = inspected.json.run as { input_r2_key: string; spec_json: string };
+    for (const part of inspected.json.parts as object[]) {
+      expect(part).not.toHaveProperty("attempt_count");
+      expect(part).not.toHaveProperty("input_sha256");
+      expect(part).not.toHaveProperty("bytes");
+    }
+
+    const get = vi.mocked(harness.r2.bucket.get);
+    get.mockClear();
+    harness.d1.resetQueryLog();
+    const bundle = await exportDurableExperimentBundle(harness.env, runId);
+    expect(bundle.run.verified_input_base64).toBe(bytesToBase64(manifestBytes));
+    expect(bundle.parts.map(p => [p.part_id, p.attempt_count, p.start_row])).toEqual([
+      ["A", 1, 0], ["B", 1, 2],
+    ]);
+    expect(harness.d1.readQueries()).toHaveLength(4);
+    expect(get).toHaveBeenCalledTimes(3); // manifest and two accepted summaries
+    expect(get.mock.calls.filter(([key]) => key === inputKey)).toHaveLength(1);
+
     const exported = await harness.callRoute(
       "/research/durable-runs/partner-pilot-01/export",
       "GET",
@@ -1515,6 +1540,26 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(exported.json.outside_mlip_release_gate).toBe(false);
     expect((exported.json.run as Record<string, unknown>).can_claim_success).toBe(true);
     expect(JSON.stringify(exported.json)).not.toContain("partner-lab-1");
+    expect(exported.json).toEqual(bundle);
+
+    // Corrupt input must be rechecked on each request and never embedded.
+    await harness.r2.bucket.put(inputKey, "corrupt");
+    const bad = await exportDurableExperimentBundle(harness.env, runId);
+    expect(bad.run.verified_input_base64).toBeNull();
+    expect(bad.run.can_claim_success).toBe(false);
+    expect(bad.parts.every(p => !p.verified && p.verified_bytes_base64 === null)).toBe(true);
+    harness.r2.objects.delete(inputKey);
+    const missing = await exportDurableExperimentBundle(harness.env, runId);
+    expect(missing).toEqual(bad);
+
+    // A verified manifest above the 1 MiB limit stays out of the bundle.
+    const large = new TextEncoder().encode(JSON.stringify(cleanManifest).padEnd(1_048_577));
+    await registerDurableExperimentRun(harness.env, {
+      run_id: "large-manifest", owner_id: "partner-lab-1", max_concurrent_claims: 1, input_bytes: large,
+      spec: { ...JSON.parse(spec_json), input_sha256: await sha256HexBytes(large) },
+    }, harness.clock.now);
+    const largeBundle = await exportDurableExperimentBundle(harness.env, "large-manifest");
+    expect(largeBundle.run.verified_input_base64).toBeNull();
   });
 
   it("enforces strict multi-tenant isolation, scoped lptenant_ tokens, grant revocation, and cryptographic bundle restore", async () => {

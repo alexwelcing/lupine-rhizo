@@ -4486,6 +4486,15 @@ export async function rebuildDurableExperimentView(
   env: Pick<Env, "LEDGER" | "ARTIFACTS">,
   runId: string,
 ): Promise<RebuiltDurableExperimentView> {
+  return (await rebuildDurableSnapshot(env, runId)).view;
+}
+
+// Export needs the same rows and verified input used to rebuild the view.
+// Keep them private so the inspection response never gains raw part fields.
+async function rebuildDurableSnapshot(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  runId: string,
+) {
   await ensureDurableSessionSchema(env);
   const run = await env.LEDGER.prepare(
     `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
@@ -4660,7 +4669,7 @@ export async function rebuildDurableExperimentView(
     }
   }
 
-  return {
+  const view: RebuiltDurableExperimentView = {
     run,
     is_complete_and_verified: allVerified,
     can_claim_success: canClaimSuccess,
@@ -4672,6 +4681,7 @@ export async function rebuildDurableExperimentView(
     combined_byte_length: combinedByteLength,
     combined_sha256: combinedSha256,
   };
+  return { view, parts, pinnedInputBytes };
 }
 
 export interface ExportedDurableDeviceProvenance {
@@ -4804,12 +4814,9 @@ export async function exportDurableExperimentBundle(
   env: Pick<Env, "LEDGER" | "ARTIFACTS">,
   runId: string,
 ): Promise<OfflineDurableRunExportBundle> {
-  const view = await rebuildDurableExperimentView(env, runId);
-  const rawPartsRows = await env.LEDGER.prepare(
-    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
-  ).bind(runId).all<DurablePartRecord>();
+  const { view, parts, pinnedInputBytes } = await rebuildDurableSnapshot(env, runId);
   const rawPartMap = new Map<string, DurablePartRecord>();
-  for (const row of rawPartsRows.results ?? []) {
+  for (const row of parts) {
     rawPartMap.set(row.part_id, row);
   }
   const parsedSpec = JSON.parse(view.run.spec_json) as Partial<DurableExperimentSpecInput>;
@@ -4822,16 +4829,17 @@ export async function exportDurableExperimentBundle(
   const outsideMlipReleaseGate =
     allowlisted?.outside_mlip_release_gate ?? (category === "pipeline_check");
 
+  // Other tasks do not need the input during rebuild. Also retry if it was
+  // missing or failed verification, without changing the part verdicts.
+  const inputObj = pinnedInputBytes ? null : await env.ARTIFACTS.get(view.run.input_r2_key);
+  const inputBytes = pinnedInputBytes ?? (inputObj && new Uint8Array(await inputObj.arrayBuffer()));
   let verifiedInputBase64: string | null = null;
-  const inputObj = await env.ARTIFACTS.get(view.run.input_r2_key);
-  if (inputObj) {
-    const inputBytes = new Uint8Array(await inputObj.arrayBuffer());
-    if (
-      inputBytes.byteLength <= 1_048_576 &&
-      (await sha256HexBytes(inputBytes)) === view.run.input_sha256
-    ) {
-      verifiedInputBase64 = bytesToBase64(inputBytes);
-    }
+  if (
+    inputBytes &&
+    inputBytes.byteLength <= 1_048_576 &&
+    (pinnedInputBytes !== null || (await sha256HexBytes(inputBytes)) === view.run.input_sha256)
+  ) {
+    verifiedInputBase64 = bytesToBase64(inputBytes);
   }
 
   return {
