@@ -18,6 +18,7 @@ import { buildMlipCellRunPayload, distillProfileForVariant } from "../queue";
 import { buildMlip5x5x3PhoenixPacket, MLIP_PHOENIX_EVALUATOR_SPECS } from "../mlipPhoenix";
 import { evaluateMlipStateHypotheses } from "../mlipStateHypotheses";
 import { buildStubEnv, stubLedger } from "../../testing/envStub";
+import { createSqliteD1 } from "../../testing/sqliteD1";
 
 function campaignCell(
   variantId: string,
@@ -51,6 +52,46 @@ function campaignCell(
 }
 
 describe("mlipCampaign", () => {
+  it.each(["accuracy", "full"] as const)("reads only sibling variants for a changed %s cell", async (scope) => {
+    const ledger = createSqliteD1();
+    try {
+      const env = buildStubEnv({ LEDGER: ledger.db });
+      for (const id of ["a", "b"]) {
+        await createMlipCampaign(env, { campaign_id: id, hypothesis_id: "h", variant_scope: scope });
+      }
+      ledger.exec(`
+        UPDATE mlip_campaign_cells SET updated_at = '2025', status = 'completed',
+          accuracy_score = 0.7, speed_score = 5 WHERE campaign_id = 'a';
+        UPDATE mlip_campaign_cells SET cell_id = 'opaque', status = 'queued'
+          WHERE cell_id = 'a:baseline:forces:chgnet';
+      `);
+      async function beat(cell_id: string, status: string, stamp: string) {
+        ledger.resetQueryLog();
+        await recordMlipCampaignBeat(env, {
+          campaign_id: "a", cell_id, status, accuracy_score: 0.5,
+        }, stamp);
+        return ledger.readQueries();
+      }
+      const verdict = () => ledger.raw.prepare(
+        "SELECT triplet_id, verdict FROM mlip_campaign_triplet_evals",
+      ).all();
+      expect(await beat("missing", "completed", "2026-01-01")).toHaveLength(0);
+      await beat("opaque", "running", "2026-01-01");
+      expect(verdict()).toEqual([]);
+      const reads = await beat("opaque", "completed", "2026-01-02");
+      expect(reads).toHaveLength(2);
+      const siblings = ledger.raw.prepare(reads[1].sql).all(...reads[1].bindings.map(String));
+      expect(siblings).toHaveLength(scope === "accuracy" ? 2 : 3);
+      for (const row of siblings) {
+        expect(row).toMatchObject({ campaign_id: "a", row_id: "forces", mlip_id: "chgnet" });
+      }
+      expect(verdict()).toEqual([{ triplet_id: "a:forces:chgnet", verdict: scope === "accuracy" ? "win" : "mixed" }]);
+      expect(await beat("opaque", "completed", "2026-01-02")).toHaveLength(0);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("builds the fixed 5x5x3 campaign cells", () => {
     const cells = buildMlipCampaignCells(
       "campaign-a",
