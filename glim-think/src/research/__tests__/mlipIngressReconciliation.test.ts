@@ -11,6 +11,7 @@ import {
   type MlipBaselineRunRecord,
 } from "../mlipBaselineGrid";
 import {
+  createMlipCampaign,
   ensureMlipCampaignSchema,
   recordMlipCampaignBeat,
   type MlipCampaignCell,
@@ -258,6 +259,29 @@ describe("MLIP beat ingress reconciliation", () => {
     expect(parent).toMatchObject({ status: "completed", profile: "lab-gcp-gpu", fixture_id: "canonical-structures-v2" });
     expect(parent.workflow_instance_id).toBe("workflow-1");
     expect(parent.finished_at).toBe("2026-07-13T10:02:00.000Z");
+  });
+
+  it("acknowledges a Z1 completion and its replay without a comparison verdict", async () => {
+    const id = "z1-barrier";
+    await createMlipCampaign(env, {
+      campaign_id: id, hypothesis_id: "h", workflow_profile: "z1_barrier", variant_scope: "baseline",
+      rows: [{ id: "barrier", label: "Migration barrier MAE" }],
+      mlips: [{ id: "chgnet", label: "CHGNet" }],
+    });
+    const ts = Math.floor(Date.now() / 1000) + 1;
+    const metrics = cellMetrics(id, "barrier", "chgnet", "completed", 0.81);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await postBeat(id, ts, metrics);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, beat_id: id });
+    }
+    expect(db.prepare("SELECT beat_id FROM lab_beats WHERE beat_id = ?").all(id)).toHaveLength(1);
+    expect(db.prepare("SELECT status FROM mlip_campaigns WHERE campaign_id = ?").get(id))
+      .toEqual({ status: "completed" });
+    expect(db.prepare("SELECT status, accuracy_score FROM mlip_campaign_cells WHERE campaign_id = ?").all(id))
+      .toEqual([{ status: "completed", accuracy_score: 0.81 }]);
+    expect(db.prepare("SELECT verdict FROM mlip_campaign_triplet_evals WHERE campaign_id = ?").all(id))
+      .toEqual([]);
   });
 
   it("rolls campaign parents up from terminal cells and rejects stale metric retries", async () => {
