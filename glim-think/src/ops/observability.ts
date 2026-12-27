@@ -354,8 +354,26 @@ export interface HealthSnapshot {
   recent_errors: Array<{ source: string; message: string; occurred_at: string }>;
 }
 
-export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
-  await ensureSchema(env);
+type HealthCounts = Pick<HealthSnapshot,
+  "records" | "hypotheses" | "claims" | "pending_experiments" | "pending_critiques"
+>;
+
+async function readHealthCounts(env: Env): Promise<HealthCounts> {
+  const recordsSql = "SELECT COUNT(*) AS n FROM records";
+  const hypothesesSql = "SELECT COUNT(*) AS n FROM hypotheses";
+  const claimsSql = "SELECT COUNT(*) AS n FROM claims";
+  const experimentsSql = "SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'";
+  const critiquesSql = "SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'";
+  try {
+    const counts = await env.LEDGER.prepare(
+      `SELECT (${recordsSql}) AS records, (${hypothesesSql}) AS hypotheses, (${claimsSql}) AS claims,
+              (${experimentsSql}) AS pending_experiments, (${critiquesSql}) AS pending_critiques`,
+    ).first<HealthCounts>();
+    if (counts) return counts;
+  } catch {
+    // Recover each count independently when a table is unavailable.
+  }
+
   const safeCount = async (sql: string): Promise<number | null> => {
     try {
       const row = await env.LEDGER.prepare(sql).first<{ n: number }>();
@@ -365,14 +383,16 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
     }
   };
 
-  const [records, hypotheses, claims, pendingExperiments, pendingCritiques] =
-    await Promise.all([
-      safeCount("SELECT COUNT(*) AS n FROM records"),
-      safeCount("SELECT COUNT(*) AS n FROM hypotheses"),
-      safeCount("SELECT COUNT(*) AS n FROM claims"),
-      safeCount("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'"),
-      safeCount("SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'"),
-    ]);
+  const [records, hypotheses, claims, pending_experiments, pending_critiques] = await Promise.all([
+    safeCount(recordsSql), safeCount(hypothesesSql), safeCount(claimsSql),
+    safeCount(experimentsSql), safeCount(critiquesSql),
+  ]);
+  return { records, hypotheses, claims, pending_experiments, pending_critiques };
+}
+
+export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
+  await ensureSchema(env);
+  const counts = await readHealthCounts(env);
 
   const cronLatest = await env.LEDGER.prepare(
     `SELECT cron_name,
@@ -414,11 +434,7 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
     .catch(() => ({ results: [] as never[] }));
 
   return {
-    records,
-    hypotheses,
-    claims,
-    pending_experiments: pendingExperiments,
-    pending_critiques: pendingCritiques,
+    ...counts,
     cron_runs: cronLatest.results ?? [],
     last_smoketest: lastSmoke ?? null,
     recent_errors: recentErrors.results ?? [],
