@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createSqliteD1 } from "../../testing/sqliteD1";
 import { Manifold } from "../manifold";
 import { buildObservedManifoldMatrix, type ManifoldRecord } from "../../research/observedManifoldMatrix";
 
@@ -83,6 +84,58 @@ describe("observed manifold matrix in the actual consumer", () => {
     expect(saved.claimData).toMatchObject({ evidence_record_count: 8, descriptive_only: true });
     expect(saved.evidenceIds).toHaveLength(8);
     expect(saved.evidenceIds.some(id => id.includes("missing"))).toBe(false);
+  });
+
+  it("uses an element index without reordering duplicate evidence or admitting outliers", async () => {
+    const ledger = createSqliteD1();
+    try {
+      ledger.exec(`CREATE TABLE records (
+        record_id TEXT PRIMARY KEY, element TEXT, potential_id TEXT, potential_label TEXT,
+        property TEXT, reference REAL, predicted REAL, unit TEXT, pair_style TEXT, timestamp TEXT
+      )`);
+      const insert = ledger.raw.prepare("INSERT INTO records VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)");
+      const rows = [
+        ...complete,
+        { ...complete[0], record_id: "repeat", pair_style: "alternate" },
+        { ...complete[0], record_id: "outlier", predicted: 9999 },
+        ...recordsFor("e", 0.1, 0.2, "Fe"),
+      ];
+      for (const r of rows) {
+        insert.run(r.record_id, r.element, r.potential_label, r.property, r.reference,
+          r.predicted, r.unit, r.pair_style, r.timestamp);
+      }
+      const agent = agentFor([]);
+      const queryLedger = vi.fn(async (sql: string, ...args: string[]) => ledger.raw.prepare(sql).all(...args));
+      Object.assign(agent, { queryLedger });
+      const evidence = complete.map(r => `record:${r.record_id}`);
+      evidence.splice(1, 0, "record:repeat");
+      for (const index of [
+        "",
+        "CREATE INDEX idx_records_el_ps ON records(element, pair_style)",
+        "CREATE INDEX idx_records_element ON records(element)",
+      ]) {
+        if (index) ledger.exec(index);
+        const result = await agent.runAnalysis({ element: "Cu", force: true });
+        expect(result).toMatchObject({
+          ok: true, pr: 2, matrix: { input_record_count: 9, complete_row_count: 4, duplicate_record_count: 1 },
+        });
+        expect(persist.mock.calls.at(-1)?.[1]).toMatchObject({ evidenceIds: evidence });
+        const [sql, ...args] = queryLedger.mock.calls.at(-1)!;
+        const plan = ledger.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args);
+        if (index) expect(plan.some(row => String(row.detail).includes("SEARCH records"))).toBe(true);
+      }
+      await expect(agent.runAnalysis({ element: "all", force: true })).resolves.toMatchObject({
+        matrix: { input_record_count: 11 },
+      });
+      await expect(agent.runAnalysis({ element: "Cu", family: "fixture", force: true })).resolves.toMatchObject({
+        matrix: { input_record_count: 8 },
+      });
+      await expect(agent.runAnalysis({ element: "all", family: "fixture", force: true })).resolves.toMatchObject({
+        matrix: { input_record_count: 10 },
+      });
+    } finally {
+      ledger.close();
+    }
   });
 
   it("preserves identical repetitions without creating samples and excludes conflicting cells", () => {
