@@ -1278,7 +1278,8 @@ export async function finalizeMlipBaselineRun(
       : state.summary.cells_completed === state.summary.cells_total
         ? "completed"
         : "partial";
-  const report = await writeMlipBaselineReportArtifacts(env, runId);
+  // Report and evaluate the same cells even if another result arrives mid-finalization.
+  const report = await writeMlipBaselineReportFromState(env, state);
   await env.LEDGER.prepare(
     `UPDATE mlip_baseline_runs
        SET status = ?2, report_r2_key = ?3, finished_at = ?4, updated_at = ?4
@@ -1306,6 +1307,11 @@ export async function writeMlipBaselineReportArtifacts(
 ): Promise<{ report_r2_key: string; json_r2_key: string }> {
   const state = await getMlipBaselineRun(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
+  return writeMlipBaselineReportFromState(env, state);
+}
+
+async function writeMlipBaselineReportFromState(env: Env, state: MlipBaselineState) {
+  const runId = state.run.run_id;
   const reportKey = `reports/mlip-baseline-grid/${runId}/report.html`;
   const jsonKey = `reports/mlip-baseline-grid/${runId}/report.json`;
   await env.ARTIFACTS.put(reportKey, renderMlipBaselineReportHtml(state), {

@@ -15,9 +15,11 @@ import {
   buildMlipBaselineGrid,
   ensureMlipBaselineSchema,
   estimateMlipBaselineCost,
+  finalizeMlipBaselineRun,
   getMlipBaselineRun,
   MLIP_BASELINE_WORKFLOW_ID,
   recordMlipBaselineBeat,
+  writeMlipBaselineReportArtifacts,
   type MlipBaselineCellRecord,
   type MlipBaselineRunRecord,
 } from "../mlipBaselineGrid";
@@ -711,6 +713,36 @@ async function buildInitializedSqliteBaselineFixture(options: SqliteBaselineFixt
     assertZeroMutationsAndCalls,
   };
 }
+
+describe("MLIP baseline report reads", () => {
+  it.each(["completed", "partial"])("finalizes a %s grid with one state read", async (status) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+    const runId = "baseline-run";
+    const cells = buildMlipBaselineGrid(runId, run().manifest_url, "lab-gcp-gpu")
+      .map((entry, i) => cell({ ...entry, status: status === "partial" && i === 0 ? "failed" : "completed" }));
+    const { d1, env, r2 } = await buildInitializedSqliteBaselineFixture({ cells });
+    const keys = await writeMlipBaselineReportArtifacts(env, runId);
+    const artifacts = () => [keys.report_r2_key, keys.json_r2_key].map(key => r2.objects.get(key)?.etag);
+    const expected = artifacts();
+    expect(d1.readQueries()).toHaveLength(2);
+
+    d1.resetQueryLog();
+    r2.resetCallLog();
+    const result = await finalizeMlipBaselineRun(env, runId);
+    expect(result).toEqual({ status, report_r2_key: keys.report_r2_key });
+    expect(r2.puts.map(put => put.key)).toEqual([keys.report_r2_key, keys.json_r2_key]);
+    expect(artifacts()).toEqual(expected);
+    expect(d1.readQueries()).toHaveLength(2);
+  });
+
+  it("rejects missing runs before writing any artifacts", async () => {
+    const { env, r2 } = await buildInitializedSqliteBaselineFixture();
+    await expect(finalizeMlipBaselineRun(env, "missing")).rejects.toThrow("not found");
+    await expect(writeMlipBaselineReportArtifacts(env, "missing")).rejects.toThrow("not found");
+    expect(r2.puts).toEqual([]);
+  });
+});
 
 describe("mlip baseline read-only preview invariants", () => {
   it("case 1: campaign preview with two eligible cells and capacity one matches real selection with zero mutations", async () => {
