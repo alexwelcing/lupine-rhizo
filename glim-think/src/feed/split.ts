@@ -86,35 +86,33 @@ function withinWindow(iso: string | null | undefined): boolean {
 async function buildSwarmStatus(env: Env): Promise<Record<string, SwarmAgentState>> {
   const fallback = new Date().toISOString();
 
-  const lastOrchestrator = await env.LEDGER
-    .prepare(
+  const statements = [
+    env.LEDGER.prepare(
       `SELECT started_at, outcome FROM cron_runs
         WHERE cron_name = 'research-orchestrator'
         ORDER BY started_at DESC LIMIT 1`,
-    )
-    .first<{ started_at: string; outcome: string }>()
-    .catch(() => null);
-
-  const lastTheoristClaim = await env.LEDGER
-    .prepare(
-      `SELECT created_at, claim_data FROM claims
+    ),
+    env.LEDGER.prepare(
+      `SELECT created_at FROM claims
         WHERE agent_id = 'theorist+minimax-m2.7'
         ORDER BY created_at DESC LIMIT 1`,
-    )
-    .first<{ created_at: string; claim_data: string }>()
-    .catch(() => null);
-
-  const lastRecord = await env.LEDGER
-    .prepare(
-      `SELECT timestamp, element FROM records ORDER BY timestamp DESC LIMIT 1`,
-    )
-    .first<{ timestamp: string; element: string }>()
-    .catch(() => null);
-
-  const pendingCountRow = await env.LEDGER
-    .prepare("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'")
-    .first<{ n: number }>()
-    .catch(() => null);
+    ),
+    env.LEDGER.prepare("SELECT timestamp, element FROM records ORDER BY timestamp DESC LIMIT 1"),
+    env.LEDGER.prepare("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'"),
+  ];
+  type SwarmRow = {
+    started_at?: string; outcome?: string; created_at?: string;
+    timestamp?: string; element?: string; n?: number;
+  };
+  let rows: (SwarmRow | null)[];
+  try {
+    const batch = await env.LEDGER.batch<SwarmRow>(statements);
+    rows = batch.map(result => result.results[0] ?? null);
+  } catch {
+    // D1 rejects the entire batch if one table is missing on a fresh ledger.
+    rows = await Promise.all(statements.map(stmt => stmt.first<SwarmRow>().catch(() => null)));
+  }
+  const [lastOrchestrator, lastTheoristClaim, lastRecord, pendingCountRow] = rows;
   const pending = pendingCountRow?.n ?? 0;
 
   const orchestratorActive = withinWindow(lastOrchestrator?.started_at ?? null);
