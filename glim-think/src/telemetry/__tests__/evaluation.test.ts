@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { completedHour } from "../../../evals/evidence";
 import { profileFingerprint } from "../../../evals/piProfile";
-import { evaluationRow, readEvaluationWindow } from "../evaluation";
+import { evaluationRow, readEvaluationWindow, type EvaluationSpan } from "../evaluationWindow";
 import type { Env } from "../../types";
 
 function span(name = "ai.generateText", agent = "agent.Orchestrator", output = "answer") {
@@ -10,7 +9,7 @@ function span(name = "ai.generateText", agent = "agent.Orchestrator", output = "
     spanContext: () => ({ traceId: "trace", spanId: "span" }), attributes: {
       "ai.model.id": "model", "ai.telemetry.functionId": agent, "ai.prompt": "input", "ai.response.text": output,
       "http.request.header.authorization": "forbidden", "ai.response.reasoning": "forbidden",
-    } } as unknown as ReadableSpan;
+    } } as EvaluationSpan;
 }
 
 describe("private evaluation capture", () => {

@@ -33,7 +33,8 @@ import { CLAIM_CONFIDENCE_SQL, latestHypothesisTest, publicHypothesis } from "./
 import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
 import { Orchestrator as OrchestratorDO } from "./agents/orchestrator";
-import { evaluationConfig, readEvaluationWindow } from "./telemetry/evaluation";
+import { evaluationConfig } from "./telemetry/evaluation";
+import { readEvaluationWindow } from "./telemetry/evaluationWindow";
 import { Manifold as ManifoldDO } from "./agents/manifold";
 import { analyzeRunCausal } from "./research/runCausal";
 import { analyzeRunManifold } from "./research/runManifold";
