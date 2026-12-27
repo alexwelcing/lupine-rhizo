@@ -283,19 +283,24 @@ function validateAxis<T extends MlipAxisItem>(
   });
 }
 
-export function campaignVariantIds(campaign: Pick<MlipCampaignRecord, "variants_json">): string[] {
+function parseCampaignVariants(campaign: Pick<MlipCampaignRecord, "variants_json">) {
   try {
     const parsed = JSON.parse(campaign.variants_json) as unknown;
     if (Array.isArray(parsed)) {
       const ids = parsed
         .map((item) => item && typeof item === "object" && "id" in item ? String((item as { id?: unknown }).id) : "")
         .filter((id) => id.trim());
-      if (ids.length) return ids;
+      // Filtering missing or blank IDs must not turn a malformed list into a baseline-only campaign.
+      if (ids.length) return { ids, baselineOnly: parsed.length === 1 && parsed[0]?.id === "baseline" };
     }
   } catch {
     // Fall back to the canonical full triplet below.
   }
-  return DEFAULT_CAMPAIGN_VARIANTS.map((variant) => variant.id);
+  return { ids: DEFAULT_CAMPAIGN_VARIANTS.map((variant) => variant.id), baselineOnly: false };
+}
+
+export function campaignVariantIds(campaign: Pick<MlipCampaignRecord, "variants_json">): string[] {
+  return parseCampaignVariants(campaign).ids;
 }
 
 export function renderFixtureUrl(
@@ -1064,6 +1069,9 @@ async function evaluateCompletedTripletForCell(
     `SELECT * FROM mlip_campaigns WHERE campaign_id = ?1`,
   ).bind(campaignId).first<MlipCampaignRecord>();
   if (!campaign) return;
+  const variants = parseCampaignVariants(campaign);
+  // Baseline-only campaigns such as Z1 have no Distill result to compare.
+  if (variants.baselineOnly) return;
   const cells = await env.LEDGER.prepare(
     `SELECT sibling.* FROM mlip_campaign_cells AS target
        JOIN mlip_campaign_cells AS sibling
@@ -1073,7 +1081,7 @@ async function evaluateCompletedTripletForCell(
       WHERE target.campaign_id = ?1 AND target.cell_id = ?2
       ORDER BY sibling.variant_id, sibling.row_id, sibling.mlip_id`,
   ).bind(campaignId, cellId).all<MlipCampaignCell>();
-  const [triplet] = groupMlipCampaignTriplets(cells.results, campaignVariantIds(campaign));
+  const [triplet] = groupMlipCampaignTriplets(cells.results, variants.ids);
   if (!triplet || triplet.status !== "completed") return;
   await traceMlipTripletEvaluation(env, campaign, triplet, source);
 }

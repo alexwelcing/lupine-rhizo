@@ -52,6 +52,30 @@ function campaignCell(
 }
 
 describe("mlipCampaign", () => {
+  it.each([
+    { variants: '[{"id":"baseline"}]', reads: 1 },
+    { variants: '[{"id":"distill_accuracy"}]', reads: 2 },
+    { variants: '[{"id":"baseline"},{}]', reads: 2 },
+    { variants: '[{"id":"baseline"},{"id":" "}]', reads: 2 },
+    { variants: '[{"id":["baseline"]}]', reads: 2 },
+    { variants: "invalid", reads: 2 },
+  ])("skips the sibling read only for a single baseline in $variants", async ({ variants, reads }) => {
+    const ledger = createSqliteD1();
+    try {
+      const env = buildStubEnv({ LEDGER: ledger.db });
+      await createMlipCampaign(env, { campaign_id: "a", hypothesis_id: "h", variant_scope: "baseline" });
+      ledger.raw.prepare("UPDATE mlip_campaigns SET variants_json = ?").run(variants);
+      ledger.exec("UPDATE mlip_campaign_cells SET updated_at = '2025'");
+      ledger.resetQueryLog();
+      await recordMlipCampaignBeat(env, {
+        campaign_id: "a", cell_id: "a:baseline:forces:chgnet", status: "running",
+      }, "2026-01-01");
+      expect(ledger.readQueries()).toHaveLength(reads);
+    } finally {
+      ledger.close();
+    }
+  });
+
   it.each(["accuracy", "full"] as const)("reads only sibling variants for a changed %s cell", async (scope) => {
     const ledger = createSqliteD1();
     try {
