@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_ACCURACY_ROWS,
   DEFAULT_CAMPAIGN_VARIANTS,
@@ -640,6 +640,42 @@ describe("mlipCampaign", () => {
     expect(next).toHaveLength(1);
     expect(next[0].row_id).toBe("forces");
     expect(next[0].status).toBe("queued");
+  });
+
+  it("batches ordered cells and evaluations only after finding the campaign", async () => {
+    const ledger = createSqliteD1();
+    try {
+      const env = buildStubEnv({ LEDGER: ledger.db });
+      await createMlipCampaign(env, { campaign_id: "c", hypothesis_id: "h" });
+      ledger.exec(`
+        INSERT INTO mlip_campaign_triplet_evals
+          (triplet_id, campaign_id, row_id, mlip_id, verdict, score, explanation, metrics_json, updated_at)
+        VALUES ('c:forces:chgnet', 'c', 'forces', 'chgnet', 'win', 1, '', '{}', '2026-01-01'),
+               ('c:forces:mace-mp-0', 'c', 'forces', 'mace-mp-0', 'mixed', 0.5, '', '{}', '2026-01-02');
+      `);
+      const batch = vi.spyOn(ledger.db, "batch");
+      ledger.resetQueryLog();
+      expect(await getMlipCampaign(env, "missing")).toBeNull();
+      expect(ledger.readQueries()).toHaveLength(1);
+      expect(batch).not.toHaveBeenCalled();
+
+      ledger.resetQueryLog();
+      const campaign = await getMlipCampaign(env, "c");
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(batch.mock.calls[0][0]).toHaveLength(2);
+      expect(ledger.readQueries()).toHaveLength(3);
+      expect(ledger.businessWrites()).toEqual([]);
+      const ids = campaign?.cells.map((cell) => cell.cell_id) ?? [];
+      expect(ids).toHaveLength(75);
+      expect(ids).toEqual([...ids].sort());
+      expect(campaign?.evaluations.map((row) => row.verdict)).toEqual(["mixed", "win"]);
+      expect(campaign?.triplets.find((row) => row.triplet_id === "c:forces:chgnet")?.evaluation?.verdict).toBe("win");
+
+      ledger.exec("ALTER TABLE mlip_campaign_triplet_evals RENAME COLUMN updated_at TO old_timestamp");
+      await expect(getMlipCampaign(env, "c")).rejects.toThrow(/no such column: updated_at/);
+    } finally {
+      ledger.close();
+    }
   });
 
   it("returns latest triplet evaluations as first-class campaign state", async () => {

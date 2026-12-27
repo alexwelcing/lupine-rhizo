@@ -676,18 +676,20 @@ export async function getMlipCampaign(
     `SELECT * FROM mlip_campaigns WHERE campaign_id = ?1`,
   ).bind(campaignId).first<MlipCampaignRecord>();
   if (!campaign) return null;
-  const rows = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_campaign_cells
-      WHERE campaign_id = ?1
-      ORDER BY variant_id, row_id, mlip_id`,
-  ).bind(campaignId).all<MlipCampaignCell>();
-  const cells = (rows.results ?? []) as MlipCampaignCell[];
-  const evalRows = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_campaign_triplet_evals
-      WHERE campaign_id = ?1
-      ORDER BY updated_at DESC`,
-  ).bind(campaignId).all<MlipTripletEvaluationRecord>();
-  const evaluations = (evalRows.results ?? []) as MlipTripletEvaluationRecord[];
+  const [rows, evalRows] = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `SELECT * FROM mlip_campaign_cells
+        WHERE campaign_id = ?1
+        ORDER BY variant_id, row_id, mlip_id`,
+    ).bind(campaignId),
+    env.LEDGER.prepare(
+      `SELECT * FROM mlip_campaign_triplet_evals
+        WHERE campaign_id = ?1
+        ORDER BY updated_at DESC`,
+    ).bind(campaignId),
+  ]) as [D1Result<MlipCampaignCell>, D1Result<MlipTripletEvaluationRecord>];
+  const cells = rows.results ?? [];
+  const evaluations = evalRows.results ?? [];
   const evaluationsByTriplet = new Map(evaluations.map((evaluation) => [evaluation.triplet_id, evaluation]));
   const requiredVariants = campaignVariantIds(campaign);
   const triplets = groupMlipCampaignTriplets(cells, requiredVariants).map((triplet) => ({
