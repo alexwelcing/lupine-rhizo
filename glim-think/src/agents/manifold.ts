@@ -334,12 +334,18 @@ Be quantitative. Cite specific numbers.`;
     // (Round B/C false-discovery cause), but legitimate negatives
     // (ΔH_f, stacking-fault energy, B0′) must stay in the matrix.
     const CLEAN = cleanRecordSqlPredicate();
-    const sql = family === "all"
-      ? `SELECT record_id, element, potential_id, potential_label, property, reference, predicted, unit, pair_style, timestamp FROM records WHERE (element = ?1 OR ?1 = 'all') AND ${CLEAN}`
-      : `SELECT record_id, element, potential_id, potential_label, property, reference, predicted, unit, pair_style, timestamp FROM records WHERE (element = ?1 OR ?1 = 'all') AND pair_style = ?2 AND ${CLEAN}`;
-    const records = family === "all"
-      ? await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(sql, opts.element)
-      : await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(sql, opts.element, family);
+    // The wildcard OR forces a scan even for a single element. Preserve the
+    // scan's duplicate evidence order if SQLite uses the element/style index.
+    const singleElement = family === "all" && opts.element !== "all";
+    const elementFilter = singleElement ? "element = ?1" : "(element = ?1 OR ?1 = 'all')";
+    const familyFilter = family === "all" ? "" : " AND pair_style = ?2";
+    const sql = `SELECT record_id, element, potential_id, potential_label, property, reference,
+                        predicted, unit, pair_style, timestamp
+                   FROM records
+                  WHERE ${elementFilter}${familyFilter} AND ${CLEAN}${singleElement ? " ORDER BY rowid" : ""}`;
+    const records = await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(
+      sql, ...(family === "all" ? [opts.element] : [opts.element, family]),
+    );
 
     const observed = buildObservedManifoldMatrix(records);
     if (!observed.ok) return { ok: false, error: observed.error, matrix: observed.selection };
