@@ -55,10 +55,10 @@ export function preferredDeepProvider(env: Env): ModelProviderId | null {
 
 type CritiqueProvider = "anthropic" | "openai";
 
-export function critiqueProvider(env: Env): CritiqueProvider | undefined {
+export function critiqueProviders(env: Env): CritiqueProvider[] {
   const providers: CritiqueProvider[] = env.DEEP_PROVIDER?.trim() === "openai"
     ? ["openai", "anthropic"] : ["anthropic", "openai"];
-  return providers.find(p => configuredProvider(env, p));
+  return providers.filter(p => configuredProvider(env, p));
 }
 
 export interface ModelSelection {

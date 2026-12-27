@@ -90,8 +90,21 @@ describe("weekly critiques", () => {
     expect(artifacts.put).toHaveBeenCalledWith(expect.stringMatching(/^critiques\/c1\/critique-drain-.+\.md$/), "Draft reply", expect.anything());
   });
 
+  it("falls back once and records the provider that actually answered", async () => {
+    synthesize.mockRejectedValueOnce(new Error("private provider payload"));
+    env.OPENAI_MODEL = "gpt-test";
+    await trigger(monday);
+    await trigger(monday);
+    expect(synthesize.mock.calls.map(([call]) => call.provider)).toEqual(["anthropic", "openai"]);
+    expect(row("SELECT * FROM critique_results")).toMatchObject({
+      status: "completed", provider: "openai", model: "gpt-test", response_md: "Draft reply", error: null,
+    });
+    expect(artifacts.put).toHaveBeenCalledTimes(1);
+  });
+
   it("chooses configured OpenAI and propagates partial failure through both status tables", async () => {
     env.DEEP_PROVIDER = "openai";
+    env.ANTHROPIC_API_KEY = undefined;
     db.exec("INSERT INTO critiques (id, source, question, created_at) VALUES ('c2','test','why?','2026-12-27')");
     synthesize.mockResolvedValueOnce({ text: "" });
     await expect(trigger(monday)).rejects.toThrow("orchestrator_empty_response");
@@ -118,6 +131,7 @@ describe("weekly critiques", () => {
     await expect(trigger(monday)).rejects.toThrow("persistence failed");
     expect(row("SELECT * FROM critique_results")).toMatchObject({ provider: null, status: "completed", response_md: "manual" });
     expect(artifacts.delete).toHaveBeenCalledOnce();
+    expect(synthesize).toHaveBeenCalledTimes(1);
   });
 
   it("does not supply an older measurement superseded by an abstention", async () => {
@@ -146,7 +160,8 @@ describe("weekly critiques", () => {
   it("does not expose raw provider errors", async () => {
     synthesize.mockRejectedValue(new Error("private provider payload"));
     await expect(trigger(monday)).rejects.toThrow("synthesis failed");
-    expect(row("SELECT error FROM critique_results")?.error).toBe("anthropic critique synthesis failed");
+    expect(row("SELECT error FROM critique_results")?.error).toBe("openai critique synthesis failed");
+    expect(synthesize).toHaveBeenCalledTimes(2);
     expect(row("SELECT error FROM cron_runs")?.error).not.toContain("private provider");
   });
 });
