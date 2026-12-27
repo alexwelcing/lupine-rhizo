@@ -54,7 +54,7 @@ const DO_CLASSES = [
 const CRONS = [
   { id: "cron:5min", label: "*/5 * * * *  (smoketest + reconciliation)" },
   { id: "cron:hourly", label: "0 * * * *  (lab broadcast)" },
-  { id: "cron:daily-6am", label: "0 6 * * *  (daily GPT Image vignette)" },
+  { id: "cron:daily-6am", label: "0 6 * * *  (daily illustration)" },
   { id: "cron:daily-7am", label: "0 7 * * *  (nightly fleet dispatch)" },
   { id: "cron:weekly-mon-9am", label: "0 9 * * MON  (weekly critique drain)" },
 ];

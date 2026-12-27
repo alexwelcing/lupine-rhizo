@@ -190,7 +190,7 @@ export async function comprehendPaper(
       model,
       prompt,
       maxOutputTokens: 2048,
-      experimental_telemetry: { isEnabled: true, functionId: "research.comprehend-paper" },
+      experimental_telemetry: { isEnabled: true, functionId: "research.comprehend-paper", metadata: { productionSample: true } },
     });
     tokens_spent = extractUsageTokens(result.usage);
     raw = (result.text ?? "").trim();
@@ -436,7 +436,7 @@ export async function reasonOnHypothesis(
       model,
       prompt,
       maxOutputTokens: opts.max_tokens ?? 3000,
-      experimental_telemetry: { isEnabled: true, functionId: "research.reason-on-hypothesis" },
+      experimental_telemetry: { isEnabled: true, functionId: "research.reason-on-hypothesis", metadata: { productionSample: true } },
     });
     tokens_spent = extractUsageTokens(result.usage);
     raw = (result.text ?? "").trim();

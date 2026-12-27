@@ -218,6 +218,7 @@ export interface Env {
   /** Supplied at deploy time, independent of the deployments table. */
   COMMIT_SHA?: string;
   OPENAI_IMAGE_MODEL?: string;
+  DAILY_VIGNETTE_RENDERER?: string;
   HF_API_KEY?: string;
   /** HF Inference Providers model id (router.huggingface.co). Default:
    * meta-llama/Llama-3.1-8B-Instruct. The legacy api-inference endpoint is

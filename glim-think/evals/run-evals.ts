@@ -1,7 +1,7 @@
 /** Evaluate one bounded, private Rhizo window with Pi. Persist aggregate claims only. */
 
 import { openSession } from "./managed.js";
-import { completedHour, measuredModel } from "./evidence.js";
+import { completedHour, measuredModel, productionGeneration, measuredLifecycleStage } from "./evidence.js";
 import { judgeIdentity, judgeModel, classify } from "./piJudge.js";
 import { config } from "dotenv";
 import { persistEvalClaim } from "./scorecards.js";
@@ -9,7 +9,7 @@ config({ path: "../.env" });
 import { COMBO_EVALUATORS } from "./combo-evaluators.js";
 import { THROUGHPUT_EVALUATORS } from "./throughput-evaluators.js";
 import { fetchSpans, type LLMSpan as EvalSpan } from "./spans.js";
-import { classifySpan, extractIO, extractLLMMeta } from "./openinference.js";
+import { extractIO, extractLLMMeta } from "./openinference.js";
 interface SpanAnnotation {
   span_id: string;
   name: string;
@@ -115,28 +115,14 @@ function productionLLMSpans(spans: EvalSpan[]): LLMSpan[] {
   const results: LLMSpan[] = [];
   for (const s of spans) {
     const attrs = s.attributes;
-    if (classifySpan(s.name, attrs) !== "llm") continue;
+    if (!productionGeneration(s.name, attrs)) continue;
     const { input, output } = extractIO(attrs);
     const spanId = s.id;
     if (!input?.trim() || !output?.trim() || !spanId) continue;
     const { model } = extractLLMMeta(attrs);
     if (!model || !measuredModel(model)) continue;
-    // Attribution. The live path is the AI-SDK (`ai.generateText`), which
-    // tags the task via `ai.telemetry.functionId` (e.g. agent.synthesize,
-    // research.comprehend-paper). The legacy gateway path uses
-    // gateway.agent_class. Prefer whichever is present so the model×agent
-    // scorecard populates on the path actually in use.
-    const provider =
-      /^gateway\.([a-z0-9-]+)/i.exec(s.name)?.[1] ??
-      String(attrs["ai.model.provider"] ?? "ai-sdk");
-    const agent = String(
-      attrs["gateway.agent_class"] ??
-      attrs["agent.class"] ??
-      attrs["ai.telemetry.functionId"] ??
-      "unknown",
-    );
-    // Exclude synthetic telemetry probes from production scores.
-    if (agent === "models.health-check" || attrs["ai.telemetry.functionId"] === "models.health-check") continue;
+    const provider = String(attrs["ai.model.provider"] ?? "ai-sdk");
+    const agent = String(attrs["ai.telemetry.functionId"]);
     results.push({
       spanId, input, output,
       model,
@@ -327,10 +313,7 @@ async function runComboEvaluators(comboSpans: EvalSpan[]) {
 async function runThroughputEvaluators(allSpans: EvalSpan[], sample: ReturnType<typeof completedHour>) {
   console.log("[evals] Phase 3: Running scientific-throughput evaluators...");
 
-  const lifecycleSpans = allSpans.filter(s =>
-    s.name.startsWith("hypothesis.") && s.attributes["hypothesis.stage"] &&
-    s.attributes["hypothesis.test_name"] !== "unregistered"
-  );
+  const lifecycleSpans = allSpans.filter(s => measuredLifecycleStage(s.name, s.attributes));
   console.log(`[evals] Found ${lifecycleSpans.length} hypothesis-lifecycle spans`);
 
   const annotations: SpanAnnotation[] = [];

@@ -269,6 +269,30 @@ so these checks need no credentials or paid calls.
   comparable production scorecards within 24 hours. Exit codes are 0 for
   pass, 1 for regression and 2 for inconclusive.
 
+### Recovering research jobs
+
+**Deploy Glim Think Worker** defaults to `deploy`. Its other operations
+run on main and leave the deployed code unchanged.
+
+- Run `inspect-coverage` to preview the OpenKIM import against live D1.
+  Two pinned [Distill](../distill/benchmarks/) Tier 2 files supply the
+  measurements and references for 11 elements. Cross-check the counts.
+  Only complete C11, C12 and C44 tensors in GPa that meet the existing
+  contamination checks are eligible. Matching live identifiers, legacy
+  aliases and repeated predicted triples are excluded.
+- On the deployed revision, `restore-coverage` checks the preview again,
+  appends missing triplets with their source hashes and line numbers,
+  verifies the inserts and requests fresh all-family queue jobs.
+  The record timestamp dates ingestion. This is historical benchmark
+  data, not a new experiment. Distinct model IDs can still share lineages.
+  A numerical result remains descriptive. Inspect the current claims
+  separately from the immutable history of failed jobs.
+- `recover-seed` enqueues only the lattice constant recovery job. Its
+  measurements stay outside the three-column manifold. Both queue
+  operations track their own job IDs through completion.
+- `recover-daily` verifies the last due [daily illustration](docs/model-operations.md#recover-from-provider-outages).
+  It makes no paid model calls.
+
 ## Deploy
 
 1. Verify the [Worker and workflow secrets](docs/secrets.md) and model access.

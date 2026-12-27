@@ -1,5 +1,4 @@
-/** GPT Image returns a finished animation in one request. Existing MP4
- * artifacts remain readable, but their old task IDs must never be polled. */
+import { renderLatticeGif } from "./lattice-gif";
 import type { Env } from "../types";
 import { generateAndStoreImage } from "../agents/image";
 
@@ -50,12 +49,35 @@ function recordedStatus(row: { status: string; stored: number | null }) {
   return ["complete", "processing", "submitted", "failed"].includes(row.status) ? row.status : "unknown";
 }
 
+export function dailyRenderer(env: Env) {
+  const choice = env.DAILY_VIGNETTE_RENDERER?.trim() || "lattice";
+  return choice === "lattice" || choice === "gpt-image" ? choice : "invalid";
+}
+
+// The date varies the illustration. No experimental results are encoded in the scene.
+async function storeLattice(env: Env, date: string, key: string) {
+  let error = "Lattice render failed";
+  try {
+    const bytes = renderLatticeGif(Number(date.replaceAll("-", "")));
+    error = "storage unavailable";
+    const object = await env.ARTIFACTS.put(key, bytes, {
+      httpMetadata: { contentType: "image/gif", cacheControl: "public, max-age=31536000, immutable" },
+      customMetadata: { renderer: "lattice-v1", date },
+    });
+    if (!object || object.size !== bytes.length) throw new Error(error);
+    return { ok: true, renderer: "lattice", r2_key: key, r2_url: "/artifacts/" + key };
+  } catch {
+    return { ok: false, renderer: "lattice", error };
+  }
+}
+
 async function generate(env: Env, date: string, opts: VignetteOptions, daily: boolean) {
   await ensureSchema(env);
   const duration = opts.duration ?? 6;
   if (!Number.isFinite(duration) || duration < 1 || duration > 30) throw new Error("Invalid vignette duration");
   const now = new Date().toISOString();
-  const id = `vignette-${date}-${crypto.randomUUID()}`;
+  const renderer = daily ? dailyRenderer(env) : "gpt-image";
+  const id = `vignette-${date}-${renderer === "lattice" ? "lattice-" : ""}${crypto.randomUUID()}`;
   // A legacy task has no remaining provider. A new request cannot still be
   // running after 15 minutes. Leave terminal attempts untouched.
   await env.LEDGER.prepare(
@@ -72,20 +94,24 @@ async function generate(env: Env, date: string, opts: VignetteOptions, daily: bo
   ).bind(id, date, opts.prompt, JSON.stringify(opts.claim_ids ?? []), now, daily ? 1 : 0).run();
   if (!insert.meta.changes) {
     const existing = await env.LEDGER.prepare(
-      `SELECT vignette_id, status, length(trim(r2_key)) AS stored FROM daily_vignettes
+      `SELECT vignette_id, status, r2_key, length(trim(r2_key)) AS stored FROM daily_vignettes
        WHERE date_key=?1 AND status IN ('processing','complete') ORDER BY rowid DESC LIMIT 1`,
-    ).bind(date).first<{ vignette_id: string; status: string; stored: number | null }>();
+    ).bind(date).first<{ vignette_id: string; status: string; r2_key: string; stored: number | null }>();
     if (!existing) throw new Error("Vignette reservation lost");
-    const status = recordedStatus(existing);
-    const error = status === "processing" ? "Generation in progress" : status === "missing_artifact" ? "Missing artifact key" : undefined;
+    let status = recordedStatus(existing);
+    if (status === "complete" && !(await env.ARTIFACTS.head(existing.r2_key))?.size) status = "missing_artifact";
+    const error = status === "processing" ? "Generation in progress" : status === "missing_artifact" ? "Missing artifact" : undefined;
     return { ok: status === "complete", status, vignette_id: existing.vignette_id, date, date_key: date, error };
   }
-  const result = await generateAndStoreImage(env, {
-    prompt: opts.prompt,
-    model: opts.model,
-    animation: { duration, firstFrame: opts.first_frame_image },
-    storageKey: `vignettes/${id}.gif`,
-  });
+  const storageKey = `vignettes/${id}.gif`;
+  const result = renderer === "lattice" ? await storeLattice(env, date, storageKey)
+    : renderer === "invalid" ? { ok: false, error: "Invalid daily renderer", r2_key: undefined }
+    : await generateAndStoreImage(env, {
+      prompt: opts.prompt,
+      model: opts.model,
+      animation: { duration, firstFrame: opts.first_frame_image },
+      storageKey,
+    });
   const status = result.ok ? "complete" : "failed";
   await env.LEDGER.prepare(
     `UPDATE daily_vignettes SET status=?1, r2_key=?2, error=?3, completed_at=?4 WHERE vignette_id=?5`,
@@ -93,8 +119,11 @@ async function generate(env: Env, date: string, opts: VignetteOptions, daily: bo
   return { ...result, vignette_id: id, date, date_key: date, status };
 }
 
-export async function submitDailyVignette(env: Env) {
-  const date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+export async function submitDailyVignette(env: Env, scheduledAt = Date.now()) {
+  const date = new Date(scheduledAt - 86_400_000).toISOString().slice(0, 10);
+  if (dailyRenderer(env) !== "gpt-image") {
+    return generate(env, date, { prompt: "Decorative rotating lattice. No measured values." }, true);
+  }
   const rows = await env.LEDGER.prepare(
     `SELECT claim_id, json_extract(claim_data, '$.test_name') AS test_name
        FROM claims
@@ -128,7 +157,7 @@ function failureReason(error: string | null) {
     case "OpenAI image access": case "OpenAI image HTTP 401": case "OpenAI image HTTP 403": return "access";
     case "OpenAI image HTTP 429": return "rate_limit_or_quota";
     case "OpenAI image HTTP 404": return "model_unavailable";
-    case "OPENAI_API_KEY unset": case "Expected a GPT Image model": return "configuration";
+    case "Invalid daily renderer": case "OPENAI_API_KEY unset": case "Expected a GPT Image model": return "configuration";
     case "Invalid gif output": case "Missing OpenAI image output": return "invalid_output";
     case "storage unavailable": return "storage";
     case "Image timeout": return "timeout";
@@ -155,6 +184,7 @@ export async function dailyVignetteStatus(env: Env) {
 }
 
 export interface VignetteSummary {
+  renderer?: "lattice";
   vignette_id: string;
   date_key: string;
   status: string;
@@ -186,6 +216,7 @@ export async function latestVignette(env: Env): Promise<VignetteSummary | null> 
     }>();
   if (!row) return null;
   return {
+    renderer: row.vignette_id.startsWith(`vignette-${row.date_key}-lattice-`) ? "lattice" : undefined,
     vignette_id: row.vignette_id,
     date_key: row.date_key,
     status: row.status,

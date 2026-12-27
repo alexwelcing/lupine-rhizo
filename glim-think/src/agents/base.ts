@@ -285,6 +285,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
    * Deep agents resolve their route once, including for any quality retry.
    */
   async synthesize(opts: {
+    diagnostic?: true;
     provider?: CritiqueProvider;
     systemPrompt?: string;
     prompt: string;
@@ -343,7 +344,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
           experimental_telemetry: {
             isEnabled: true,
             functionId: `agent.${this.constructor.name}`,
-            metadata: { agent: this.constructor.name },
+            metadata: { agent: this.constructor.name, productionSample: !opts.diagnostic },
           },
         }).catch((error: unknown) => {
           const refusal = opts.provider && critiqueRefusal(error);
@@ -360,6 +361,13 @@ export abstract class GlimThinkAgent extends Think<Env> {
         const cleaned = (result.text ?? "").trim();
         const reasoningText = (result.reasoningText ?? "").trim();
         const raw = reasoningText ? `<think>${reasoningText}</think>\n${cleaned}` : cleaned;
+
+        // A diagnostic must neither change routing history nor trigger a quality retry.
+        if (opts.diagnostic) {
+          span.setStatus({ code: SpanStatusCode.OK });
+          return { text: cleaned, text_with_reasoning: raw, provider: route?.provider, modelId: route?.modelId,
+            usage: result.usage, finish_reason: result.finishReason, latency_ms: Date.now() - start };
+        }
 
         // ─── Self-evaluation + feedback loop ───
         // A tracing outage must not change the retry policy or lose the D1 record.
@@ -383,7 +391,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
               experimental_telemetry: {
                 isEnabled: true,
                 functionId: `agent.${this.constructor.name}.retry`,
-                metadata: { agent: this.constructor.name, retry_reason: evalResult.explanation },
+                metadata: { agent: this.constructor.name, productionSample: true, retry_reason: evalResult.explanation },
               },
             });
             finalText = (retryResult.text ?? "").trim();

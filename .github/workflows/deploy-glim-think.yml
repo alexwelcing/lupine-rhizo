@@ -4,17 +4,73 @@ on:
   # Manual dispatch publishes the selected revision to production.
   workflow_dispatch:
     inputs:
+      operation:
+        description: Deploy or run a bounded recovery on the deployed main revision
+        type: choice
+        options: [deploy, inspect-coverage, restore-coverage, recover-daily, recover-seed]
+        default: deploy
       check_providers:
         description: After deployment, test the configured critique routes with a fixed prompt (may incur charges)
         type: boolean
         default: false
+
+env:
+  WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
 
 concurrency:
   group: production-glim-think
   cancel-in-progress: false
 
 jobs:
+  recover:
+    if: inputs.operation != 'deploy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: glim-think
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check deployed revision
+        if: inputs.operation != 'inspect-coverage'
+        run: |
+          set -eo pipefail
+          curl --max-time 15 -fsS "$WORKER_URL/health?check=$GITHUB_RUN_ID" |
+            jq -e --arg sha "$GITHUB_SHA" '.commit_sha == $sha'
+      - name: Check reviewed Distill sources and recovery contracts
+        run: node --test scripts/distill-coverage.test.mjs
+      - name: Install pinned Wrangler
+        if: endsWith(inputs.operation, '-coverage')
+        run: npm ci --prefer-offline --no-audit
+      - name: Preview or append verified complete triplets in D1
+        if: endsWith(inputs.operation, '-coverage')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          if [[ "$OPERATION" == "restore-coverage" ]]; then
+            node scripts/distill-coverage.mjs --apply
+          else
+            node scripts/distill-coverage.mjs
+          fi
+      - name: Execute and verify the selected recovery
+        if: inputs.operation != 'inspect-coverage'
+        env:
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+        run: node scripts/recover-research.mjs "$OPERATION"
+
   deploy:
+    if: inputs.operation == 'deploy'
     runs-on: ubuntu-latest
     # Without this a hung `npm test`/`npm run lint` sits for GitHub's 6h
     # default, silently blocking deploys (observed: a 33-min stuck run).
@@ -133,8 +189,6 @@ jobs:
           command: deploy --keep-vars --var COMMIT_SHA:${{ github.sha }}
 
       - name: Verify live revision before publishing activity
-        env:
-          WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
         run: |
           for attempt in 1 2 3 4 5 6; do
             if curl -fsS --max-time 10 "$WORKER_URL/health" | jq -e --arg sha "$GITHUB_SHA" '.commit_sha == $sha'; then
@@ -156,7 +210,6 @@ jobs:
       - name: Report deploy status
         if: always()
         env:
-          WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -171,7 +224,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      WORKER_URL: https://glim-think-v1.aw-ab5.workers.dev
       TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
     steps:
       - name: Check the live revision and bounded critique routes

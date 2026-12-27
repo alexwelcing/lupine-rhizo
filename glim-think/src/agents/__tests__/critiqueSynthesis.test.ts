@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildStubEnv } from "../../testing/envStub";
+import { buildStubEnv, stubLedger } from "../../testing/envStub";
+import { trace } from "@opentelemetry/api";
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { evaluationConfig } from "../../telemetry/evaluation";
 import { GlimThinkAgent } from "../base";
 import { providerRefusal } from "../providerRefusal";
 
@@ -22,6 +25,41 @@ afterEach(() => {
 });
 
 describe("pinned critique requests through the AI SDK", () => {
+  it("keeps an actual SDK diagnostic out of private samples and D1 quality history", async () => {
+    const exporter = new InMemorySpanExporter();
+    const tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+    const writes: string[] = [];
+    const put = vi.fn().mockResolvedValue(undefined);
+    const env = buildStubEnv({
+      LEDGER: stubLedger({ onPrepare(sql) { if (sql.includes("INSERT INTO evaluations")) writes.push(sql); } }),
+      RHIZO_PI_ORIGIN: "https://worker.example", RHIZO_EVAL_CAPTURE: "1", INTERNAL_TASK_TOKEN: "fixture",
+      CONFIG: { put } as unknown as KVNamespace,
+      AI: { run: vi.fn(async () => ({ choices: [{ index: 0, finish_reason: "stop",
+        message: { role: "assistant", content: "Answer" } }] })) } as unknown as Ai,
+    });
+    const agent = new TestAgent({} as DurableObjectState, env);
+    trace.setGlobalTracerProvider(tracer);
+    try {
+      const common = { provider: "pi" as const, systemPrompt: "private system instructions" };
+      await agent.synthesize({ ...common, prompt: "fixed diagnostic", diagnostic: true });
+      await agent.synthesize({ ...common, prompt: "real question" });
+      await tracer.forceFlush();
+      const saved = await new Promise<number>(resolve => evaluationConfig(env).exporter.export(
+        exporter.getFinishedSpans(), result => resolve(result.code),
+      ));
+      expect(saved).toBe(0);
+      expect(put).toHaveBeenCalledOnce();
+      const rows = JSON.parse(put.mock.calls[0][1]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.attributes).toMatchObject({ "input.value": "real question", "output.value": "Answer" });
+      expect(JSON.stringify(rows)).not.toContain("private system instructions");
+      expect(writes).toHaveLength(1);
+    } finally {
+      trace.disable();
+      await tracer.shutdown();
+    }
+  });
+
   it.each([
     ["anthropic", 400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API.", "billing"],
     ["openai", 429, "insufficient_quota", "Private provider details", "billing"],

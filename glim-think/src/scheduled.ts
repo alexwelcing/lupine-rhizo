@@ -23,9 +23,21 @@ import type { CritiqueRefusal } from "./agents/providerRefusal";
 import { critiqueProviders, resolveModelId, type CritiqueProvider } from "./agents/modelProfiles";
 import { respondToCritique } from "./critiques/dispatcher";
 import { MANIFOLD_MATRIX_CONTRACT } from "./research/observedManifoldMatrix";
-import { submitDailyVignette } from "./research/vignette";
+import { dailyRenderer, submitDailyVignette } from "./research/vignette";
 
-const FLEET_ELEMENTS = [
+// Replay only the most recently due 06:00 UTC run, even between midnight and 06:00.
+// A manual recovery gets its own heartbeat and never calls a paid provider.
+export function runDailyVignette(env: Env, scheduledAt?: number) {
+  const manual = scheduledAt === undefined;
+  return recordCronRun(env, "daily-vignette", manual ? "manual:recovery" : "0 6 * * *", async () => {
+    if (manual && dailyRenderer(env) !== "lattice") throw new Error("Recovery requires the lattice renderer");
+    const result = await submitDailyVignette(env, scheduledAt ?? Date.now() - 6 * 3_600_000);
+    if (!result.ok) throw new Error(result.error ?? "Daily illustration failed");
+    return result;
+  });
+}
+
+export const FLEET_ELEMENTS = [
   "Al", "Cu", "Ni", "Ag", "Au", "Pt", "Pd", "Pb",
   "Fe", "Cr", "Mo", "W", "V", "Nb", "Ta",
 ];
@@ -339,14 +351,7 @@ export async function scheduled(
   }
 
   if (event.cron === "0 6 * * *") {
-    // Generate and store a single finished animation.
-    ctx.waitUntil(
-      recordCronRun(env, "daily-vignette", event.cron, async () => {
-        const r = await submitDailyVignette(env);
-        if (!r.ok) throw new Error(r.error ?? "submit failed");
-        console.log(`[daily-vignette] vignette_id=${r.vignette_id} date=${r.date} status=${r.status}`);
-      }),
-    );
+    ctx.waitUntil(runDailyVignette(env, event.scheduledTime));
     return;
   }
 

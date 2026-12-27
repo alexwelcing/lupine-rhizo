@@ -376,6 +376,8 @@ export interface ResearchTextOpts {
   system?: string;
   /** OpenInference functionId — the model×agent scorecard buckets on this. */
   agentClass: string;
+  /** Set only by first-party callers. Experiment and coordination labels come from requests. */
+  productionSample?: true;
   tier?: ReasoningTier;
   maxOutputTokens?: number;
   temperature?: number;
@@ -446,7 +448,10 @@ export async function generateResearchText(
       ...(route.provider === "openai" || opts.temperature === undefined
         ? {}
         : { temperature: opts.temperature }),
-      experimental_telemetry: { isEnabled: true, functionId: opts.agentClass },
+      experimental_telemetry: {
+        isEnabled: true, functionId: opts.agentClass,
+        metadata: { productionSample: opts.productionSample === true },
+      },
     });
     const text = (result.text ?? "").trim();
     if (!text) {

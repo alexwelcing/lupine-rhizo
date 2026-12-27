@@ -62,7 +62,7 @@ import { checkWorkspaceRequest, isWorkspaceRoute, WORKSPACE_PRIVATE_HEADERS } fr
 import { generateResearchText } from "./agents/models";
 import type { DeepProvider } from "./agents/models";
 import { getPromptVariant } from "./registry/promptRegistry";
-import { createLabBroadcast, scheduled as scheduledHandler } from "./scheduled";
+import { createLabBroadcast, FLEET_ELEMENTS, runDailyVignette, scheduled as scheduledHandler } from "./scheduled";
 import { respondToCritique } from "./critiques/dispatcher";
 import { openApiSpec } from "./openapi";
 import { getRecentEvals, getEvalSummary, getAgentQualityTrend } from "./evals/store";
@@ -220,6 +220,23 @@ const baseHandler = {
         const allowed = [env.ADMIN_EMAIL ?? ""].filter(Boolean);
         const denial = await checkAccess(request, env, allowed);
         if (denial) return denial;
+      }
+
+      // Recover one deterministic result without replaying paid jobs or
+      // destructive fleet maintenance. Never dispatch a caller-supplied payload.
+      if (url.pathname === "/admin/recover-research") {
+        if (request.method !== "POST") return jsonError("POST required", 405);
+        const task = url.searchParams.get("task");
+        if (!task || [...url.searchParams].length !== 1 ||
+            (task !== "multiproperty_seed" && !FLEET_ELEMENTS.includes(task))) {
+          return jsonError("Expected one fleet element or multiproperty_seed", 400);
+        }
+        const now = new Date().toISOString();
+        const job = { dedup_key: `recovery:${task}:${now.slice(0, 10)}`, enqueued_at: now };
+        const { job_id, status } = await enqueueTask(env, task === "multiproperty_seed"
+          ? { ...job, kind: "multiproperty_seed" }
+          : { ...job, kind: "manifold_analysis", element: task, family: "all", force: true });
+        return Response.json({ job_id, status });
       }
 
       // Authenticate Pi clients and bound the body before generic POST parsing.
@@ -726,6 +743,7 @@ const baseHandler = {
               temperature: 0.6,
               maxOutputTokens: 2048,
               agentClass: "AutoDiary",
+              productionSample: true,
               system: `You are a rigorous materials science research analyst writing entries for a running research diary. You are given statistical analysis results from a corpus of interatomic potential benchmarks (elastic constants C11, C12, C44 measured across many potentials and elements).
 
 Your job:
@@ -1061,6 +1079,7 @@ ${narrative}
             temperature: 0.7,
             maxOutputTokens: 1024,
             agentClass: "DiaryDraft",
+            productionSample: true,
             system: `You are a materials science research assistant writing a running lab diary. Interpret LAMMPS benchmark results concisely. Write 2-3 paragraphs of markdown. Focus on physical insight: what do the errors reveal about the potential's strengths and weaknesses? Mention specific properties. Keep it technical but readable.`,
           });
           const text = (result.text ?? "").trim();
@@ -2300,6 +2319,14 @@ ${narrative}
       }
 
       if (url.pathname === "/admin/submit-vignette" && request.method === "POST") {
+        if (url.searchParams.get("recover") === "1") {
+          try {
+            const r = await runDailyVignette(env);
+            return Response.json({ ok: true, date: r.date, vignette_id: r.vignette_id });
+          } catch {
+            return Response.json({ ok: false }, { status: 502 });
+          }
+        }
         const r = await submitDailyVignette(env);
         return Response.json(r, { status: r.ok ? 200 : 502, headers: JSON_CORS_HEADERS });
       }

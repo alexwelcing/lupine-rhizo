@@ -60,6 +60,15 @@ describe("safe model catalog", () => {
 });
 
 describe("model selection identity and policy", () => {
+  it("does not let an experiment or coordinator label opt a call into production capture", async () => {
+    const args = { prompt: "fixture", agentClass: "AutoDiary" };
+    await generateResearchText(env(), args);
+    await generateForProvider(env(), "workers-ai", args);
+    await generateResearchText(env(), { ...args, productionSample: true });
+    expect(mocks.generate.mock.calls.map(([call]) =>
+      call.experimental_telemetry.metadata?.productionSample === true)).toEqual([false, false, true]);
+  });
+
   it("honors Workers overrides in fast, fallback and coordinator identities", async () => {
     const configured = env({ WORKERS_AI_MODEL: "@cf/custom/model" });
     expect(modelIdentity(fastModel(configured)).modelId).toBe("@cf/custom/model");

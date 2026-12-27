@@ -46,10 +46,10 @@ export async function probeDOKV(env: Env) {
 export async function probeDOSynthesize(env: Env) {
   const stub = await getNamedAgentStub(env.THEORIST_AGENT, "diag-synthesis");
   const result = await (stub as unknown as {
-    synthesize(opts: { prompt: string; maxOutputTokens: number }): Promise<{
+    synthesize(opts: { prompt: string; maxOutputTokens: number; diagnostic: true }): Promise<{
       provider?: string; modelId?: string; usage?: unknown; text: string;
     }>;
-  }).synthesize({ prompt: "Define participation ratio in one sentence.", maxOutputTokens: 512 });
+  }).synthesize({ prompt: "Define participation ratio in one sentence.", maxOutputTokens: 512, diagnostic: true });
   return { ok: Boolean(result.text.trim()), provider: result.provider, model: result.modelId,
     do_returned_usage: result.usage, text_preview: result.text.slice(0, 200) };
 }
