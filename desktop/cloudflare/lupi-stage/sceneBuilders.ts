@@ -1213,7 +1213,14 @@ function addPeriodicBonds(
 
 // ─── 1. LPT1 / LPT2 Trajectory Observatory Builder ───────────────────────
 
-function findTopMovingAtoms(traj: Lpt1Trajectory, maxTracked = 6): number[] {
+// Playback reuses a decoded trajectory. Live updates replace it, even when
+// the initial structure is identical and only later keyframes have changed.
+const rank = new WeakMap<Lpt1Trajectory, readonly number[]>();
+
+function findTopMovingAtoms(traj: Lpt1Trajectory): readonly number[] {
+  const hit = rank.get(traj);
+  if (hit) return hit;
+
   const branch = traj.active.length > 1 ? traj.active : traj.passive;
   if (branch.length < 2 || traj.nAtoms === 0) return [];
   const first = branch[0].pos;
@@ -1234,7 +1241,10 @@ function findTopMovingAtoms(traj: Lpt1Trajectory, maxTracked = 6): number[] {
     if (travel[i] > 0.12) scored.push({ i, d: travel[i] });
   }
   scored.sort((a, b) => b.d - a.d);
-  return scored.slice(0, maxTracked).map((s) => s.i);
+  const maxTracked = 6;
+  const indices = scored.slice(0, maxTracked).map((s) => s.i);
+  rank.set(traj, indices);
+  return indices;
 }
 
 function addAtomTrailsForBranch(
@@ -1526,7 +1536,7 @@ export function buildLpt1StageScene(
 
   // Defect / salient atom classification for X-Ray Bulk & Defect-Pocket filtering
   const measuredSet = new Set(measuredAtoms);
-  const trackedTrails = findTopMovingAtoms(traj, 6);
+  const trackedTrails = findTopMovingAtoms(traj).slice();
   const trackedSet = new Set(trackedTrails);
   if (state.selected_atom !== null && state.selected_atom >= 0 && state.selected_atom < n) {
     if (!trackedTrails.includes(state.selected_atom)) trackedTrails.push(state.selected_atom);
