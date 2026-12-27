@@ -2,7 +2,7 @@
  * Combo evaluators: code validation + LLM judgment working together.
  *
  * Each evaluator:
- *   1. Extracts structured data from a Phoenix span's output.value attribute
+ *   1. Extracts structured data from a private sample's output.value attribute
  *   2. Runs fast code-level validation (math checks, bounds, consistency)
  *   3. Runs LLM-as-a-judge on semantic quality
  *   4. Combines scores with domain-specific weights
@@ -10,9 +10,7 @@
  * Designed to run in the Node.js eval runner (outside the Worker).
  */
 
-import { judgeModel } from "./judge.js";
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
+import { scientificScore } from "./piJudge.js";
 
 // ─── Shared types ───
 
@@ -46,22 +44,8 @@ function parseOutput(attr: unknown): Record<string, unknown> | null {
 }
 
 // ─── Helper: LLM judge ───
-async function llmJudge(prompt: string): Promise<{ score: number; explanation: string }> {
-  const result = await generateText({
-    model: openai.responses(judgeModel()),
-    system: `You are a rigorous scientific reviewer scoring research outputs.
-Respond in EXACTLY this format (no extra text):
-SCORE: <number 0.0-1.0>
-EXPLANATION: <one sentence>`
-,
-    prompt,
-  });
-  const text = result.text.trim();
-  const scoreMatch = text.match(/SCORE:\s*([0-9]*\.?[0-9]+)/);
-  const explanationMatch = text.match(/EXPLANATION:\s*(.+)/);
-  const score = scoreMatch ? Math.max(0, Math.min(1, parseFloat(scoreMatch[1]))) : 0.5;
-  const explanation = explanationMatch ? explanationMatch[1].trim() : text.slice(0, 200);
-  return { score, explanation };
+async function llmJudge(prompt: string) {
+  return scientificScore("scientific output quality", prompt);
 }
 
 // ═══════════════════════════════════════════════════════════════════

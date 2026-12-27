@@ -16,7 +16,7 @@ import {
   mlipCellReadiness,
   MLIP_BASELINE_RELEASE_FIXTURE_ID,
 } from "./mlipBaselineReadiness";
-import { annotateMlipBaselineCellForPhoenix, MLIP_PHOENIX_EVALUATOR_SPECS } from "./mlipPhoenix";
+import { MLIP_PHOENIX_EVALUATOR_SPECS } from "./mlipPhoenix";
 
 export const MLIP_BASELINE_WORKFLOW_ID = "mlip-baseline-grid";
 export const MLIP_BASELINE_FIXTURE_ID = MLIP_BASELINE_RELEASE_FIXTURE_ID;
@@ -1220,12 +1220,6 @@ export async function recordMlipBaselineCellResult(
     },
   });
 
-  try {
-    await annotateMlipBaselineCellForPhoenix(env, input, traceId, spanId, status);
-  } catch (e) {
-    console.warn("Phoenix MLIP cell annotation failed:", e);
-  }
-
   return { updated: input.cell_id, status };
 }
 
@@ -1998,9 +1992,9 @@ export function renderMlipBaselineReportHtml(state: MlipBaselineState): string {
       </ul>
     </div>
 
-    <h2>Phoenix And Evaluators</h2>
+    <h2>Local evaluations</h2>
     <div class="callout">
-      <p class="note">Phoenix is the comparison home for model upgrades. The machine-readable dataset, experiment, and evaluator packet for this run is available at <strong>?format=phoenix</strong>.</p>
+      <p class="note">Rhizo records results in its ledger. The legacy offline comparison packet is available at <strong>?format=phoenix</strong>.</p>
     </div>
     <pre class="code-list">mlip_baseline.gcp_dispatch_contract
 mlip_baseline.cell_accuracy_speed
@@ -2020,7 +2014,7 @@ ${MLIP_PHOENIX_EVALUATOR_SPECS.map((spec) => htmlEscape(spec.name)).join("\n")}<
             <th>GCS artifact</th>
             <th>Cloud Task</th>
             <th>Cloud Run operation</th>
-            <th>Phoenix trace/span</th>
+            <th>Trace/span</th>
             <th>Retry</th>
             <th>Versions and GPU</th>
             <th>Model</th>

@@ -65,7 +65,7 @@ jobs:
           npm ci --prefix evals --no-audit
           npx tsc -p evals/tsconfig.json
           cd evals
-          node --import tsx --test evidence.test.ts
+          node --import tsx --test evidence.test.ts pi.test.ts
 
       - name: Test deployment and reporting contracts
         run: node --test scripts/*.test.mjs

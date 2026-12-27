@@ -1,6 +1,6 @@
 name: Deploy Glim Eval Cloud Run Job
 
-# The runtime service account reads the four existing Secret Manager bindings.
+# The runtime service account reads the three Secret Manager bindings.
 # Provision secrets and accessor permissions separately from deploying code.
 # Leave scoring to the hourly scheduler so a deploy never charges twice for
 # the same hour or produces two overlapping scorecards.
@@ -47,7 +47,7 @@ jobs:
         working-directory: glim-think/evals
         run: |
           npm ci --no-audit
-          node --import tsx --test evidence.test.ts
+          node --import tsx --test evidence.test.ts pi.test.ts
 
       - name: Google Auth
         id: auth
@@ -61,23 +61,18 @@ jobs:
 
       - name: Deploy Cloud Run Job
         env:
-          OPENAI_EVAL_MODEL: ${{ vars.OPENAI_EVAL_MODEL }}
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           REGION: ${{ secrets.GCP_REGION }}
         run: |
           set -euo pipefail
-          if [[ -n "$OPENAI_EVAL_MODEL" && ! "$OPENAI_EVAL_MODEL" =~ ^gpt-[a-zA-Z0-9._-]+$ ]]; then
-            echo "::error::Invalid OpenAI eval model"
-            exit 1
-          fi
           # A regression or missing scorecard must remain visible. An immediate
           # retry would compare the same spans to themselves and could pass.
           gcloud run jobs deploy "$JOB_NAME" \
             --source glim-think/evals \
             --project="$PROJECT" --region="$REGION" \
             --tasks=1 --max-retries=0 --task-timeout=900 --memory=1Gi \
-            --set-secrets=PHOENIX_API_KEY=PHOENIX_API_KEY:latest,PHOENIX_COLLECTOR_ENDPOINT=PHOENIX_COLLECTOR_ENDPOINT:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest \
-            --update-env-vars="GLIM_REVISION=${GITHUB_SHA},PHOENIX_PROJECT_NAME=glim-think,WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10,OPENAI_EVAL_MODEL=${OPENAI_EVAL_MODEL}"
+            --set-secrets=RHIZO_PI_MODELS=RHIZO_PI_MODELS:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,RHIZO_PI_API_KEY=RHIZO_PI_API_KEY:latest \
+            --update-env-vars="GLIM_REVISION=${GITHUB_SHA},WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10"
 
       - name: Upsert hourly Cloud Scheduler trigger
         env:
@@ -92,10 +87,10 @@ jobs:
           URI="https://run.googleapis.com/v2/projects/${PROJECT}/locations/${REGION}/jobs/${JOB_NAME}:run"
           if gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" >/dev/null 2>&1; then
             gcloud scheduler jobs update http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="0 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
+              --schedule="5 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
           else
             gcloud scheduler jobs create http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="0 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
+              --schedule="5 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
           fi
 
       - name: Verify deployed revision, secret bindings and hourly schedule
@@ -109,9 +104,9 @@ jobs:
               .spec.template.spec.template.spec.containers[0].env as $env |
               any(.status.conditions[]; .type == "Ready" and .status == "True") and
               any($env[]; .name == "GLIM_REVISION" and .value == $sha) and
-              ((["PHOENIX_API_KEY","PHOENIX_COLLECTOR_ENDPOINT","OPENAI_API_KEY","INTERNAL_TASK_TOKEN"] -
+              ((["RHIZO_PI_MODELS","RHIZO_PI_API_KEY","INTERNAL_TASK_TOKEN"] -
                 [$env[] | select(.valueFrom.secretKeyRef.name == .name and .valueFrom.secretKeyRef.key == "latest") | .name]) == [])'
           gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" --format=json |
             jq -e --arg job "$JOB_NAME" '
-              .state == "ENABLED" and .schedule == "0 * * * *" and
+              .state == "ENABLED" and .schedule == "5 * * * *" and
               (.httpTarget.uri | endswith("/jobs/" + $job + ":run"))'

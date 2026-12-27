@@ -33,7 +33,7 @@ import { CLAIM_CONFIDENCE_SQL, latestHypothesisTest, publicHypothesis } from "./
 import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
 import { Orchestrator as OrchestratorDO } from "./agents/orchestrator";
-import { phoenixConfig } from "./telemetry/phoenix";
+import { evaluationConfig, readEvaluationWindow } from "./telemetry/evaluation";
 import { Manifold as ManifoldDO } from "./agents/manifold";
 import { analyzeRunCausal } from "./research/runCausal";
 import { analyzeRunManifold } from "./research/runManifold";
@@ -62,7 +62,6 @@ import { createLabBroadcast, scheduled as scheduledHandler } from "./scheduled";
 import { respondToCritique } from "./critiques/dispatcher";
 import { openApiSpec } from "./openapi";
 import { getRecentEvals, getEvalSummary, getAgentQualityTrend } from "./evals/store";
-import { PhoenixApi } from "./phoenix/api";
 import { searchLiterature, isLiteratureSource, rowToPaper } from "./literature";
 import { enqueueTask, consumeBatch, type ResearchTask } from "./research/queue";
 import {
@@ -73,7 +72,6 @@ import {
 } from "./research/dispatch";
 import { resolveDurableOperatorAuthFromRequest } from "./research/durableSessionControl";
 import { handleResearchWorkflowRoute } from "./research/workflows";
-import { MLIP_PHOENIX_DATASET_NAME } from "./research/mlipPhoenix";
 import { normalizeBenchmarkRecord } from "./research/benchmarkRecords";
 import { isContaminatedRecord } from "./research/recordValidation";
 import { listRecurringCurrentClaims } from "./research/recurringClaims";
@@ -118,7 +116,7 @@ import {
   listSlideshowImages,
 } from "./research/slideshow";
 import { checkAccess, isGatedRoute } from "./middleware/access"
-import { __unwrappedFetch, instrumentDO } from "@microlabs/otel-cf-workers";
+import { instrumentDO } from "@microlabs/otel-cf-workers";
 
 
 async function sha256(input: string): Promise<string> {
@@ -177,25 +175,23 @@ function jsonError(message: string, status: number): Response {
 // unless wrapped with instrumentDO(). Without this, the richest research
 // telemetry (pr, hyper_ribbon, eigenvalues, pooled_r, reversal) is created
 // and silently dropped, and the combo evaluators have nothing to score.
-// Same phoenixConfig → same OpenInference projection + relay → Phoenix.
-export const Orchestrator = instrumentDO(OrchestratorDO, phoenixConfig);
-export const Manifold = instrumentDO(ManifoldDO, phoenixConfig);
-export const Causal = instrumentDO(CausalDO, phoenixConfig);
-export const Theorist = instrumentDO(TheoristDO, phoenixConfig);
-export const Experiment = instrumentDO(ExperimentDO, phoenixConfig);
-export const FleetOrchestrator = instrumentDO(FleetOrchestratorDO, phoenixConfig);
-export const DashboardAgent = instrumentDO(DashboardAgentDO, phoenixConfig);
-export const ExtensionManager = instrumentDO(ExtensionManagerDO, phoenixConfig);
-export const Literaturist = instrumentDO(LiteraturistDO, phoenixConfig);
-export const CampaignConsole = instrumentDO(CampaignConsoleDO, phoenixConfig);
+// Apply the same first-party evaluator to the Worker and its agents.
+export const Orchestrator = instrumentDO(OrchestratorDO, evaluationConfig);
+export const Manifold = instrumentDO(ManifoldDO, evaluationConfig);
+export const Causal = instrumentDO(CausalDO, evaluationConfig);
+export const Theorist = instrumentDO(TheoristDO, evaluationConfig);
+export const Experiment = instrumentDO(ExperimentDO, evaluationConfig);
+export const FleetOrchestrator = instrumentDO(FleetOrchestratorDO, evaluationConfig);
+export const DashboardAgent = instrumentDO(DashboardAgentDO, evaluationConfig);
+export const ExtensionManager = instrumentDO(ExtensionManagerDO, evaluationConfig);
+export const Literaturist = instrumentDO(LiteraturistDO, evaluationConfig);
+export const CampaignConsole = instrumentDO(CampaignConsoleDO, evaluationConfig);
 // Private chat stays outside automatic DO telemetry instrumentation.
 export { ResearchWorkspaceDO as ResearchWorkspace };
 export class MlipBaselineGridWorkflow extends MlipBaselineGridWorkflowBase {}
 export class DurableRunReconcilerWorkflow extends DurableRunReconcilerWorkflowBase {}
 
-// Worker entrypoint wrapped with OpenTelemetry → Phoenix Cloud export.
-// `phoenixConfig` resolves to a localhost no-op exporter when the
-// PHOENIX_* secrets are unset, so this is safe with or without them.
+// Capture only approved hourly evaluation samples, when enabled.
 const baseHandler = {
 
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -387,136 +383,10 @@ const baseHandler = {
         }
       }
 
-      // Public OTLP/Phoenix self-test. Reports whether the Worker resolves
-      // the Phoenix secrets at runtime and whether the OTLP endpoint is
-      // reachable + accepts the auth header — without leaking secret values.
-      // Distinguishes: secrets-not-seen vs auth-rejected vs wrong-path.
-      // Authenticated LLM self-test: deterministically produces ONE AI SDK
-      // generateText span so the OpenInference projection + Phoenix export
-      // chain can be verified on demand (research rounds are an unreliable
-      // span source). Permanent ops/verification tool.
+      // A model probe is explicit and Access-protected.
       if (url.pathname === "/ops/llm-selftest" && request.method === "GET") {
         const result = await exerciseDeepTier(env);
         return Response.json(result, { status: result.ok ? 200 : 502, headers: JSON_CORS_HEADERS });
-      }
-
-      if (url.pathname === "/ops/phoenix-selftest" && request.method === "GET") {
-        const rawEndpoint = env.PHOENIX_COLLECTOR_ENDPOINT?.trim().replace(/^['"]|['"]$/g, "");
-        const rawKey = env.PHOENIX_API_KEY?.trim().replace(/^['"]|['"]$/g, "");
-        const projectName = env.PHOENIX_PROJECT_NAME?.trim().replace(/^['"]|['"]$/g, "") || "glim-think";
-        const present = {
-          PHOENIX_COLLECTOR_ENDPOINT: { present: !!rawEndpoint, length: rawEndpoint?.length ?? 0 },
-          PHOENIX_API_KEY: { present: !!rawKey, length: rawKey?.length ?? 0 },
-          PHOENIX_PROJECT_NAME: projectName,
-        };
-        if (!rawEndpoint || !rawKey) {
-          return Response.json(
-            { ok: false, reason: "secrets_not_resolved", present, note: "phoenixConfig is using the no-op localhost fallback" },
-            { headers: JSON_CORS_HEADERS },
-          );
-        }
-        const base = rawEndpoint.replace(/\/$/, "");
-        const otlpUrl = base.endsWith("/v1/traces") ? base : `${base}/v1/traces`;
-        // Replicate the real exporter EXACTLY: __unwrappedFetch (bypasses the
-        // otel-cf-workers fetch patch), identical headers, manual redirect so
-        // a 3xx is observed instead of silently followed to an HTML page.
-        const baseHeaders = {
-          accept: "application/x-protobuf",
-          "content-type": "application/x-protobuf",
-          // Must match the real exporter UA — Phoenix WAF blocks custom UAs.
-          "user-agent": "OTel-OTLP-Exporter-JavaScript/0.200.0",
-        };
-        const authVariants: Record<string, Record<string, string>> = {
-          bearer: { Authorization: `Bearer ${rawKey}` },
-          api_key: { api_key: rawKey },
-          both: { api_key: rawKey, Authorization: `Bearer ${rawKey}` },
-        };
-        const probeAuth = async (label: string, extra: Record<string, string>) => {
-          try {
-            // redirect:manual so a 302→/login (auth failure) is visible
-            // instead of silently followed to a 200 HTML page.
-            const r = await __unwrappedFetch(otlpUrl, {
-              method: "POST",
-              headers: { ...baseHeaders, ...extra },
-              // Non-empty (intentionally-malformed) protobuf: an empty body
-              // makes Phoenix 302→/login regardless of auth, masking a valid
-              // token. A real body surfaces the true auth result (422 = authed).
-              body: new Uint8Array([0x0a, 0x00]),
-              redirect: "manual",
-            });
-            return {
-              label,
-              status: r.status,
-              location: r.headers.get("location"),
-              bodySnippet: (await r.text().catch(() => "")).slice(0, 140),
-            };
-          } catch (e) {
-            return { label, error: String(e) };
-          }
-        };
-        // Cross-check the same project/dataset REST path used by workflow
-        // Phoenix sync. Phoenix Cloud uses a space-scoped OTLP endpoint, while
-        // REST surfaces have varied between space-scoped and global bases, so
-        // keep a compact matrix here instead of guessing from one failure.
-        let restCheck: Record<string, unknown>;
-        try {
-          const phoenix = new PhoenixApi(rawEndpoint, rawKey, projectName);
-          const projectProbe = await phoenix.probe();
-          const targetDatasets = await phoenix.listDatasets({ name: MLIP_PHOENIX_DATASET_NAME, limit: 100 });
-          const spaceBase = base.replace(/\/v1\/traces$/, "");
-          const globalBase = spaceBase.replace(/\/s\/[^/]+$/, "");
-          const readBody = async (response: Response) => {
-            const bytes = await response.arrayBuffer().catch(() => null);
-            if (!bytes) return "";
-            const contentType = response.headers.get("content-type") ?? "";
-            const view = new Uint8Array(bytes);
-            const gzip = contentType.includes("gzip") || (view[0] === 0x1f && view[1] === 0x8b);
-            try {
-              if (gzip && typeof DecompressionStream !== "undefined") {
-                const stream = new Response(bytes).body?.pipeThrough(new DecompressionStream("gzip"));
-                return stream ? await new Response(stream).text() : "";
-              }
-              return new TextDecoder().decode(bytes);
-            } catch {
-              return "";
-            }
-          };
-          const datasetProbe = async (label: string, restBase: string, auth: Record<string, string>) => {
-            const r = await __unwrappedFetch(`${restBase}/v1/datasets?limit=1`, {
-              method: "GET",
-              headers: { accept: "application/json", ...auth },
-              redirect: "manual",
-            });
-            return {
-              label,
-              url: `${restBase}/v1/datasets?limit=1`,
-              status: r.status,
-              contentType: r.headers.get("content-type"),
-              bodySnippet: (await readBody(r)).slice(0, 180),
-            };
-          };
-          restCheck = {
-            project: projectProbe,
-            dataset_name: MLIP_PHOENIX_DATASET_NAME,
-            target_dataset_ids: targetDatasets.data.map((dataset) => dataset.id),
-            dataset_probes: [
-              await datasetProbe("space_bearer", spaceBase, { Authorization: `Bearer ${rawKey}` }),
-              await datasetProbe("space_api_key", spaceBase, { api_key: rawKey }),
-              await datasetProbe("global_bearer", globalBase, { Authorization: `Bearer ${rawKey}` }),
-              await datasetProbe("global_api_key", globalBase, { api_key: rawKey }),
-            ],
-          };
-        } catch (e) {
-          restCheck = { error: String(e) };
-        }
-        const probe = {
-          otlpUrl,
-          bearer: await probeAuth("bearer", authVariants.bearer),
-          api_key: await probeAuth("api_key", authVariants.api_key),
-          both: await probeAuth("both", authVariants.both),
-          restCheck,
-        };
-        return Response.json({ ok: true, present, probe }, { headers: JSON_CORS_HEADERS });
       }
 
       if (url.pathname === "/ops/smoketest" && request.method === "GET") {
@@ -2999,20 +2869,8 @@ ${narrative}
         return Response.json(result);
       }
 
-      if (url.pathname === "/admin/phoenix-status" && request.method === "GET") {
-        const endpoint = env.PHOENIX_COLLECTOR_ENDPOINT;
-        const apiKey = env.PHOENIX_API_KEY;
-        const projectName = env.PHOENIX_PROJECT_NAME?.trim() || "glim-think";
-        if (!endpoint || !apiKey) {
-          return Response.json({ ok: false, error: "PHOENIX_COLLECTOR_ENDPOINT or PHOENIX_API_KEY not set" });
-        }
-        const phoenix = new PhoenixApi(endpoint, apiKey, projectName);
-        const probe = await phoenix.probe();
-        return Response.json({
-          ...probe,
-          endpoint: endpoint.replace(/\/$/, "").replace(/\/v1\/traces$/, ""),
-          project_name: projectName,
-        });
+      if (url.pathname === "/admin/evals/window" && request.method === "GET") {
+        return readEvaluationWindow(env, request);
       }
 
       if (url.pathname === "/admin/evals/recent" && request.method === "GET") {
@@ -3036,72 +2894,6 @@ ${narrative}
         const days = url.searchParams.has("days") ? parseInt(url.searchParams.get("days")!) : 7;
         const trend = await getAgentQualityTrend(env, agent, days);
         return Response.json({ agent, days, trend });
-      }
-
-      if (url.pathname === "/admin/phoenix/low-scores" && request.method === "GET") {
-        const endpoint = env.PHOENIX_COLLECTOR_ENDPOINT;
-        const apiKey = env.PHOENIX_API_KEY;
-        const projectName = env.PHOENIX_PROJECT_NAME?.trim() || "glim-think";
-        if (!endpoint || !apiKey) {
-          return jsonError("Phoenix not configured", 503);
-        }
-        const limit = Math.min(parseInt(url.searchParams.get("limit") ?? "20", 10), 100);
-        const minScore = parseFloat(url.searchParams.get("min_score") ?? "0.5");
-        const evaluatorName = url.searchParams.get("evaluator") || undefined;
-
-        try {
-          const phoenix = new PhoenixApi(endpoint, apiKey, projectName);
-          const { data: spans } = await phoenix.getSpans({ limit: limit * 3 });
-          const spanIds = spans.map((s) => s.span_id);
-          const { data: annotations } = await phoenix.getSpanAnnotations(spanIds, evaluatorName);
-
-          const lowScores: Array<{
-            span_id: string;
-            trace_id: string;
-            name: string;
-            start_time: string;
-            annotations: Array<{
-              name: string;
-              score: number | null;
-              label: string | null;
-              explanation: string | null;
-            }>;
-          }> = [];
-
-          for (const span of spans) {
-            const spanAnnotations = annotations.filter((a) => a.span_id === span.span_id);
-            const hasLowScore = spanAnnotations.some(
-              (a) => a.result.score != null && a.result.score < minScore
-            );
-            if (hasLowScore || (!evaluatorName && spanAnnotations.length > 0)) {
-              lowScores.push({
-                span_id: span.span_id,
-                trace_id: span.trace_id,
-                name: span.name,
-                start_time: span.start_time,
-                annotations: spanAnnotations.map((a) => ({
-                  name: a.name,
-                  score: a.result.score,
-                  label: a.result.label,
-                  explanation: a.result.explanation,
-                })),
-              });
-            }
-            if (lowScores.length >= limit) break;
-          }
-
-          return Response.json({
-            project: projectName,
-            limit,
-            minScore,
-            evaluator: evaluatorName ?? "any",
-            count: lowScores.length,
-            spans: lowScores,
-          }, { headers: JSON_CORS_HEADERS });
-        } catch (e) {
-          console.error("[phoenix-low-scores] error:", e);
-          return jsonError(`Phoenix query failed: ${String(e)}`, 502);
-        }
       }
 
       return new Response("Not found", { status: 404 });
@@ -3188,7 +2980,7 @@ async function backfillCoordMemory(
   return result;
 }
 
-export default instrument(baseHandler, phoenixConfig);
+export default instrument(baseHandler, evaluationConfig);
 
 
 function buildDiaryPrompt(element: string, potential: string, structure: string, records: Array<{ property: string; reference: number; predicted: number; unit: string }>): string {

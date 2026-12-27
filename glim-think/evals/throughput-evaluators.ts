@@ -20,8 +20,8 @@
  * `COMBO_EVALUATORS`:
  *   - same `SpanInput` shape
  *   - each evaluator is `async (span) => ComboEvalResult | null`
- *   - code-heuristic primary, optional OpenAI LLM-judge secondary with
- *     weighted blend (code-only fallback when OPENAI_API_KEY is absent)
+ *   - code-heuristic primary, optional Pi LLM-judge secondary with
+ *     weighted blend (code-only fallback when RHIZO_PI_API_KEY is absent)
  *   - returns null when the span is out of scope (wrong stage / not a
  *     lifecycle span) so the runner skips it cleanly
  *
@@ -31,9 +31,7 @@
  * combo-evaluators.
  */
 
-import { judgeModel } from "./judge.js";
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
+import { scientificScore } from "./piJudge.js";
 
 // ─── Shared types (identical shape to combo-evaluators) ───
 
@@ -93,36 +91,13 @@ function notLifecycle(name: string): ComboEvalResult {
 // ─── LLM judge (same pattern + degradation as combo-evaluators) ───
 
 /**
- * Returns `null` (not a thrown error) when no OPENAI_API_KEY is configured or
+ * Returns `null` (not a thrown error) when no RHIZO_PI_API_KEY is configured or
  * the call fails, so callers fall back to a pure code score — exactly the
  * "code-only fallback if no key" contract combo-evaluators relies on.
  */
-async function llmJudge(
-  prompt: string,
-): Promise<{ score: number; explanation: string } | null> {
-  if (!process.env.OPENAI_API_KEY) return null;
-  try {
-    const result = await generateText({
-      model: openai.responses(judgeModel()),
-      system: `You are a rigorous scientific reviewer scoring research-process quality.
-Respond in EXACTLY this format (no extra text):
-SCORE: <number 0.0-1.0>
-EXPLANATION: <one sentence>`,
-      prompt,
-    });
-    const text = result.text.trim();
-    const scoreMatch = text.match(/SCORE:\s*([0-9]*\.?[0-9]+)/);
-    const explanationMatch = text.match(/EXPLANATION:\s*(.+)/);
-    const score = scoreMatch
-      ? Math.max(0, Math.min(1, parseFloat(scoreMatch[1])))
-      : 0.5;
-    const explanation = explanationMatch
-      ? explanationMatch[1].trim()
-      : text.slice(0, 200);
-    return { score, explanation };
-  } catch {
-    return null;
-  }
+async function llmJudge(prompt: string) {
+  if (!process.env.RHIZO_PI_API_KEY) return null;
+  return scientificScore("research process quality", prompt);
 }
 
 /** Blend code + (optional) LLM score with combo-evaluators' weighting style. */
