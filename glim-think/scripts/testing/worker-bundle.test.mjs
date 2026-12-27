@@ -184,6 +184,7 @@ test("private console never calls a model on read, checks only its primary and s
   const headers = { "X-Internal-Token": token };
   const root = base + "/workspace/";
   const inspect = () => worker.dispatchFetch(root + "model-ops", { headers });
+  assert.equal((await worker.dispatchFetch(base + "/admin/evals/window")).status, 403);
   const denied = await worker.dispatchFetch(root + "model-console");
   assert.equal(denied.status, 403);
   const page = await worker.dispatchFetch(root + "model-console", { headers });

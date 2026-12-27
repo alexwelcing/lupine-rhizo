@@ -78,6 +78,7 @@ td small{display:block;font:12px/1.5 var(--mono);color:var(--muted)}
 .score .row{font:13px/1.5 var(--mono);gap:6px}
 .score b{flex:1;min-width:100px}
 .empty{font-size:14px;padding:16px 0;border-block:1px dashed var(--rule);color:var(--muted)}
+#profile-check{padding:12px 0;color:var(--muted);font-size:14px}#profile-check summary{cursor:pointer;color:var(--blue)}#fingerprint{overflow-wrap:anywhere}
 dialog{max-width:min(410px,92%);padding:26px;border:1px solid;background:var(--paper);color:var(--ink)}
 dialog::backdrop{background:#12162088}
 dialog p{margin:16px 0}
@@ -118,6 +119,7 @@ dialog strong{font-family:var(--mono)}
       <div><dt>Judge</dt><dd id="judge"></dd></div>
       <div><dt>Private evaluation sample</dt><dd id="capture"></dd></div>
     </dl>
+    <details id="profile-check" hidden><summary>Compare Pi and Roam configuration</summary><p class="subtle">Run npm run pi:check from the evaluation project and compare this fingerprint. Matching profiles still need separate service access.</p><code id="fingerprint"></code></details>
     <section aria-labelledby="inspect">
       <div class="row"><h2 id="inspect">Route inspector</h2><p class="subtle">Preview a profile for free. Selection stays on this page.</p></div>
       <div id="route">
@@ -321,6 +323,8 @@ async function refresh() {
     byId("primary").textContent = data.primary || "Unassigned";
     byId("judge").textContent = data.judge || "Unassigned";
     byId("capture").textContent = data.capture ? "On · 3h retention" : "Off";
+    byId("profile-check").hidden = !data.fingerprint;
+    byId("fingerprint").textContent = data.fingerprint || "";
     renderProfiles();
     renderChecks();
     renderQuality();

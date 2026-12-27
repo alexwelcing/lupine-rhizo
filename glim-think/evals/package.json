@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "pi:check": "tsx pi-config.ts",
     "eval:run": "tsx run-evals.ts",
     "eval:ab": "tsx ab-oracle.ts"
   },

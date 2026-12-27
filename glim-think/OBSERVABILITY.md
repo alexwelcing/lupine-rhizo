@@ -1,3 +1,6 @@
+> Historical Phoenix implementation. For current Worker and hourly evaluation
+> operations, see [Rhizo model operations](docs/model-operations.md).
+
 # glim-think Observability & Evaluation — Architecture Decision + Weekend Log
 
 > Owner: Claude (autonomous weekend effort, starting 2026-05-16).

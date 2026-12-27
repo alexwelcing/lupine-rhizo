@@ -14,19 +14,17 @@ Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler dep
 - `ZAI_API_KEY`
 - `HF_API_KEY`
 
-Weekly critiques require at least one of `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
-Check the selected account's model access before scheduling paid work.
-Use `ANTHROPIC_MODEL` or `OPENAI_MODEL` to override the [catalog](research-workspace.md).
+For the [shared Pi profile](model-operations.md), use `RHIZO_PI_MODELS` and
+`RHIZO_PI_API_KEY`. Only direct mode requires Anthropic or OpenAI for weekly
+critiques. A configured provider still needs active account access.
 The authenticated `GET /ops/llm-selftest` exercises the critique provider and can incur charges.
 
 The daily illustration and narration require `OPENAI_API_KEY`. New animations
 use [GPT Image GIF output](https://developers.openai.com/api/docs/guides/image-generation#generate-animated-gif-output)
 with `gpt-image-2.6-flare` by default. An `OPENAI_IMAGE_MODEL` override must
 support GIF output. Existing MP4s remain readable. [Realtime narration](https://developers.openai.com/api/docs/guides/text-to-speech)
-produces a WAV file. The separate hourly eval job needs its own OpenAI key and
-Phoenix configuration in the deployment workflow. Both the scheduled job
-and the manual workflow default to `gpt-6-luna` for judging. The Actions
-variable `OPENAI_EVAL_MODEL` overrides this independently of deep routing.
+produces a WAV file. Provision the matching Pi profile, a scoped service
+credential and the internal token for the separate hourly job.
 Switching judges requires two comparable runs before the gate can pass.
 
 ### Cloudflare Access gate
@@ -47,15 +45,11 @@ the reporting step. Keep all three values out of job logs.
 
 Do not set `DEV_MODE` in production. Use `DEV_MODE=true` only in local `.dev.vars`.
 
-### Phoenix / telemetry
+### Private evaluation samples
 
-- `PHOENIX_COLLECTOR_ENDPOINT`
-- `PHOENIX_API_KEY`
-- `PHOENIX_PROJECT_NAME`
-- `PHOENIX_SYNC_TOKEN`
-- `PHOENIX_RELAY_URL`
-- `PHOENIX_RELAY_TOKEN`
-- `PROOF_TELEMETRY_CONFIG` or its discrete fallbacks `META_ATLAS_REVISION` and `MATHLIB_REVISION`
+Set `RHIZO_EVAL_CAPTURE=1` only after reviewing the retention policy and
+selecting a judge. The Worker ignores legacy Phoenix keys. No relay is
+required for private samples, D1 self-evaluations or model probes.
 
 ### GCP research dispatch and MLIP runtime config
 
@@ -93,7 +87,7 @@ export CLOUDFLARE_API_TOKEN=... # do not commit or print this value
 for name in \
   OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY ZAI_API_KEY HF_API_KEY \
   CF_ACCESS_TEAM_DOMAIN CF_ACCESS_AUD ADMIN_EMAIL INTERNAL_TASK_TOKEN HERDR_BRIDGE_TOKEN \
-  PHOENIX_COLLECTOR_ENDPOINT PHOENIX_API_KEY PHOENIX_PROJECT_NAME PHOENIX_SYNC_TOKEN PHOENIX_RELAY_URL PHOENIX_RELAY_TOKEN \
+  RHIZO_PI_MODELS RHIZO_PI_API_KEY RHIZO_EVAL_CAPTURE \
   PROOF_TELEMETRY_CONFIG META_ATLAS_REVISION MATHLIB_REVISION \
   WORKER_URL TASKS_CONSUMER_URL TASKS_CONSUMER_AUDIENCE TASKS_CONSUMER_INVOKER_SA GCP_SA_KEY \
   GCP_PROJECT_ID GCP_TASKS_LOCATION GCP_TASKS_QUEUE \

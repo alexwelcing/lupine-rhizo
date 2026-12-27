@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import type { Env } from "../types";
-import { piMode, piProfile } from "../../evals/piProfile";
+import { piMode, piProfile, profileFingerprint } from "../../evals/piProfile";
 import { getModelCatalog, configuredProvider } from "../agents/modelProfiles";
 import { selectModel } from "../agents/models";
 import { getEvalSummary, getModelQualitySnapshot } from "../evals/store";
@@ -38,6 +38,7 @@ export async function modelOps(env: Env, request: Request) {
         utc: new Date().toISOString(), mode: piMode(env) ? "pi" : "direct",
         capture: env.RHIZO_EVAL_CAPTURE === "1" && !!env.INTERNAL_TASK_TOKEN?.trim(),
         configured, primary: primary.modelId || null, judge: piProfile(env)?.judge ?? null,
+        fingerprint: piMode(env) ? await profileFingerprint(env).catch(() => null) : null,
         profiles: catalog.profiles,
         quality: Object.entries(snapshot?.scores ?? {}).map(([model, score]) => ({ model, ...score })),
         provenance: snapshot?.provenance ?? "none", summary, history,

@@ -88,21 +88,22 @@ a facility cluster.
 
 ## Where data goes
 
-- **Agent model calls** go to commercial model providers. The glim-think Worker
-  calls provider APIs with keys held as Cloudflare Worker secrets (the providers
-  are listed in `glim-think/docs/secrets.md`). The model review stage uses the
+- **Agent model calls.** A shared Pi profile can send deep text and critique
+  requests to an operator-approved compatible endpoint. In direct mode,
+  the Worker uses its provider keys. Explicit Workers AI profiles,
+  media and proof jobs have separate routes. The model review stage uses the
   providers' own signed-in command-line tools (Codex and Claude Code).
 - **Kimi.** Background literature surveys (labelled AI-drafted) and one internal
   review were produced with Kimi (Moonshot AI) tools. glim-think's `workers-deep`
   profile runs a Kimi model hosted on Cloudflare Workers AI
   (`glim-think/src/agents/modelProfiles.ts`).
-- **Traces.** When its Phoenix secrets are set, glim-think exports
-  OpenTelemetry traces of agent model calls to Phoenix Cloud (Arize); the spans
-  carry clipped prompt and reply text (`glim-think/PHOENIX.md`,
-  `glim-think/src/telemetry/rpc.ts`). With the secrets unset, traces go to a
-  no-op endpoint. The Distill flywheel tools send metrics-only traces through
-  the same relay, opt-in. The model-review child processes run with OpenTelemetry
-  settings removed.
+- **Evaluation data.** With private capture enabled, the Worker saves
+  selected research inputs and replies in private KV for three hours.
+  The hourly Pi judge reads the previous UTC hour and submits aggregate
+  model and throughput scores. Workspace chats and private review packets
+  are excluded. Probe history contains only bounded result metadata for
+  seven days. The local Distill flywheel can still export metrics when
+  configured separately. See [model operations](../glim-think/docs/model-operations.md).
 - **Benchmark runs** use Lupine's Google Cloud project (Cloud Run jobs) or a
   local workstation. A run at a research facility would stay on that facility's
   machines; none has run yet.
@@ -134,18 +135,12 @@ after an outcome keeps that label however it was approved. Amendment 01
 predates this rule; its approval is recorded only as a quoted conversation.
 This is a written rule, not a CI check.
 
-## Automation that can change this repository
+## Prompt review automation
 
-[`glim-think-evolver.yml`](https://github.com/alexwelcing/lupine-rhizo/blob/main/.github/workflows/glim-think-evolver.yml) is a
-prompt A/B workflow that runs weekly and on demand. By default it is disarmed and
-runs plan-only: it writes, commits and opens nothing. When a repository
-variable arms it, it can commit a prompt change under `glim-think/src/registry/`
-on a new branch and open a pull request. It never merges: a human reviews and
-merges each Evolver pull request (the auto-merge step was removed on
-2026-11-12; `glim-think/evals/evolver.ts`). Its writes are limited to that
-prompt-registry path, and deploying the Worker is a separate, manually
-triggered workflow. Whether `main` itself requires a pull request review is a
-repository setting, not something this file can show.
+The [weekly review](../.github/workflows/glim-think-evolver.yml) reads D1
+heuristics and summarizes them without model calls or repository writes.
+The experimental Evolver CLI remains a separate manual tool. A proposed
+change still requires a maintainer to review and merge it.
 
 Retired 2026-11-12: an autonomous Kimi CLI loop (`kimi --yolo`, every tool call
 auto-approved) that ran under a `lupine-ops` supervisor binary, with no human

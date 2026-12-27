@@ -1,3 +1,6 @@
+> Historical Phoenix implementation. For current Worker and hourly evaluation
+> operations, see [Rhizo model operations](docs/model-operations.md).
+
 # Phoenix Cloud Integration
 
 ## What changed
