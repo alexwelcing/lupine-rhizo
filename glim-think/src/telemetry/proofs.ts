@@ -1,26 +1,18 @@
-/**
- * Proof provenance for Phoenix / OpenInference telemetry.
- *
- * Carries exact Meta ATLAS-Lean and Mathlib dependency revisions plus a bounded
- * theorem-inventory rollup. This module owns span attributes and export headers;
- * phoenix.ts owns transport. Helpers are pure except for the passed span's
- * attribute setters.
- */
-
+/** Proof dependency revisions, theorem summary and compatible span fields. */
 import type { Span } from "@opentelemetry/api";
-import {
-  SemanticConventions,
-  OpenInferenceSpanKind,
-} from "@arizeai/openinference-semantic-conventions";
 import type { TheoremStatus } from "../research/theorems";
 
-export { OpenInferenceSpanKind };
+// Preserve the wire labels used by existing proof trace readers.
+export const OpenInferenceSpanKind = {
+  LLM: "LLM", CHAIN: "CHAIN", TOOL: "TOOL", RETRIEVER: "RETRIEVER", RERANKER: "RERANKER",
+  EMBEDDING: "EMBEDDING", AGENT: "AGENT", GUARDRAIL: "GUARDRAIL", EVALUATOR: "EVALUATOR",
+} as const;
 export type OpenInferenceSpanKindValue =
   (typeof OpenInferenceSpanKind)[keyof typeof OpenInferenceSpanKind];
 
 /** Classify a span using the canonical OpenInference convention. */
 export function setSpanKind(span: Span, kind: OpenInferenceSpanKindValue): void {
-  span.setAttribute(SemanticConventions.OPENINFERENCE_SPAN_KIND, kind);
+  span.setAttribute("openinference.span.kind", kind);
 }
 
 export interface TheoremInventorySummary {

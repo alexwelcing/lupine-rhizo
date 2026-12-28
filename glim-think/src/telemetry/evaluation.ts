@@ -1,24 +1,33 @@
-/** First-party, opt-in evaluation samples. Never use the public artifact bucket. */
+/** Independent destinations for private eval samples and Cloudflare run metadata. */
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
 import type { ExportResult } from "@opentelemetry/core";
 import type { Env } from "../types";
+import { agentPayload } from "./agentTraces";
 import { managedModels, profileFingerprint } from "../../evals/piProfile";
 import { evaluationCaptureEnabled, prefix, evaluationRow } from "./evaluationWindow";
-import { makeOpenInferencePostProcessor } from "./openinference";
 
-const project = makeOpenInferencePostProcessor("glim-think");
 class EvaluationExporter implements SpanExporter {
-  constructor(private readonly store?: KVNamespace, private readonly models?: string) {}
+  constructor(
+    private readonly traces?: Env["AGENT_TRACES"],
+    private readonly store?: KVNamespace,
+    private readonly models?: string,
+  ) {}
   export(items: ReadableSpan[], done: (result: ExportResult) => void) {
-    this.save(items).then(() => done({ code: 0 }), () => {
-      console.warn("Private evaluation sample write failed");
-      done({ code: 1 });
+    Promise.allSettled([this.emit(items), this.save(items)]).then(([traces, samples]) => {
+      if (traces.status === "rejected") console.warn("Agent trace submission failed");
+      if (samples.status === "rejected") console.warn("Private evaluation sample write failed");
+      done({ code: traces.status === "fulfilled" && samples.status === "fulfilled" ? 0 : 1 });
     });
+  }
+  private async emit(items: ReadableSpan[]) {
+    if (!this.traces) return;
+    const payload = agentPayload(items);
+    if (payload && !(await this.traces.ingest(payload)).ok) throw new Error("Trace rejected");
   }
   private async save(items: ReadableSpan[]) {
     if (!this.store || !this.models) return;
     const groups = new Map<string, unknown[]>();
-    for (const span of project(items)) {
+    for (const span of items) {
       const row = evaluationRow(span);
       if (!row) continue;
       const key = prefix(row.startTime);
@@ -39,6 +48,11 @@ class EvaluationExporter implements SpanExporter {
 
 export const evaluationConfig = (env: Env) => ({
   service: { name: "glim-think" },
+  // Only locally minted IDs may link a trace to the private ledger.
+  handlers: { fetch: { acceptTraceContext: false } },
+  fetch: { includeTraceContext: false },
   exporter: evaluationCaptureEnabled(env)
-    ? new EvaluationExporter(env.CONFIG, env.RHIZO_PI_ORIGIN ? managedModels(env.RHIZO_PI_ORIGIN) : env.RHIZO_PI_MODELS) : new EvaluationExporter(),
+    ? new EvaluationExporter(env.AGENT_TRACES, env.CONFIG,
+      env.RHIZO_PI_ORIGIN ? managedModels(env.RHIZO_PI_ORIGIN) : env.RHIZO_PI_MODELS)
+    : new EvaluationExporter(env.AGENT_TRACES),
 });

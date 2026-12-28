@@ -176,6 +176,7 @@ describe("proof span attributes", () => {
     setSpanKind(span, OpenInferenceSpanKind.TOOL);
     setBuildAttributes(span, config);
     expect(attributes).toMatchObject({
+      "openinference.span.kind": "TOOL",
       [ProofSpanAttr.BUILD_META_ATLAS_REVISION]: "meta-revision",
       [ProofSpanAttr.BUILD_MATHLIB_REVISION]: "mathlib-revision",
       [ProofSpanAttr.BUILD_THEOREM_COUNT]: 5,

@@ -176,12 +176,8 @@ export async function selectModelChecked(
 }
 
 // ---------------------------------------------------------------------------
-// Canonical deep-tier model layer (replaces the deleted src/gateway/ stack).
-//
-// One path for every research LLM call: AI-SDK-native, so each call emits an
-// `ai.generateText` span the OpenInference projector + eval scorecard can see
-// and steer. The legacy hand-rolled gateway (ModelRouter/providers) was 0/300
-// spans in Phoenix — unobservable and unsteerable. This is its replacement.
+// Each research call emits an AI SDK span. The private evaluation window
+// and Cloudflare metadata exporter select their own fields independently.
 //
 // Current model identities live in modelProfiles.ts. Configuration indicates
 // credential/binding presence; account entitlement requires separate validation.
@@ -374,7 +370,7 @@ async function selectDeepIdentity(env: Env, opts?: { force?: DeepProvider; model
 export interface ResearchTextOpts {
   prompt: string;
   system?: string;
-  /** OpenInference functionId — the model×agent scorecard buckets on this. */
+  /** AI SDK functionId used for model and agent scorecards. */
   agentClass: string;
   /** Set only by first-party callers. Experiment and coordination labels come from requests. */
   productionSample?: true;
@@ -397,13 +393,7 @@ export interface ResearchTextOpts {
   };
 }
 
-/**
- * The single entry point for research narrative / hypothesis text. Replaces
- * `new ModelRouter(env).complete(...)`. Returns `{ text, provider, model }`
- * so existing call sites swap with no shape change, and every call lands as
- * an `ai.generateText` span attributed to `agentClass` (functionId) — which
- * is exactly what the OpenInference projector and eval scorecard consume.
- */
+/** Research text calls are attributed to agentClass through the SDK functionId. */
 export async function generateResearchText(
   env: Env,
   opts: ResearchTextOpts,
@@ -490,7 +480,7 @@ export async function generateResearchText(
 export interface ProviderCallOpts {
   prompt: string;
   system?: string;
-  /** OpenInference functionId — the model×agent scorecard buckets on this. */
+  /** AI SDK functionId used for model and agent scorecards. */
   agentClass: string;
   maxOutputTokens?: number;
   temperature?: number;

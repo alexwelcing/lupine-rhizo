@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Miniflare, Response } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { reportOps } from "../report-ops.mjs";
 import { recover } from "../recover-research.mjs";
@@ -19,7 +19,7 @@ async function boot(t, provider, openaiProbe = false) {
   const calls = [];
   const unexpected = [];
   const reply = openaiProbe ? "OK" : "The measurements do not establish this claim.";
-  const worker = new Miniflare({
+  const worker = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: ".wrangler/ci-build/server.js",
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
     durableObjects: {
@@ -86,7 +86,7 @@ async function boot(t, provider, openaiProbe = false) {
       unexpected.push(target);
       return new Response(null, { status: 404 });
     },
-  });
+  }));
   t.after(async () => {
     await worker.dispose();
     assert.deepEqual(unexpected, []);

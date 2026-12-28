@@ -8,6 +8,46 @@ with a 20-second timeout and no application retries. A successful response
 establishes that the selected route answered that check. It says nothing about
 media, proof batches or other models.
 
+## Cloudflare agent traces
+
+For recent evaluation IDs, run `npm run traces` from the Worker project after
+signing in with `npx cf login`. The pinned Cloudflare CLI reads up to 50 D1
+evaluations and shows linkable trace IDs, agent classes, times and actions.
+`npm run traces -- "$TRACE_ID"` limits the query to one ID. This lookup
+works independently of trace storage. A D1 ID alone cannot confirm ingestion.
+
+Use the Worker workflow's `inspect-traces` operation on main to verify
+the binding, destination and aggregate coverage. It reads one page of up
+to 20 agent traces from the last 24 hours. An empty page is inconclusive.
+The workflow never creates a dataset or modifies account settings.
+
+For [Cloudflare Agent Tracing](https://developers.cloudflare.com/agents/runtime/observability/tracing/),
+review the account dataset, sampling and [shared Observability charges](https://developers.cloudflare.com/observability/pricing/).
+When the dataset is active and routes only to Cloudflare, select `enable`
+under `agent_traces` in the deployment workflow. It checks the destination
+before attaching the OTLP binding. Deployments preserve the current choice
+by default. To stop sending, deploy with `disable`. A direct Wrangler deploy
+from the base config omits the binding. Recheck the destination after any
+account changes. The deployment check cannot prevent later routing changes.
+
+Query the seven-day trace store from a trusted terminal. Use the deployed
+Worker's name as `WORKER` and a trace ID from the D1 lookup. The examples
+print counts only. Raw API responses may include data from other services.
+
+```bash
+npx cf o11y agents traces list --service "$WORKER" --per-page 20 |
+  jq '{traces:length, calls:([.[].llmCallCount] | add // 0), errors:([.[].errorCount] | add // 0)}'
+npx cf o11y agents traces events "$TRACE_ID" | jq 'length'
+```
+
+Only marked research generations from known agents are eligible. The Worker
+rebuilds run and model spans from timing, opaque IDs, fixed agent names,
+recognized providers and models, token counts and status codes. It discards
+raw errors, URLs, prompts, replies, tools and credentials. It skips workspace
+chat and diagnostic calls. Automatic Workers tracing stays off because it
+can include full URLs, storage keys and query text. No Phoenix relay or
+private sample capture is required. Keep evaluation decisions in D1.
+
 ## Cloud-hosted pilot
 
 The [private Cloudflare pilot](../pi-cloud/README.md) runs Pi Durable in a
