@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { launch } from "./browser.mjs";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 
@@ -43,9 +44,14 @@ const entry = `
   }
 `;
 
-async function boot(t) {
+async function boot(t, { legacy, offline, fail, beforeReply } = {}) {
   const { outputFiles } = await build({
-    stdin: { contents: entry, resolveDir: join(import.meta.dirname, "../src") },
+    stdin: { contents: legacy ? entry.replace("super(ctx, { ...env, AI: { run } });",
+      `super(ctx, { ...env, AI: { run } });
+       if (!ctx.storage.kv.get("thread")) {
+         ctx.storage.kv.put("turn:1:00", ${JSON.stringify(legacy)});
+         ctx.storage.kv.put("thread", 2);
+       }`) : entry, resolveDir: join(import.meta.dirname, "../src") },
     bundle: true, write: false, platform: "browser", conditions: ["workerd", "worker"],
     format: "esm", target: "esnext", external: ["cloudflare:*", "node:*"],
   });
@@ -67,10 +73,12 @@ async function boot(t) {
       outbound.push(request.url);
       return new Response(null, { status: 403 });
     },
-    serviceBindings: {
+    serviceBindings: offline ? {} : {
       async AI(request) {
         const call = await request.json();
         calls.push(call);
+        await beforeReply?.();
+        if (fail) return Response.json({choices:[]});
         const message = { role: "assistant", content: "reply " + calls.length };
         if (call.input.messages.at(-1).content === "unexpected tool") message.tool_calls = [{ type: "function" }];
         return Response.json({ choices: [{ message, finish_reason: "stop" }] });
@@ -203,4 +211,189 @@ test("a private note binds once to the verified first comparison and stays out o
   assert.deepEqual((await request("/rhizo/notes", {}, 200, { token: jwt({ sub: "other" }) })).items, []);
   for (const end of [0, 3, "1", 1.1, null]) await request("/rhizo/notes", { end }, 400);
   assert.equal(calls.length, 2);
+});
+
+async function proposed(thread = 1) {
+  const { benchmark } = await import("../src/benchmark.ts");
+  return { thread, id: randomUUID(), evidence: benchmark, hypothesis: "Synthetic hypothesis about C44",
+    criterion: "Refute if error exceeds 2 GPa on a held-out test" };
+}
+
+test("legacy notes and human decisions coexist without AI or migration", async t => {
+  const legacy = { id: randomUUID(), benchmark: true, text: "Earlier pinned snapshot", answer: "Prior advice",
+    review: { note: "Earlier human note", savedAt: 10000 } };
+  const { request, calls } = await boot(t, { legacy, offline: true });
+  const data = await proposed(2);
+  await request("/rhizo");
+  await request("/rhizo/propose", data, 403, { token: null });
+  await request("/rhizo/propose", { ...data, thread: 1 }, 409);
+  const record = await request("/rhizo/propose", data);
+  assert.equal(record.decision.author, "human");
+  assert.equal(record.decision.observation, undefined);
+  assert.equal(record.critique, undefined);
+  const link = { thread: 2, decisionId: data.id };
+  await request("/rhizo/critique", link, 503);
+  await request("/rhizo/new", { thread: 2 });
+  await request("/rhizo/append", { ...link, id: randomUUID(), kind: "proposed", text: "Check strain" });
+  const archive = await request("/rhizo/notes", {});
+  assert.deepEqual(archive.items.map(i => i.preview), [data.hypothesis, legacy.review.note]);
+  assert.deepEqual((await request("/rhizo/status", { thread: 1 })).chat.entries, [legacy]);
+  assert.equal((await request("/rhizo/status", { thread: 2 })).chat.decision.updates.length, 1);
+  assert.deepEqual(calls, []);
+});
+
+test("human entries are immutable, scoped and independent of pending Pi critique", async t => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const { request, calls, jwt } = await boot(t, { beforeReply: async () => {
+    started.resolve();
+    await resume.promise;
+  } });
+  const data = { ...await proposed(), author: "pi", savedAt: 1, updates: ["forged"],
+    observation: { result: "PRIVATE result", source: "PRIVATE synthetic run" } };
+  const link = { thread: 1, decisionId: data.id };
+  const update = { ...link, id: randomUUID(), kind: "observed", text: "PRIVATE follow-up", source: "PRIVATE run 2" };
+  for (const patch of [{ evidence: "changed" }, { hypothesis: "" }, { criterion: " " },
+    { observation: { result: "no source" } }, { id: "bogus" }])
+    await request("/rhizo/propose", { ...data, ...patch }, 400);
+  for (const [path, body] of [["propose", data], ["append", update], ["critique", link]]) {
+    await request("/rhizo/" + path, body, 403, { source: "https://other.example" });
+    await request("/rhizo/" + path, body, 403, { token: null });
+  }
+  const saved = await request("/rhizo/propose", data);
+  assert.equal(saved.decision.author, "human");
+  assert.notEqual(saved.decision.savedAt, 1);
+  assert.deepEqual(saved.decision.updates, []);
+  assert.deepEqual(await request("/rhizo/propose", data), saved);
+  await request("/rhizo/propose", { ...data, criterion: "overwrite" }, 409);
+  await request("/rhizo/ask", { thread: 1, text: "wrong context", id: randomUUID() }, 409);
+  const other = { token: jwt({ sub: "another" }) };
+  await request("/rhizo/append", update, 409, other);
+  await request("/rhizo/critique", link, 409, other);
+  assert.deepEqual((await request("/rhizo/notes", {}, 200, other)).items, []);
+  assert.equal((await request("/rhizo/status", {}, 200, other)).chat.decision, undefined);
+  await request("/rhizo/append", { ...update, source: "" }, 400);
+  await request("/rhizo/append", { ...update, kind: "proposed" }, 400);
+  assert.deepEqual(calls, []);
+  const pending = request("/rhizo/critique", link);
+  try {
+    await Promise.race([started.promise, delay(5000, null, { ref: false }).then(() => assert.fail("no dispatch"))]);
+    const appended = await request("/rhizo/append", update);
+    assert.equal(appended.decision.updates[0].author, "human");
+    assert.deepEqual(await request("/rhizo/append", update), appended);
+    await request("/rhizo/append", { ...update, text: "overwrite" }, 409);
+  } finally { resume.resolve(); }
+  const answered = await pending;
+  assert.equal(answered.critique.author, "pi");
+  assert.equal(answered.critique.answer, "reply 1");
+  assert.equal(answered.decision.updates.length, 1);
+  assert.deepEqual({ ...answered.decision, updates: [] }, saved.decision);
+  assert.deepEqual(await request("/rhizo/critique", link), answered);
+  assert.equal(calls.length, 1);
+  const sent = calls[0].input.messages.at(-1).content;
+  assert.ok(sent.includes(data.evidence) && sent.includes(data.hypothesis) && sent.includes(data.criterion));
+  assert.ok(!JSON.stringify(calls).includes("PRIVATE"));
+});
+
+test("failed critique cannot replay or block a human follow-up", async t => {
+  const { request, calls } = await boot(t, { fail: true });
+  const data = await proposed();
+  await request("/rhizo/propose", data);
+  const link = { thread: 1, decisionId: data.id };
+  await request("/rhizo/critique", link, 502);
+  assert.equal((await request("/rhizo/critique", link)).critique.answer, undefined);
+  const next = { ...link, id: randomUUID(), kind: "proposed", text: "Recheck the reference" };
+  await request("/rhizo/append", next);
+  const { chat } = await request("/rhizo/status", {});
+  assert.equal(chat.decision.updates[0].text, next.text);
+  assert.equal(chat.decision.evidence, data.evidence);
+  assert.equal(calls.length, 1);
+});
+
+// Serve the actual Worker and CSP to Chrome. The fixture issues a synthetic
+// Access assertion inside the test bridge, never to the browser or the network.
+test("browser saves, critiques and reopens a decision after success or failure", async t => {
+  const browser = await launch(t);
+  for (const fail of [false, true]) {
+    const { worker, jwt, calls } = await boot(t, { fail });
+    const tab = await browser.newPage({ viewport: { width: fail ? 375 : 1280, height: 900 } });
+    tab.setDefaultTimeout(10000);
+    await tab.route("**/*", async route => {
+      const req = route.request();
+      if (new URL(req.url()).origin !== origin) return route.abort();
+      const res = await worker.dispatchFetch(req.url(), {
+        method: req.method(), body: req.postData(),
+        headers: { ...req.headers(), "Cf-Access-Jwt-Assertion": jwt() },
+      });
+      await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() });
+    });
+    await tab.goto(origin + "/rhizo");
+    await tab.click("summary");
+    const snapshot = await tab.textContent("#snapshot");
+    await tab.fill("#hypothesis", "Synthetic prediction <img>");
+    await tab.click("#compare");
+    await tab.getByText(/Save your hypothesis first/).waitFor();
+    await tab.click("#propose");
+    await tab.getByText(/Enter a hypothesis/).waitFor();
+    await tab.fill("#criterion", "Refute above 2 GPa absolute error");
+    await tab.check("#observed");
+    await tab.fill("#result", "PRIVATE synthetic result");
+    await tab.fill("#source", "PRIVATE fixture A");
+    await tab.click("#propose");
+    await tab.getByText(/Synthetic prediction/).waitFor();
+    await tab.reload();
+    await tab.getByText(/PRIVATE synthetic result/).waitFor();
+    assert.equal(calls.length, 0);
+    await tab.click("#critique");
+    await tab.locator("#response").filter({hasText: fail ? "No confirmed critique" : "reply 1"}).waitFor();
+    await tab.selectOption("#kind", "observed");
+    await tab.fill("#detail", "PRIVATE synthetic follow-up");
+    await tab.click("#append");
+    await tab.getByText(/include a source/).waitFor();
+    await tab.fill("#reference", "PRIVATE fixture B");
+    await tab.click("#append");
+    await tab.getByText(/PRIVATE synthetic follow-up/).waitFor();
+    await tab.click("#new");
+    await tab.getByText("Chat 2 of 2", {exact:true}).waitFor();
+    await tab.reload();
+    await tab.click("summary");
+    await tab.fill("#hypothesis", "Second draft");
+    await tab.fill("#criterion", "A different threshold");
+    await tab.check("#observed");
+    await tab.fill("#result", "Draft result");
+    await tab.fill("#source", "Draft source");
+    await tab.click("#browse");
+    await tab.click("#items button");
+    await tab.getByText("Chat 1 of 2", {exact:true}).waitFor();
+    await tab.getByText(/PRIVATE fixture B/).waitFor();
+    await tab.selectOption("#kind", "observed");
+    await tab.fill("#detail", "Draft follow-up");
+    await tab.fill("#reference", "Follow-up source");
+    await tab.click("#latest");
+    await tab.getByText("Chat 2 of 2", {exact:true}).waitFor();
+    assert.equal(await tab.inputValue("#detail"), "");
+    assert.equal(await tab.inputValue("#hypothesis"), "Second draft");
+    assert.equal(await tab.inputValue("#criterion"), "A different threshold");
+    assert.equal(await tab.isChecked("#observed"), true);
+    assert.equal(await tab.inputValue("#result"), "Draft result");
+    assert.equal(await tab.inputValue("#source"), "Draft source");
+    await tab.click("#prev");
+    await tab.getByText("Chat 1 of 2", {exact:true}).waitFor();
+    assert.equal(await tab.inputValue("#hypothesis"), "");
+    assert.equal(await tab.inputValue("#kind"), "observed");
+    assert.equal(await tab.inputValue("#detail"), "Draft follow-up");
+    assert.equal(await tab.inputValue("#reference"), "Follow-up source");
+    await tab.selectOption("#kind", "proposed");
+    await tab.fill("#detail", "Proposed replication");
+    await tab.click("#append");
+    await tab.locator("#timeline").getByText(/Proposed replication/).waitFor();
+    if (!await tab.isVisible("#snapshot")) await tab.click("summary");
+    assert.equal(await tab.textContent("#snapshot"), snapshot);
+    assert.equal(await tab.locator("#snapshot a").count(), 2);
+    assert.equal(await tab.locator("#timeline img").count(), 0);
+    assert.equal(await tab.locator("#timeline article").count(), 4);
+    assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(calls.length, 1);
+    assert.ok(!JSON.stringify(calls).includes("PRIVATE"));
+    await tab.close();
+  }
 });

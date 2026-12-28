@@ -23,7 +23,7 @@ export const deny = (status = 403) => json({ error: "Request declined" }, status
 export async function identity(request: Request, env: Settings) {
   const url = new URL(request.url);
   if (url.protocol !== "https:" || url.origin !== env.PI_CLOUD_ORIGIN ||
-      !env.AI || request.headers.has("Cf-Access-Client-Id") ||
+      request.headers.has("Cf-Access-Client-Id") ||
       !await verifiedPiOperator(request, env)) return;
   const part = request.headers.get("Cf-Access-Jwt-Assertion")!.split(".")[1];
   const { sub, iss, exp, type, common_name, nbf } = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));

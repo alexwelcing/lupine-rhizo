@@ -12,6 +12,14 @@ export function consolePage() {
 <style nonce="${nonce}">
 :root{--ink:#1a1e22;--muted:#565e62;--line:#cccec6;--blue:#183dc5;--paper:#f8f7f0}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+fieldset{min-width:0;border:0;margin:16px 0;padding:0}
+legend{font:22px Georgia,serif;padding:0}
+fieldset textarea,select{margin:5px 0 12px}
+select{padding:7px;font:inherit;max-width:100%}
+#journal{overflow-wrap:anywhere}
+#journal article{margin-bottom:10px}
+#response{white-space:pre-wrap}
 body{background:var(--paper);color:var(--ink);font:15px/1.5 system-ui;margin:0}
 main{width:min(1100px,91%);margin:auto;padding:24px 0}
 header,nav,.bar,form{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -62,9 +70,46 @@ dd{margin:5px 0 16px}
 <details id="case" hidden>
 <summary>Compare nickel elastic constants · Foiles vs Mishin</summary>
 <p id="snapshot"></p>
+<fieldset id="proposal">
+<legend>Record a private hypothesis</legend>
+<p class="quiet">Save against the rows above before asking Pi. Saved entries cannot be edited. You can add follow-ups later.</p>
+<label for="hypothesis">What do you predict?</label>
+<textarea id="hypothesis" rows="2" maxlength="1000"></textarea>
+<label for="criterion">What specific result would falsify it?</label>
+<textarea id="criterion" rows="2" maxlength="1000"></textarea>
+<label><input type="checkbox" id="observed"> I already have an observed result</label>
+<div id="observation" hidden>
+<label for="result">Observed result, separate from the prediction</label>
+<textarea id="result" rows="2" maxlength="1000"></textarea>
+<label for="source">Source or run reference</label>
+<textarea id="source" rows="1" maxlength="300"></textarea>
+</div>
+<p><button class="primary" id="propose">Save without Pi</button></p>
+</fieldset>
 <nav><button id="compare">Send comparison to Pi</button><button id="copy">Copy public brief for Roam</button></nav>
 <p class="quiet" id="copied" role="status">Paste the brief into Roam for a separate review. Only sending starts inference.</p>
 </details>
+<div id="journal" hidden>
+<h2 tabindex="-1" id="title">Ni elasticity · private decision</h2>
+<div id="timeline"></div>
+<p class="quiet">Observations are human reports. Rhizo does not verify them or change research status.</p>
+<div id="advice">
+<strong>Optional Pi critique</strong>
+<p class="quiet" id="disclosure">One metered attempt sends the public brief, hypothesis and falsification criterion to Workers AI. Observed result fields and follow-ups stay private.</p>
+<button id="critique">Request Pi critique</button>
+<p id="response" role="status"></p>
+</div>
+<fieldset id="update">
+<legend>Append a human follow-up</legend>
+<label for="kind">Type </label><select id="kind"><option value="proposed">Proposed next check</option><option value="observed">Observed result</option></select>
+<label for="detail">What would you test or what did you find?</label>
+<textarea id="detail" rows="2" maxlength="1000"></textarea>
+<div id="citation" hidden><label for="reference">Source or run reference</label>
+<textarea id="reference" rows="1" maxlength="300"></textarea></div>
+<button id="append">Save follow-up</button>
+</fieldset>
+<p id="capacity" class="quiet"></p>
+</div>
 <div id="log" role="log"></div>
 <div id="review" hidden>
 <strong>Private research note · Ni elasticity</strong>
@@ -74,9 +119,9 @@ dd{margin:5px 0 16px}
 <button id="record">Save final note</button></div>
 <div id="decision" tabindex="-1"></div>
 </div>
-<form><textarea id="message" required maxlength="4096" rows="4" aria-label="Message" placeholder="Ask Pi a question…" disabled></textarea>
+<div id="conversation"><form><textarea id="message" required maxlength="4096" rows="4" aria-label="Message" placeholder="Ask Pi a question…" disabled></textarea>
 <span class="quiet" id="count"></span><button class="primary" id="send" disabled>Send to Pi</button></form>
-<p class="quiet">Pi saves each turn privately. Sending a message uses Workers AI. Each app allows up to 24 model attempts per hour.</p>
+<p class="quiet">Pi saves each turn privately. Sending a message uses Workers AI. Each app allows up to 24 model attempts per hour.</p></div>
 </section>
 <aside>
 <div class="bar"><h2>Pi Roam</h2><button id="refresh">Refresh</button></div>
@@ -119,16 +164,70 @@ function showBrief(text) {
     target.append(link);
   }
 }
+let editor, proposalId, updateId, pending;
+const decisionDrafts=new Map();
+const fields=["hypothesis","criterion","result","source","detail","reference","kind"];
+el("observed").onchange=()=>{el("observation").hidden=!el("observed").checked;};
+el("kind").onchange=()=>{el("citation").hidden=el("kind").value!=="observed";};
+function renderDecision(chat) {
+  const {decision:d,critique:c}=chat;
+  const key=chat.thread+":"+(d?.id||"");
+  if(editor!==key) {
+    // Keep drafts only for this page lifetime, including retry identifiers.
+    if(editor && fields.some(id=>id!=="kind" && el(id).value)) {
+      const values=Object.fromEntries(fields.map(id=>[id,el(id).value]));
+      decisionDrafts.set(editor,{values,observed:el("observed").checked,proposalId,updateId});
+    }
+    editor=key;
+    const draft=decisionDrafts.get(key);
+    decisionDrafts.delete(key);
+    if(d) decisionDrafts.delete(chat.thread+":");
+    for(const id of fields) el(id).value=draft?.values[id]??(id==="kind"?"proposed":"");
+    el("observed").checked=draft?.observed??false;
+    el("kind").onchange();
+    el("observed").onchange();
+    proposalId=draft?.proposalId??crypto.randomUUID();
+    updateId=draft?.updateId??crypto.randomUUID();
+  }
+  el("proposal").hidden=!!d||!!chat.entries.length;
+  el("proposal").disabled=working||chat.thread!==chat.current;
+  el("journal").hidden=!d;
+  el("conversation").hidden=el("log").hidden=!!d;
+  const timeline=el("timeline");
+  timeline.replaceChildren();
+  el("response").textContent="";
+  if(!d) return;
+  function entry(title,item,text) {
+    const row=document.createElement("article"),label=document.createElement("small");
+    label.textContent="You · "+title+" · "+new Date(item.savedAt).toLocaleString();
+    row.append(label,document.createTextNode(text));
+    timeline.append(row);
+  }
+  entry("Proposed hypothesis",d,d.hypothesis+"\\n\\nFalsifying result · "+d.criterion);
+  if(d.observation) entry("Observed result",d,d.observation.result+"\\nSource · "+d.observation.source);
+  for(const item of d.updates) {
+    if(item.kind==="observed") entry("Observed result",item,item.text+"\\nSource · "+item.source);
+    else entry("Proposed next check",item,item.text);
+  }
+  el("update").disabled=working;
+  el("update").hidden=d.updates.length>=12;
+  el("capacity").textContent=d.updates.length+" of 12 follow-ups saved. Entries cannot be edited.";
+  el("critique").disabled=working||!!pending||chat.busy;
+  el("critique").hidden=el("disclosure").hidden=!!c;
+  el("response").textContent=c?.answer?"Pi · advice only · "+new Date(c.startedAt).toLocaleString()+"\\n"+c.answer:
+    pending===d.id?"Pi is reviewing the proposal…":c?"No confirmed critique. Your decision is saved. Refresh to check for an answer.":"";
+}
 function render() {
   if(!state) return;
   const {chat,roam} = state;
+  renderDecision(chat);
   const active=chat.thread===chat.current;
   const blocked=chat.entries.some(row=>!row.answer);
   el("thread").textContent="Chat "+chat.thread+" of "+chat.current;
   el("prev").disabled=working||chat.thread<=1;
   el("next").disabled=working||active;
-  el("new").disabled=working||chat.busy||!active||!chat.entries.length;
-  el("send").disabled=el("message").disabled=working||!active||chat.busy||blocked||chat.entries.length>=24;
+  el("new").disabled=working||chat.busy||!active||(!chat.entries.length&&!chat.decision);
+  el("send").disabled=el("message").disabled=working||!!chat.decision||!active||chat.busy||blocked||chat.entries.length>=24;
   el("count").textContent=!active?"Previous chat":chat.busy?"Pi is answering…":blocked?"Interrupted. Start a new chat.":chat.entries.length>=24?"Start a new chat.":chat.entries.length+" of 24 turns";
   el("latest").hidden=active;
   el("browse").disabled=el("latest").disabled=working;
@@ -146,7 +245,7 @@ function render() {
       button.disabled=working;
       button.onclick=async()=>{
         await load(item.thread);
-        if(!notes) el("decision").focus();
+        if(!notes) el(state.chat.decision?"title":"decision").focus();
       };
       el("items").append(button);
     }
@@ -154,9 +253,9 @@ function render() {
   const first=chat.entries[0];
   const reviewed=first?.benchmark;
   el("case").hidden=!!first&&!reviewed;
-  el("compare").hidden=!!first;
+  el("compare").hidden=!!first||!!chat.decision;
   el("compare").disabled=el("send").disabled;
-  showBrief(reviewed?first.text:brief);
+  showBrief(chat.decision?.evidence||(reviewed?first.text:brief));
   el("review").hidden=!reviewed;
   el("draft").hidden=!!first?.review;
   el("note").disabled=el("record").disabled=working||chat.busy;
@@ -197,7 +296,68 @@ el("older").onclick=()=>browse(notes.start-1);
 el("newer").onclick=()=>browse(Math.min(state.chat.current,notes.end+12));
 el("latest").onclick=()=>load();
 el("refresh").onclick=()=>load(state?.chat.thread);
-el("compare").onclick=()=>act("Waiting for Pi…",async()=>{
+const value=id=>el(id).value.trim();
+function hasDraft() {
+  if(el("proposal").hidden||!(value("hypothesis")||value("criterion")||el("observed").checked)) return false;
+  el("notice").textContent="Save your hypothesis first or clear the proposal fields to start a separate chat.";
+  el("case").open=true;
+  return true;
+}
+el("propose").onclick=()=>{
+  const hypothesis=value("hypothesis"), criterion=value("criterion");
+  const observation=el("observed").checked?{result:value("result"),source:value("source")}:undefined;
+  if(!hypothesis||!criterion||observation&&(!observation.result||!observation.source)) {
+    el("notice").textContent="Enter a hypothesis and falsifying result. Observations need a result and source.";
+    return;
+  }
+  act("Saving decision…",async()=>{
+    state.chat=await rpc("propose",{thread:state.chat.thread,id:proposalId,evidence:brief,hypothesis,criterion,observation});
+    notes=undefined;
+    el("case").open=false;
+  });
+};
+el("append").onclick=()=>{
+  const kind=el("kind").value,text=value("detail"),source=kind==="observed"?value("reference"):undefined;
+  if(!text||kind==="observed"&&!source) {
+    el("notice").textContent="Enter a follow-up and include a source for an observation.";
+    return;
+  }
+  act("Saving follow-up…",async()=>{
+    const {thread,decision}=state.chat;
+    state.chat=await rpc("append",{thread,decisionId:decision.id,id:updateId,kind,text,source});
+    updateId=crypto.randomUUID();
+    el("detail").value=el("reference").value="";
+    el("kind").value="proposed";
+    el("kind").onchange();
+  });
+};
+el("critique").onclick=async()=>{
+  if(pending||working) return;
+  const {thread,decision}=state.chat;
+  pending=decision.id;
+  render();
+  try {
+    const reply=await rpc("critique",{thread,decisionId:decision.id});
+    if(state.chat.decision?.id===decision.id) {
+      state.chat.critique=reply.critique;
+      state.chat.busy=reply.busy;
+    }
+  } catch(error) {
+    // Read back an uncertain attempt without repeating inference.
+    const saved=await rpc("status",{thread}).catch(()=>null);
+    if(state.chat.decision?.id===decision.id) {
+      if(saved?.chat.decision?.id===decision.id) {
+        state.chat.critique=saved.chat.critique;
+        state.chat.busy=saved.chat.busy;
+      }
+      el("notice").textContent="Your decision is saved. "+error.message;
+    }
+  } finally {
+    pending=undefined;
+    render();
+  }
+};
+el("compare").onclick=()=>!hasDraft()&&act("Waiting for Pi…",async()=>{
   state.chat=await rpc("ask",{thread:state.chat.thread,text:brief,id:crypto.randomUUID(),benchmark:true});
   el("case").open=false;
 });
@@ -217,7 +377,7 @@ el("new").onclick=()=>act("Opening chat…",async()=>{state.chat=await rpc("new"
 document.querySelector("form").onsubmit=event=>{
   event.preventDefault();
   const text=el("message").value.trim();
-  if(!text||el("send").disabled) return;
+  if(!text||el("send").disabled||hasDraft()) return;
   act("Waiting for Pi…",async()=>{
     state.chat=await rpc("ask",{thread:state.chat.thread,text,id:crypto.randomUUID()});
     el("message").value="";
