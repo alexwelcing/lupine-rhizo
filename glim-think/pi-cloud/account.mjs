@@ -10,11 +10,14 @@ export function client(account, token) {
   const base = "https://api.cloudflare.com/client/v4/accounts/" + account;
   return async function api(resource, { method = "GET", body, absent = false, label = "Cloudflare" } = {}) {
     check(resource.startsWith("/") && !resource.includes(".."), "Invalid API path");
+    const multipart = body instanceof FormData;
+    const merge = resource.endsWith("/secrets-bulk") || resource.endsWith("/versions/latest");
     const result = await fetch(base + resource, {
       method, redirect: "error", signal: AbortSignal.timeout(30000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": resource.endsWith("/secrets-bulk") ? "application/merge-patch+json" : "application/json",
+      headers: { Authorization: "Bearer " + token,
+        ...(!multipart && { "Content-Type": merge ? "application/merge-patch+json" : "application/json" }),
         ...(resource.endsWith("/subdomain") ? {"Cloudflare-Workers-Script-Api-Date": "2025-08-01"} : {}) },
-      body: body && JSON.stringify(body),
+      body: multipart ? body : body && JSON.stringify(body),
     });
     const data = await result.json().catch(() => ({}));
     const codes = (data.errors ?? []).map(e => e.code).filter(Number.isInteger);

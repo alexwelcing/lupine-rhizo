@@ -5,7 +5,7 @@ on:
       action:
         type: choice
         description: Inspect, stage privately, upgrade, or activate a verified Access-protected deployment
-        options: [inspect, inspect-agents, stage, activate, upgrade]
+        options: [inspect, inspect-agents, prepare-agents, audit-agents, stage, activate, upgrade]
         default: inspect
 permissions:
   contents: read
@@ -16,6 +16,9 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: ${{ endsWith(inputs.action, '-agents') && 'production-glim-think' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -29,6 +32,7 @@ jobs:
       - name: Require merged pilot and unchanged deployment inputs
         env:
           GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.action }}
         run: |
           set -euo pipefail
           revision=274a33d2cbade002987ddca71ac86d997c419adb
@@ -59,6 +63,13 @@ jobs:
             ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts \
             ../src/agenda.ts ../src/research/evidenceIds.ts ../src/research/recordValidation.ts \
             ../src/workspace/reviewSources.ts ../src/workspace/researchActivityContracts.ts
+          if [[ "$OPERATION" = *-agents ]]; then
+            caller=3b37874397431079600fe54460ab7d94e9d228ab
+            test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/265" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$caller"
+            git merge-base --is-ancestor "$caller" HEAD
+            git diff --exit-code --quiet "$caller" HEAD -- tools pilot/build.mjs ../package*.json
+            exit 0
+          fi
           # Reproduce the pilot dependency tree in the disposable checkout.
           # Other services can independently upgrade the parent dependencies.
           for manifest in package.json package-lock.json; do
@@ -68,7 +79,7 @@ jobs:
         with:
           node-version: '26.15.1'
       - name: Check the Worker, backup and container without cloud credentials
-        if: inputs.action != 'inspect' && inputs.action != 'inspect-agents'
+        if: inputs.action != 'inspect' && !endsWith(inputs.action, '-agents')
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -81,9 +92,22 @@ jobs:
           npm run test:roam
           npm run build
           echo '8d83e3043031bb3044ae51537bb61994fe84452cf0caa0d3b07fa68b80905cec  .wrangler/dry/worker.js' | sha256sum --check -
-      - name: Test read-only agent checks without credentials
-        if: inputs.action == 'inspect-agents'
+      - name: Test agent release gates without credentials
+        if: endsWith(inputs.action, '-agents')
         run: node --test test/agent-plan.test.mjs
+      - name: Build and rehearse both private callers without credentials
+        if: inputs.action == 'prepare-agents'
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          npm ci --prefix .. --no-audit --ignore-scripts
+          npm ci --no-audit --ignore-scripts
+          npm run check
+          node pilot/build.mjs
+          (cd .. && npm run build:workspace && node_modules/.bin/wrangler deploy --dry-run --outdir .wrangler/ci-build)
+          npm run build
+          NOTEBOOK_BUNDLES=1 node --test --test-name-pattern='private pilot' test/agent-notebook.test.mjs
       - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
@@ -94,6 +118,7 @@ jobs:
           case "$OPERATION" in
             inspect) node inspect.mjs ;;
             inspect-agents) node inspect.mjs && node pilot/plan.mjs pi ;;
+            prepare-agents|audit-agents) node inspect.mjs require-active && node pilot/plan.mjs pi pinned ;;
             stage) node stage.mjs ;;
             activate) node activate.mjs ;;
             upgrade) node upgrade.mjs ;;
@@ -105,3 +130,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node pilot/plan.mjs sources
+      - name: Prepare or inspect only the two private callers without grants
+        if: inputs.action == 'prepare-agents' || inputs.action == 'audit-agents'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPERATION: ${{ inputs.action }}
+        run: node pilot/prepare.mjs "$OPERATION"

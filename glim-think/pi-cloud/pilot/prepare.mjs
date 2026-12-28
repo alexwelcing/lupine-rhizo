@@ -1,0 +1,117 @@
+// Only dedicated, newly reserved names. Neither receiver is changed here.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { pathToFileURL } from "node:url";
+import { check, client } from "../account.mjs";
+import { callers, checkPins, current, disabled, evidence, pilotVersions, vacant } from "./plan.mjs";
+
+const digests = {
+  scout: "9574ab0282a66c727b1593f293f3500177e9a9a94874866808ed3d7905862386",
+  critic: "b1e2f1204b9be069502d2b29abc52a7201139136a116baa892f31f0b9f32703a",
+};
+export const script = name => "/workers/scripts/" + name;
+const marker = caller => ({ name: "PILOT_MODULE_SHA256", type: "plain_text", text: digests[caller.agent] });
+const privateRoute = data => data?.enabled === false && data.previews_enabled === false;
+const trigger = caller => "/workflows/" + caller.workflow;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+export async function closedRoutes(api, caller) {
+  const base = script(caller.name);
+  const route = await api(base + "/subdomain", { label: "Caller routing" });
+  const settings = await api(base + "/settings", { label: "Caller settings" });
+  check(privateRoute(route) && !settings.observability?.enabled && !settings.observability?.logs?.enabled &&
+    !settings.observability?.traces?.enabled && !settings.logpush &&
+    !settings.tail_consumers?.length && !settings.streaming_tail_consumers?.length &&
+    (await api(base + "/routes", { label: "Caller routes" })).length === 0 &&
+    (await api("/workers/domains/records?service=" + caller.name + "&environment=production",
+      { label: "Caller domains" })).length === 0, "Caller routing or telemetry");
+}
+
+export async function privateTrigger(api, caller) {
+  const flow = await api(trigger(caller), { label: "Private trigger" });
+  check(flow.name === caller.workflow && flow.script_name === caller.name &&
+    flow.class_name === "PanelReview" && !flow.schedules?.length, "Unexpected trigger");
+}
+
+export function checkService(actual, expected) {
+  check(actual?.name === expected.name && actual.type === "service" && actual.service === expected.service &&
+    (!actual.environment || actual.environment === "production") && !actual.cross_account_grant &&
+    actual.entrypoint === expected.entrypoint && isDeepStrictEqual(actual.props, expected.props),
+    "Unexpected service");
+}
+
+export async function verifyCaller(api, caller, { grant = false, workflow = true } = {}) {
+  const state = await current(api, caller.name);
+  const bindings = state.resources.bindings;
+  check(bindings.length === (grant ? 3 : 2) && bindings.some(b => b.name === marker(caller).name &&
+    b.type === "plain_text" && b.text === digests[caller.agent]) &&
+    (!grant || bindings.some(b => b.name === "REVIEW_GRANT" && b.type === "secret_text")), "Unknown caller");
+  checkService(bindings.find(b => b.name === "REVIEWS"), caller.binding);
+  await closedRoutes(api, caller);
+  if (workflow) await privateTrigger(api, caller);
+  return state;
+}
+
+export function moduleFor(caller, read = readFileSync) {
+  const code = read(".wrangler/pilot/" + caller.agent + ".js");
+  check(createHash("sha256").update(code).digest("hex") === digests[caller.agent], "Module changed");
+  return code;
+}
+
+async function prepare(api, caller, code, progress) {
+  progress("reserve");
+  // The account API reserves an undeployed Worker with both hostnames off
+  // atomically. Never PUT over a name whose creation was not acknowledged.
+  const fresh = await api("/workers/workers", { method: "POST", label: "Private reservation",
+    body: { name: caller.name, subdomain: { enabled: false, previews_enabled: false } } });
+  check(fresh.name === caller.name && fresh.id, "Unconfirmed reservation");
+  const owner = await api("/workers/workers/" + caller.name, { label: "Private reservation" });
+  check(owner.id === fresh.id && owner.name === caller.name && privateRoute(owner.subdomain), "Reservation changed");
+  progress("upload");
+  const form = new FormData();
+  form.set("metadata", JSON.stringify({ main_module: "caller.js", compatibility_date: "2026-12-01",
+    bindings: [marker(caller), caller.binding], observability: { enabled: false }, logpush: false }));
+  form.set("caller.js", new Blob([code], { type: "application/javascript+module" }), "caller.js");
+  await api(script(caller.name) + "?excludeScript=true&bindings_inherit=strict",
+    { method: "PUT", body: form, label: "Private caller upload" });
+  progress("binding validation");
+  const before = await verifyCaller(api, caller, { workflow: false });
+  console.log("Private caller verified", caller.agent, before.id, "no grant or routes");
+  progress("register private trigger");
+  check(await api(trigger(caller), { absent: true, label: "Private trigger" }) === null, "Occupied trigger");
+  await api(trigger(caller), { method: "PUT", label: "Register private trigger",
+    body: { script_name: caller.name, class_name: "PanelReview" } });
+  await privateTrigger(api, caller);
+}
+
+export async function prepareCallers(api, mode, progress, read) {
+  check(["prepare-agents", "audit-agents"].includes(mode), "Unknown action");
+  progress("public archive");
+  const source = await current(api, evidence.service);
+  check(source.id === pilotVersions.sources && disabled(source.resources, evidence.service), "Glim changed");
+  await checkPins(api, source.resources);
+  if (mode === "prepare-agents") {
+    const modules = callers.map(caller => moduleFor(caller, read));
+    for (const caller of callers) await vacant(api, caller);
+    for (const [i, caller] of callers.entries()) await prepare(api, caller, modules[i], p => progress(caller.agent + " " + p));
+  }
+  for (const caller of callers) {
+    progress(caller.agent + " readback");
+    const { id } = await verifyCaller(api, caller);
+    check(uuid.test(id), "Unrecognized version");
+    console.log("Private caller", caller.name, id, caller.workflow, "no grant, routes, subdomain or previews");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let phase = "settings";
+  try {
+    check(process.env.GITHUB_REF === "refs/heads/main", "Expected main");
+    const api = client(process.env.CLOUDFLARE_ACCOUNT_ID, process.env.CLOUDFLARE_API_TOKEN);
+    await prepareCallers(api, process.argv[2], p => phase = p);
+  } catch {
+    console.error("Pilot preparation stopped at", phase);
+    process.exitCode = 1;
+  }
+}
