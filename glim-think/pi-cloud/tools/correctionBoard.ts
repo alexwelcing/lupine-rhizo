@@ -12,6 +12,14 @@ import { reviewTrail } from "./reviewTrail";
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const version = z.int().positive();
 const ref = z.object({ work: digest, version });
+const gate = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("blocked"), reason: z.enum(["pending", "disputed", "superseded"]), affected: digest }),
+  z.object({ status: z.literal("unknown"), reason: z.enum([
+    "cycle", "limit", "missing", "invalid", "unavailable", "changed", "timeout",
+  ]), affected: digest }),
+]);
+const assessment = ref.extend({ visited: z.int().min(1).max(12) })
+  .and(z.union([gate, z.object({ status: z.literal("clear") })]));
 const dispute = z.object({ finishVersion: version, count: version });
 const overview = ref.extend({
   state: z.enum(["proposed", "available", "claimed", "blocked", "reviewed"]),
@@ -107,6 +115,17 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
     follow: (cursor: Parameters<typeof reviewTrail>[2]) => reviewTrail(binding, capability, cursor),
     compare: (notice: CorrectionNotice) => reviewCorrection(binding, capability, notice),
 
+    // An assessment explains the complete bounded path. A trail cursor only
+    // selects a page for inspection. Neither can authorize a write.
+    async assess(work: string) {
+      const result = await send({ action: "assess", work: digest.parse(work) });
+      if (result.status === 503) return { status: "unknown", reason: "unavailable", affected: work } as const;
+      if (!result.ok) throw Error("Dependency check declined (" + result.status + ")");
+      const row = assessment.parse(await result.json());
+      if (row.work !== work) throw Error("Mismatched dependency check");
+      return row;
+    },
+
     // One event page and a live freshness check. A ledger outage should
     // not make private history or a handoff inaccessible.
     async resume(work: string, after = 0) {
@@ -136,7 +155,11 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       let response: Response;
       try { response = await send(command); }
       catch { return { status: "unconfirmed" } as const; }
-      if (response.status === 409) return { status: "conflict" } as const;
+      if (response.status === 409 || response.status === 503) {
+        const result = z.object({ gate }).safeParse(await response.json().catch(() => null));
+        if (result.success) return { status: "conflict", gate: result.data.gate } as const;
+        if (response.status === 409) return { status: "conflict" } as const;
+      }
       if (response.status >= 500) return { status: "unconfirmed" } as const;
       if (!response.ok) throw Error("Correction write declined (" + response.status + ")");
       const saved = receipt.safeParse(await response.json().catch(() => null));

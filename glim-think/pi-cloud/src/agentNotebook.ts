@@ -7,6 +7,7 @@ import { isPublicText, publicActivityIdSchema, publicActivitySha256 as sha256 } 
 import { benchmark, rows } from "./benchmark";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
+import { observe, prerequisites } from "./decisionGate";
 
 const alias = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const grant = z.strictObject({ team: alias, agent: alias });
@@ -58,6 +59,7 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("read"), work: digest, after: z.int().nonnegative().optional() }),
   z.strictObject({ action: z.literal("brief"), work: digest }),
   z.strictObject({ action: z.literal("updates"), work: digest }),
+  z.strictObject({ action: z.literal("assess"), work: digest }),
   z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
   z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
@@ -93,7 +95,7 @@ async function discover(env: Settings, query: Query) {
 }
 
 type Snapshot = Awaited<ReturnType<typeof discover>>[number];
-type Review = Snapshot & {
+export type Review = Snapshot & {
   proposedBy: string;
   plan: z.infer<typeof plan>;
   dependsOn?: string;
@@ -118,11 +120,15 @@ function validLease(row: Review, access: Access) {
     return { owner: lease.owner, claimId: lease.claimId, until: lease.until };
 }
 
+function path(storage: DurableObjectStorage, review: Review) {
+  return prerequisites(review, work => storage.kv.get<Review>(reviewKey(work)));
+}
+
 function summary(storage: DurableObjectStorage, review: Review, now: number, access: Access) {
   const { work, version, source, dependsOn, proposedBy, state } = review;
   const lease = validLease(review, access);
-  const prerequisite = dependsOn && storage.kv.get<Review>(reviewKey(dependsOn));
-  const waiting = !!dependsOn && (!prerequisite || prerequisite.state !== "reviewed" || !!prerequisite.dispute);
+  // List and related are local hints. A decision always checks Glim separately.
+  const waiting = !!dependsOn && !!path(storage, review).issue;
   const expired = !!lease && lease.until <= now;
   return {
     work, version, proposedBy, state, dependsOn, waiting, dispute: review.dispute,
@@ -244,8 +250,9 @@ function replay(prior: Receipt, fingerprint: string) {
 }
 
 async function activityHead(env: Settings, source: Extract<Snapshot["source"], { kind: "activity" }>) {
-  const [head] = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
-  if (head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId ||
+  const heads = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
+  const [head] = heads;
+  if (heads.length !== 1 || head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId ||
       head.source.activity.evidenceKind !== source.activity.evidenceKind) throw Error();
   return { work: head.work, source: head.source };
 }
@@ -259,6 +266,18 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   const cmd = body.data;
   const storage = ctx.storage;
   const { actor } = access;
+  const checkHead = async ({ work, source }: Review) =>
+    source.kind === "activity" && (await activityHead(env, source)).work === work;
+  if (cmd.action === "assess") {
+    const root = storage.kv.get<Review>(reviewKey(cmd.work));
+    if (!root || root.work !== cmd.work) return deny(404);
+    const verify = await observe(path(storage, root), checkHead, false);
+    const latest = storage.kv.get<Review>(reviewKey(cmd.work));
+    if (!latest || latest.work !== cmd.work) return deny(404);
+    const chain = path(storage, latest);
+    return json({ work: cmd.work, version: latest.version, visited: chain.rows.length,
+      ...(verify(chain) ?? { status: "clear" }) });
+  }
   if (cmd.action === "updates") {
     const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
     if (!source) return deny(404);
@@ -285,6 +304,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   const prior = storage.kv.get<Receipt>(receiptKey);
   if (prior) return replay(prior, fingerprint);
   let snapshot: Snapshot | undefined;
+  let verify: Awaited<ReturnType<typeof observe>> | undefined;
   if (cmd.action === "propose") {
     if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
     snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
@@ -295,13 +315,20 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const head = await activityHead(env, old.source);
     if (head.work === cmd.work && head.work !== old.work && head.source.activity.supersedes &&
         head.source.activity.reviewedAt > old.source.activity.reviewedAt) snapshot = head;
-  } else if (cmd.action === "claim" || cmd.action === "finish" || cmd.action === "disagree") {
-    // Claims and decisions about a correction require a fresh ledger read.
-    // Keep handing off or blocking stale work possible, and replay receipts
-    // before this check even if the source is now superseded or offline.
-    const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
-    if (source?.kind === "activity" && source.activity.supersedes &&
-        (await activityHead(env, source)).work !== cmd.work) return conflict("source_changed");
+  } else if (cmd.action === "claim" || cmd.action === "finish") {
+    const root = storage.kv.get<Review>(reviewKey(cmd.work));
+    if (!root || root.work !== cmd.work) return deny(404);
+    // Reject invalid ownership before spending reads. transition only mutates
+    // the copy here. Its authoritative check runs again inside the transaction.
+    const failure = transition({ ...root }, cmd, access, Date.now());
+    if (failure) return failure;
+    verify = await observe(path(storage, root), checkHead, true);
+  } else if (cmd.action === "disagree") {
+    // Dissent never clears a dependency. Allow it on a current correction
+    // even if an earlier prerequisite is itself disputed.
+    const row = storage.kv.get<Review>(reviewKey(cmd.work));
+    if (!row) return deny(404);
+    if (!await checkHead(row)) return conflict("source_changed");
   }
   // Re-read after every await. Ownership, revision, dependencies, expiry and
   // duplicate detection guard the same transaction as the immutable event.
@@ -334,10 +361,16 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
       }
     } else {
       if (!row) return deny(404);
-      if ((cmd.action === "claim" || cmd.action === "finish") && summary(storage, row, now, access).waiting)
-        return conflict("waiting_for_review");
       const failure = cmd.action === "disagree" ? disagree(storage, row, cmd, actor) : transition(row, cmd, access, now);
       if (failure) return failure;
+      if (verify) {
+        const issue = verify(path(storage, row));
+        if (issue) {
+          const unknown = issue.status === "unknown";
+          return json({ error: unknown ? "dependency_unknown" : issue.reason === "superseded" ?
+            "source_changed" : "waiting_for_review", gate: issue }, unknown ? 503 : 409);
+        }
+      }
     }
     const version = ++row.version;
     storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
