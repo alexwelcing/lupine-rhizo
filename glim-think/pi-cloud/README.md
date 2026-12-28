@@ -10,6 +10,26 @@ the primary model pinned. The two applications keep separate conversations.
 The hosted Pi interface is text chat. The terminal coding CLI remains a
 separate workstation client.
 
+## Review a public benchmark
+
+In an empty chat at `/rhizo`, expand **Compare nickel elastic constants**.
+Inspect the [Foiles rows](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L157-L159)
+and [Mishin rows](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L177-L179).
+The brief averages the three absolute prediction errors per potential
+before rounding. This comparison only covers the tabulated Ni constants.
+
+**Send comparison to Pi** uses one ordinary turn. After the reply, write
+a next check and what would change your choice. **Save final note** records
+one immutable private note with that first turn. Use the chat arrows to
+reopen the saved snapshot, answer and note. Unsaved drafts do not survive
+a reload. Notes stay out of model context and public research activity.
+Neither the answer nor the note establishes evidence or changes a status.
+
+For a separate critique, **Copy public brief for Roam** copies just the
+benchmark and question. Open Roam and paste into a new conversation.
+Copying does not start the container or invoke a model. Roam history
+still needs its own save and stop.
+
 ## What survives a restart
 
 - Pi runs [Pi Durable](https://github.com/earendil-works/pi/tree/v1.12.0/packages/durable)

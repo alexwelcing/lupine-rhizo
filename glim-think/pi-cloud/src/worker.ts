@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { completion, deny, identity, json, PRIMARY, readBounded, reserve, type Settings } from "./common";
+import { benchmark } from "./benchmark";
 import { turn } from "./harness";
 import { consolePage } from "./page";
 export { RoamBox, RoamInference } from "./roam";
@@ -13,7 +14,7 @@ declare global {
   }
 }
 
-type Entry = { id: string, text: string, answer?: string };
+type Entry = { id: string, text: string, answer?: string, benchmark?: true, review?: { note: string, savedAt: number } };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 export class PiChat extends DurableObject<Settings> {
@@ -28,22 +29,33 @@ export class PiChat extends DurableObject<Settings> {
     this.ctx.storage.kv.put("thread", thread + 1);
     return json(this.history());
   }
-  async ask(thread: number, id: string, text: string) {
+  review(thread: number, id: string, note: string) {
+    if (!Number.isSafeInteger(thread) || thread < 1 || thread > this.thread() ||
+        typeof note !== "string" || !note.trim() || note.length > 1000) return deny(400);
+    const key = "turn:" + thread + ":00";
+    const entry = this.ctx.storage.kv.get<Entry>(key);
+    if (!entry?.benchmark || !entry.answer || entry.id !== id || this.busy) return deny(409);
+    if (entry.review) return entry.review.note === note ? json(this.history(thread)) : deny(409);
+    this.ctx.storage.kv.put(key, { ...entry, review: { note, savedAt: Date.now() } });
+    return json(this.history(thread));
+  }
+  async ask(thread: number, id: string, text: string, isBenchmark = false) {
     if (!Number.isSafeInteger(thread) || thread !== this.thread() || typeof id !== "string" || !uuid.test(id) ||
         typeof text !== "string" || !text.trim() || text.length > 4096) return deny(400);
     if (this.busy) return deny(409);
     const storage = this.ctx.storage;
     const state = this.history();
     const prior = state.entries.find(entry => entry.id === id);
-    if (prior) return prior.text === text && prior.answer ? json(state) : deny(409);
+    if (prior) return prior.text === text && !!prior.benchmark === isBenchmark && prior.answer ? json(state) : deny(409);
     if (state.entries.length >= 24 || state.entries.some(entry => !entry.answer)) return deny(409);
+    if (isBenchmark && (state.entries.length || text !== benchmark)) return deny(409);
     const key = "turn:" + thread + ":" + String(state.entries.length).padStart(2, "0");
     if (!reserve(storage)) return deny(429);
     this.busy = true;
     try {
       storage.kv.put(key, { id, text });
       const answer = await turn(storage, PRIMARY, id, text, body => completion(this.env, "pi", body), "pi_" + thread + "_");
-      storage.kv.put(key, { id, text, answer });
+      storage.kv.put(key, isBenchmark ? { id, text, answer, benchmark: true } : { id, text, answer });
     } catch { return deny(502); }
     finally { this.busy = false; }
     return json(this.history());
@@ -94,7 +106,8 @@ export default {
           if (body.thread !== undefined && (!Number.isSafeInteger(body.thread) || body.thread < 1)) return deny(400);
           return json({ chat: await chat.history(body.thread), roam: await box.status() });
         }
-        case "/rhizo/ask": return await chat.ask(body.thread, body.id, body.text);
+        case "/rhizo/ask": return await chat.ask(body.thread, body.id, body.text, body.benchmark === true);
+        case "/rhizo/review": return await chat.review(body.thread, body.id, body.note);
         case "/rhizo/new": return await chat.fresh(body.thread);
         case "/rhizo/open": return await box.open(url.host, user.expires, body.recover === true);
         case "/rhizo/save": return await box.sleep();

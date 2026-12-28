@@ -164,3 +164,34 @@ test("Pi stores a failed turn once and never forwards a tool response to the bro
   assert.deepEqual(chat.entries, [{ id: data.id, text: data.text }]);
   assert.equal((await request("/rhizo/new", { thread: 1 })).thread, 2);
 });
+
+test("a private note binds once to the verified first comparison and stays out of Pi context", async t => {
+  const { benchmark, rows } = await import("../src/benchmark.ts");
+  const { readFile } = await import("node:fs/promises");
+  const csv = (await readFile(new URL("../../../nist_benchmark.csv", import.meta.url), "utf8")).split(/\r?\n/);
+  assert.deepEqual(rows, [...csv.slice(156,159), ...csv.slice(176,179)]);
+  const { jwt, calls, request } = await boot(t);
+  const first = { thread: 1, id: randomUUID(), text: benchmark, benchmark: true };
+  const review = { thread: 1, id: first.id, note: "Private: check an independent strain series." };
+  await request("/rhizo/ask", { ...first, text: "other data" }, 409);
+  await request("/rhizo/review", review, 409);
+  const result = await request("/rhizo/ask", first);
+  assert.equal(result.entries[0].benchmark, true);
+  assert.equal(calls[0].input.messages.at(-1).content, benchmark);
+  await request("/rhizo/ask", { ...first, id: randomUUID() }, 409);
+  await request("/rhizo/review", review, 403, { token: null });
+  await request("/rhizo/review", review, 409, { token: jwt({ sub: "other" }) });
+  await request("/rhizo/review", { ...review, id: randomUUID() }, 409);
+  await request("/rhizo/review", { ...review, note: "x".repeat(1001) }, 400);
+  const saved = await request("/rhizo/review", review);
+  assert.equal(saved.entries[0].review.note, review.note);
+  assert.deepEqual(await request("/rhizo/review", review), saved);
+  await request("/rhizo/review", { ...review, note: "overwrite" }, 409);
+  assert.equal(calls.length, 1);
+  await delay(1050);
+  await request("/rhizo/ask", { thread: 1, id: randomUUID(), text: "What would falsify it?" });
+  assert.equal(calls.length, 2);
+  assert.ok(!JSON.stringify(calls).includes(review.note));
+  await request("/rhizo/new", { thread: 1 });
+  assert.deepEqual((await request("/rhizo/status", { thread: 1 })).chat.entries[0], saved.entries[0]);
+});
