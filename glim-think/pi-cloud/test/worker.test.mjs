@@ -479,6 +479,8 @@ test("Google requires Access plus a matching one-shot approval in the active Roa
   await tab.goto(origin + "/rhizo");
   await tab.locator("#open:enabled").waitFor();
   await tab.click("#google summary");
+  await tab.click("#google-ledger");
+  await tab.getByText(/No packet attempts/).waitFor();
   await tab.click("#google-status");
   await tab.locator("#google-agent").waitFor();
   assert.equal(await tab.inputValue("#google-agent"), "reviewer");

@@ -8,6 +8,7 @@ import { notebook, type Agent } from "./agentNotebook";
 import { configured, meterName } from "../google/provider";
 import { GoogleMeter, type readTurn } from "../google/meter";
 export { AgentNotebook } from "./agentNotebook";
+export { AgentGoogle } from "../google/packet";
 export { RoamBox, RoamInference } from "./roam";
 
 declare global {
@@ -33,6 +34,9 @@ export class PiChat extends DurableObject<Settings> {
   }
   googleTurn(generation: string, turn: NonNullable<ReturnType<typeof readTurn>>) {
     return this.google().complete(generation, turn);
+  }
+  googlePacket(selector: unknown, request: Request) {
+    return this.google().packet(selector, request);
   }
   private thread() { return this.ctx.storage.kv.get<number>("thread") ?? 1; }
   private decision(thread: number) {

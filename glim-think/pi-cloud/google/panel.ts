@@ -1,4 +1,5 @@
 import { model, provider } from "./provider";
+import { agenda } from "./target";
 
 export const panel = `<details id="google">
 <summary>Google Cloud · Pi Roam</summary>
@@ -7,6 +8,9 @@ export const panel = `<details id="google">
 <button id="google-stop">Stop Google</button></nav>
 <p class="quiet">Checking permission sends no prompt. Stop cancels pending approvals for every agent.</p>
 <p id="google-summary" role="status"></p>
+<button id="google-ledger">Nickel advice receipts</button>
+<button id="google-next" hidden>Next receipts</button>
+<div id="google-receipts" role="status" style="overflow-wrap:anywhere"></div>
 <div id="google-form" hidden>
 <label>Agent budget <select id="google-agent"></select></label>
 <p id="google-limit" class="quiet"></p>
@@ -24,6 +28,20 @@ export const controls = `
 const googleNotice=el("google-notice");
 const googleCall=(action,args={})=>rpc("google",{action,...args});
 const dollars=value=>"$"+(value/1e6).toFixed(6);
+const googleLedger=after=>act("Checking receipts…",async()=>{
+  const page=await googleCall("ledger",{agenda:"${agenda}",after});
+  const list=el("google-receipts");
+  list.textContent=page.agenda+(page.items.length?" · Model advice only":" · No packet attempts");
+  for(const item of page.items){
+    const p=document.createElement("p");
+    p.textContent=item.agent+" · "+item.outcome+" · "+dollars(item.micros)+" used or held · "+
+      new Date(item.startedAt).toLocaleString()+" · Task "+item.task+" · Packet "+item.packet;
+    list.append(p);
+  }
+  el("google-next").hidden=!page.next;
+  el("google-next").onclick=()=>googleLedger(page.next);
+});
+el("google-ledger").onclick=()=>googleLedger();
 const clearCommand=()=>{
   el("google-result").hidden=true;
   el("google-command").value="";
@@ -36,7 +54,7 @@ el("google-status").onclick=()=>act("Checking limits…",async()=>{
   el("google-summary").textContent=(s.stopped?"Stopped":s.mode==="enabled"?"Enabled":"Permission check only")+
     " · "+s.total.attempts+" attempts · "+dollars(s.total.micros)+" of "+dollars(s.budgetMicros)+
     " used or held · expires "+new Date(s.expiresAt).toLocaleString();
-  if(s.stopped||s.mode!=="enabled") return;
+  if(s.stopped||s.mode!=="enabled"||s.packet) return;
   const select=el("google-agent");
   select.replaceChildren(...s.agents.map(a=>new Option(a.agent,a.agent)));
   select.onchange=()=>{
