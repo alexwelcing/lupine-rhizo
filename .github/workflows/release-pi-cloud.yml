@@ -82,11 +82,19 @@ jobs:
           revision=a98fb253aef83460ef896f5b39b43f14eae518b9
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/282" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$previous" "$revision"
-          git merge-base --is-ancestor "$revision" HEAD
-          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
           # Only the private notebook and its bounded decision gate change.
           git diff --exit-code --quiet "$previous" "$revision" -- src google roam wrangler.jsonc package*.json \
             ':(exclude)src/agentNotebook.ts' ':(exclude)src/decisionGate.ts'
+          previous=$revision
+          revision=55091990c6d887f45d80b45003ca9e6e8b822323
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/284" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$previous" "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
+          # The affected-work queue shares the notebook and prerequisite walker.
+          git diff --exit-code --quiet "$previous" "$revision" -- src google roam wrangler.jsonc package*.json \
+            ':(exclude)src/agentNotebook.ts' ':(exclude)src/decisionGate.ts' \
+            ':(exclude)src/affectedWork.ts' ':(exclude)src/impactContracts.ts'
           git diff --exit-code --quiet "$revision" HEAD -- src google roam wrangler.jsonc package*.json \
             ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts \
             ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts \
@@ -121,7 +129,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo 'e92f2df77083d9c8a34344a8e39cc31ada1ffc62aa8cc03a3da8e68ca716c948  .wrangler/dry/worker.js' | sha256sum --check -
+          echo '8b1a7912c9bc803de8d0b10ee252af025a98695e3d1a620cb7e62b4b2c839de2  .wrangler/dry/worker.js' | sha256sum --check -
           node google-readiness.mjs
           GOOGLE_BUNDLE=1 node --test --test-name-pattern='no-inference packet|real Workflow sends' test/google-packet.test.mjs
       - name: Test agent release gates without credentials
