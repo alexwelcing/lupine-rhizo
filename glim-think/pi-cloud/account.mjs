@@ -1,5 +1,6 @@
 // Fixed resource names only. Keep Cloudflare responses, identity and auth out of CI logs.
 import { planAccess, selectAccess, verifyRestrictions } from "./access-plan.mjs";
+import { setTimeout as wait } from "node:timers/promises";
 
 export const worker = "rhizo-pi-cloud";
 export const path = "/workers/scripts/" + worker;
@@ -8,17 +9,29 @@ export function check(ok, reason) { if (!ok) throw new Error(reason); }
 export function client(account, token) {
   check(/^[0-9a-f]{32}$/.test(account) && token, "Missing Cloudflare settings");
   const base = "https://api.cloudflare.com/client/v4/accounts/" + account;
+  // Keep the release bounded even if several consecutive Access reads fail.
+  let remaining = 3;
   return async function api(resource, { method = "GET", body, absent = false, label = "Cloudflare" } = {}) {
     check(resource.startsWith("/") && !resource.includes(".."), "Invalid API path");
     const multipart = body instanceof FormData;
     const merge = resource.endsWith("/secrets-bulk") || resource.endsWith("/versions/latest");
-    const result = await fetch(base + resource, {
+    const send = () => fetch(base + resource, {
       method, redirect: "error", signal: AbortSignal.timeout(30000),
       headers: { Authorization: "Bearer " + token,
         ...(!multipart && { "Content-Type": merge ? "application/merge-patch+json" : "application/json" }),
         ...(resource.endsWith("/subdomain") ? {"Cloudflare-Workers-Script-Api-Date": "2025-08-01"} : {}) },
       body: multipart ? body : body && JSON.stringify(body),
     });
+    let result = await send();
+    const accessRead = method === "GET" && body === undefined &&
+      /^\/access\/apps(?:\?per_page=50|\/[a-f0-9-]{36}(?:\/policies)?)$/.test(resource);
+    for (let n = 1; accessRead && n <= 2 && remaining && [502, 503, 504].includes(result.status); n++) {
+      remaining--;
+      console.log("Access read temporarily unavailable", result.status, "retry", n);
+      await result.body?.cancel();
+      await wait(n * 1000);
+      result = await send();
+    }
     if (result.ok && /^\/workers\/scripts\/rhizo-review-(scout|critic)\/content\/v2$/.test(resource))
       return result;
     const data = await result.json().catch(() => ({}));
