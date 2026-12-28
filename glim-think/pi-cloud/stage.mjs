@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
 import { check, client, path, target, worker } from "./account.mjs";
 
-export const previous = "55091990c6d887f45d80b45003ca9e6e8b822323";
-export const revision = "b1bfef6721c4850c1d9061f9c895fa3207d02c2b";
+export const previous = "b1bfef6721c4850c1d9061f9c895fa3207d02c2b";
+export const revision = "471def23371182cb320e1295676262cd5700b0c7";
 
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
