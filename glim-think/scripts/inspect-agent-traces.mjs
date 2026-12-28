@@ -9,7 +9,7 @@ const outcome = status => ({ status, datasetReady: status === "ready" });
 const cloudOnly = routes => Array.isArray(routes) && routes.length === 1 && routes[0]?.type === "cloudflare";
 const exportsData = routes => Array.isArray(routes) && routes.some(route => route?.type === "destination");
 
-export async function inspectAgentTraces(env, request = fetch, now = Date.now()) {
+export async function inspectAgentTraces(env, request = fetch, now = Date.now(), { policyOnly = false } = {}) {
   const { GITHUB_REF, CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
   if (GITHUB_REF !== "refs/heads/main" || !/^[a-f0-9]{32}$/.test(account) || !token?.trim()) {
     return { ...outcome("unverified"), reason: "environment" };
@@ -86,6 +86,7 @@ export async function inspectAgentTraces(env, request = fetch, now = Date.now())
     };
     if (!policy.accountDefaultOff || !policy.onlyThisWorker || rate !== 0.1)
       return { ...outcome("scope_mismatch"), ...policy };
+    if (policyOnly) return { status: "policy_verified", ...policy };
 
     // Summaries may contain conversations, errors and other services. Only
     // count the latest page of traces involving this Worker in the last day.

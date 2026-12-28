@@ -31,7 +31,7 @@ function fixture() {
   const rows = [row, row];
   const calls = [];
   const responses = [{ datasets }, config, effective, rows];
-  async function run() {
+  async function run(options) {
     const report = await inspectAgentTraces(env, async (url, options) => {
       calls.push({ url: new URL(url), options });
       const result = responses[calls.length - 1];
@@ -40,7 +40,7 @@ function fixture() {
       return Response.json({ success: true, result, result_info: {
         count: rows.length, cursors: { after: rows.length ? "private-cursor" : null },
       } });
-    }, now);
+    }, now, options);
     const output = JSON.stringify(report);
     for (const value of ["private", worker, name, env.CLOUDFLARE_ACCOUNT_ID]) {
       assert.ok(!output.includes(value), "inspection leaked a private value");
@@ -49,6 +49,13 @@ function fixture() {
   }
   return { calls, config, effective, datasets, responses, rows, run };
 }
+
+test("policy-only release preflight never reads trace summaries", async () => {
+  const { run, calls } = fixture();
+  assert.deepEqual(await run({ policyOnly: true }), { status: "policy_verified", ...approved });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(c => c.options.method === "GET"));
+});
 
 test("uses only scoped GETs and returns aggregate counts for a bounded Worker trace page", async () => {
   const { run, calls } = fixture();

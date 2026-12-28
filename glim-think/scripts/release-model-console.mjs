@@ -79,16 +79,16 @@ export async function activate(ops, prior, candidate) {
   }
 }
 
-function stage(origin) {
+export function uploadVersion(message, variables, extraConfig = "") {
   const output = resolve("console-version.jsonl");
   const config = "console-release.toml";
-  writeFileSync(config, "keep_vars = true\n" + readFileSync("wrangler.toml", "utf8"), { flag: "wx" });
+  writeFileSync(config, "keep_vars = true\n" + readFileSync("wrangler.toml", "utf8") + extraConfig, { flag: "wx" });
   try {
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, CI: "true",
       CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token };
     const result = spawnSync("node_modules/.bin/wrangler", [
-      "versions", "upload", "--config", config, "--message", "Rhizo managed Pi #242", "--var", "COMMIT_SHA:" + revision,
-      "--var", "RHIZO_PI_ORIGIN:" + origin,
+      "versions", "upload", "--config", config, "--message", message,
+      ...variables.flatMap(value => ["--var", value]),
     ], { timeout: 120000, encoding: "utf8",
       env: { ...env, WRANGLER_SEND_METRICS: "false", WRANGLER_OUTPUT_FILE_PATH: output } });
     requireState(result.status === 0, "Inactive upload failed. Traffic unchanged.");
@@ -170,7 +170,7 @@ async function release() {
   requireState(["ADMIN_EMAIL", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD"].every(k => bindings.has(k)),
     "Missing interactive operator policy");
   console.log("Verified existing deployment " + prior);
-  const candidate = stage(origin);
+  const candidate = uploadVersion("Rhizo managed Pi #242", ["COMMIT_SHA:" + revision, "RHIZO_PI_ORIGIN:" + origin]);
   unchanged(previous, (await api(script + "versions/" + candidate)).resources, baseline, revision, origin);
   console.log("Verified isolated origin change for inactive version " + candidate);
   await activate({
