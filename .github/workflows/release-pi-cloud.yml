@@ -2,7 +2,7 @@ name: Private Pi Cloud release
 on:
   push:
     branches: [codex/release-pi-private]
-    paths: ['.github/workflows/release-pi-cloud.yml']
+    paths: ['.github/workflows/release-pi-cloud.yml', 'glim-think/pi-cloud/account.mjs']
   workflow_dispatch:
 permissions: {}
 jobs:

@@ -49,6 +49,17 @@ export async function target(api) {
 
 export async function access(api, {source, host}, admin) {
   const apps = await api("/access/apps?per_page=50", { label: "Access inventory" });
+  for (const app of apps) {
+    const targets = [app.domain, ...(app.self_hosted_domains ?? []), ...(app.destinations ?? []).map(d => d.uri)];
+    const matches = targets.filter(d => d && (d.startsWith(source) || d.startsWith(host) || d.startsWith("*.")));
+    const worker = app.destinations?.some(d => ["worker", "all_workers"].includes(d.type));
+    if (matches.length || worker) {
+      const paths = new Set(matches.map(d => d.startsWith("*.") ? "wildcard" : d.includes("/workspace") ?
+        "workspace" : d.includes("/") ? "other path" : "root"));
+      console.log("Application shape", ...paths, worker ? "Worker target" : "host",
+        app.type === "self_hosted" ? "self-hosted" : "other", "overrides", !!app.destinations?.some(d => d.overrides?.length));
+    }
+  }
   const { app, existing } = selectAccess(apps, source, host);
   check(/^[a-f0-9-]{36}$/.test(app.id), "Invalid Access app ID");
   const resource = "/access/apps/" + app.id;
