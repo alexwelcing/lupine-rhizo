@@ -1,6 +1,7 @@
 import { access, check, client, path, target, workspaceHealth } from "./account.mjs";
 import { challenges, checkContainer, complete } from "./activate.mjs";
 import { offline, ours, previous, revision } from "./stage.mjs";
+import { servingVersion } from "./upgrade.mjs";
 try {
   const api = client(process.env.CLOUDFLARE_ACCOUNT_ID, process.env.CLOUDFLARE_API_TOKEN);
   const dest = await target(api);
@@ -16,6 +17,7 @@ try {
       check(await challenges(dest), "Missing challenge");
       console.log("Confirmed Access challenge on console, owner and socket paths");
       check(pinned && complete(settings, pinned) && routing.previews_enabled === false, "Unexpected active pilot");
+      await servingVersion(api, pinned);
       await offline(api);
     }
   }
