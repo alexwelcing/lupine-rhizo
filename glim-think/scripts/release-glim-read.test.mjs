@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previous, prior, probe, revision, rollout } from "./release-weekly.mjs";
+import { previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
 
 const origin = "https://fixture.example";
 const candidate = "00000000-0000-0000-0000-000000000001";
@@ -30,14 +30,14 @@ function fixture() {
 
 test("inspection is read-only on both pins, release will only advance once", async () => {
   const { state, ops } = fixture();
-  await rollout("inspect-weekly", ops);
+  await rollout("inspect-job-status", ops);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.probes, [false]);
-  await rollout("release-weekly", ops);
+  await rollout("release-job-status", ops);
   assert.equal(state.current, candidate);
-  await rollout("inspect-weekly", ops);
+  await rollout("inspect-job-status", ops);
   assert.equal(state.probes.at(-1), true);
-  await assert.rejects(rollout("release-weekly", ops), /Baseline changed/);
+  await assert.rejects(rollout("release-job-status", ops), /Baseline changed/);
   assert.deepEqual(state.writes, ["stage", candidate]);
 });
 
@@ -45,7 +45,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
   for (const name of ["RHIZO_AGENDA_EVIDENCE_SHA256", "RHIZO_EVAL_CAPTURE", "DEV_MODE"]) {
     const { ops, state } = fixture();
     state.versions.get(prior).bindings.push({ name, type: "plain_text", text: "1" });
-    await assert.rejects(rollout("release-weekly", ops), /boundary/);
+    await assert.rejects(rollout("release-job-status", ops), /boundary/);
     assert.deepEqual(state.writes, []);
   }
   for (const fault of ["binding", "ancestry", "concurrent", "policy"]) {
@@ -56,7 +56,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
     if (fault === "concurrent") ops.upload = async () => {
       state.current = "other"; state.top = candidate; state.writes.push("stage"); return candidate;
     };
-    await assert.rejects(rollout("release-weekly", ops));
+    await assert.rejects(rollout("release-job-status", ops));
     assert.deepEqual(state.writes, fault === "policy" ? [] : ["stage"]);
   }
 });
@@ -70,24 +70,33 @@ test("rollback on lost protection only when the candidate still owns traffic", a
         throw Error("Expected anonymous denial");
       }
     };
-    await assert.rejects(rollout("release-weekly", ops), /anonymous/);
+    await assert.rejects(rollout("release-job-status", ops), /anonymous/);
     assert.deepEqual(state.writes, concurrent ? ["stage", candidate] : ["stage", candidate, prior]);
   }
 });
 
-test("weekly probes only use HEAD, reject redirects, stale revisions and an anonymous success", async () => {
+test("both reads require anonymous denial and route-specific HEAD receipts at the same revision", async () => {
+  const weekly = origin + "/admin/evals/weekly";
+  const status = origin + "/admin/research/job-status";
   const calls = [];
-  const send = async (url, { method, headers, redirect }) => {
-    calls.push([url, method, redirect, !!headers["X-Internal-Token"]]);
-    return headers["X-Internal-Token"] ? new Response(null, { status: 204, headers: {
-      "X-Rhizo-Revision": revision, "X-Rhizo-Weekly": "1", "Cache-Control": "private, no-store",
-    } }) : new Response(null, { status: 403 });
+  const responder = (sha, fault) => async (url, { method, headers, redirect }) => {
+    const auth = headers["X-Internal-Token"] === "fixture";
+    calls.push([url, method, redirect, auth]);
+    if (!auth) return new Response(null, { status: url === status && fault === "open" ? 200 : 403 });
+    if (url === status && fault === "redirect") return new Response(null, { status: 302 });
+    return new Response(null, { status: 204, headers: {
+      "X-Rhizo-Revision": url === status && fault === "stale" ? previous : sha,
+      [url === weekly || fault === "wrong" ? "X-Rhizo-Weekly" : "X-Rhizo-Job-Status"]: "1",
+      "Cache-Control": "private, no-store",
+    } });
   };
-  await probe(origin, "fixture", true, send);
-  assert.deepEqual(calls, [false, true].map(auth => [origin + "/admin/evals/weekly", "HEAD", "manual", auth]));
-  for (const status of [302, 200]) await assert.rejects(probe(origin, "fixture", true,
-    async () => new Response(null, { status })), /denial/);
-  await assert.rejects(probe(origin, "fixture", true, async (_, { headers }) => headers["X-Internal-Token"]
-    ? new Response(null, { status: 204, headers: { "X-Rhizo-Revision": previous, "X-Rhizo-Weekly": "1",
-      "Cache-Control": "no-store" } }) : new Response(null, { status: 403 })), /unconfirmed/);
+  const expected = [weekly, status].flatMap(url => [false, true].map(auth => [url, "HEAD", "manual", auth]));
+  await probe(origin, "fixture", false, responder(previous));
+  assert.deepEqual(calls, expected.slice(0, 3));
+  calls.length = 0;
+  await probe(origin, "fixture", true, responder(revision));
+  assert.deepEqual(calls, expected);
+  for (const fault of ["open", "wrong", "stale", "redirect"])
+    await assert.rejects(probe(origin, "fixture", true, responder(revision, fault)), /denial|unconfirmed/);
+  await assert.rejects(probe(origin, "fixture", false, responder(revision)), /unconfirmed/);
 });
