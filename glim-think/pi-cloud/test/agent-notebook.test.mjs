@@ -33,6 +33,7 @@ const seed = `
     } else {
       await ensureAgendaSchema(env);
       await env.LEDGER.prepare("INSERT INTO intelligence_tasks(task_id, title, domain, specialty, horizon, payload) VALUES('agenda:verification:ni:now','Fixture','verification','verification','now','{}')").run();
+      await env.LEDGER.prepare("INSERT INTO intelligence_tasks(task_id, title, domain, specialty, horizon, payload) VALUES('agenda:verification:cu:now','Fixture','verification','verification','now','{}')").run();
       await syncKnowledgeLibraryFromLedger(env);
     }
     return new Response("ok");
@@ -106,6 +107,7 @@ const interrupt = `
     const failure = new Error("synthetic failure");
     db.transactionSync = callback => transact(() => {
       const response = callback();
+      if (response.ok && [...db.kv.list({prefix:"event:"})].some(([, e]) => e.action === "sensitivity")) throw failure;
       if (response.ok && [...db.kv.list({prefix:"recheck:"})].some(([, e]) => e.step === "complete")) throw failure;
       if (response.ok && [...db.kv.list({prefix:"impact-seen:", limit:1})].length) throw failure;
       if (response.ok && [...db.kv.list({prefix:"disagreement:"})].length === 1 &&
@@ -215,6 +217,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
   await ledger.prepare(`INSERT INTO records
     (record_id,element,potential_id,property,reference,predicted,unit,provenance,timestamp)
     VALUES ('fixture-1','Ni','1986--Foiles-S-M--Ni--LAMMPS--ipr1','C44',124.7,127.636559617416,'GPa','{"private":"DO-NOT-PROJECT"}','2026-01-01'),
+           ('fixture-cu','Cu','2001--Mishin-Y--Cu-1--LAMMPS--ipr1','C12',121.4,122.604214854317,'GPa','{"private":"DO-NOT-PROJECT"}','2026-01-01'),
            ('wrong-unit','Ni','synthetic','C44',120,117,'eV','{}','2026-01-01')`).run();
   const setup = await (await runtime.getWorker("seeder")).fetch("https://fixture.invalid/");
   assert.equal(await setup.text(), "ok");
@@ -914,6 +917,74 @@ const assign = (notice, to = "agent:scout") => recheck(notice.delivery, "assign"
 const conclusion = { finding: "The archived panel mean supplies no revised value for the pinned arithmetic.",
   impact: "unchanged", cites: [0] };
 const verifyReading = { verdict: "agree", finding: "The cited panel scope leaves the original arithmetic intact.", cites: [0] };
+
+test("copper sensitivity binds the public export to the frozen pair and preserves the correct finisher", async t => {
+  const api = await boot(t);
+  const { post, db, restart, seedActivity } = api;
+  const { work: prerequisite, mid, v2 } = await branchFixture(api, false);
+  const query = { kind: "elastic", element: "Cu", recordId: "fixture-cu" };
+  const { work, source: pair } = (await post("scout", { action: "discover", query })).items[0];
+  assert.equal(pair.agendaConcept, "agenda/agenda:verification:cu:now");
+  await post("scout", write("propose", work, undefined, { query, plan, dependsOn: prerequisite }));
+  const inspect = { action: "brief", work, comparison: true };
+  const { publicComparison, comparisonSha256, line } = await post("critic", inspect);
+  assert.equal(line, 78);
+  assert.equal(comparisonSha256, "224e0f73a5e715ceeceb11c085e9ca2c21eed7d4aa08eb3982c70e38a6a447ee");
+  assert.equal(sha(JSON.stringify(publicComparison)), comparisonSha256);
+  assert.equal(sha((await post("critic", { action: "brief", work })).publicBenchmark),
+    "003b3523767cc899b1650594bcb438452371efcd202c67f80e8b51adab328294");
+  await post("critic", { ...inspect, work: mid }, 404); // Real implementation, altered prediction.
+  await post("critic", { ...inspect, work: prerequisite }, 400);
+  const check = write("sensitivity", work, 3, { line, comparisonSha256 });
+  await post("critic", { ...check, version: 1 }, 409);
+  const claim = write("claim", work, 1);
+  await post("scout", claim);
+  await post("scout", write("finish", work, 2, { claimId: claim.requestId }));
+  const read = { action: "read", work };
+  const before = await post("critic", read);
+  assert.ok(before.outcome.withinProposedLimit);
+  assert.equal((await post("scout", check, 409)).error, "independent_review_required");
+  for (const changed of [{ line: 58 }, { line: 178 }, { comparisonSha256: sha("altered") },
+      { work: mid }, { version: 2 }]) await post("critic", { ...check, ...changed }, 409);
+  await post("critic", { ...check, work: prerequisite }, 400);
+  await post("critic", { ...check, publicComparison }, 400);
+  await post("critic", { ...check, actor: "agent:scout" }, 400);
+  await post("visitor", check, 403);
+  await post("copy", check, 403);
+  await (await db()).prepare("UPDATE records SET predicted=122.604215 WHERE record_id='fixture-cu'").run();
+  const changed = (await post("scout", { action: "discover", query })).items[0];
+  assert.notEqual(changed.work, work);
+  await post("scout", write("propose", changed.work, undefined, { query, plan }));
+  await post("critic", { ...inspect, work: changed.work }, 404);
+  await restart({ fault: true, offline: true });
+  assert.equal((await post("critic", check, 503)).interrupted, true);
+  await restart({ offline: true });
+  assert.deepEqual(await post("critic", read), before);
+  const responses = await Promise.all([post("critic", check), post("critic", check)]);
+  assert.deepEqual(responses.map(r => r.duplicate).sort(), [false, true]);
+  await restart({ offline: true, revoke: true });
+  assert.equal((await post("critic", check)).duplicate, true);
+  await post("scout", inspect, 403);
+  await post("scout", check, 403);
+  await post("critic", { ...check, line: 77 }, 409);
+  await post("referee", { ...check, version: 4, requestId: randomUUID() }, 409);
+  const after = await post("referee", read);
+  assert.deepEqual(after.events.slice(0, 3), before.events);
+  assert.deepEqual(after.outcome, before.outcome);
+  assert.deepEqual(after.source, pair);
+  assert.deepEqual(after.sensitivity, { actor: "agent:critic", finishVersion: 3, line, comparisonSha256 });
+  assert.equal(after.version, 4);
+  assert.deepEqual(after.events[3].publicComparison, publicComparison);
+  assert.deepEqual(await post("critic", inspect), { publicComparison, comparisonSha256, line });
+  await restart();
+  await seedActivity(v2);
+  const notice = (await impacts(api)).items.find(i => i.work === work);
+  await post("critic", assign(notice));
+  const task = await post("critic", { action: "task", work: notice.delivery });
+  assert.deepEqual(task.original, { actor: "agent:scout", version: 3, outcome: before.outcome });
+  t.diagnostic(JSON.stringify({ material: "Cu", line, comparisonSha256, finish: task.original.version,
+    checks: after.events.filter(e => e.action === "sensitivity").length, scores: publicComparison.scores }));
+});
 
 test("reconsideration separates completed and active targets, hands off and independently checks a pinned finding", async t => {
   const api = await boot(t);

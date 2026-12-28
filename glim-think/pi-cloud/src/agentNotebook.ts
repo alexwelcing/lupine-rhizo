@@ -4,7 +4,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 import { elasticSource, evidenceEndpoint, evidenceQuery, hasReviewGrant, sourcePage, sourceQuery } from "../../src/workspace/reviewSources";
 import { isPublicText, publicActivityIdSchema, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
-import { benchmark, rows } from "./benchmark";
+import { matchRow } from "./benchmark";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
 import { observe, prerequisites } from "./decisionGate";
@@ -57,7 +57,8 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list"), after: digest.optional() }),
   z.strictObject({ action: z.literal("related"), match, after: digest.optional() }),
   z.strictObject({ action: z.literal("read"), work: digest, after: z.int().nonnegative().optional() }),
-  z.strictObject({ action: z.literal("brief"), work: digest }),
+  z.strictObject({ action: z.literal("brief"), work: digest, comparison: z.literal(true).optional() }),
+  z.strictObject({ action: z.literal("sensitivity"), ...update, line: z.int().positive(), comparisonSha256: digest }),
   z.strictObject({ action: z.literal("updates"), work: digest }),
   z.strictObject({ action: z.literal("assess"), work: digest }),
   z.strictObject({ action: z.literal("affected"), cursor: impactCursor.optional() }),
@@ -108,6 +109,7 @@ export type Review = Snapshot & {
   version: number;
   state: "proposed" | "claimed" | "blocked" | "available" | "reviewed";
   dispute?: { finishVersion: number; count: number };
+  sensitivity?: { finishVersion: number; actor: string; line: number; comparisonSha256: string };
   lease?: { owner: string; claimId: string; until: number; authority?: string };
   outcome?: { kind: "agent_review"; finding: string; cites: number[] } |
     { kind: "record_arithmetic"; absoluteErrorGPa: number; withinProposedLimit: boolean };
@@ -146,15 +148,13 @@ function summary(storage: DurableObjectStorage, review: Review, now: number, acc
 
 // Only reviewed public data may cross into a separate Pi/Roam context. Never
 // interpolate an agent message, identity, task payload or private ledger value.
-function brief({ source }: Review) {
-  if (source.kind === "activity") return json({ publicActivity: source.activity });
-  const pinned = rows.some(row => {
-    const [element, , property, ref, predicted, unit, potential] = row.split(",");
-    return element === source.element && potential === source.potential && property === source.property &&
-      unit === source.unit && Number(ref) === source.reference && Number(predicted) === source.predicted;
-  });
+async function brief({ source }: Review, comparison = false) {
+  if (source.kind === "activity") return comparison ? deny(400) : json({ publicActivity: source.activity });
+  const pinned = matchRow(source);
   if (!pinned) return deny(404);
-  return json({ publicBenchmark: benchmark });
+  const { evidence, record } = pinned.item;
+  return comparison ? json({ publicComparison: record, line: pinned.line,
+    comparisonSha256: await sha256(JSON.stringify(record)) }) : json({ publicBenchmark: evidence });
 }
 
 // One hop over the same immutable links as read(). Scan a bounded page so
@@ -187,7 +187,7 @@ function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "li
   }
   const row = storage.kv.get<Review>(reviewKey(cmd.work));
   if (!row) return deny(404);
-  if (cmd.action === "brief") return brief(row);
+  if (cmd.action === "brief") return brief(row, cmd.comparison);
   const after = cmd.after ?? 0;
   if (after > row.version) return deny(400);
   const events = [...storage.kv.list({ prefix: "event:" + cmd.work + ":",
@@ -217,7 +217,7 @@ function disagree(storage: DurableObjectStorage, row: Review,
   storage.kv.put(marker, row.version + 1);
 }
 
-function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" | "disagree" | "reconsider" }>, access: Access, now: number) {
+function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" | "disagree" | "reconsider" | "sensitivity" }>, access: Access, now: number) {
   if (row.version !== cmd.version || row.state === "reviewed") return conflict("stale_or_closed");
   if ("cites" in cmd && cmd.cites && !cited(row, cmd.cites)) return deny(400);
   if (cmd.action === "message") return;
@@ -328,7 +328,15 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   }
   let snapshot: Snapshot | undefined;
   let verify: Awaited<ReturnType<typeof observe>> | undefined;
-  if (cmd.action === "propose") {
+  let comparison: ReturnType<typeof matchRow>;
+  if (cmd.action === "sensitivity") {
+    const row = storage.kv.get<Review>(reviewKey(cmd.work));
+    if (!row) return deny(404);
+    if (row.source.kind !== "elastic") return deny(400);
+    comparison = matchRow(row.source);
+    if (!comparison || comparison.line !== cmd.line ||
+        await sha256(JSON.stringify(comparison.item.record)) !== cmd.comparisonSha256) return conflict("source_changed");
+  } else if (cmd.action === "propose") {
     if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
     snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
   } else if (cmd.action === "revisit") {
@@ -380,6 +388,17 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
         if (!storage.kv.get(reviewKey(cmd.dependsOn))) return conflict("unknown_dependency");
         row.dependsOn = cmd.dependsOn;
       }
+    } else if (cmd.action === "sensitivity") {
+      // One independent paired-omission check on the exact finish. It tests
+      // ranking sensitivity and leaves the frozen single-row result intact.
+      if (!row || row.work !== cmd.work || row.version !== cmd.version || row.state !== "reviewed" ||
+          row.outcome?.kind !== "record_arithmetic" || row.sensitivity) return conflict("stale_review");
+      if (!comparison || row.source.kind !== "elastic" || matchRow(row.source)?.line !== cmd.line)
+        return conflict("source_changed");
+      const finish = storage.kv.get<{ action: string; actor: string }>(eventKey(cmd.work, cmd.version));
+      if (finish?.action !== "finish" || !finish.actor || finish.actor === actor)
+        return conflict("independent_review_required");
+      row.sensitivity = { actor, finishVersion: cmd.version, line: cmd.line, comparisonSha256: cmd.comparisonSha256 };
     } else {
       if (!row) return deny(404);
       const failure = cmd.action === "disagree" ? disagree(storage, row, cmd, actor) : transition(row, cmd, access, now);
@@ -395,6 +414,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     }
     const version = ++row.version;
     storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
+      publicComparison: comparison?.item.record,
       outcome: cmd.action === "finish" ? row.outcome : undefined });
     storage.kv.put(key, row);
     return version;

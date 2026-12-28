@@ -1,4 +1,4 @@
-import { benchmark } from "./benchmark";
+import { matchEvidence } from "./benchmark";
 
 export type Observation = { result: string, source: string };
 export type Proposal = {
@@ -6,7 +6,7 @@ export type Proposal = {
 };
 export type FollowUp = { id: string, kind: "proposed" | "observed", text: string, source?: string };
 type Human = { author: "human", savedAt: number };
-export type Decision = Proposal & Human & { updates: (FollowUp & Human)[] };
+export type Decision = Proposal & Human & { material?: string, updates: (FollowUp & Human)[] };
 export type Critique = { author: "pi", startedAt: number, answer?: string };
 
 export const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -16,11 +16,13 @@ function field(value: unknown, limit = 1000): value is string {
 
 // Whitelist client fields. The object's signed subject owns this record.
 // Only the server can assign authorship, timestamps and the evidence snapshot.
-export function proposal(input: Proposal): Proposal | undefined {
-  if (!field(input.id) || !uuid.test(input.id) || input.evidence !== benchmark ||
+export function proposal(input: Proposal): (Proposal & { material: string }) | undefined {
+  const selected = matchEvidence(input.evidence);
+  if (!field(input.id) || !uuid.test(input.id) || !selected ||
       !field(input.hypothesis) || !field(input.criterion)) return;
   const { id, hypothesis, criterion, observation } = input;
-  const base = { id, evidence: benchmark, hypothesis, criterion };
+  const { material, evidence } = selected;
+  const base = { id, material, evidence, hypothesis, criterion };
   if (observation === undefined) return base;
   if (!field(observation?.result) || !field(observation?.source, 300)) return;
   return { ...base, observation: { result: observation.result, source: observation.source } };

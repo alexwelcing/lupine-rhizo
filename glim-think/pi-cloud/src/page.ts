@@ -1,5 +1,5 @@
 import { controls, panel } from "../google/panel";
-import { benchmark } from "./benchmark";
+import { comparisons } from "./benchmark";
 import { privateHeaders } from "./common";
 
 export function consolePage(google = false) {
@@ -40,6 +40,10 @@ button:focus-visible,textarea:focus-visible{outline:3px solid #aa5a00;outline-of
 details,#review{margin:16px 0;padding:14px;background:#ecefe7;overflow-wrap:anywhere}
 summary{cursor:pointer;font-weight:600}
 #snapshot,#decision{white-space:pre-wrap;font-size:14px}
+#sensitivity table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+#sensitivity th,#sensitivity td{padding:4px 0;border-bottom:1px solid var(--line);text-align:right}
+#sensitivity th:first-child{text-align:left}
+#sensitivity caption{text-align:left;margin-bottom:4px;font-weight:600}
 #review textarea{margin:8px 0}
 #notes{margin-top:12px}
 #items button{display:block;width:100%;margin:8px 0;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;background:white}
@@ -69,8 +73,19 @@ dd{margin:5px 0 16px}
 <nav><button id="newer">Newer chats</button><button id="older">Older chats</button></nav>
 </div>
 <details id="case" hidden>
-<summary>Compare nickel elastic constants · Foiles vs Mishin</summary>
+<summary id="comparison">Compare elastic constants · Ni or Cu</summary>
+<div id="chooser">
+<label for="material">Material </label><select id="material"></select>
+<span class="quiet">Choose before drafting. Clear all fields, including observations, to switch materials.</span>
+</div>
 <p id="snapshot"></p>
+<div id="sensitivity" hidden>
+<table><caption>Mean absolute error (GPa) when one constant is omitted from both sets</caption>
+<thead id="potentials"></thead><tbody id="scores"></tbody></table>
+<p id="effect"></p>
+<p class="quiet">Historical CSV snapshot. These rows show how the choice of constants affects the ranking. They cannot establish accuracy on a new specimen.</p>
+<a id="export">Download public comparison (JSON)</a>
+</div>
 <fieldset id="proposal">
 <legend>Record a private hypothesis</legend>
 <p class="quiet">Save against the rows above before asking Pi. Saved entries cannot be edited. You can add follow-ups later.</p>
@@ -91,7 +106,7 @@ dd{margin:5px 0 16px}
 <p class="quiet" id="copied" role="status">Paste the brief into Roam for a separate review. Only sending starts inference.</p>
 </details>
 <div id="journal" hidden>
-<h2 tabindex="-1" id="title">Ni elasticity · private decision</h2>
+<h2 tabindex="-1" id="title">Private decision</h2>
 <div id="timeline"></div>
 <p class="quiet">Observations are human reports. Rhizo does not verify them or change research status.</p>
 <div id="advice">
@@ -113,7 +128,7 @@ dd{margin:5px 0 16px}
 </div>
 <div id="log" role="log"></div>
 <div id="review" hidden>
-<strong>Private research note · Ni elasticity</strong>
+<strong id="reviewTitle">Private research note</strong>
 <p class="quiet">Pi’s first reply is advice only. Saving once attaches your note to that reply without sending it to either model or changing research status.</p>
 <div id="draft"><label for="note">Which potential would you check next, and what would change your choice?</label>
 <textarea id="note" rows="3" maxlength="1000"></textarea>
@@ -137,17 +152,34 @@ ${google ? panel : ""}
 </main>
 <script nonce="${nonce}">
 const el = id => document.getElementById(id);
-const brief = ${JSON.stringify(benchmark).replaceAll("<", "\\u003c")};
+const comparisons = ${JSON.stringify(comparisons).replaceAll("<", "\\u003c")};
 let state, notes, working = false;
+for(const {material,name} of comparisons) el("material").add(new Option(name+" ("+material+")",material));
+const selection=()=>comparisons.find(item=>item.material===el("material").value);
+el("material").onchange=()=>render();
+function proposalStarted() {
+  // Even a temporarily hidden observation belongs to the original material.
+  return el("observed").checked||
+    ["hypothesis","criterion","result","source"].some(id=>el(id).value.length>0);
+}
+function lockSelection() {
+  el("material").disabled=working||proposalStarted();
+}
+el("proposal").oninput=lockSelection;
 const drafts = new Map();
 el("note").oninput=()=>drafts.set(state.chat.thread,el("note").value);
 el("copy").onclick=async()=>{
+  const snapshot=el("snapshot").textContent;
+  el("copy").disabled=true;
+  let message;
   try {
-    await navigator.clipboard.writeText(el("snapshot").textContent);
-    el("copied").textContent="Public brief copied. Open Roam and paste it into a new conversation.";
+    await navigator.clipboard.writeText(snapshot);
+    message="Public brief copied. Open Roam and paste it into a new conversation.";
   } catch {
-    el("copied").textContent="Clipboard unavailable. Select and copy the public brief above.";
+    message="Clipboard unavailable. Select and copy the public brief above.";
   }
+  el("copy").disabled=false;
+  if(el("snapshot").textContent===snapshot) el("copied").textContent=message;
 };
 async function rpc(name, body={}) {
   const response = await fetch("/rhizo/"+name,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -165,6 +197,32 @@ function showBrief(text) {
     link.rel="noopener noreferrer";
     target.append(link);
   }
+  // Never infer a comparison from a legacy label or attach private fields.
+  const record=comparisons.find(c=>c.evidence===text)?.record;
+  el("sensitivity").hidden=!record;
+  const link=el("export");
+  link.removeAttribute("href");
+  if(!record) return;
+  const row=(label,values,tag)=>{
+    const tr=document.createElement("tr"), heading=document.createElement("th");
+    heading.textContent=label;
+    tr.append(heading);
+    for(const value of values) {
+      const cell=document.createElement(tag);
+      cell.textContent=value; tr.append(cell);
+    }
+    return tr;
+  };
+  const names=record.series.map(s=>s.potential);
+  el("potentials").replaceChildren(row("Omitted",names,"th"));
+  el("scores").replaceChildren(...record.scores.map(s=>row(s.omit??"None",names.map(n=>s.maeGPa[n].toFixed(3)),"td")));
+  const [full,...checks]=record.scores;
+  const flips=checks.filter(s=>s.lowerMAE!==full.lowerMAE);
+  el("effect").textContent=full.lowerMAE+" has the lower three-constant mean absolute error. "+
+    (flips.length?flips.map(s=>"Omitting "+s.omit+" shifts the lower mean error to "+s.lowerMAE+".").join(" "):
+      "The ranking holds when any one constant is omitted.");
+  link.download="rhizo-"+record.material+"-elastic-v1.json";
+  link.href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(record));
 }
 let editor, proposalId, updateId, pending;
 const decisionDrafts=new Map();
@@ -176,15 +234,17 @@ function renderDecision(chat) {
   const key=chat.thread+":"+(d?.id||"");
   if(editor!==key) {
     // Keep drafts only for this page lifetime, including retry identifiers.
-    if(editor && fields.some(id=>id!=="kind" && el(id).value)) {
+    if(editor && (proposalStarted()||el("material").selectedIndex>0||
+        el("detail").value||el("reference").value||el("kind").value==="observed")) {
       const values=Object.fromEntries(fields.map(id=>[id,el(id).value]));
-      decisionDrafts.set(editor,{values,observed:el("observed").checked,proposalId,updateId});
+      decisionDrafts.set(editor,{values,material:el("material").value,observed:el("observed").checked,proposalId,updateId});
     }
     editor=key;
     const draft=decisionDrafts.get(key);
     decisionDrafts.delete(key);
     if(d) decisionDrafts.delete(chat.thread+":");
     for(const id of fields) el(id).value=draft?.values[id]??(id==="kind"?"proposed":"");
+    el("material").value=draft?.material??comparisons[0].material;
     el("observed").checked=draft?.observed??false;
     el("kind").onchange();
     el("observed").onchange();
@@ -199,6 +259,17 @@ function renderDecision(chat) {
   timeline.replaceChildren();
   el("response").textContent="";
   if(!d) return;
+  // The write may have succeeded even if the append response was lost.
+  const committed=d.updates.find(item=>item.id===updateId);
+  if(committed) {
+    updateId=crypto.randomUUID();
+    if(committed.kind===el("kind").value && committed.text===value("detail") &&
+        (committed.kind==="proposed"||committed.source===value("reference"))) {
+      el("detail").value=el("reference").value="";
+      el("kind").value="proposed";
+      el("kind").onchange();
+    }
+  }
   function entry(title,item,text) {
     const row=document.createElement("article"),label=document.createElement("small");
     label.textContent="You · "+title+" · "+new Date(item.savedAt).toLocaleString();
@@ -217,7 +288,7 @@ function renderDecision(chat) {
   el("critique").disabled=working||!!pending||chat.busy;
   el("critique").hidden=el("disclosure").hidden=!!c;
   el("response").textContent=c?.answer?"Pi · advice only · "+new Date(c.startedAt).toLocaleString()+"\\n"+c.answer:
-    pending===d.id?"Pi is reviewing the proposal…":c?"No confirmed critique. Your decision is saved. Refresh to check for an answer.":"";
+    pending?.thread===chat.thread&&pending.id===d.id?"Pi is reviewing the proposal…":c?"No confirmed critique. Your decision is saved. Refresh to check for an answer.":"";
 }
 function render() {
   if(!state) return;
@@ -243,7 +314,7 @@ function render() {
     el("older").disabled=working||start<=1;
     for(const item of items) {
       const button=document.createElement("button");
-      button.textContent="Chat "+item.thread+" · Ni elasticity · "+new Date(item.savedAt).toLocaleString()+"\\n"+item.preview;
+      button.textContent="Chat "+item.thread+" · "+(item.material??"Ni")+" elasticity · "+new Date(item.savedAt).toLocaleString()+"\\n"+item.preview;
       button.disabled=working;
       button.onclick=async()=>{
         await load(item.thread);
@@ -257,8 +328,20 @@ function render() {
   el("case").hidden=!!first&&!reviewed;
   el("compare").hidden=!!first||!!chat.decision;
   el("compare").disabled=el("send").disabled;
-  showBrief(chat.decision?.evidence||(reviewed?first.text:brief));
-  el("review").hidden=!reviewed;
+  const saved=chat.decision||(reviewed?first:null);
+  // Before the material selector all saved comparisons were nickel.
+  const label=(saved?.material??"Ni")+" elasticity";
+  el("chooser").hidden=!!saved;
+  lockSelection();
+  el("comparison").textContent=saved?label+" · saved evidence":"Compare elastic constants · Ni or Cu";
+  el("title").textContent=label+" · private decision";
+  el("reviewTitle").textContent="Private research note · "+label;
+  const snapshot=chat.decision?.evidence??(reviewed?first.text:selection().evidence);
+  if(el("snapshot").textContent!==snapshot) {
+    el("copied").textContent="Paste the brief into Roam for a separate review. Only sending starts inference.";
+    showBrief(snapshot);
+  }
+  el("review").hidden=!reviewed||!first.answer;
   el("draft").hidden=!!first?.review;
   el("note").disabled=el("record").disabled=working||chat.busy;
   el("note").value=drafts.get(chat.thread)||"";
@@ -300,7 +383,7 @@ el("latest").onclick=()=>load();
 el("refresh").onclick=()=>load(state?.chat.thread);
 const value=id=>el(id).value.trim();
 function hasDraft() {
-  if(el("proposal").hidden||!(value("hypothesis")||value("criterion")||el("observed").checked)) return false;
+  if(el("proposal").hidden||!proposalStarted()) return false;
   el("notice").textContent="Save your hypothesis first or clear the proposal fields to start a separate chat.";
   el("case").open=true;
   return true;
@@ -313,7 +396,7 @@ el("propose").onclick=()=>{
     return;
   }
   act("Saving decision…",async()=>{
-    state.chat=await rpc("propose",{thread:state.chat.thread,id:proposalId,evidence:brief,hypothesis,criterion,observation});
+    state.chat=await rpc("propose",{thread:state.chat.thread,id:proposalId,evidence:selection().evidence,hypothesis,criterion,observation});
     notes=undefined;
     el("case").open=false;
   });
@@ -327,30 +410,25 @@ el("append").onclick=()=>{
   act("Saving follow-up…",async()=>{
     const {thread,decision}=state.chat;
     state.chat=await rpc("append",{thread,decisionId:decision.id,id:updateId,kind,text,source});
-    updateId=crypto.randomUUID();
-    el("detail").value=el("reference").value="";
-    el("kind").value="proposed";
-    el("kind").onchange();
   });
 };
 el("critique").onclick=async()=>{
   if(pending||working) return;
   const {thread,decision}=state.chat;
-  pending=decision.id;
+  pending={thread,id:decision.id};
   render();
   try {
     const reply=await rpc("critique",{thread,decisionId:decision.id});
-    if(state.chat.decision?.id===decision.id) {
-      state.chat.critique=reply.critique;
-      state.chat.busy=reply.busy;
-    }
+    // Busy is shared across chats, decision IDs are scoped to a thread.
+    state.chat.busy=reply.busy;
+    if(state.chat.thread===thread&&state.chat.decision?.id===decision.id) state.chat.critique=reply.critique;
   } catch(error) {
     // Read back an uncertain attempt without repeating inference.
     const saved=await rpc("status",{thread}).catch(()=>null);
-    if(state.chat.decision?.id===decision.id) {
+    if(saved) state.chat.busy=saved.chat.busy;
+    if(state.chat.thread===thread&&state.chat.decision?.id===decision.id) {
       if(saved?.chat.decision?.id===decision.id) {
         state.chat.critique=saved.chat.critique;
-        state.chat.busy=saved.chat.busy;
       }
       el("notice").textContent="Your decision is saved. "+error.message;
     }
@@ -360,7 +438,15 @@ el("critique").onclick=async()=>{
   }
 };
 el("compare").onclick=()=>!hasDraft()&&act("Waiting for Pi…",async()=>{
-  state.chat=await rpc("ask",{thread:state.chat.thread,text:brief,id:crypto.randomUUID(),benchmark:true});
+  const thread=state.chat.thread;
+  try {
+    state.chat=await rpc("ask",{thread,text:selection().evidence,id:crypto.randomUUID(),benchmark:true});
+  } catch(error) {
+    // A failed answer can leave a durable first turn. Never resend to reconcile.
+    const saved=await rpc("status",{thread}).catch(()=>null);
+    if(saved) state=saved;
+    throw error;
+  }
   el("case").open=false;
 });
 el("record").onclick=()=>{
