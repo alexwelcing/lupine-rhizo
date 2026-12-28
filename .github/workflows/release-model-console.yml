@@ -8,7 +8,7 @@ on:
       operation:
         type: choice
         description: Pinned version operation
-        options: [gateway-242, inspect-job-status, release-job-status]
+        options: [gateway-242, inspect-job-manifest, release-job-manifest]
         default: gateway-242
 permissions:
   contents: read
@@ -50,18 +50,18 @@ jobs:
           else
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$OPERATION" == inspect-job-status || "$OPERATION" == release-job-status ]]
-            runtime=$(gh api "repos/$GITHUB_REPOSITORY/pulls/292" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
+            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-job-manifest ]]
+            runtime=$(gh api "repos/$GITHUB_REPOSITORY/pulls/294" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
             test "$runtime" = "$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')"
             prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
-            controls=0bef20e9fe9d517c989815433c34d61d3270ca7f
+            controls=1dd3cf9adf0cc4c3f3b3e7f7f9596c21b12599c1
             git merge-base --is-ancestor "$prior" "$controls"
             git merge-base --is-ancestor "$controls" "$runtime"
             git merge-base --is-ancestor "$runtime" HEAD
-            git diff --quiet "$prior" "$controls" -- . ':!scripts/release-weekly*.mjs' ':!scripts/release-model-console.mjs' ':!scripts/inspect-agent-traces*.mjs'
-            git diff --quiet "$controls" "$runtime" -- . ':!README.md' ':!docs/job-status.md' ':!src/server.ts' ':!src/research/jobStatus.ts' \
-              ':!scripts/testing/job-status.test.mjs' ':!scripts/testing/worker-bundle.test.mjs'
-            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-weekly*.mjs' ':!scripts/release-glim-read*.mjs'
+            git diff --quiet "$prior" "$controls" -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs' ':!scripts/release-weekly.mjs' ':!scripts/release-weekly.test.mjs'
+            git diff --quiet "$controls" "$runtime" -- . ':!README.md' ':!docs/job-status.md' ':!src/research/jobManifest.ts' ':!src/research/jobStatus.ts' \
+              ':!scripts/testing/job-status.test.mjs' ':!scripts/job-manifest.mjs'
+            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
             revisions+=("$runtime")
             echo "GLIM_READ_REVISION=$runtime" >> "$GITHUB_ENV"
           fi
@@ -71,7 +71,7 @@ jobs:
             done
           done
       - name: Rebuild and exercise the release bundle without production credentials
-        if: inputs.operation != 'inspect-job-status'
+        if: inputs.operation != 'inspect-job-manifest'
         run: |
           npm ci --no-audit
           npm ci --prefix evals --no-audit
@@ -91,13 +91,13 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs
       - name: Check pinned Pi metadata, container isolation and Access without reading research
-        if: inputs.operation == 'inspect-job-status' || inputs.operation == 'release-job-status'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-job-manifest'
         env:
           RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/release-glim-read.mjs inspect-pi
-      - name: Check Glim version, trace policy and both protected reads
-        if: inputs.operation == 'inspect-job-status' || inputs.operation == 'release-job-status'
+      - name: Check Glim version, trace policy and private HEAD markers
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-job-manifest'
         env:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
