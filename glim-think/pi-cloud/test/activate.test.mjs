@@ -166,12 +166,15 @@ test("upgrade checks the live release before writes, then stages privately and v
   t.mock.method(globalThis, "fetch", async () =>
     Response.redirect("https://example.cloudflareaccess.com/cdn-cgi/access/login/glim-think-v1.fixture.workers.dev",302));
   for (const scenario of ["missing permission", "unknown revision", "missing challenge", "bad upload",
-    "AGENT_NOTEBOOK", "AGENDA_EVIDENCE_GRANT", "AGENDA_EVIDENCE", "success"]) {
+    "AGENT_NOTEBOOK", "AGENDA_EVIDENCE_GRANT", "AGENDA_EVIDENCE", "PI_GOOGLE_MODE", "PI_GOOGLE_POLICY",
+    "PI_GOOGLE_WIF", "GOOGLE_API_KEY", "GEMINI_API_KEY", "federated_credential", "oidc_token", "service", "success"]) {
     const {api, args, source, writes} = fixture({active:true});
     source.domain = "glim-think-v1.fixture.workers.dev";
     args.selected.app.domain = worker + ".fixture.workers.dev";
     const pin = args.existing.bindings[0];
-    if (scenario.startsWith("AG")) args.existing.bindings.push({name:scenario});
+    if (/^(AG|PI_GOOGLE_|GOOGLE_|GEMINI_)/.test(scenario)) args.existing.bindings.push({name:scenario});
+    if (["service", "federated_credential", "oidc_token"].includes(scenario))
+      args.existing.bindings.push({name:"unexpected", type:scenario});
     pin.text = scenario === "unknown revision" ? "unknown" : previous;
     const pilot = async (url,opts) => {
       if (url === "/workers/subdomain") return {subdomain:"fixture"};

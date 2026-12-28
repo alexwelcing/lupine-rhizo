@@ -5,8 +5,8 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, client, path, target, worker } from "./account.mjs";
 
-export const previous = "60bd9f7ced17e676d818d6e7f4e075f30a0891ba";
-export const revision = "34370e642845d121265c4a7cc491272600544cf7";
+export const previous = "34370e642845d121265c4a7cc491272600544cf7";
+export const revision = "395ee7b050ae52571404126b0c09a2c263e2e94e";
 
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
@@ -28,6 +28,8 @@ export function upload({account, token, containers}) {
   check(config.name === worker && config.workers_dev === false && config.preview_urls === false &&
     !config.routes && !config.route && config.containers.length === 1 && config.containers[0].class_name === "RoamBox",
     "Unexpected Worker target");
+  check(!config.federated_credentials?.length && !config.oidc_tokens?.length &&
+    !config.containers[0].images.base.build_vars, "Google profile must remain off");
   if (!containers) delete config.containers;
   const temp = mkdtempSync(join(tmpdir(), "rhizo-release-"));
   const manifest = ".pi-stage.json";
@@ -61,7 +63,9 @@ export function upload({account, token, containers}) {
 export function ours(settings, expected = revision) {
   const bindings = settings?.bindings;
   return bindings?.some(b => b.name === "PILOT_REVISION" && b.text === expected) &&
-    !bindings.some(b => ["AGENT_NOTEBOOK", "AGENDA_EVIDENCE", "AGENDA_EVIDENCE_GRANT"].includes(b.name));
+    !bindings.some(b => b.type === "service" || b.type === "oidc_token" || b.type?.startsWith("federated_credential") ||
+      b.name?.startsWith("PI_GOOGLE_") || ["GOOGLE_API_KEY", "GEMINI_API_KEY",
+        "AGENT_NOTEBOOK", "AGENDA_EVIDENCE", "AGENDA_EVIDENCE_GRANT"].includes(b.name));
 }
 
 export async function stage(api, deploy) {

@@ -30,6 +30,7 @@ try {
     const workspace = await workspaceHealth(api, dest);
     console.log("Workspace revision verified", workspace.revision, "health", workspace.status);
     console.log("Agent notebook and evidence grants absent");
+    console.log("Google provider settings and federated bindings absent");
   }
 } catch (error) {
   console.error(["No visible Access applications", "Access application or operator policy requires review"].includes(error.message) ? error.message : "Preflight incomplete");

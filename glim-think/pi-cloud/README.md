@@ -161,7 +161,7 @@ for recovery. Keep the production Rhizo release process separate.
 
 ### Private staging
 
-The private release workflow checks the merged runtime in #260 and refuses
+The private release workflow checks the merged runtime in #274 and refuses
 changes to its inputs. It uses the original parent dependency manifests from
 #244 in the temporary runner checkout and checks the compiled
 Worker against the pilot bundle digest before staging or activating. A
@@ -197,20 +197,25 @@ Run **inspect** first. Read the revision, routing and anonymous challenge
 receipt even if the subsequent Access or container inventory fails. Resolve
 missing permissions through the scoped deployment identity before proceeding.
 
-**Upgrade** is for the active #257 pilot only. It verifies the existing
+**Upgrade** is for the active #260 pilot only. It verifies the existing
 dedicated policy, isolation and challenges before closing the hostname.
 Expect a brief interruption while the standard private stage and activation
 steps run. The upgrade requires the same dedicated policy and operator after
 staging. A failed preflight leaves routing untouched. If a later step fails,
 inspect again. For an offline previous revision repeat **stage**, then use
-**activate** only with the verified full #260 revision. Never enable a route
+**activate** only with the verified full #274 revision. Never enable a route
 manually. Run **inspect** again to confirm the serving revision and challenges.
 
-This release leaves [agent reviews](../docs/agent-notebook.md) disabled.
+This release leaves [agent reviews](../docs/agent-notebook.md) and
+[Google](google/README.md) disabled. It refuses Google settings or a
+federated credential before closing the active hostname and again before
+activation. The optional Google profile is built for the isolated container
+test only. Enabling it needs a separate review of the image, bindings,
+project, identity and maximum spend.
 The release checks reject an existing agent grant, a new service binding,
 changes to SQLite namespaces or a change in the Roam checkpoint code.
 Inspection compares the public Glim health revision with its Worker metadata.
 If backout is needed, inspect first, keep both namespaces, and review a
-reverse pin to the #257 runtime and its prior digest. Do not reset storage
+reverse pin to the #260 runtime and its prior digest. Do not reset storage
 or loosen Access. A later reviewed activation requires separate per-caller
 authorization and a dedicated read grant from Pi to Glim.
