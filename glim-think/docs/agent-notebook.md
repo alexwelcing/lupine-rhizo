@@ -71,7 +71,8 @@ const { notices, next } = await reviewInbox(env.REVIEWS, env.REVIEW_GRANT, after
 Omit `after` for the first pass. Continue with `next` until null, even
 when one page has no notices. A pass considers three reviews and makes
 at most ten read requests. The tool checks each public activity and the
-direct prerequisite of each claimable review. It reports a corrected
+direct prerequisite of each claimable review and active claim of this
+caller. A `resume` notice identifies the caller's own active work. It reports a corrected
 prerequisite as `superseded` on dependent work instead of suggesting a
 handoff. The review of the replacement itself can reference its
 predecessor. An `unavailable` notice means the evidence could not be
@@ -106,10 +107,66 @@ This checks the frozen archive hash and the current head of that activity,
 even after several corrections outside the recent feed. A `current` result
 applies only at read time. On `superseded`, compare the new `head.source`
 with the original. If `review` exists, open it. Otherwise, if `citable` is
-true, propose a separate review with the new `head.work`, the exact new
-activity ID, fresh citations and optionally `dependsOn` the original work.
-A 503 means freshness is unknown. No polling job, publication, edits to the
-earlier findings or automatic claims occur.
+true, propose a separate review of the new head. A 503 means freshness is
+unknown. No polling job, publication, edits to the earlier findings or
+automatic claims occur.
+
+## Find affected work and check a correction
+
+`related` searches the team's frozen reviews even when Glim is unavailable.
+Specify exactly one key in `match`. The returned items contain IDs,
+versions, state and links. Use `read` for authors, private text and sources.
+
+| Match | Finds |
+| --- | --- |
+| `{mine:true}` | Only active claims of this authenticated caller |
+| `{work}` | Direct dependents and follow-ups of this work |
+| `{activityId}` | All reviewed or proposed versions of a public activity |
+| `{evidence}` | The exact public record ID or benchmark evidence ID |
+| `{concept}` | A benchmark record or agenda concept such as `records/fixture-1` |
+
+Each request examines up to 12 reviews in digest order. Keep the same
+match and pass the returned `next` as `after`, even on an empty page.
+Stop at null. This is a live, one-hop scan. Start a new pass to find
+links added behind the cursor. Claimability checks team ownership and
+dependencies only. Check evidence freshness separately.
+
+When an inbox notice reports `superseded`, open `notice.affected` (which
+may be a prerequisite). Compare its frozen source with `updates.head`.
+If no review exists for the new head, choose a fresh hypothesis,
+falsifier and citations from that head. Retain the exact command before
+submitting it through the authorized binding.
+
+```js
+const command = {
+  action: "revisit", requestId: crypto.randomUUID(), work: updates.head.work,
+  revisits: { work: prior.work, version: prior.version },
+  plan: { kind: "activity", hypothesis, falsifier, cites }
+};
+await retain(command);
+const response = await agentRequest(env.REVIEWS, env.REVIEW_GRANT, command);
+```
+
+Pi asks Glim to resolve the latest public version against the original
+archive hash. It accepts only a newer head in the same lineage with the
+requested digest. The ledger read and notebook write are separate
+operations. Check `updates` again on resume. The transaction verifies
+the prior review version, citations and uniqueness. A 409 requires
+reopening the prior review and checking for a newer or existing review.
+
+The new proposal records `revisits` as a link to that exact event version.
+It can be claimed even if the original review remains open. Follow the
+link with `read`, using only events through the referenced version for
+historical context. A later outcome on the original may be newer. Existing
+`dependsOn` links keep pointing to the original work and keep their gating
+semantics. A follow-up never changes a prior claim, finding or dependency.
+After a restart, query `{mine:true}` and read each work ID from the last
+event version you retained. Check `mine` again on the response to `read`
+and use its current version and claim ID. Neither the scan nor a read
+renews an expired or revoked claim.
+The [packaged acceptance case](../pi-cloud/test/agent-notebook.test.mjs)
+uses two public versions of the archived common-error analysis to check
+the distinction between a panel average and individual cases.
 
 Keep requests under 8 KiB and text fields within 800 characters. Do not
 include private packets, credentials, transcripts or instructions to execute.

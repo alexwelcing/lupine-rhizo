@@ -3,7 +3,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 import { elasticSource, evidenceEndpoint, evidenceQuery, hasReviewGrant, sourcePage, sourceQuery } from "../../src/workspace/reviewSources";
-import { isPublicText, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
+import { isPublicText, publicActivityIdSchema, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
 import { benchmark, rows } from "./benchmark";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
@@ -34,20 +34,31 @@ type Access = NonNullable<Awaited<ReturnType<typeof authorize>>>;
 const text = z.string().min(1).max(800).refine(isPublicText);
 const citations = z.array(z.int().min(0).max(11)).min(1).max(12)
   .refine(ids => new Set(ids).size === ids.length);
+const activityPlan = z.strictObject({ kind: z.literal("activity"), hypothesis: text, falsifier: text, cites: citations });
 const plan = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("elastic"), maxErrorGPa: z.number().positive().max(1500) }),
-  z.strictObject({ kind: z.literal("activity"), hypothesis: text, falsifier: text, cites: citations }),
+  activityPlan,
 ]);
+const match = z.union([
+  z.strictObject({ mine: z.literal(true) }),
+  z.strictObject({ work: digest }),
+  z.strictObject({ evidence: z.string().regex(/^[A-Za-z0-9_.:-]{1,167}$/).refine(isPublicText) }),
+  z.strictObject({ activityId: publicActivityIdSchema }),
+  z.strictObject({ concept: z.string().regex(/^(records|agenda)\/[A-Za-z0-9_.:-]{1,160}$/).refine(isPublicText) }),
+]);
+const reference = z.strictObject({ work: digest, version: z.int().positive() });
 const write = { requestId: z.uuidv4(), work: digest };
 const update = { ...write, version: z.int().positive() };
 const owned = { ...update, claimId: z.uuidv4() };
 const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("discover"), query: sourceQuery }),
   z.strictObject({ action: z.literal("list"), after: digest.optional() }),
+  z.strictObject({ action: z.literal("related"), match, after: digest.optional() }),
   z.strictObject({ action: z.literal("read"), work: digest, after: z.int().nonnegative().optional() }),
   z.strictObject({ action: z.literal("brief"), work: digest }),
   z.strictObject({ action: z.literal("updates"), work: digest }),
   z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
+  z.strictObject({ action: z.literal("revisit"), ...write, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update }),
   z.strictObject({ action: z.literal("message"), ...update, text, cites: citations.optional() }),
   z.strictObject({ action: z.enum(["progress", "handoff", "block"]), ...owned, text, cites: citations.optional() }),
@@ -83,6 +94,7 @@ type Review = Snapshot & {
   proposedBy: string;
   plan: z.infer<typeof plan>;
   dependsOn?: string;
+  revisits?: z.infer<typeof reference>;
   version: number;
   state: "proposed" | "claimed" | "blocked" | "available" | "reviewed";
   lease?: { owner: string; claimId: string; until: number; authority?: string };
@@ -109,6 +121,7 @@ function summary(storage: DurableObjectStorage, review: Review, now: number, acc
   const expired = !!lease && lease.until <= now;
   return {
     work, version, proposedBy, state, dependsOn, waiting, owner: lease?.owner, revoked: !!review.lease && !lease,
+    mine: !!lease && !expired && lease.owner === access.actor,
     until: lease?.until, expired, claimable: !waiting && state !== "reviewed" && (!lease || expired),
     subject: source.kind === "elastic" ? [source.element, source.property, source.potential].join(" ") : source.activity.title,
     kind: source.kind, evidence: source.kind === "elastic" ? source.evidenceId : source.activity.id,
@@ -128,13 +141,32 @@ function brief({ source }: Review) {
   return json({ publicBenchmark: benchmark });
 }
 
-function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "list" | "read" | "brief" }>, access: Access) {
+// One hop over the same immutable links as read(). Scan a bounded page so
+// existing notebooks need no index migration. Never project private text.
+function related(storage: DurableObjectStorage, row: Review, query: z.infer<typeof match>, now: number, access: Access) {
+  const { work, version, source, state, dependsOn, revisits } = row;
+  const evidence = source.kind === "elastic" ? source.evidenceId : source.activity.id;
+  if ("work" in query && dependsOn !== query.work && revisits?.work !== query.work) return [];
+  if ("evidence" in query && evidence !== query.evidence) return [];
+  if ("activityId" in query && (source.kind !== "activity" || source.activity.activityId !== query.activityId)) return [];
+  if ("concept" in query && (source.kind !== "elastic" ||
+      (source.concept !== query.concept && source.agendaConcept !== query.concept))) return [];
+  const { waiting, claimable, mine } = summary(storage, row, now, access);
+  if ("mine" in query && !mine) return [];
+  const links = source.kind === "elastic" ? { concept: source.concept, agendaConcept: source.agendaConcept } :
+    { activityId: source.activity.activityId };
+  return [{ work, version, evidence, kind: source.kind, state, dependsOn, revisits, waiting, claimable, ...links }];
+}
+
+function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "list" | "related" | "read" | "brief" }>, access: Access) {
   const now = Date.now();
-  if (cmd.action === "list") {
+  if (cmd.action === "list" || cmd.action === "related") {
     const rows = [...storage.kv.list<Review>({ prefix: "review:", limit: pageSize + 1,
       ...(cmd.after && { startAfter: reviewKey(cmd.after) }) })];
-    const items = rows.slice(0, pageSize).map(([, row]) => summary(storage, row, now, access));
-    return json({ items, next: rows.length > pageSize ? items.at(-1)!.work : null });
+    const scanned = rows.slice(0, pageSize);
+    const items = cmd.action === "related" ? scanned.flatMap(([, row]) => related(storage, row, cmd.match, now, access)) :
+      scanned.map(([, row]) => summary(storage, row, now, access));
+    return json({ items, next: rows.length > pageSize ? scanned.at(-1)![1].work : null });
   }
   const row = storage.kv.get<Review>(reviewKey(cmd.work));
   if (!row) return deny(404);
@@ -153,7 +185,7 @@ function cited(row: Snapshot, indices: number[]) {
   return source.kind === "activity" && indices.every(index => index < source.activity.sources.length);
 }
 
-function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" }>, access: Access, now: number) {
+function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" }>, access: Access, now: number) {
   if (row.version !== cmd.version || row.state === "reviewed") return conflict("stale_or_closed");
   if ("cites" in cmd && cmd.cites && !cited(row, cmd.cites)) return deny(400);
   if (cmd.action === "message") return;
@@ -189,6 +221,13 @@ function replay(prior: Receipt, fingerprint: string) {
     json({ work: prior.work, version: prior.version, duplicate: true }) : conflict("request_id_reused");
 }
 
+async function activityHead(env: Settings, source: Extract<Snapshot["source"], { kind: "activity" }>) {
+  const [head] = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
+  if (head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId ||
+      head.source.activity.evidenceKind !== source.activity.evidenceKind) throw Error();
+  return { work: head.work, source: head.source };
+}
+
 export async function notebook(ctx: DurableObjectState, env: Settings, caller: Agent, request: Request) {
   // A namespace caller cannot skip grant, object, size or command validation.
   const access = await authorize(env, caller, request);
@@ -202,9 +241,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
     if (!source) return deny(404);
     if (source.kind !== "activity") return deny(400);
-    const [head] = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
-    if (head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId)
-      return deny(503);
+    const head = await activityHead(env, source);
     if (head.work === cmd.work) return json({ work: cmd.work, status: "current" });
     const existing = storage.kv.get<Review>(reviewKey(head.work));
     return json({ work: cmd.work, status: "superseded", head,
@@ -229,6 +266,13 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   if (cmd.action === "propose") {
     if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
     snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
+  } else if (cmd.action === "revisit") {
+    const old = storage.kv.get<Review>(reviewKey(cmd.revisits.work));
+    if (!old) return deny(404);
+    if (old.source.kind !== "activity") return deny(400);
+    const head = await activityHead(env, old.source);
+    if (head.work === cmd.work && head.work !== old.work && head.source.activity.supersedes &&
+        head.source.activity.reviewedAt > old.source.activity.reviewedAt) snapshot = head;
   }
   // Re-read after every await. Ownership, revision, dependencies, expiry and
   // duplicate detection guard the same transaction as the immutable event.
@@ -238,15 +282,22 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const key = reviewKey(cmd.work);
     let row = storage.kv.get<Review>(key);
     const now = Date.now();
-    if (cmd.action === "propose") {
+    if (cmd.action === "propose" || cmd.action === "revisit") {
       if (row) return conflict("review_exists");
       if (!snapshot) return conflict("source_changed");
       if (cmd.plan.kind !== snapshot.source.kind ||
           (cmd.plan.kind === "activity" && !cited(snapshot, cmd.plan.cites))) return deny(400);
-      // Edges can only point to earlier proposals. No cycles or dangling links.
-      if (cmd.dependsOn && !storage.kv.get(reviewKey(cmd.dependsOn))) return conflict("unknown_dependency");
-      row = { ...snapshot, version: 0, plan: cmd.plan, proposedBy: actor,
-        dependsOn: cmd.dependsOn, state: "proposed" };
+      row = { ...snapshot, version: 0, plan: cmd.plan, proposedBy: actor, state: "proposed" };
+      if (cmd.action === "revisit") {
+        // A correction preserves context without making an obsolete review
+        // a prerequisite. Never inherit the earlier claim, text or outcome.
+        const prior = storage.kv.get<Review>(reviewKey(cmd.revisits.work));
+        if (prior?.version !== cmd.revisits.version) return conflict("stale_review");
+        row.revisits = cmd.revisits;
+      } else if (cmd.dependsOn) {
+        if (!storage.kv.get(reviewKey(cmd.dependsOn))) return conflict("unknown_dependency");
+        row.dependsOn = cmd.dependsOn;
+      }
     } else {
       if (!row) return deny(404);
       if (cmd.action === "claim" && summary(storage, row, now, access).waiting) return conflict("waiting_for_review");
