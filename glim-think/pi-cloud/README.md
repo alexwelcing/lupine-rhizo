@@ -1,7 +1,7 @@
 # Private Pi on Cloudflare
 
 This is a single-operator pilot. It ships with no domain, Workers.dev route,
-preview URL or deployment workflow. The existing Rhizo Worker and optional
+preview URL or automatic activation. The existing Rhizo Worker and optional
 workstation pairing stay independent.
 
 At `/rhizo`, a named Cloudflare Access operator can chat with Pi or open the
@@ -48,7 +48,7 @@ change opens separate storage. Requests that can change state require the
 same browser origin. The proxy sends an allowlist of headers to Roam and
 keeps Access assertions and cookies outside the container.
 
-The container runs as a non-root user. Its immutable device policy disables
+The image requests a non-root user. Cloudflare's Durable Object scheduling policy can grant root-equivalent capabilities inside the VM. Treat the whole VM as untrusted and enforce access, network isolation and inference limits outside it. The device policy disables
 third-party plugin sources and limits provider creation to the listed
 profile. Roam has owner controls and file access within the isolated
 container. Never give it host mounts, Worker secrets or service credentials.
@@ -107,3 +107,33 @@ and repeat the two-turn cold restore with synthetic text. Verify cost and
 checkpoint size before widening access. To withdraw the pilot, save and
 stop Roam and remove the dedicated route. Retain the private namespaces
 for recovery. Keep the production Rhizo release process separate.
+
+
+### Private staging
+
+The private release workflow checks the merged pilot revision and refuses
+changes to the pilot runtime. It uses the parent dependency manifests from
+that revision in the temporary runner checkout and checks the compiled
+Worker against the pilot bundle digest before staging or activating. A
+future runtime upgrade requires a reviewed revision and digest update.
+Manual runs on main default to read-only inspection. The stage action
+does not enable a hostname. If the deployment identity cannot read
+the Containers API, the first stage provisions only the Worker and its two
+SQLite namespaces. The second stage requires a Containers-enabled token.
+No requests can reach the pilot through a public route during this step.
+
+The workflow can use a dedicated `RHIZO_PI_CLOUDFLARE_TOKEN` repository
+secret. Keep it limited to the pilot account. The existing workspace token
+is otherwise used. Never log Wrangler's raw output or the access application
+inventory. Activation is an explicit separate operation. It checks for a
+Containers application attached to RoamBox, creates or checks a dedicated
+self-hosted application using the named workspace policy, installs the
+four identity settings as Worker secrets and only then enables the hostname.
+Preview URLs stay off. An unexpected challenge on any checked path triggers
+a rollback to a disabled hostname.
+
+The deployment identity needs Workers Scripts Edit, Containers Edit and
+Access Apps and Policies Edit for the same account. An empty app list cannot
+establish an authorized operator. If a workspace has multiple named users,
+the private `RHIZO_PI_ADMIN` secret can select one of those addresses.
+Prefer the existing single-operator policy. Never send these values in chat.
