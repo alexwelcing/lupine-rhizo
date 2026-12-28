@@ -117,7 +117,7 @@ async function boot(t) {
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
   });
   function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false,
-      fault = false, duplicate = false, scope = "agenda-review-v1" } = {}) {
+      fault = false, duplicate = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
     const script = (elapsed ? "const realNow = Date.now; Date.now = () => realNow() + " + elapsed + ";\n" : "") +
       pi + (fault ? interrupt : "");
     const active = rotate ? replacement : scout;
@@ -126,17 +126,19 @@ async function boot(t) {
     return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
       caller("scout", active), caller("critic", critic), caller("unknown", critic), caller("visitor", visitor, "other"),
       { ...caller("scout", critic), name: "copy" }, { ...caller("scout", scout), name: "former" },
-      { ...base, name: "ledger-copy", bindings: { GRANT: critic }, script: `export default { fetch(request, env) {
+      ...["ledger-copy","ledger-authorized"].map(name => ({ ...base, name,
+        bindings: { GRANT: name === "ledger-copy" ? critic : evidence }, script: `export default { fetch(request, env) {
         return env.READ.fetch("https://rhizo.internal/agenda/evidence", {method:"POST",
           headers:{"Content-Type":"application/json", Authorization:"Bearer " + env.GRANT},body:request.body});
-      }}`, serviceBindings: { READ: { name:"glim", entrypoint:"AgendaEvidence", props:{scope:"agenda-review-v1"} } } },
+      }}`, serviceBindings: { READ: { name:"glim", entrypoint:"AgendaEvidence", props:{scope:"agenda-review-v1"} } } })),
       { ...base, name: "pilot", script, durableObjects: { PI: { className: "PiChat", useSQLite: true } },
         bindings: disabled ? {} : { AGENT_NOTEBOOK: JSON.stringify({ team: "fixture", agents }), AGENDA_EVIDENCE_GRANT: evidence },
         serviceBindings: { AGENDA_EVIDENCE: { name: "glim", entrypoint: "AgendaEvidence", props: { scope } } } },
       { ...base, name: "seeder", script: seeder, d1Databases: { LEDGER: "fixture-ledger" } },
       { ...base, name: "glim", script: glim, d1Databases: { LEDGER: "fixture-ledger" },
         compatibilityDate: "2026-04-25", compatibilityFlags: ["nodejs_compat"],
-        bindings: offline ? {} : { RHIZO_AGENDA_EVIDENCE_SHA256: sha(evidence) } },
+        bindings: offline ? {} : { RHIZO_AGENDA_EVIDENCE_SHA256: sha(evidence),
+          ...(policy && { RHIZO_AGENDA_EVIDENCE_POLICY: JSON.stringify(policy) }) } },
     ] }));
   }
   let runtime = start();
@@ -615,6 +617,48 @@ test("an archived panel correction produces independent work and a resumable evi
     .results.map(row => JSON.parse(row.payload)), [first, corrected]);
   t.diagnostic(JSON.stringify({ prior: first.id, priorVersion: follow.revisits.version, head: corrected.id,
     proposal: follow.work, actions: [...resume.events, ...tail.events].map(e => [e.actor,e.action]), below }));
+});
+
+test("a pinned evidence grant cannot enumerate, widen scope or mistake an unapproved correction for current", async t => {
+  const { post, restart, seedActivity, inbox } = await boot(t);
+  const [original, corrected] = await panelRecords();
+  await seedActivity(original);
+  await seedActivity(corrected);
+  const outside = libraryFixture();
+  await seedActivity(outside);
+  const versions = [original, corrected].map(row => ({ id: row.id, sha256: sha(JSON.stringify(row)) }));
+  const policy = { kind:"pinned", activityId:original.activityId, versions };
+  const query = { kind:"activity", id:original.id };
+  await restart({ policy:null });
+  await post("ledger-authorized", query, 403);
+  await restart({ policy });
+  await post("ledger-copy", query, 403);
+  for (const denied of [{ kind:"activity" }, { kind:"activity", id:outside.id }, source,
+    { kind:"head", id:original.id, archiveSha256:"0".repeat(64) }]) {
+    assert.equal(await post("ledger-authorized", denied, 403), null);
+  }
+  assert.equal(await post("ledger-authorized", { ...query, policy:{ kind:"indexed" } }, 400), null);
+  const { work } = (await post("scout", { action:"discover", query })).items[0];
+  const plan = { kind:"activity", hypothesis:"Check whether the threshold applies to the panels.",
+    falsifier:"Reject if either mean is at or below one half.", cites:[0] };
+  await post("scout", write("propose", work, undefined, { query, plan }));
+  const prior = { work, version:1 };
+  const change = await post("critic", { action:"updates", work });
+  assert.deepEqual(change.head.source.activity, corrected);
+  const follow = write("revisit", change.head.work, undefined, { revisits:prior, plan });
+  await post("critic", follow);
+  await seedActivity({ ...corrected, id:"fixture-later", supersedes:corrected.id,
+    reviewedAt:"2026-10-07T02:00:00.000Z", correctionReason:"Synthetic scope test only.",
+    summary:"Synthetic unapproved version. Never return this body." });
+  await restart({ policy });
+  await post("ledger-authorized", { kind:"activity", id:"fixture-later" }, 403);
+  assert.equal(await post("ledger-authorized", { kind:"head", id:original.id, archiveSha256:versions[0].sha256 }, 503), null);
+  await post("critic", { action:"updates", work }, 503);
+  const batch = await inbox("scout");
+  assert.equal(batch.notices.length, 2);
+  assert.ok(batch.notices.every(row => row.reason === "unavailable"));
+  assert.deepEqual(await post("critic", follow), { work:follow.work, version:1, duplicate:true });
+  assert.deepEqual((await post("critic", { action:"read", work })).source.activity, original);
 });
 
 test("static grants only, no browser or token fallback, bounded private input", async t => {
