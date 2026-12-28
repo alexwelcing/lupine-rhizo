@@ -142,6 +142,27 @@ heuristics and summarizes them without model calls or repository writes.
 The experimental Evolver CLI remains a separate manual tool. A proposed
 change still requires a maintainer to review and merge it.
 
+The authenticated `/admin/evals/weekly` read returns aggregate counts for each
+active prompt class. It selects unscoped initial `self-eval.completeness`
+scores from the last seven days before applying a 500-sample cap per class.
+Unregistered classes, task- or span-scoped records and other evaluators are
+excluded. The table has no independent visibility flag. The route returns
+no text from evaluations, trace identifiers or row identifiers.
+
+* `live` means this week has samples. `stale` means only the preceding week
+  has samples. `empty` means neither week has samples. Only current scores
+  contribute to counts. `overflow` signals another qualifying sample.
+* A failed source is `unavailable` with no totals. The job exits nonzero on
+  `partial_failure` or `seed_fallback`. Fallback lists only registry names.
+  A successful capped report is marked `truncated`.
+* Equal trace, timestamp, score, retry count and action within a class count
+  once, using the earliest row ID. Pages descend by UTC timestamp then ID.
+  One initial ID ceiling fences appends. Edits or deletions between queries
+  can still affect a report. Five classes require at most 26 SELECTs with
+  up to 101 rows per page. D1 can scan more rows to group a time window.
+
+These are prompt diagnostics. They do not measure scientific accuracy.
+
 Retired 2026-11-12: an autonomous Kimi CLI loop (`kimi --yolo`, every tool call
 auto-approved) that ran under a `lupine-ops` supervisor binary, with no human
 review step. We no longer run it, and the supervisor binary and its runbooks

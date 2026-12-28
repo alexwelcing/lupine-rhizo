@@ -9,11 +9,90 @@ import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { reportOps } from "../report-ops.mjs";
 import { recover } from "../recover-research.mjs";
+import { weeklyReview } from "../../evals/weekly-review.mjs";
 
 const config = unstable_readConfig({});
 const base = "https://worker.example";
 const token = randomUUID();
 const revision = process.env.GITHUB_SHA || randomUUID();
+
+test("weekly CLI through the packaged Worker isolates registered sources and applies limits after eligibility", async t => {
+  const outbound = [];
+  const worker = new Miniflare(convertV4MiniflareOptions({
+    cf: false, modules: true, scriptPath: ".wrangler/ci-build/server.js",
+    compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
+    d1Databases: ["LEDGER"], bindings: { INTERNAL_TASK_TOKEN: token, COMMIT_SHA: revision },
+    outboundService() { outbound.push(1); return new Response(null, { status: 403 }); },
+  }));
+  t.after(async () => { await worker.dispose(); assert.deepEqual(outbound, []); });
+  const db = await worker.getD1Database("LEDGER");
+  const url = base + "/admin/evals/weekly";
+  const headers = { "X-Internal-Token": token };
+  for (const method of ["GET", "HEAD"]) {
+    const denied = await worker.dispatchFetch(url, { method });
+    assert.equal(denied.status, 403);
+    assert.match(denied.headers.get("cache-control"), /no-store/);
+  }
+  const probe = await worker.dispatchFetch(url, { method: "HEAD", headers });
+  assert.equal(probe.status, 204);
+  assert.equal(probe.headers.get("X-Rhizo-Revision"), revision);
+  assert.equal(probe.headers.get("X-Rhizo-Weekly"), "1");
+  assert.equal((await worker.dispatchFetch(url + "?limit=1", { headers })).status, 400);
+  assert.equal((await worker.dispatchFetch(url, { method: "POST", headers })).status, 405);
+  assert.equal((await worker.dispatchFetch(url, { headers })).status, 503);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='evaluations'").first("n"), 0);
+  // Only the old endpoint initializes the real schema in this empty local database.
+  assert.equal((await worker.dispatchFetch(base + "/admin/evals/recent?limit=1", { headers })).status, 200);
+  const now = Date.now();
+  const current = new Date(now - 60000).toISOString();
+  const age = days => new Date(now - days * 86400000).toISOString();
+  const insert = (agent, trace, { stamp = current, evaluator = "self-eval.completeness",
+    task = null, span = null, score = 0.4 } = {}) => db.prepare(`
+      INSERT INTO evaluations (agent_class, trace_id, task_kind, span_id, evaluator_name, score,
+      action_taken, retry_count, created_at, label, explanation)
+      VALUES (?, ?, ?, ?, ?, ?, 'retried', 1, ?, 'sensitive', 'sensitive')`)
+    .bind(agent, trace, task, span, evaluator, score, stamp);
+  const many = (agent, evaluator, n) => db.prepare(`
+    WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+    INSERT INTO evaluations (agent_class, trace_id, evaluator_name, score, action_taken, retry_count, created_at)
+    SELECT ?, 'synthetic-' || x, ?, 0.5, 'accepted', 0, ? FROM seq`).bind(n, agent, evaluator, current);
+  const run = () => weeklyReview({ WORKER_URL: base, INTERNAL_TASK_TOKEN: token },
+    (target, opts) => worker.dispatchFetch(target.href, { method: opts.method, headers: opts.headers }), now);
+  await db.batch([
+    insert("Causal", "sensitive", { stamp: age(1) }), many("Causal", "other", 500),
+    insert("Causal", "hidden", { task: "private" }), insert("Causal", "hidden2", { span: "private" }),
+    insert("private", "unregistered"), insert("Causal", "bad", { score: 2 }),
+    insert("Causal", "bad", { stamp: age(-1) }), insert("Causal", "bad", { stamp: current + "x" }),
+    insert("Theorist", "stale", { stamp: age(8) }), insert("GlimThinkAgent", "old", { stamp: age(15) }),
+    insert("Literaturist", "oldest"), many("Literaturist", "self-eval.completeness", 499),
+    insert("Literaturist", "oldest"), insert("Orchestrator", "seconds", { stamp: current.slice(0, 19) + "Z" }),
+  ]);
+  const count = () => db.prepare("SELECT count(*) AS n FROM evaluations").first("n");
+  const before = await count();
+  const quiet = { samples: 0, belowHalf: 0, retries: 0, overflow: false };
+  const one = { status: "live", samples: 1, belowHalf: 1, retries: 1, overflow: false };
+  const first = await run();
+  assert.equal(first.coverage, "complete");
+  assert.deepEqual(first.groups, [
+    { agent: "Causal", ...one }, { agent: "GlimThinkAgent", status: "empty", ...quiet },
+    { agent: "Literaturist", ...one, samples: 500 }, { agent: "Orchestrator", ...one },
+    { agent: "Theorist", status: "stale", ...quiet },
+  ]);
+  assert.equal(await count(), before);
+  // Tied timestamps on all five pages. The duplicate of the oldest sample
+  // must not move it to the front when the 501st distinct sample arrives.
+  await insert("Literaturist", "new", { score: 0.8 }).run();
+  const after = await run();
+  assert.equal(after.coverage, "truncated");
+  assert.deepEqual(after.groups[2], { agent: "Literaturist", status: "live", samples: 500,
+    belowHalf: 0, retries: 1, overflow: true });
+  assert.deepEqual((await run()).groups, after.groups);
+  const response = await worker.dispatchFetch(url, { headers });
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(Object.keys(await response.clone().json()).sort(), ["asOf", "groups"]);
+  assert.doesNotMatch(await response.text(), /sensitive|synthetic|private|trace_id|explanation/);
+  assert.equal(await count(), before + 1);
+});
 
 async function boot(t, provider, openaiProbe = false) {
   const calls = [];
