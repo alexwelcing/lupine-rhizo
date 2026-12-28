@@ -128,7 +128,8 @@ async function fixture(t, initial = base, initialMode = "enabled") {
     return { status: res.status, ...result };
   }
   const control = async op => (await meter()).googleControl(op, "fixture");
-  return Object.assign(f, { send, start, run, control, status: async () => (await control({action:"status"})).json() });
+  return Object.assign(f, { send, start, run, control, status: async () => (await control({action:"status"})).json(),
+    ledger: async after => (await control({action:"ledger",agenda:packet.agenda,after})).json() });
 }
 
 test("no-inference packet rehearsal verifies two signed Workflow callers with no model, notebook or spend", async t => {
@@ -142,6 +143,7 @@ test("no-inference packet rehearsal verifies two signed Workflow callers with no
   assert.equal((await f.send()).status, 403);
   assert.equal((await f.status()).total.attempts, 0);
   assert.equal((await f.status()).total.micros, 0);
+  assert.deepEqual((await f.ledger()).items,[]);
   assert.deepEqual(f.calls, []);
 });
 
@@ -159,6 +161,18 @@ test("real Workflow sends one centrally pinned public brief, preserves provenanc
     generationConfig: { candidateCount: 1, maxOutputTokens: 1024, responseModalities: ["TEXT"] } });
   assert.equal(call.headers.get("Authorization"), null);
   assert.equal((await f.status()).total.micros, 9);
+  await f.start(base);
+  const ledger = await f.ledger();
+  assert.equal(ledger.concept,"agenda/agenda:verification:ni:now");
+  assert.equal(ledger.kind,"model-advice");
+  assert.equal(ledger.items.length,1);
+  assert.equal(ledger.items[0].outcome,"returned");
+  assert.equal(ledger.items[0].micros,9);
+  assert.equal(ledger.items[0].digest,packet.digest);
+  assert.equal(ledger.items[0].task,scout.id);
+  assert.doesNotMatch(JSON.stringify(ledger),/fixture advice|Ni elasticity|Bearer|worker:|example-project/);
+  assert.deepEqual((await f.ledger(scout.id)).items,[]);
+  assert.equal((await f.control({action:"ledger",agenda:"other"})).status,400);
 });
 
 test("the selector, a copied signature, previews and unapproved caller data grant nothing", async t => {
@@ -228,6 +242,7 @@ test("one charge survives duplicates, cold restart, quota refusal, policy rotati
   const state = await f.status();
   assert.equal(state.total.micros, hold);
   assert.equal(state.total.throttled, 1);
+  assert.equal((await f.ledger()).items[0].outcome,"throttled");
   assert.equal(state.agents[0].used.attempts, 1);
   assert.equal(f.calls.length, 1);
 });
@@ -255,11 +270,13 @@ test("aggregate reservation blocks a competing actor, stop suppresses late advic
   try {
     assert.equal((await f.send(critic)).status, 429);
     assert.equal((await f.status()).active, 1);
+    assert.equal((await f.ledger()).items[0].outcome,"reserved");
     assert.equal((await f.control({action:"stop"})).status, 200);
   } finally { pause.resolve(); }
   assert.equal((await active).status, 403);
   const state = await f.status();
   assert.equal(state.total.micros, hold);
   assert.equal(state.total.ok, 0);
+  assert.equal((await f.ledger()).items[0].outcome,"withdrawn");
   assert.equal(f.calls.length, 1);
 });

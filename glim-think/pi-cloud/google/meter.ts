@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { agendaTaskId } from "../../src/agenda";
 import { deny, json } from "../src/common";
 import { benchmark } from "../src/benchmark";
 import { authorizePacket } from "./packet";
+import { agenda } from "./target";
 import { alias, configured, generate, hold, model, probe, prompt, provider, selection,
   type GoogleSettings, type Policy, type Route } from "./provider";
 
@@ -10,6 +12,7 @@ const end = "\nEND-RHIZO-GOOGLE";
 const id = z.uuidv4();
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("status") }),
+  z.strictObject({ action: z.literal("ledger"), agenda: z.literal(agenda), after: id.optional() }),
   z.strictObject({ action: z.literal("probe") }),
   z.strictObject({ action: z.literal("stop") }),
   z.strictObject({ action: z.literal("approve"), ...selection, agent: alias, text: prompt }),
@@ -22,10 +25,13 @@ function counters() {
 type Counts = ReturnType<typeof counters>;
 type State = {
   revision: number, fingerprint: string, stopped: boolean,
-  consumed?: string[],
   permits: Permit[], active: Seat[], total: Counts, agents: (Counts & { agent: string })[],
 };
 const key = "google:spend";
+const taskId = agendaTaskId("verification", "Ni", "now");
+const prefix = key + ":agenda:" + taskId + ":";
+type Receipt = { task: string, agent: string, packet: string, revision: number, digest: string,
+  startedAt: number, until: number, outcome: string, micros: number };
 const hash = async (text: string) => {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
@@ -109,6 +115,15 @@ export class GoogleMeter {
     const textHash = op.action === "approve" ? await hash(op.text) : "";
     const state = this.state();
     if (state.fingerprint !== fingerprint) return deny();
+    if (op.action === "ledger") {
+      if (op.agenda !== taskId) return deny();
+      const rows = [...this.storage.kv.list<Receipt>({ prefix, limit: 13,
+        ...(op.after && { startAfter: prefix + op.after }) })].map(([, row]) => row);
+      const items = rows.slice(0,12).map(row => row.outcome === "reserved" && row.until <= Date.now()
+        ? { ...row, outcome: "unconfirmed" } : row);
+      return json({ agenda: taskId, concept: "agenda/" + taskId, kind: "model-advice", items,
+        next: rows.length > items.length ? items.at(-1)!.task : null });
+    }
     if (op.action === "status") {
       return json({ provider, model, mode, hold, stopped: state.stopped, expiresAt: policy.expiresAt,
         revision: policy.revision, packet: !!policy.packet, concurrent: policy.concurrent,
@@ -150,7 +165,7 @@ export class GoogleMeter {
     const { op, agent, until } = permit;
     const state = this.state();
     if (state.stopped || state.fingerprint !== current.fingerprint || until <= Date.now()) return deny();
-    if (state.consumed?.includes(op.task)) return deny(409);
+    if (op.agenda !== taskId || this.storage.kv.get(prefix + op.task)) return deny(409);
     if (op.action === "check") {
       if (state.total.attempts || state.total.micros || state.active.length) return deny();
       return json({ ...op, agent, kind: "dry-run", attempts: 0, micros: 0 });
@@ -196,9 +211,19 @@ export class GoogleMeter {
       bucket.micros += hold;
     }
     const until = Math.min(Date.now() + 45_000, permit.until);
-    if (packet) (state.consumed ??= []).push(permit.id);
     state.active.push({ id: permit.id, agent: permit.agent, until });
-    this.storage.kv.put(key, state);
+    // The agenda receipt in Pi's spend ledger doubles as the durable
+    // single-use fence. Never claim or complete the scientific task itself.
+    const receipt = packet && policy.packet ? {
+      task: permit.id, agent: permit.agent, packet: policy.packet.id, digest: policy.packet.digest,
+      provider, model, revision: policy.revision, startedAt: Date.now(), until, outcome: "reserved", micros: hold,
+    } : undefined;
+    const record = (next: State, outcome?: string, micros = hold) => this.storage.transactionSync(() => {
+      if (receipt) this.storage.kv.put(prefix + permit.id, outcome ?
+        { ...receipt, settledAt: Date.now(), outcome, micros } : receipt);
+      this.storage.kv.put(key, next);
+    });
+    record(state);
     await this.storage.sync();
 
     // Re-check withdrawal after the output gate. On a crash or ambiguous
@@ -224,7 +249,8 @@ export class GoogleMeter {
         else if ([401, 403].includes(result.status)) bucket.refused++;
         else bucket.failed++;
       }
-      this.storage.kv.put(key, latest);
+      record(latest, success ? "returned" : revoked ? "withdrawn" : result.status === 429 ? "throttled" :
+        [401, 403].includes(result.status) ? "refused" : "failed", success?.micros);
       return success ? json({ content: success.content }) : deny(revoked ? 403 : result.status);
     } finally { this.pending.delete(permit.id); }
   }

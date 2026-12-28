@@ -233,8 +233,18 @@ key, cookie, account ID or authorization in this fixture.
    reserves both budgets. Rotating a token or a policy never restores it.
    A duplicate returns 409, even after a lost acknowledgment. No advice
    is replayed. Review counters before authorizing different work.
-   Workflow history can retain returned advice. The gateway stores counters
-   and task IDs, never the caller token, question or model response.
+   Workflow history can retain returned advice. The gateway never persists
+   the caller token, question or model response.
+
+In the signed console choose **Nickel advice receipts** to reconcile the
+Workflow task UUID with its entry in Pi's spend ledger. Each entry is indexed
+by the existing nickel verification agenda ID. It records the assigned agent,
+packet, revision, public digest, times, outcome and charge or hold. The same
+transaction books the attempt and creates the receipt, then settles both.
+The console reads up to twelve rows at a time by task ID, including while
+stopped under a valid policy. An expired unresolved reservation appears as
+unconfirmed. A returned answer is model advice. No ledger receipt advances
+the scientific task or publishes a result.
 
 Use **Stop Google** first to fence all assignments and suppress late results.
 Withdraw caller bindings and workflows, then remove the project role grant
