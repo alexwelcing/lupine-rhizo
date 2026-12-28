@@ -2,7 +2,7 @@
  * arXiv search adapter.
  *
  * arXiv exposes an Atom-feed query API at
- *   http://export.arxiv.org/api/query?search_query=...&max_results=...
+ *   https://export.arxiv.org/api/query?search_query=...&max_results=...
  *
  * We avoid pulling a DOM/XML parser by using narrow regex against the
  * `<entry>` blocks. Per arXiv's API guidance, requests are throttled to
@@ -10,12 +10,10 @@
  */
 
 import type { Env, LiteraturePaper } from "../types";
-import { createRateLimiter } from "./rate_limit";
-import { claimSlot, parseRetryAfter, record429, recordSuccess } from "./rate_limit_kv";
+import { claimSlot } from "./rate_limit_kv";
+import { checkResponse } from "./response";
 
-const ARXIV_ENDPOINT = "http://export.arxiv.org/api/query";
-// In-isolate backstop. The cross-isolate KV layer is the source of truth.
-const localBackstop = createRateLimiter(1000);
+const ARXIV_ENDPOINT = "https://export.arxiv.org/api/query";
 // arXiv unauthenticated guidance: 1 req per 3 seconds. Conservative.
 const ARXIV_MIN_INTERVAL_MS = 3_000;
 
@@ -118,9 +116,7 @@ export async function searchArxiv(
   const safeQuery = query.trim();
   if (!safeQuery) return [];
 
-  // Cross-isolate slot reservation (KV-backed) + in-isolate backstop.
   await claimSlot(env, "arxiv", ARXIV_MIN_INTERVAL_MS);
-  await localBackstop();
 
   const url =
     `${ARXIV_ENDPOINT}?search_query=${encodeURIComponent(`all:${safeQuery}`)}` +
@@ -128,17 +124,12 @@ export async function searchArxiv(
 
   const res = await fetch(url, {
     headers: { Accept: "application/atom+xml" },
-    signal: options.signal,
+    signal: options.signal ?? AbortSignal.timeout(18_000),
   });
-  if (res.status === 429) {
-    const retryMs = parseRetryAfter(res.headers.get("retry-after"));
-    await record429(env, "arxiv", retryMs);
-    throw new Error(`arXiv HTTP 429: Too Many Requests${retryMs ? ` (retry-after ${Math.round(retryMs/1000)}s)` : ""}`);
-  }
-  if (!res.ok) {
-    throw new Error(`arXiv HTTP ${res.status}: ${res.statusText}`);
-  }
-  await recordSuccess(env, "arxiv");
+  await checkResponse(env, "arxiv", res);
   const xml = await res.text();
+  if (!/<feed[\s>]/i.test(xml) || !/<\/feed>/i.test(xml) || /<id>[^<]*arxiv\.org\/api\/errors/i.test(xml)) {
+    throw new Error("Invalid arXiv feed");
+  }
   return parseEntries(xml);
 }

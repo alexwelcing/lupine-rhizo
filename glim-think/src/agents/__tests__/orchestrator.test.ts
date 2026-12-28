@@ -18,7 +18,8 @@
  *      consumer's idempotency check fires correctly.
  *   3. Rotation state is persisted to KV after the tick.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { searchArxiv } from "../../literature/arxiv";
 import { runOrchestratorTick } from "../../research/orchestrator";
 import { createSqliteD1 } from "../../testing/sqliteD1";
 import { evaluateHypothesis } from "../../research/evaluate";
@@ -62,6 +63,47 @@ describe("runOrchestratorTick", () => {
     expect(dedupKeys.some((k) => k.startsWith("auto-round:"))).toBe(true);
     expect(dedupKeys.some((k) => k.startsWith("auto-eval:h_lam_consistency_Al:"))).toBe(true);
     expect(dedupKeys.some((k) => k.startsWith("auto-lit:h_lam_consistency_Al:"))).toBe(true);
+  });
+
+  it("uses whole search terms for auto jobs while preserving elements and formulas", async () => {
+    const queue = stubQueue();
+    const title = "The W/Cu and Fe₂O₃ (C11 + c11) elastic constants ANDNOT [β] field: " + "strain ".repeat(14);
+    const env = buildStubEnv({ RESEARCH_QUEUE: queue, LEDGER: stubLedger({ queries: [
+      { match: "json_each", first: null }, { match: "FROM hypotheses", first: { id: "synthetic", title } },
+    ] }) });
+    await runOrchestratorTick(env);
+    expect(queue.sent[1]).toMatchObject({ kind: "literature", query: "W Cu Fe2O3 C11 elastic constants β field" });
+  });
+
+  it("never slices a token or retries a punctuation-only hypothesis in place", async () => {
+    const prefix = ["a", "b", "c"].map(c => c.repeat(38)).join(" ");
+    for (const title of [prefix + " (zirconia)", "[]! AND (1234)"]) {
+      const queue = stubQueue();
+      const result = await runOrchestratorTick(buildStubEnv({ RESEARCH_QUEUE: queue, LEDGER: stubLedger({ queries: [
+        { match: "json_each", first: null }, { match: "FROM hypotheses", first: { id: "synthetic", title } },
+      ] }) }));
+      expect(result.rotation.hypothesis_idx).toBe(1);
+      if (title.startsWith(prefix)) {
+        expect(queue.sent[1]).toMatchObject({ kind: "literature", query: prefix });
+      } else {
+        expect(result.enqueued.map(task => task.kind)).toEqual(["round"]);
+        expect(result.notes.join(" ")).toContain("no searchable terms");
+      }
+    }
+  });
+
+  it("passes a manual arXiv expression through unchanged over HTTPS", async () => {
+    const manual = 'Cu AND ("stacking faults" OR Al)';
+    const send = vi.fn(async (_url: string) => new Response("<feed></feed>"));
+    vi.stubGlobal("fetch", send);
+    try {
+      await searchArxiv(buildStubEnv(), manual);
+      const url = new URL(send.mock.calls[0][0]);
+      expect(url.protocol).toBe("https:");
+      expect(url.searchParams.get("search_query")).toBe("all:" + manual);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("skips evaluate + literature when no active hypothesis is available", async () => {

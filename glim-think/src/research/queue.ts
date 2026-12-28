@@ -24,7 +24,7 @@
  */
 
 import { trace, SpanStatusCode, type Span } from "@opentelemetry/api";
-import { searchLiterature, isLiteratureSource, ALL_SOURCES } from "../literature";
+import { LiteratureRetry, queuedSearch } from "../literature/queueRetry";
 import { getNamedAgentStub } from "../agents/named-stub";
 import type { ManifoldResult } from "../agents/manifold";
 import type { Env } from "../types";
@@ -375,7 +375,7 @@ async function markFinished(
  * (retry), throws on non-recoverable error (will hit DLQ via queue retry
  * exhaustion).
  */
-async function runTask(env: Env, task: ResearchTask & { job_id?: string }): Promise<void> {
+async function runTask(env: Env, task: ResearchTask & { job_id?: string }, attempt: number): Promise<void> {
   const tracer = trace.getTracer("glim-think.queue");
   const start = Date.now();
   return tracer.startActiveSpan(`queue.task.${task.kind}`, async (span) => {
@@ -383,7 +383,7 @@ async function runTask(env: Env, task: ResearchTask & { job_id?: string }): Prom
     span.setAttribute("queue.task.dedup_key", task.dedup_key);
     let success = false;
     try {
-      await runTaskInner(env, task);
+      await runTaskInner(env, task, attempt);
       success = true;
       span.setStatus({ code: SpanStatusCode.OK });
     } catch (err) {
@@ -653,7 +653,7 @@ async function recordModelGeometryDispatchEval(
   });
 }
 
-async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }): Promise<void> {
+async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }, attempt: number): Promise<void> {
   if (task.kind === "broadcast") {
     await createLabBroadcast(env, task.source);
     return;
@@ -692,17 +692,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   }
 
   if (task.kind === "literature") {
-    const sources = task.sources?.length
-      ? [...new Set(task.sources.filter(isLiteratureSource))]
-      : [...ALL_SOURCES];
-    if (!sources.length || !task.query.trim()) throw new Error("Invalid literature query or sources");
-    const { errors } = await searchLiterature(env, task.query, { max: task.max ?? 10, sources });
-    // A successful search may legitimately find no papers. A transport failure
-    // on every requested source is a failed job, even with empty result lists.
-    if (sources.every(source => errors[source])) {
-      throw new Error(`Literature search failed: ${sources.map(s => s + ": " + errors[s]).join(", ").slice(0, 500)}`);
-    }
-    return;
+    return queuedSearch(env, task, attempt, attempt + 1 >= MAX_DELIVERIES);
   }
 
   if (task.kind === "evaluate") {
@@ -1021,7 +1011,7 @@ export async function consumeBatch(
               message.ack();
               return;
             }
-            await withTaskPipeline(task.kind, task.dedup_key, async () => runTask(env, task));
+            await withTaskPipeline(task.kind, task.dedup_key, async () => runTask(env, task, message.attempts));
             await markFinished(env, jobId, "success");
             message.ack();
             msgSpan.setStatus({ code: SpanStatusCode.OK });
@@ -1031,7 +1021,10 @@ export async function consumeBatch(
             console.error(`research queue: job ${jobId} failed:`, msg);
             msgSpan.recordException(new Error(msg));
             msgSpan.setStatus({ code: SpanStatusCode.ERROR, message: msg });
-            if (e instanceof PermanentTaskError || isPermanentTaskError(msg)) {
+            const permanent = e instanceof LiteratureRetry
+              ? e.delaySeconds === 0
+              : e instanceof PermanentTaskError || isPermanentTaskError(msg);
+            if (permanent) {
               await markFinished(env, jobId, "failed", msg);
               message.ack();
             } else {
@@ -1043,7 +1036,11 @@ export async function consumeBatch(
                   "UPDATE research_jobs SET error = ?1 WHERE job_id = ?2 AND outcome = 'pending'",
                 ).bind(msg, jobId).run();
               }
-              message.retry();
+              if (e instanceof LiteratureRetry && message.attempts < MAX_DELIVERIES) {
+                message.retry({ delaySeconds: e.delaySeconds });
+              } else {
+                message.retry();
+              }
             }
           } finally {
             msgSpan.end();

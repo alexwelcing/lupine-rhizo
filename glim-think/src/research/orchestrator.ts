@@ -34,6 +34,29 @@ const ROTATION_ELEMENTS = [
 
 const ROTATION_KEY = "research:rotation";
 
+const QUERY_STOPWORDS = new Set([
+  "a", "an", "the", "and", "andnot", "or", "not", "of", "to", "in", "on", "for", "from",
+  "with", "by", "as", "at", "is", "are", "be", "that", "which", "this", "these", "than",
+  "does", "will", "can", "have", "has", "across", "under", "show", "shows", "agree",
+  "share", "all", "hypothesis", "whether", "we", "if", "then",
+]);
+
+// Automatic titles are prose, not search syntax. Keep whole terms (including
+// short element symbols and formulas) so a cut cannot leave a dangling operator.
+function literatureKeywords(title: string): string {
+  const terms = new Map<string, string>();
+  for (const [word] of title.normalize("NFKC").matchAll(/[\p{L}\p{N}]+/gu)) {
+    const key = word.toLowerCase();
+    if (terms.has(key) || !/\p{L}/u.test(word) || word.length > 40) continue;
+    if (QUERY_STOPWORDS.has(key) && !/^(?:In|As|Be)$/.test(word)) continue;
+    if (word.length === 1 && /[a-z]/.test(word)) continue;
+    if ([...terms.values(), word].join(" ").length > 120) break;
+    terms.set(key, word);
+    if (terms.size === 8) break;
+  }
+  return [...terms.values()].join(" ");
+}
+
 interface RotationState {
   element_idx: number;
   hypothesis_idx: number;
@@ -116,9 +139,8 @@ export async function runOrchestratorTick(
   }
 
   const target = literature.target;
-  if (target) {
-    // 3. Literature investigation for that hypothesis title (snippet)
-    const litQuery = target.title.slice(0, 120);
+  const litQuery = target && literatureKeywords(target.title);
+  if (target && litQuery) {
     const litDedup = `auto-lit:${target.id}:${new Date().toISOString().slice(0, 10)}`;
     const lit = await enqueueTask(env, {
       kind: "literature",
@@ -128,6 +150,8 @@ export async function runOrchestratorTick(
       max: 5,
     });
     enqueued.push({ kind: "literature", dedup_key: litDedup, status: lit.status });
+  } else if (target) {
+    notes.push("no searchable terms in hypothesis title — skipped literature");
   } else {
     notes.push("no active hypotheses — skipped evaluate + literature");
   }

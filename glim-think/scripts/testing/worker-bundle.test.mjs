@@ -43,6 +43,10 @@ async function boot(t, provider) {
       const url = new URL(request.url);
       const target = url.hostname + url.pathname;
       calls.push(target);
+      if (target === "export.arxiv.org/api/query") {
+        assert.equal(url.protocol, "https:");
+        return new Response("untrusted quota message", { status: 429, headers: { "Retry-After": "900" } });
+      }
       if (target === "api.openalex.org/works") {
         return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
       }
@@ -278,4 +282,16 @@ test("private console never calls a model on read, checks only its primary and s
   assert.equal(history[0].reason, "unexpected_reply");
   assert.doesNotMatch(JSON.stringify(history), /fixture|service-test|measurements|pi\.example/);
   assert.deepEqual(calls, ["pi.example/v1/chat/completions"]);
+});
+
+test("a throttled literature source stays quiet while another source is searchable", async t => {
+  const { api, calls } = await boot(t, "openai");
+  const first = await api("/literature/search", { query: "elastic constants", sources: ["arxiv", "openalex"] });
+  assert.equal(first.results.openalex.length, 1);
+  assert.equal(first.errors.arxiv, "HTTP 429");
+  assert.equal(first.retryAfterSeconds.arxiv, 900);
+  const next = await api("/literature/search", { query: "lattice spacings", sources: ["arxiv"] });
+  assert.equal(next.errors.arxiv, "HTTP 429");
+  assert.ok(next.retryAfterSeconds.arxiv > 850);
+  assert.deepEqual(calls.sort(), ["api.openalex.org/works", "export.arxiv.org/api/query"]);
 });
