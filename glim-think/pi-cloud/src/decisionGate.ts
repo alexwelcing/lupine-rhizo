@@ -2,7 +2,7 @@ import type { Review } from "./agentNotebook";
 
 // Each review has one immutable prerequisite. Walk from the decision toward
 // its evidence, never outward across all dependents or through a revisits link.
-const limit = 12;
+export const limit = 12;
 const windowMs = 15_000;
 type Issue = {
   status: "blocked";
@@ -17,11 +17,13 @@ type Path = { rows: Review[]; issue?: Issue };
 type Load = (work: string) => Review | undefined;
 
 export function prerequisites(root: Review, load: Load): Path {
-  return lineage(root, load, limit, row => {
-    if (row.dispute) return { status: "blocked", reason: "disputed", affected: row.work };
-    if (row !== root && row.state !== "reviewed")
-      return { status: "blocked", reason: "pending", affected: row.work };
-  });
+  return lineage(root, load, limit, row => readiness(root, row));
+}
+
+export function readiness(root: Review, row: Review): Issue | undefined {
+  if (row.dispute) return { status: "blocked", reason: "disputed", affected: row.work };
+  if (row !== root && row.state !== "reviewed")
+    return { status: "blocked", reason: "pending", affected: row.work };
 }
 
 // A queue scan follows the same edges past a pending or disputed review.

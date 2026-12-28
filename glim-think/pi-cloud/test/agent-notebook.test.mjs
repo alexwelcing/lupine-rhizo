@@ -72,7 +72,7 @@ const [pi, glim, seeder, client] = await Promise.all([
           } };
           try {
             const { after, notice, trail, method, input } = await request.json();
-            if (["scan","mine","follow","compare","assess","resume","submit","affected","acknowledge"].includes(method)) {
+            if (["scan","mine","follow","compare","assess","resume","submit","affected","acknowledge","task","tasks"].includes(method)) {
               const board = correctionBoard(binding, env.GRANT);
               const reply = await board[method](input, after);
               return Response.json({ ...reply, calls }, { headers });
@@ -106,6 +106,7 @@ const interrupt = `
     const failure = new Error("synthetic failure");
     db.transactionSync = callback => transact(() => {
       const response = callback();
+      if (response.ok && [...db.kv.list({prefix:"recheck:"})].some(([, e]) => e.step === "complete")) throw failure;
       if (response.ok && [...db.kv.list({prefix:"impact-seen:", limit:1})].length) throw failure;
       if (response.ok && [...db.kv.list({prefix:"disagreement:"})].length === 1 &&
           [...db.kv.list({prefix:"event:"})].some(([, e]) => e.action === "disagree")) throw failure;
@@ -147,7 +148,8 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
   });
   function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false, onHead,
-      fault = false, duplicate = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
+      fault = false, duplicate = false, swap = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
+    if (swap) [scout, critic] = [critic, scout];
     if (freshPilot) {
       scout = fixture();
       critic = fixture();
@@ -899,9 +901,248 @@ test("affected work reports an unexamined tail at the depth ceiling and advances
   const cutoff = await tail(beyond);
   assert.deepEqual(cutoff.items, []);
   assert.deepEqual(cutoff.unknown, [{ work: beyond, affected: work, reason: "limit" }]);
+  assert.equal((await step("scout","submit",assign(covered.items[0]))).error, "unsafe_path");
+  assert.deepEqual((await step("scout","tasks")).items, []);
   if (cutoff.next) assert.deepEqual(cutoff.next, { work: beyond, offset: 0 });
   const decision = await step("scout", "assess", beyond);
   assert.equal(decision.reason, "pending");
+});
+
+const recheck = (work, step, version, data = {}) =>
+  ({ action: "reconsider", requestId: randomUUID(), work, change: { step, version, ...data } });
+const assign = (notice, to = "agent:scout") => recheck(notice.delivery, "assign", undefined, { notice, to });
+const conclusion = { finding: "The archived panel mean supplies no revised value for the pinned arithmetic.",
+  impact: "unchanged", cites: [0] };
+const verifyReading = { verdict: "agree", finding: "The cited panel scope leaves the original arithmetic intact.", cites: [0] };
+
+test("reconsideration separates completed and active targets, hands off and independently checks a pinned finding", async t => {
+  const api = await boot(t);
+  const { boardStep: step, post, restart, seedActivity } = api;
+  const { work: origin, mid, leaf, finish, separate, claim, v2 } = await branchFixture(api, false);
+  const read = work => post("critic", { action: "read", work });
+  const original = await read(mid), active = await read(leaf);
+  await seedActivity(v2);
+  const { items } = await impacts(api);
+  const reviewed = items.find(i => i.work === mid), pending = items.find(i => i.work === leaf);
+  const work = reviewed.delivery;
+  const submit = (agent, command, options) => step(agent, "submit", command, options);
+  const proposal = assign(reviewed);
+  const [a,b] = await Promise.all([submit("critic", proposal), submit("critic", proposal)]);
+  assert.deepEqual([a.duplicate, b.duplicate].sort(), [false, true]);
+  assert.equal((await submit("referee", assign(reviewed))).error, "task_exists");
+  await post("critic", { ...write("message", leaf, 2, { text: "Synthetic" }), requestId: proposal.requestId }, 409);
+  await submit("scout", assign(pending));
+  for (const item of items.filter(i => ![mid,leaf].includes(i.work))) await submit("critic", assign(item));
+  assert.equal((await step("critic","acknowledge",reviewed)).status, "acknowledged");
+  const tasks = await step("scout", "tasks");
+  assert.deepEqual(tasks.items.map(t => t.work), items.map(i => i.delivery).sort());
+  assert.ok(tasks.items.every(t => t.claimable && t.assignee === "agent:scout"));
+  assert.equal(tasks.next, null);
+  assert.doesNotMatch(JSON.stringify(tasks), /finding|claimId|hypothesis|sources|authority/);
+  const claimTask = recheck(work, "claim", 1);
+  assert.equal((await submit("referee", claimTask)).error, "unavailable");
+  await submit("scout", claimTask);
+  const claimed = await step("scout", "task", work);
+  assert.equal(claimed.claimId, claimTask.requestId);
+  assert.deepEqual(claimed.original, { actor: "agent:scout", version: 3, outcome: original.outcome });
+  assert.equal(claimed.evidence.archiveSha256, pins.versions[1].sha256);
+  assert.equal(claimed.notice.origin.work, origin);
+  const peer = await post("critic", { action:"task", work });
+  assert.doesNotMatch(JSON.stringify(peer), /claimId|authority|requestId|reviewerGrant/);
+  const transfer = recheck(work, "handoff", 2, { claimId: claimed.claimId, to: "agent:critic", text: "Compare panel scope." });
+  await restart({ offline: true });
+  assert.equal((await submit("scout", transfer, { drop: true })).status, "unconfirmed");
+  const tail = await step("critic", "task", work, { after: 2 });
+  assert.deepEqual(tail.events.map(e => [e.actor,e.step,e.to]), [["agent:scout","handoff","agent:critic"]]);
+  assert.equal(tail.events[0].text, transfer.change.text);
+  const second = recheck(work,"claim",3);
+  assert.equal((await submit("critic",second)).gate.reason,"unavailable");
+  await restart();
+  assert.equal((await submit("scout", transfer)).duplicate,true);
+  assert.equal((await submit("critic", second)).version,4);
+  const complete = recheck(work, "complete", 4, { ...conclusion, claimId: second.requestId });
+  assert.equal((await submit("scout", complete)).error, "claim_required");
+  await post("critic", { ...complete, change: { ...complete.change, impact: "no_prior_finding" } }, 400);
+  await post("critic", { ...complete, change: { ...complete.change, cites: [11] } }, 400);
+  assert.equal((await submit("critic", complete)).version, 5);
+  const verify = recheck(work,"verify",5,verifyReading);
+  assert.equal((await submit("critic", verify)).error,"independent_review_required");
+  assert.equal((await submit("referee", verify, {drop:true})).status,"unconfirmed");
+  await restart({offline:true});
+  assert.equal((await submit("referee", verify)).duplicate,true);
+  assert.equal((await submit("critic", complete)).duplicate,true);
+  const final = await step("scout","task",work);
+  assert.deepEqual(final.events.map(e => [e.actor,e.step]), [["agent:critic","assign"],["agent:scout","claim"],
+    ["agent:scout","handoff"],["agent:critic","claim"],["agent:critic","complete"],["agent:referee","verify"]]);
+  assert.equal(final.state,"verified");
+  assert.equal(final.result.impact,"unchanged");
+  assert.equal(final.verification.verdict,"agree");
+  assert.equal((await submit("referee",{...verify,requestId:randomUUID()})).error,"stale_task");
+  await restart();
+  const open = pending.delivery;
+  const next = recheck(open,"claim",1);
+  await submit("scout",next);
+  assert.equal((await step("scout","task",open)).original,null);
+  await post("scout",recheck(open,"complete",2,{ ...conclusion,claimId:next.requestId }),400);
+  const noPrior = recheck(open,"complete",2,{ ...conclusion,claimId:next.requestId,impact:"no_prior_finding",
+    finding:"The original claim remains open. Check panel coverage before any decision." });
+  assert.equal((await submit("scout",noPrior)).version,3);
+  assert.equal((await post("scout",finish,409)).gate.reason,"superseded");
+  assert.deepEqual(await read(mid),original);
+  assert.deepEqual(await read(leaf),active);
+  await post("scout",await claim(separate));
+  t.diagnostic(JSON.stringify({after:items.length, tasks:tasks.items.length, completed:final.result.impact, active:noPrior.change.impact,
+    verified:final.state, events:final.events.length, staleFinish:409, originalPreserved:true, unrelated:"reviewed"}));
+});
+
+test("reconsideration rejects invented links, fences late writers and rolls back all three records", async t => {
+  const api = await boot(t);
+  const { post, restart, seedActivity, boardStep: step } = api;
+  const { mid, parent, separate, v2 } = await branchFixture(api, false);
+  await seedActivity(v2);
+  const { items } = await impacts(api);
+  const first = items.find(i => i.work === mid), second = items.find(i => i.work === parent);
+  const { delivery: work } = first;
+  for (const forged of [{work:separate}, {work:parent}, {distance:2}, {version:4}, {state:"claimed"},
+    {origin:{...first.origin,version:1}}, {replacement:{...first.replacement,archiveSha256:sha("unrelated")}},
+    {delivery:sha("forged")}]) await post("critic",assign({...first,...forged}),409);
+  await post("critic", assign(first,"agent:absent"),400);
+  await post("critic", { ...assign(first), actor:"agent:scout" },400);
+  await post("critic", { ...assign(first), work:second.delivery },409);
+  assert.equal((await step("critic","tasks")).items.length,0);
+  await post("critic",assign(first));
+  const claim = recheck(work,"claim",1);
+  await post("scout",claim);
+  const handoff = recheck(work,"handoff",2,{ claimId:claim.requestId,to:"agent:critic",text:"Check the pinned pair." });
+  const late = recheck(work,"complete",2,{ ...conclusion, claimId:claim.requestId });
+  const race = await raceHead(restart, () => post("scout",late,409), () => post("scout",handoff));
+  assert.equal(race.response.error,"stale_task");
+  assert.equal((await post("scout",claim)).duplicate,true);
+  const taken = recheck(work,"claim",3);
+  await post("critic",taken);
+  await post("scout",{ ...late,change:{ ...late.change,version:4 } },409);
+  const complete = recheck(work,"complete",4,{ ...conclusion,claimId:taken.requestId });
+  await restart({fault:true});
+  assert.deepEqual(await post("critic",complete,503),{interrupted:true});
+  await restart();
+  assert.equal((await step("critic","task",work)).events.length,4);
+  const replies = await Promise.all([post("critic",complete),post("critic",complete)]);
+  assert.deepEqual(replies.map(r=>r.duplicate).sort(),[false,true]);
+  await restart({swap:true});
+  const dissent = recheck(work,"verify",5,{...verifyReading,verdict:"disagree",
+    finding:"The relevance of the panel to this check is still uncertain."});
+  // Neither the same alias with another capability nor the same capability
+  // under a different alias can independently verify its own conclusion.
+  for (const actor of ["critic","scout"]) await post(actor,dissent,409);
+  await post("referee",dissent);
+  const checked = await step("referee","task",work);
+  assert.equal(checked.state,"challenged");
+  assert.equal(checked.result.impact,"unchanged");
+  assert.equal(checked.verification.verdict,"disagree");
+  assert.equal(checked.events.length,6);
+  await post("scout",assign(second));
+  const id = second.delivery, former = recheck(id,"claim",1);
+  await post("scout",former);
+  await restart({rotate:true});
+  await post("former",former,403);
+  await post("scout",former,409);
+  assert.equal((await step("scout","task",id)).state,"available");
+  const fresh = recheck(id,"claim",2);
+  await post("scout",fresh);
+  await post("scout",recheck(id,"complete",3,{ ...conclusion,claimId:former.requestId }),409);
+  await restart({rotate:true,elapsed:16*60_000});
+  await post("scout",recheck(id,"complete",3,{ ...conclusion,claimId:fresh.requestId }),409);
+  const replacement = recheck(id,"claim",3);
+  await post("referee",replacement);
+  await restart({revoke:true,elapsed:16*60_000});
+  for (const agent of ["scout","copy","visitor"]) {
+    await post(agent,{action:"task",work:id},403);
+    await post(agent,{action:"tasks"},403);
+    await post(agent,fresh,403);
+  }
+  assert.equal((await step("referee","task",id)).claimId,replacement.requestId);
+  t.diagnostic(JSON.stringify({handoffRace:race.response.error,rollback:true,completions:1,verification:checked.state,
+    formerDenied:true,expiredDenied:true}));
+});
+
+test("reconsideration cannot verify a superseded result or hide another independent dissent", async t => {
+  const api = await boot(t);
+  const { post, seedActivity, restart, boardStep: step } = api;
+  const { work, mid, parent, original, v2 } = await branchFixture(api,true);
+  const oppose = write("disagree",work,3,{archiveSha256:original.source.archiveSha256,
+    finishVersion:3,finding:"Do not extrapolate from the panel mean.",cites:[0]});
+  await post("critic",oppose);
+  const old = (await impacts(api)).items.find(i=>i.work===mid);
+  assert.equal(old.reason,"disputed");
+  const id = old.delivery;
+  await post("critic",assign(old));
+  const claim = recheck(id,"claim",1);
+  await post("scout",claim);
+  const complete = recheck(id,"complete",2,{...conclusion,impact:"inconclusive",claimId:claim.requestId});
+  await post("scout",complete);
+  const verdict = recheck(id,"verify",3,verifyReading);
+  const race = await raceHead(restart, () => post("critic",verdict,503),
+    () => post("referee",{...oppose,version:4,requestId:randomUUID(),finding:"The sample limits require review."}));
+  assert.equal(race.response.gate.reason,"changed");
+  assert.equal((await post("critic",verdict,409)).error, "notice_changed");
+  assert.equal((await step("critic","task",id)).state,"completed");
+  const next = (await impacts(api)).items.find(i=>i.work===mid);
+  assert.notEqual(next.delivery,id);
+  assert.equal(next.count,2);
+  await post("critic",assign(next));
+  const fresh = recheck(next.delivery,"claim",1);
+  await post("scout",fresh);
+  const result = recheck(next.delivery,"complete",2,{...conclusion,claimId:fresh.requestId});
+  const update = await raceHead(restart, () => post("scout",result,409), () => seedActivity(nextPanel(v2)));
+  assert.equal(update.calls,2);
+  assert.equal(update.response.gate.reason,"superseded");
+  assert.equal((await step("critic","task",next.delivery)).state,"claimed");
+  const replacement = (await impacts(api)).items.find(i=>i.work===parent && i.reason==="superseded");
+  await post("referee",assign(replacement,"agent:critic"));
+  const change = recheck(replacement.delivery,"claim",1);
+  await post("critic",change);
+  await post("critic",recheck(replacement.delivery,"complete",2,{...conclusion,claimId:change.requestId,impact:"changes",
+    finding:"Revisit the interpretation separately from the recorded arithmetic."}));
+  await restart({offline:true});
+  assert.equal((await post("scout",complete)).duplicate,true);
+  assert.equal((await step("critic","task",replacement.delivery)).result.impact,"changes");
+  assert.deepEqual((await post("critic",{action:"read",work})).outcome,original.outcome);
+  t.diagnostic(JSON.stringify({dissentRace:race.response.gate.reason,headRace:update.response.gate.reason,
+    causes:(await step("critic","tasks")).items.length,historyPreserved:true}));
+});
+
+test("reconsideration pages team tasks and private handoffs separately without bypassing a pending link", async t => {
+  const api = await boot(t);
+  const { post, seedActivity, restart, boardStep: step } = api;
+  const { work, leaf, branch, v2 } = await branchFixture(api,false);
+  for (let n = 6; n < 15; n++) await branch(work,n);
+  const waiting = await branch(leaf,15);
+  await seedActivity(v2);
+  const { items } = await impacts(api);
+  const blocked = items.find(i => i.work === waiting);
+  assert.equal((await post("critic",assign(blocked),409)).gate.reason,"pending");
+  for (const item of items) if (item !== blocked) await post("critic",assign(item));
+  const first = await step("scout","tasks");
+  assert.equal(first.items.length,12);
+  const id = first.items[0].work;
+  let version = 1;
+  for (let n = 0; n < 6; n++) {
+    const agent = n%2 ? "critic" : "scout", to = n%2 ? "agent:scout" : "agent:critic";
+    const claim = recheck(id,"claim",version++);
+    await post(agent,claim);
+    await post(agent,recheck(id,"handoff",version++,{claimId:claim.requestId,to,text:"Synthetic transfer."}));
+  }
+  const start = await step("referee","task",id);
+  assert.equal(start.next,12);
+  await restart({offline:true});
+  const end = await step("scout","task",id,{after:start.next});
+  assert.equal(end.next,null);
+  assert.deepEqual(end.events.map(e=>[e.version,e.actor,e.step,e.to]),[[13,"agent:critic","handoff","agent:scout"]]);
+  const last = await step("critic","tasks",first.next);
+  assert.equal(last.next,null);
+  assert.deepEqual([...first.items,...last.items].map(i=>i.work), items.filter(i=>i!==blocked).map(i=>i.delivery).sort());
+  await post("scout",{action:"task",work:id,after:14},400);
+  await post("critic",{action:"tasks",after:"../review:"},400);
 });
 
 test("decision gate rechecks a deep archived head changed during finish and keeps unrelated work eligible", async t => {

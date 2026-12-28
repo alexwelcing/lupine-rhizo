@@ -2,7 +2,7 @@
 // or retries. A cursor, command or digest never supplies an identity.
 import { z } from "zod";
 import { agentRequest } from "../src/agentClient";
-import { acknowledgement, affectedPage, impactCursor } from "../src/impactContracts";
+import { acknowledgement, affectedPage, impactCursor, impactNotice, result, taskChange, verification } from "../src/impactContracts";
 import type { Command } from "../src/agentNotebook";
 import { publicActivitySha256 as hash, publicResearchActivitySchema as activity }
   from "../../src/workspace/researchActivityContracts";
@@ -50,9 +50,23 @@ const page = overview.extend({
   next: version.nullable(),
 });
 const receipt = ref.extend({ duplicate: z.boolean() });
+const task = ref.extend({ notice: impactNotice, state: z.enum(["assigned", "claimed", "available", "completed", "verified", "challenged"]),
+  assignee: z.string().optional(), until: version.optional(), mine: z.boolean(), claimable: z.boolean(), verifiable: z.boolean() });
+const mark = { actor: z.string(), version, at: version };
+const taskPage = task.extend({
+  evidence: page.shape.source, claimId: z.uuidv4().optional(),
+  original: z.object({ actor: z.string(), version, outcome: z.union([page.shape.outcome.unwrap(),
+    z.object({ kind: z.literal("record_arithmetic"), absoluteErrorGPa: z.number(), withinProposedLimit: z.boolean() })]) }).nullable(),
+  result: result.extend(mark).optional(), verification: verification.extend(mark).optional(),
+  events: z.array(z.object({ ...mark, step: z.enum(["assign", "claim", "handoff", "complete", "verify"]),
+    to: z.string().optional(), text: z.string().optional(), finding: z.string().optional(), cites: citations.optional(),
+    impact: result.shape.impact.optional(), verdict: verification.shape.verdict.optional() })).max(12),
+  next: version.nullable(),
+});
 const claims = z.object({ items: z.array(ref.extend({ revisits: ref.optional() })).max(12), next: digest.nullable() });
 const writes = ["revisit", "claim", "progress", "block", "handoff", "finish", "disagree"] as const;
-type Submission = Extract<Command, { action: typeof writes[number] }> & { archiveSha256: string };
+type Submission = (Extract<Command, { action: typeof writes[number] }> & { archiveSha256: string }) |
+  Extract<Command, { action: "reconsider" }>;
 type Attention = { notice: CorrectionNotice; next: "propose" | "uncitable" |
   "resume" | "claim" | "blocked" | "waiting" | "busy" };
 type Unavailable = { next: "unavailable"; affected: string };
@@ -66,8 +80,8 @@ function nextAction(row: z.infer<typeof overview>): Attention["next"] | null {
   return row.claimable ? "claim" : "busy";
 }
 
-// Create in an already-authorized Worker. Only resume returns private review
-// content, and only the current owner receives a usable claim ID.
+// Only resume and task return private review content. Only the current
+// owner receives a usable claim ID.
 export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: string) {
   const send = (cmd: Command) => agentRequest(binding, capability, cmd);
   async function freshness(work: string) {
@@ -85,6 +99,27 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       const result = await send({ action: "affected", cursor: impactCursor.optional().parse(cursor) });
       if (!result.ok) throw Error("Affected work lookup declined (" + result.status + ")");
       return affectedPage.parse(await result.json());
+    },
+
+    async tasks(after?: string) {
+      const response = await send({ action: "tasks", after: digest.optional().parse(after) });
+      if (!response.ok) throw Error("Task list declined (" + response.status + ")");
+      return z.object({ items: z.array(task).max(12), next: digest.nullable() }).parse(await response.json());
+    },
+
+    async task(work: string, after = 0) {
+      const response = await send({ action: "task", work: digest.parse(work), after: z.int().nonnegative().parse(after) });
+      if (!response.ok) throw Error("Task read declined (" + response.status + ")");
+      const row = taskPage.parse(await response.json());
+      const pin = row.notice.reason === "disputed" ? row.notice.origin : row.notice.replacement;
+      const end = after + row.events.length;
+      if (row.work !== work || row.notice.delivery !== work || row.mine !== !!row.claimId ||
+          row.evidence.activity.id !== pin.id || row.evidence.archiveSha256 !== pin.archiveSha256 ||
+          await hash(JSON.stringify(row.evidence.activity)) !== pin.archiveSha256 ||
+          await hash(JSON.stringify(row.evidence)) !== pin.work ||
+          row.events.some((event, i) => event.version !== after + i + 1) ||
+          end > row.version || row.next !== (end < row.version ? end : null)) throw Error("Inconsistent task");
+      return row;
     },
 
     async acknowledge(item: z.infer<typeof acknowledgement>) {
@@ -168,23 +203,29 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
     // Persist this exact command before submitting. Avoid a pre-read here:
     // duplicate receipts must survive lease loss and a later ledger outage.
     async submit(command: Submission) {
-      z.enum(writes).parse(command.action);
-      digest.parse(command.archiveSha256);
+      if (command.action === "reconsider") taskChange.parse(command.change);
+      else {
+        z.enum(writes).parse(command.action);
+        digest.parse(command.archiveSha256);
+      }
       digest.parse(command.work);
       z.uuidv4().parse(command.requestId);
       let response: Response;
       try { response = await send(command); }
       catch { return { status: "unconfirmed" } as const; }
       if (response.status === 409 || response.status === 503) {
-        const result = z.object({ gate }).safeParse(await response.json().catch(() => null));
+        const body = await response.json().catch(() => null);
+        const result = z.object({ gate }).safeParse(body);
         if (result.success) return { status: "conflict", gate: result.data.gate } as const;
+        if (response.status === 409 && command.action === "reconsider")
+          return { status: "conflict", error: z.object({ error: z.string() }).parse(body).error } as const;
         if (response.status === 409) return { status: "conflict" } as const;
       }
       if (response.status >= 500) return { status: "unconfirmed" } as const;
       if (!response.ok) throw Error("Correction write declined (" + response.status + ")");
       const saved = receipt.safeParse(await response.json().catch(() => null));
-      if (!saved.success || saved.data.work !== command.work ||
-          saved.data.version !== (command.action === "revisit" ? 1 : command.version + 1))
+      const prior = command.action === "reconsider" ? command.change : command;
+      if (!saved.success || saved.data.work !== command.work || saved.data.version !== ("version" in prior ? prior.version + 1 : 1))
         return { status: "unconfirmed" } as const;
       return { status: "saved", ...saved.data } as const;
     },

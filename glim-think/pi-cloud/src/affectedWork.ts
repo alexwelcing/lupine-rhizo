@@ -11,13 +11,13 @@ type Page = z.infer<typeof affectedPage>;
 type Ack = z.infer<typeof acknowledgement>;
 type Link = { root: Review; row: Review; distance: number };
 type Activity = Extract<Review["source"], { kind: "activity" }>;
-type Head = (source: Activity) => Promise<{ work: string; source: Activity }>;
+export type Head = (source: Activity) => Promise<{ work: string; source: Activity }>;
 const pinned = (work: string, source: Activity) =>
   ({ work, id: source.activity.id, archiveSha256: source.archiveSha256 });
 
 // A new head or another independent dissent must surface again. Changes to
 // a target's lease, version or private messages do not create new evidence.
-async function notice({ root, row, distance }: Link, reason: Ack["reason"], head: Head) {
+export async function notice({ root, row, distance }: Link, reason: Ack["reason"], head: Head) {
   if (row.source.kind !== "activity") return;
   const base = { work: root.work, version: root.version, state: root.state, distance,
     origin: { ...pinned(row.work, row.source), version: row.version } };
