@@ -8,15 +8,15 @@ import { pathToFileURL } from "node:url";
 
 const baselines = new Set(["405ebeec930312a7e91a8bd63378ef060a6184f7", "19b4f6317551f343c1ae8fccc79a89ba622283d8"]);
 const revision = process.env.GITHUB_SHA;
-const worker = "glim-think-v1";
+export const worker = "glim-think-v1";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, INTERNAL_TASK_TOKEN: internal } = process.env;
 const scope = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/";
-const script = "scripts/" + worker + "/";
+export const script = "scripts/" + worker + "/";
 
 function requireState(ok, message) { if (!ok) throw new Error(message); }
 
-async function api(path, payload) {
+export async function api(path, payload) {
   const response = await fetch(scope + path, {
     method: payload ? "POST" : "GET", redirect: "error", signal: AbortSignal.timeout(30000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
@@ -34,7 +34,7 @@ export function soleVersion(deployment) {
     "Expected one active version at 100%");
   return entries[0].version_id;
 }
-async function active() { return soleVersion((await api(script + "deployments")).deployments[0]); }
+export async function active() { return soleVersion((await api(script + "deployments")).deployments[0]); }
 
 function inventory(resources, sha) {
   const bindings = new Map(resources.bindings.map(b => [b.name, b]));

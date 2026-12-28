@@ -4,21 +4,33 @@
 
 Cloudflare Worker secrets are encrypted and are not overwritten by `wrangler deploy`. If the Worker is recreated, re-run the same `wrangler secret put` commands.
 
-## Required production secrets
+## Production settings by feature
 
 ### Model and provider credentials
+
+Configure credentials only for enabled providers. The Worker reads these keys
+for direct model calls and provider-specific services.
 
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `GOOGLE_API_KEY`
 - `ZAI_API_KEY`
-- `HF_API_KEY`
 
 For [managed Pi](model-operations.md), deploy the exact HTTPS Worker origin
 as `RHIZO_PI_ORIGIN`. The existing AI binding authorizes inference. Only the
 alternative external mode uses `RHIZO_PI_MODELS` and `RHIZO_PI_API_KEY`. Only direct mode requires Anthropic or OpenAI for weekly
 critiques. A configured provider still needs active account access.
 The authenticated `GET /ops/llm-selftest` exercises the critique provider and can incur charges.
+To verify a rotated OpenAI key independently of Pi, dispatch `check-openai`
+on the deployed main revision in the Worker workflow. It sends one fixed
+text prompt to the OpenAI Responses API with storage and retries disabled.
+This may incur a charge. The result excludes credentials and model output.
+
+Use `inspect-secrets` to count encrypted bindings and preview retired names.
+`prune-secrets` stages only the reviewed MiniMax, Phoenix and Hugging Face
+bindings absent from the Worker bundle. It checks retained bindings and
+runtime settings before switching traffic. Other services and upstream
+credentials remain untouched.
 
 The daily illustration uses an in-Worker lattice renderer with no provider key.
 Set `DAILY_VIGNETTE_RENDERER=gpt-image` to opt into paid daily generation.
@@ -52,8 +64,15 @@ Do not set `DEV_MODE` in production. Use `DEV_MODE=true` only in local `.dev.var
 ### Private evaluation samples
 
 Set `RHIZO_EVAL_CAPTURE=1` only after reviewing the retention policy and
-selecting a judge. The Worker ignores legacy Phoenix keys. No relay is
-required for private samples, D1 self-evaluations or model probes.
+selecting a judge. Private samples, D1 self-evaluations and model probes run
+without a Phoenix collector, relay or sync credential. The Worker still reads
+`PHOENIX_PROJECT_NAME` as a label for MLIP export packets and workflow metadata.
+Separate export tools and relays manage their own credentials.
+
+### Proof telemetry
+
+For proof provenance, set `PROOF_TELEMETRY_CONFIG` or supply
+`META_ATLAS_REVISION` and `MATHLIB_REVISION` separately.
 
 ### GCP research dispatch and MLIP runtime config
 
@@ -83,31 +102,16 @@ These values include project ids, service-account emails, Cloud Run URLs, and GC
 
 ## Migration commands
 
-Run from `glim-think/` with `CLOUDFLARE_API_TOKEN` set in the shell. Enter each value interactively when prompted; do not paste values into committed files.
-
-```bash
-export CLOUDFLARE_API_TOKEN=... # do not commit or print this value
-
-for name in \
-  OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY ZAI_API_KEY HF_API_KEY \
-  CF_ACCESS_TEAM_DOMAIN CF_ACCESS_AUD ADMIN_EMAIL INTERNAL_TASK_TOKEN HERDR_BRIDGE_TOKEN \
-  RHIZO_PI_MODELS RHIZO_PI_API_KEY RHIZO_EVAL_CAPTURE \
-  PROOF_TELEMETRY_CONFIG META_ATLAS_REVISION MATHLIB_REVISION \
-  WORKER_URL TASKS_CONSUMER_URL TASKS_CONSUMER_AUDIENCE TASKS_CONSUMER_INVOKER_SA GCP_SA_KEY \
-  GCP_PROJECT_ID GCP_TASKS_LOCATION GCP_TASKS_QUEUE \
-  MLIP_BASELINE_MANIFEST_URL MLIP_BASELINE_OUTPUT_PREFIX MLIP_DISTILL_SUPPORT_MANIFEST_URL \
-  MLIP_5X5X3_OUTPUT_PREFIX MLIP_DISTILL_POLICY_ENGINE MLIP_DISTILL_RIBBON_VERSION \
-  MLIP_DISTILL_POLICY_URL MLIP_DISTILL_POLICY_URLS_JSON \
-  EVIDENCE_INDEX_URL EVIDENCE_INGEST_TOKEN
- do
-  npx wrangler secret put "$name"
-done
-```
-
-Verify presence without printing values:
+Run from `glim-think/` with Cloudflare authentication configured. Check the
+current secret names first. For each missing secret, set `SECRET_NAME` to
+its name and enter the value only at the Wrangler prompt.
 
 ```bash
 npx wrangler secret list --name glim-think-v1
+npx wrangler secret put "${SECRET_NAME:?Choose a missing secret name}" --name glim-think-v1
 ```
+
+Keep managed Pi and external Pi settings mutually exclusive. Private capture
+requires a separate opt-in.
 
 Cloudflare resource binding identifiers that Wrangler requires for KV, D1, R2, Queues, Durable Objects, and Workflows remain in `wrangler.toml`; those are binding coordinates, not runtime secrets.

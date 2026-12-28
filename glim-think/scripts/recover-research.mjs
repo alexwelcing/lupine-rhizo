@@ -17,6 +17,17 @@ export async function recover(operation, env = process.env, send = fetch, wait =
   }
   const health = await (await request("/health?revision=" + revision)).json();
   if (health.commit_sha !== revision) throw Error("revision mismatch");
+  if (operation === "check-openai") {
+    const result = await (await request("/ops/openai-selftest", true)).json();
+    const reason = ["answered", "missing_or_invalid_key", "access", "billing", "rate_limit_or_quota",
+      "timeout", "model_unavailable", "unexpected_reply", "request_failed"].includes(result.reason)
+      ? result.reason : "unverified";
+    const ok = result.ok === true && reason === "answered";
+    const status = Number.isInteger(result.status) && result.status >= 400 && result.status < 600 ? result.status : undefined;
+    console.log(JSON.stringify({ provider: "openai", ok, reason, status }));
+    if (!ok) throw Error("OpenAI check failed");
+    return;
+  }
   if (operation === "recover-daily") {
     const job = await (await request("/admin/submit-vignette?recover=1", true)).json();
     if (!job.ok || !/^vignette-\d{4}-\d{2}-\d{2}-lattice-[\da-f-]{36}$/.test(job.vignette_id)) throw Error("daily run");
@@ -57,7 +68,7 @@ export async function recover(operation, env = process.env, send = fetch, wait =
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   recover(process.argv[2]).catch(() => {
-    console.error("Research recovery unverified. Check revision, queue outcomes and artifact delivery.");
+    console.error("Operation unverified. Check the deployed revision and bounded operation results.");
     process.exitCode = 1;
   });
 }

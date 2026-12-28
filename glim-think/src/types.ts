@@ -220,11 +220,6 @@ export interface Env {
   COMMIT_SHA?: string;
   OPENAI_IMAGE_MODEL?: string;
   DAILY_VIGNETTE_RENDERER?: string;
-  HF_API_KEY?: string;
-  /** HF Inference Providers model id (router.huggingface.co). Default:
-   * meta-llama/Llama-3.1-8B-Instruct. The legacy api-inference endpoint is
-   * deprecated. */
-  HF_MODEL?: string;
   /** Hours a window:"experiment" ModelScorecard stays authoritative over
    * production sampling in getModelQualityTrend. Default 168 (7 days). */
   EXPERIMENT_FRESH_HOURS?: string;
@@ -272,22 +267,8 @@ export interface Env {
   MLIP_DISTILL_POLICY_URLS_JSON?: string;
   /** Canonical Distill hyperribbon version used by MLIP runner variants. */
   MLIP_DISTILL_RIBBON_VERSION?: string;
-  /** Phoenix Cloud OTLP collector endpoint (e.g. https://app.phoenix.arize.com/v1/traces) */
-  PHOENIX_COLLECTOR_ENDPOINT?: string;
-  /** Phoenix Cloud API key for trace ingestion. */
-  PHOENIX_API_KEY?: string;
-  /** Phoenix Cloud project name. Default: "glim-think" */
+  /** Project label for MLIP export packets and workflow metadata. */
   PHOENIX_PROJECT_NAME?: string;
-  /** Route-scoped operator token for Phoenix sync workflow POST routes. */
-  PHOENIX_SYNC_TOKEN?: string;
-  /**
-   * GCP Cloud Run OTLP relay base URL. Cloudflare black-holes Worker→Phoenix
-   * Cloud OTLP at the edge (see OBSERVABILITY.md); when set, traces export
-   * through this relay (GCP→Phoenix ingests fine). Strongly recommended.
-   */
-  PHOENIX_RELAY_URL?: string;
-  /** Shared secret authenticating the Worker to the OTLP relay. */
-  PHOENIX_RELAY_TOKEN?: string;
   /**
    * Proof telemetry JSON: { meta_atlas_revision, mathlib_revision,
    * theorem_inventory_summary: { total_imported, total_extended, by_facet } }.

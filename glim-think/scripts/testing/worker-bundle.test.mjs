@@ -8,16 +8,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Miniflare, Response } from "miniflare";
 import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { reportOps } from "../report-ops.mjs";
+import { recover } from "../recover-research.mjs";
 
 const config = unstable_readConfig({});
 const base = "https://worker.example";
 const token = randomUUID();
 const revision = process.env.GITHUB_SHA || randomUUID();
 
-async function boot(t, provider) {
+async function boot(t, provider, openaiProbe = false) {
   const calls = [];
   const unexpected = [];
-  const reply = "The measurements do not establish this claim.";
+  const reply = openaiProbe ? "OK" : "The measurements do not establish this claim.";
   const worker = new Miniflare({
     modules: true, scriptPath: ".wrangler/ci-build/server.js",
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
@@ -50,7 +51,20 @@ async function boot(t, provider) {
       if (target === "api.openalex.org/works") {
         return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
       }
-      const model = (await request.json().catch(() => ({}))).model;
+      const body = await request.json().catch(() => ({}));
+      const model = body.model;
+      if (openaiProbe) {
+        assert.equal(url.protocol, "https:");
+        assert.equal(target, "api.openai.com/v1/responses");
+        assert.equal(request.headers.get("authorization"), "Bearer old");
+        assert.equal(body.input[0].content[0].text, "Reply only with OK.");
+        assert.equal(body.store, false);
+        assert.equal(body.max_output_tokens, 128);
+        if (calls.length > 1) {
+          return Response.json({ error: { message: "private billing information", type: "insufficient_quota",
+            code: "insufficient_quota", param: null } }, { status: 429 });
+        }
+      }
       if (target === "pi.example/v1/chat/completions") {
         assert.equal(model, "vendor/research");
         assert.equal(request.headers.get("Authorization"), "Bearer service-test");
@@ -294,4 +308,24 @@ test("a throttled literature source stays quiet while another source is searchab
   assert.equal(next.errors.arxiv, "HTTP 429");
   assert.ok(next.retryAfterSeconds.arxiv > 850);
   assert.deepEqual(calls.sort(), ["api.openalex.org/works", "export.arxiv.org/api/query"]);
+});
+
+test("service checks OpenAI independently from Pi without relaying prompts or retrying denials", async t => {
+  const { worker, calls } = await boot(t, "pi", true);
+  const endpoint = base + "/ops/openai-selftest";
+  const headers = { "X-Internal-Token": token };
+  const post = { method: "POST", headers };
+  assert.equal((await worker.dispatchFetch(endpoint, { method: "POST" })).status, 403);
+  assert.equal((await worker.dispatchFetch(endpoint, { ...post, headers: { ...headers, Origin: base } })).status, 403);
+  assert.equal((await worker.dispatchFetch(endpoint + "?model=custom", post)).status, 400);
+  assert.equal((await worker.dispatchFetch(endpoint, { ...post, body: "custom input" })).status, 400);
+  assert.deepEqual(calls, []);
+  const runtime = { WORKER_URL: base, INTERNAL_TASK_TOKEN: token, GITHUB_SHA: revision };
+  await recover("check-openai", runtime, (url, init) => worker.dispatchFetch(url, init));
+  assert.deepEqual(calls, ["api.openai.com/v1/responses"]);
+  const denied = await worker.dispatchFetch(endpoint, post);
+  assert.deepEqual(await denied.json(), { ok: false, status: 429, reason: "billing" });
+  assert.equal(calls.length, 2);
+  const ready = await worker.dispatchFetch(base + "/admin/model-console-health", { headers });
+  assert.equal((await ready.json()).mode, "pi");
 });

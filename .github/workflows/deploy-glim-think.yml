@@ -5,9 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Deploy or run a bounded recovery on the deployed main revision
+        description: Deploy, recover or verify OpenAI access (check-openai makes one billable text call)
         type: choice
-        options: [deploy, inspect-coverage, restore-coverage, recover-daily, recover-seed]
+        options: [deploy, inspect-coverage, restore-coverage, recover-daily, recover-seed, check-openai, inspect-secrets, prune-secrets]
         default: deploy
       check_providers:
         description: After deployment, test the configured critique routes with a fixed prompt (may incur charges)
@@ -39,15 +39,18 @@ jobs:
         with:
           node-version: '22'
       - name: Check deployed revision
-        if: inputs.operation != 'inspect-coverage'
+        if: startsWith(inputs.operation, 'inspect-') == false
         run: |
           set -eo pipefail
           curl --max-time 15 -fsS "$WORKER_URL/health?check=$GITHUB_RUN_ID" |
             jq -e --arg sha "$GITHUB_SHA" '.commit_sha == $sha'
       - name: Check reviewed Distill sources and recovery contracts
         run: node --test scripts/distill-coverage.test.mjs
+      - name: Test binding safeguards
+        if: endsWith(inputs.operation, '-secrets')
+        run: node --test scripts/worker-secrets.test.mjs scripts/release-model-console.test.mjs
       - name: Install pinned Wrangler
-        if: endsWith(inputs.operation, '-coverage')
+        if: endsWith(inputs.operation, '-coverage') || inputs.operation == 'prune-secrets'
         run: npm ci --prefer-offline --no-audit
       - name: Preview or append verified complete triplets in D1
         if: endsWith(inputs.operation, '-coverage')
@@ -62,8 +65,19 @@ jobs:
           else
             node scripts/distill-coverage.mjs
           fi
+      - name: Check current bundle before retiring bindings
+        if: inputs.operation == 'prune-secrets'
+        run: node_modules/.bin/wrangler deploy --dry-run --outdir .wrangler/ci-build
+      - name: Inspect or retire unused Worker secrets
+        if: endsWith(inputs.operation, '-secrets')
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_TASK_TOKEN: ${{ inputs.operation == 'prune-secrets' && secrets.INTERNAL_TASK_TOKEN || '' }}
+        run: node scripts/worker-secrets.mjs "$OPERATION"
       - name: Execute and verify the selected recovery
-        if: inputs.operation != 'inspect-coverage'
+        if: inputs.operation != 'inspect-coverage' && !endsWith(inputs.operation, '-secrets')
         env:
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
           OPERATION: ${{ inputs.operation }}
