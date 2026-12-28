@@ -5,7 +5,7 @@ on:
       action:
         type: choice
         description: Inspect, stage privately, upgrade, or activate a verified Access-protected deployment
-        options: [inspect, stage, activate, upgrade]
+        options: [inspect, inspect-agents, stage, activate, upgrade]
         default: inspect
 permissions:
   contents: read
@@ -68,7 +68,7 @@ jobs:
         with:
           node-version: '26.15.1'
       - name: Check the Worker, backup and container without cloud credentials
-        if: inputs.action != 'inspect'
+        if: inputs.action != 'inspect' && inputs.action != 'inspect-agents'
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -81,6 +81,9 @@ jobs:
           npm run test:roam
           npm run build
           echo '8d83e3043031bb3044ae51537bb61994fe84452cf0caa0d3b07fa68b80905cec  .wrangler/dry/worker.js' | sha256sum --check -
+      - name: Test read-only agent checks without credentials
+        if: inputs.action == 'inspect-agents'
+        run: node --test test/agent-plan.test.mjs
       - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
@@ -90,8 +93,15 @@ jobs:
         run: |
           case "$OPERATION" in
             inspect) node inspect.mjs ;;
+            inspect-agents) node inspect.mjs && node pilot/plan.mjs pi ;;
             stage) node stage.mjs ;;
             activate) node activate.mjs ;;
             upgrade) node upgrade.mjs ;;
             *) exit 1 ;;
           esac
+      - name: Inspect the two private names and public archive hashes
+        if: inputs.action == 'inspect-agents'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node pilot/plan.mjs sources

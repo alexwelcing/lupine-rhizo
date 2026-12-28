@@ -18,7 +18,8 @@ export function client(account, token) {
     });
     const data = await result.json().catch(() => ({}));
     const codes = (data.errors ?? []).map(e => e.code).filter(Number.isInteger);
-    if (absent && result.status === 404 && codes.some(n => n === 10007 || n === 10090)) return null;
+    if (absent && result.status === 404 && codes.length === 1 &&
+        (resource.startsWith("/workflows/") ? codes[0] === 10200 : [10007, 10090].includes(codes[0]))) return null;
     if (!result.ok || !data.success) {
       console.log(label, method, "HTTP", result.status, ...codes);
       throw Error("Account operation unavailable");
