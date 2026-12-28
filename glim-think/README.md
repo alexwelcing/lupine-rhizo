@@ -256,6 +256,8 @@ so these checks need no credentials or paid calls.
 
 ## Research outcomes
 
+- [Private job status](docs/job-status.md) separates a reservation, a recorded
+  handler outcome, downstream work and the artifacts available for review.
 - The nightly fleet records dispatch separately from execution. Check
   `/fleet/status` for individual queue outcomes and errors.
 - Manifold analysis uses complete C11, C12 and C44 rows. It requires at least
