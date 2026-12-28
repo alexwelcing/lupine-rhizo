@@ -278,9 +278,17 @@ and the critic must read the scout's handoff before writing. Missing runtime
 selectors or cross-role credentials fail these reads. Receiving Workers
 never infer a missing selector from the submitted command.
 
-`run-agents` first rehearses the pinned pair offline. An existing instance,
-different version or changed public lineage blocks execution. A single
-process generates three independent temporary capabilities. It sends
+The initial release stopped after Scout's successful handoff when the
+receipt checker rejected Cloudflare's step counter. After closure,
+the read-only `handoff-agents` check confirmed one successful instance
+with seven requests and no Critic instance. Never repeat the handoff.
+
+`resume-agents` first rehearses the pinned pair offline across a restart
+with fresh grants. Require that single handoff receipt, the four exact
+closed versions from the independent readback, original binding inventories
+and unchanged public lineage before resuming at Critic's comparison.
+The remaining phases have a budget of 22 requests including both denials.
+A single process generates three fresh temporary capabilities. It sends
 each only to its intended Worker. Receivers get the corresponding verifier
 and exact synthetic scope. Versions are staged through the binding-only
 API and compared to the prior runtime and complete binding inventory
@@ -288,7 +296,7 @@ before activation. There are no changes to hostname settings, Access,
 evidence, tracing, namespaces or checkpoints.
 
 The runner prepares fresh versions without those capabilities before
-starting the six phases. It closes the notebook and evidence receiver,
+starting the remaining phases. It closes the notebook and evidence receiver,
 proves denial for both callers, and retires both caller secrets. The
 private modules stay staged. The synthetic notebook persists under its
 existing team ID. A later run cannot reuse its occupied team or instance

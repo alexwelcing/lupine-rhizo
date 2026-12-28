@@ -5,7 +5,7 @@ on:
       action:
         type: choice
         description: Inspect, stage privately, upgrade, or activate a verified Access-protected deployment
-        options: [inspect, inspect-agents, prepare-agents, audit-agents, run-agents, handoff-agents, receipts-agents, stage, activate, upgrade]
+        options: [inspect, inspect-agents, prepare-agents, audit-agents, resume-agents, handoff-agents, receipts-agents, stage, activate, upgrade]
         default: inspect
 permissions:
   contents: read
@@ -97,7 +97,7 @@ jobs:
         if: endsWith(inputs.action, '-agents')
         run: node --test test/agent-plan.test.mjs test/agent-versions.test.mjs
       - name: Build and rehearse both private callers without credentials
-        if: inputs.action == 'prepare-agents' || inputs.action == 'run-agents'
+        if: inputs.action == 'prepare-agents' || inputs.action == 'resume-agents'
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -120,7 +120,7 @@ jobs:
             inspect) node inspect.mjs ;;
             inspect-agents) node inspect.mjs && node pilot/plan.mjs pi ;;
             prepare-agents|audit-agents) node inspect.mjs require-active && node pilot/plan.mjs pi pinned ;;
-            run-agents|handoff-agents|receipts-agents) node inspect.mjs require-active ;;
+            resume-agents|handoff-agents|receipts-agents) node inspect.mjs require-active ;;
             stage) node stage.mjs ;;
             activate) node activate.mjs ;;
             upgrade) node upgrade.mjs ;;
@@ -140,7 +140,7 @@ jobs:
           OPERATION: ${{ inputs.action }}
         run: node pilot/prepare.mjs "$OPERATION"
       - name: Execute the fixed review once or independently verify closed receipts
-        if: inputs.action == 'run-agents' || inputs.action == 'handoff-agents' || inputs.action == 'receipts-agents'
+        if: inputs.action == 'resume-agents' || inputs.action == 'handoff-agents' || inputs.action == 'receipts-agents'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PI_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
