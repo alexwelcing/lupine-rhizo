@@ -265,7 +265,7 @@ describe("mlip baseline grid workflow", () => {
     const send = vi.fn();
     vi.stubGlobal("fetch", send);
     const response = await handleResearchWorkflowRoute(
-      envWithBaseline(undefined, { cells: [] }, {
+      Object.assign(envWithBaseline(undefined, { cells: [] }), {
         PHOENIX_COLLECTOR_ENDPOINT: "https://legacy.example",
         PHOENIX_API_KEY: "fixture",
       }),
@@ -383,8 +383,9 @@ describe("mlip baseline grid workflow", () => {
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
     );
 
-    expect((await checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []))?.status).toBe(403);
-    const denial = await checkAccess(deniedRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []);
+    const legacy = Object.assign(buildStubEnv(), { PHOENIX_SYNC_TOKEN: "sync-secret" });
+    expect((await checkAccess(syncRequest, legacy, []))?.status).toBe(403);
+    const denial = await checkAccess(deniedRequest, legacy, []);
     expect(denial?.status).toBe(403);
   });
 

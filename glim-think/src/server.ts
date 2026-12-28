@@ -88,7 +88,7 @@ import { getHealthSnapshot, runSmoketest } from "./ops/observability";
 
 import { coordinate, loadStrategyRegistry, setStrategyRegistry } from "./agents/coordinator";
 import { getCoordinationKpis, getRecentCoordinationTraces } from "./agents/coordinatorTraces";
-import { runDiag, probeDOSynthesize, probeDOKV, exerciseDeepTier } from "./admin/diag";
+import { runDiag, probeDOSynthesize, probeDOKV, exerciseDeepTier, checkOpenAI } from "./admin/diag";
 import { probeGateway } from "./agents/gateway";
 import { generateAndStoreImage } from "./agents/image";
 import { generateAndStoreAudio } from "./agents/tts";
@@ -119,7 +119,7 @@ import {
   runSlideshowBatch,
   listSlideshowImages,
 } from "./research/slideshow";
-import { checkAccess, isGatedRoute } from "./middleware/access"
+import { checkAccess, isGatedRoute, timingSafeEqual } from "./middleware/access"
 import { instrumentDO } from "@microlabs/otel-cf-workers";
 
 
@@ -421,6 +421,14 @@ const baseHandler = {
       }
 
       // A model probe is explicit and Access-protected.
+      if (url.pathname === "/ops/openai-selftest" && request.method === "POST") {
+        const token = env.INTERNAL_TASK_TOKEN?.trim();
+        if (env.DEV_MODE === "true" || request.headers.has("Origin") || !token ||
+            !timingSafeEqual(request.headers.get("X-Internal-Token") ?? "", token)) return jsonError("Forbidden", 403);
+        if (bodyText || url.search) return jsonError("No input accepted", 400);
+        return Response.json(await checkOpenAI(env), { headers: { "Cache-Control": "no-store" } });
+      }
+
       if (url.pathname === "/ops/llm-selftest" && request.method === "GET") {
         const result = await exerciseDeepTier(env);
         return Response.json(result, { status: result.ok ? 200 : 502, headers: JSON_CORS_HEADERS });

@@ -1,9 +1,12 @@
-/** Admin probes share production routing and never return credentials. */
-import { providerRefusal } from "../agents/providerRefusal";
+/** Admin probes never return credentials. */
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText } from "ai";
+import { providerKey } from "../agents/providerKey";
+import { critiqueRefusal, providerRefusal } from "../agents/providerRefusal";
 import type { Env } from "../types";
 import { getNamedAgentStub } from "../agents/named-stub";
 import { generateResearchText } from "../agents/models";
-import { getModelCatalog, critiqueProviders } from "../agents/modelProfiles";
+import { getModelCatalog, critiqueProviders, resolveModelId } from "../agents/modelProfiles";
 
 export async function runDiag(env: Env) {
   const catalog = getModelCatalog(env);
@@ -52,4 +55,29 @@ export async function probeDOSynthesize(env: Env) {
   }).synthesize({ prompt: "Define participation ratio in one sentence.", maxOutputTokens: 512, diagnostic: true });
   return { ok: Boolean(result.text.trim()), provider: result.provider, model: result.modelId,
     do_returned_usage: result.usage, text_preview: result.text.slice(0, 200) };
+}
+
+/** Fixed credential check independent of the active text route. No user data,
+ * gateway cache, provider fallback or evaluation samples. */
+export async function checkOpenAI(env: Env) {
+  const apiKey = providerKey(env.OPENAI_API_KEY);
+  if (!apiKey) return { ok: false, reason: "missing_or_invalid_key" };
+  try {
+    const client = createOpenAI({
+      apiKey, baseURL: "https://api.openai.com/v1",
+      fetch: (url, init) => fetch(url, { ...init, redirect: "manual" }),
+    });
+    const result = await generateText({
+      model: client.responses(resolveModelId(env, "openai")),
+      prompt: "Reply only with OK.", maxOutputTokens: 128, maxRetries: 0,
+      abortSignal: AbortSignal.timeout(20_000), providerOptions: { openai: { store: false } },
+    });
+    const ok = /^ok[.!]?$/i.test(result.text.trim());
+    return { ok, reason: ok ? "answered" : "unexpected_reply" };
+  } catch (error) {
+    const { statusCode, name } = (error ?? {}) as { statusCode?: number; name?: string };
+    const reason = critiqueRefusal(error) ?? (statusCode === 404 ? "model_unavailable"
+      : /Abort|Timeout/.test(name ?? "") ? "timeout" : "request_failed");
+    return { ok: false, reason, status: statusCode };
+  }
 }
