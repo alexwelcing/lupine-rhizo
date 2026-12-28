@@ -1,4 +1,6 @@
 > **Provenance:** director synthesis, 2026-07-21. Draws on nine deep-research digests initially materialized verbatim in this directory (`savings-surrogate-neb.md`, `savings-active-learning.md`, `savings-delta-multifidelity.md`, `savings-abstention-economics.md`, `savings-dft-systems.md`, `savings-electronic-surrogates.md`, `savings-path-sampling-algorithms.md`, `supercomputing-atomistic-history.md`, `research-compute-resourcing.md`); six digests subsequently received narrowly scoped editorial corrections replacing the retracted 624/132 union-anchor figures. It also draws on two primary records: `data/candidates/z1-union-anchor-economics.json` (+ `docs/analysis/z1-union-anchor-economics.md`) and `docs/plans/2026-07-20-sparse-dft-pilot-preregistration.md`. The identifier-level citation audit in `citation-verification-2026-07-21.md` verified every extracted arXiv ID and DOI; literature numbers remain qualified by each digest's stated access level and [UNVERIFIED] claim flags. Every number marked **[derived]** is our arithmetic on stated inputs, not a published value.
+>
+> **Editorial correction · 28 December 2026.** The [replay and source record](https://github.com/alexwelcing/lupine-rhizo/blob/main/docs/releases/replay-2026-12-28.md) distinguishes projected counts from the separate pilot. Claims of measured or compounded savings from shared selections are withdrawn. This edit does not verify the remaining survey claims.
 
 # The savings stack and the theorem commons
 
@@ -6,7 +8,7 @@
 
 ## 1. The argument in one paragraph
 
-Atomistic simulation spent forty years making FLOPs cheaper (capex per peak PFLOP fell ~30× in a decade: Tianhe-2 ≈ \$7.1M/PF to El Capitan ≈ \$0.22M/PF — see `supercomputing-atomistic-history.md`) and the last ten years discovering that the real enemy is not the FLOP price but the *evaluation count*: how many times you must call the expensive oracle at all. Every successful savings technology of the ML era — active learning, surrogate NEB, Δ-learning, abstention gates — is an evaluation-count reduction with an unpriced correctness risk attached. Our measured contribution is that correctness-gated evaluation, shared across models, is itself a savings technology with a remarkable property: **four independent models of guidance cost only ~10% more DFT than one** (measured, §4). If that property generalizes — and the scaling curve says it should — then a commons in which teams contribute theorems and anchors back is a machine where *we all get faster together*, at no marginal cost to anyone.
+Reducing the price of each calculation and reducing the number of calculations are different strategies. A shared schedule can remove repeated selections when several models choose images on the same path. The available panel lets us count those overlaps. Testing whether sharing saves time at a fixed accuracy would require a controlled comparison.
 
 ## 2. The cost wall, briefly
 
@@ -32,22 +34,22 @@ Each layer below is covered in depth by its own digest; one strongest measured n
 
 Seven layers, one repeated hole: **no certificate.** The field's triggers, variances, and committees all estimate *where the model is probably wrong*. None can say *where physics is definitely violated*.
 
-## 4. What we have measured ourselves
+## 4. What the records support
 
-All numbers in this section trace to committed records; nothing here is from chat memory.
+The original proposal combined a projection, early examples and a planned test. The following separates them.
 
-**Sparse anchors work on real metal.** Path mp-760344, sparse barrier 0.5567 eV vs reference 0.5244 eV → **32.2 meV error, WIN** against the frozen ≤40 meV gate. Anchor cost on a 4-vCPU local box: 2,483–3,668 s each (~48 min mean, ~3.2 vCPU-hours, ~\$0.19 at \$0.06/vCPU-h **[derived]**). Known line item: the GPAW-vs-VASP convention offset drifts ~122 meV along the profile (tracked as theorem-line T1).
+**Early examples gave different answers.** Against the original 40 meV gate, the first smoke example had a 32.2 meV error while path 7 had a 118.8 meV error. Neither example alone describes performance across the panel.
 
-**The sparse protocol was validated before any DFT ran.** On recorded campaign artifacts, the preregistration's simulation showed sparse-protocol barrier MAE of 1.2–9.4 meV at ~7 anchors/path versus ~50–100 dense evaluations, with the saddle image located exactly on 82–86% of paths and within ±1 on 89–93% (`docs/plans/2026-07-20-sparse-dft-pilot-preregistration.md`).
+**The selection calculation used archived predictions.** It counts image indices, without doing new electronic structure calculations. Selecting images on a known path does not test the cost of finding a new path.
 
-**Union anchors: the measured sharing economy** (`data/candidates/z1-union-anchor-economics.json`, recomputed 2026-07-21; supersedes earlier informal figures of 624/132/79%, which were arithmetic drift and are retracted):
+**Projected shared evaluations** (recomputed from the archived extrema in `data/candidates/z1-union-anchor-economics.json`). The former 624/132 figures remain withdrawn.
 
-- **558 naive per-model anchors vs 154 union anchors across 29 analyzable paths → 72.4% fewer DFT evaluations (3.62×).** On the 26 fully-covered paths: 520 vs 136, 73.8% (3.82×).
+- **558 separate versus 154 shared selections** on 29 paths with 111 of 120 model–path profiles. The projected evaluation count falls by 72.4%. Restricting to 26 fully covered paths gives 520 versus 136 (73.8%).
 - One path (index 14, `mp-756912_1_1_1_0_0`) is unanalyzable — it failed CI-NEB convergence in all four model artifacts. The panel denominator is 29 of 30, on record.
-- Cross-model agreement: identical predicted saddle image on 20/29 paths (all-four basis; 26/29 within ±1); both extrema within ±1 on 12/29.
-- **The scaling law is the headline.** Mean over model subsets as model count k goes 1→4: naive grows 139.5 → 279 → 418.5 → 558, while union grows 139.5 → 147.8 → 152 → **154**. Four models of guidance cost ~10% more DFT than one. Cross-model validation — the thing everyone agrees multiplies cost — is nearly free at the oracle.
+- On the 26 paths with all four profiles, all four predicted the same saddle index on 20 paths. The earlier wording mixed full and partial coverage.
+- There are 167 available images on the 29 paths. The pooled schedule covers 154, including common endpoints. This short-path comparison cannot establish a general scaling law.
 
-**The multiplicative stack [derived estimate, undemonstrated as a product].** Union-sparse evaluation (154 anchors vs a 4-model dense accounting of 4 × 50–100 = 200–400 per path) is a ~38–76× reduction in evaluation count; per-anchor cost levers from layer 5 (mixed precision ~2×, ML density guess ~1.25×) compose orthogonally to ~95–190×. Each factor is individually cited; the product is ours to demonstrate — that demonstration is the pilot program now running.
+**The cost multiplier is withdrawn.** The baseline is separate sparse schedules. Multiplying their overlap ratio by a dense-search ratio and solver speedups from other workloads gives no defensible cost estimate.
 
 ## 5. The theorem commons
 
@@ -57,23 +59,23 @@ Here is the network effect, stated as an engineering property rather than a hope
 
 **The demand side already exists — the literature is asking for it.** Seven digests, working independently, came back with the same hole: learned triggers are sufficient-not-necessary (DP-GEN), GP variance saturates (FLARE), ensemble σ decorrelates from true error (Annevelink–Viswanathan line), fast exploration skips the TS region (OneOPES), string methods land on second-order saddles (Marks), ML functionals fail silently (DM21). Every one of those failure modes is a *physical-law violation detectable without learning anything*. A commons of formal theorems is precisely the supply for a demand the field has been circling for five years.
 
-**Union anchors are the evaluation-side commons, and we have already measured its economics.** Within one lab, four models share anchors at 72–74% savings, sub-linearly with model count (§4). Across labs the same arithmetic applies to anchor *libraries*: a content-addressed store mapping structure-hash → DFT energy/forces lets one team's anchor validate every other team's model on the same path. Where theorems are zero-leak by construction, anchor sharing is opt-in per project — the commons has two tiers and members choose their exposure.
+**Sharing across teams remains a proposal.** A shared calculation would require matching geometry, settings, reference conventions and permission to use the data. The within-path projection in §4 tests none of these across teams.
 
-**The contribution loop.** Run your campaign on the commons → your model's failures are caught by existing theorems (you save evaluations immediately) → your *novel* failures get formalized as new theorems (you contribute) → every member's gates get sharper (false-accept and false-reject rates both fall) → evaluations saved compound across the network. The gate quality is a monotone function of membership. That is what "we all get faster together" means mechanically: **the commons converts each team's worst day into everyone's permanent speedup.**
+**A test for shared checks.** Record false accepts, false rejects and total work on an independent panel before and after adding a check. More contributors alone cannot guarantee an improvement.
 
 ## 6. What we do not claim
 
 - For a single isolated saddle search with a cheap oracle, local GP surrogates win outright — the honest literature says so, and so do we. Our wedge is amortized, multi-path, multi-model workloads: panels, networks, screening campaigns.
 - For one stable, high-volume chemistry, fine-tuning is the right tool. Runtime correction is for breadth, for barriers, and for not paying a training run per model per chemistry — and it avoids fine-tuning's documented PES-softening and OOD failures by construction.
-- Our measured basis is one 30-path barrier panel, four uMLIPs, one DFT engine (GPAW, frozen PBE/fd settings), one chemistry family. The stacking figure in §4 is a derived estimate, not a measurement. The union scaling curve is four points deep.
+- The projection covers one short-path panel and up to four models. The separate amended GPAW pilot covered 23 paths, including dense extensions, with seven deferred. It cannot establish prospective cost or accuracy.
 - The nine digests retain their own [UNVERIFIED] claim flags. The identifier audit verified 115 unique arXiv IDs and 48 unique DOIs and reconciled the VASP MLFF venue ambiguity: PRB 100, 014105 / arXiv:1904.12961 is the melting-point paper; PRL 122, 225701 is the distinct earlier hybrid-perovskite demonstration. Identifier verification does not upgrade abstract-only evidence or validate every quantitative claim.
 
 ## 7. Next measurements
 
-1. **Chgnet × 23 active paths** (local pilot, running): verdict against the ≤40 meV gate plus measured wall-hours — replaces the derived unit-cost figures with measured ones. Seven ≥159-atom paths deferred (`data/candidates/z1-sparse-dft-deferred.json`), verdicts PENDING, not excluded.
-2. **Union-anchor driver variant:** evaluate the 154 unique anchors once and assemble per-model barriers from the shared pool — the direct experimental test that shared evaluation loses nothing vs per-model evaluation.
+1. **Pilot update.** The primary comparison changed after seeing path 7. Sparse barriers agreed closely with dense GPAW on these short paths, but per-model mean absolute errors against VASP were 693–706 meV. The original external comparison failed to meet 40 meV.
+2. **Shared schedule.** The pilot recorded 129 image evaluations on its 23 paths. Evaluating every image on these short paths made the pilot different from the 154-selection projection on 29 paths.
 3. **Gate-versus-gate pricing:** theorem-gate false-accept/false-reject rates against a GP-variance gate on the same panel, in units of barrier error per DFT call — the abstention-economics baseline the literature lacks.
-4. **Convergence-loosening revalidation:** Gamma-point vs (2,2,2) and h=0.20 vs 0.18, one path each, adopt-if-≤5 meV — a further 4–8× and ~40% per-anchor lever pending a preregistration amendment.
+4. **Sensitivity.** A later one-path settings check informed the pilot. Its scope and narrow margin are documented in the linked replay. New panels would need separate checks.
 
 ## References
 

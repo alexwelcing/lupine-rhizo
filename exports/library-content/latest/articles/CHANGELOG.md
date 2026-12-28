@@ -16,6 +16,13 @@ Newest first. Dates are absolute.
 
 ---
 
+## 2026-12-28 — Three offline checks on the public record
+
+- **Why** — Readers need to distinguish a precision test, projected evaluation counts and a held-out comparison. The attached desktop source ZIP and the original tag also identify different revisions.
+- **What** — Published a [versioned replay and download guide](https://github.com/alexwelcing/lupine-rhizo/blob/main/docs/releases/replay-2026-12-28.md) with seven pinned inputs, regression tests and source credits. Corrected the interpretation of shared anchors in seven surveys and their synthesis.
+- **Results** — One nonzero gap vanished inside tolerance. Shared selections cover 154 of 167 possible image positions, versus 558 selections across separate schedules. The 72.4% projection measures neither time nor cost. All four selected adsorption corrections increased error on the same 20 held-out cases. The later desktop revision reproduced the attached source ZIP and HTML byte for byte.
+- **Next** — A speedup claim would need matched runs with identical accuracy requirements and measured time and resource use.
+
 ## 2026-11-11 — Year-end reset of the public record
 
 - **Why.** Public files had drifted from the evidence: some headlines outran their own pages, the hypothesis ledger stopped in June and left out most failed campaigns, operations notes and raise material sat in the public tree, and three licence regimes applied at once.
