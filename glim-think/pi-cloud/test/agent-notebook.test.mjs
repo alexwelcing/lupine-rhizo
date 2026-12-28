@@ -58,6 +58,7 @@ const [pi, glim, seeder, client] = await Promise.all([
     bundle(`import { agentRequest } from "./agentClient";
       import { reviewInbox } from "../tools/reviewInbox";
       import { reviewCorrection } from "../tools/reviewCorrection";
+      import { reviewTrail } from "../tools/reviewTrail";
       export default { async fetch(request, env) {
         if (request.headers.has("X-Fixture-Inbox")) {
           const headers = { "cache-control": "private, no-store" };
@@ -67,8 +68,9 @@ const [pi, glim, seeder, client] = await Promise.all([
             return env.NOTEBOOK.fetch(url, options);
           } };
           try {
-            const { after, notice } = await request.json();
-            const result = notice ? await reviewCorrection(binding, env.GRANT, notice) :
+            const { after, notice, trail } = await request.json();
+            const result = trail ? await reviewTrail(binding, env.GRANT, trail) :
+              notice ? await reviewCorrection(binding, env.GRANT, notice) :
               await reviewInbox(binding, env.GRANT, after);
             return Response.json({ ...result, calls }, { headers });
           } catch { return Response.json({ calls }, { status: 503, headers }); }
@@ -196,7 +198,8 @@ async function boot(t, liveScenario = false) {
   }
   const inbox = (agent, after, status) => post(agent, { after }, status, { "X-Fixture-Inbox": "1" });
   const compare = (agent, notice, status) => post(agent, { notice }, status, { "X-Fixture-Inbox": "1" });
-  return { post, db, inbox, compare, async restart(options) { await runtime.dispose(); runtime = start(options); },
+  const trail = (agent, trail, status) => post(agent, { trail }, status, { "X-Fixture-Inbox": "1" });
+  return { post, db, inbox, compare, trail, async restart(options) { await runtime.dispose(); runtime = start(options); },
     async invoke(agent, id, params = {}) {
       const workflows = await runtime.getBindings("invoker");
       const instance = await workflows[agent].create({ id, params });
@@ -562,6 +565,61 @@ async function panelRecords() {
   }
   return rows;
 }
+
+test("a deep archived correction survives handoff without carrying claim, event or chat data", async t => {
+  const { trail, post, restart, seedActivity, db, compare } = await boot(t);
+  const [old, head] = await panelRecords();
+  await seedActivity(old);
+  const chain = [];
+  for (let i = 0; i < 4; i++) {
+    if (i) await (await db()).prepare("UPDATE records SET predicted=? WHERE record_id='fixture-1'").bind(120+i).run();
+    const query = i ? source : { kind: "activity", id: old.id };
+    const { work } = (await post("scout", { action: "discover", query })).items[0];
+    const before = chain.at(-1);
+    await post("scout", write("propose", work, undefined, { query, dependsOn: before, plan: i ? plan :
+      { kind: "activity", hypothesis: "Synthetic private question.", falsifier: "A counterexample.", cites: [0] } }));
+    chain.push(work);
+    if (i < 3) {
+      const claim = write("claim", work, 1);
+      await post("scout", claim);
+      await post("scout", write("finish", work, 2, { claimId: claim.requestId,
+        review: i ? undefined : { finding: "Private interpretation.", cites: [0] } }));
+    }
+  }
+  const [original, boundary, , top] = chain;
+  assert.equal((await post("critic", { action: "read", work: top })).claimable, true);
+  const start = await trail("scout", { work: top });
+  assert.equal(start.status, "page");
+  assert.deepEqual(start.items.map(r => r.work), chain.slice(1).reverse());
+  assert.ok(start.items.every(r => r.freshness === "snapshot"));
+  assert.deepEqual(start.next, { work: original, after: { work: boundary, version: 3 } });
+  assert.deepEqual(start.calls, ["read","read","read"]);
+  await seedActivity(head);
+  await restart({ offline: true });
+  assert.deepEqual(await trail("critic", start.next),
+    { status: "unavailable", affected: original, calls: ["read","read","updates"] });
+  await restart({ revoke: true });
+  assert.deepEqual(await trail("scout", start.next, 503), { calls: ["read"] });
+  assert.deepEqual(await trail("copy", start.next, 503), { calls: ["read"] });
+  for (const tampered of [{ ...start.next, work: top }, { ...start.next, after: { work: boundary, version: 2 } }])
+    assert.deepEqual(await trail("critic", tampered), { status: "refresh", affected: boundary, calls: ["read"] });
+  const page = await trail("critic", start.next);
+  assert.equal(page.next, null);
+  assert.equal(page.items[0].freshness, "superseded");
+  assert.equal(page.items[0].archiveSha256, pins.versions[0].sha256);
+  assert.doesNotMatch(JSON.stringify([start,page]), /agent:|claimId|Private|question|events|hypothesis|finding|lease|sources/);
+  const delta = await compare("critic", page.items[0].correction);
+  assert.equal(delta.next, "propose");
+  assert.equal(delta.to.archiveSha256, pins.versions[1].sha256);
+  await post("critic", write("revisit", delta.to.work, undefined, { revisits: delta.revisits,
+    plan: { kind: "activity", hypothesis: "Both panel means pass.", falsifier: "Either mean at or below half.", cites: [0] } }));
+  const follow = await trail("critic", { work: delta.to.work });
+  assert.equal(follow.next, null);
+  assert.deepEqual(follow.items[0].revisits, { work: original, version: 3 });
+  assert.equal(follow.items[0].freshness, "current");
+  assert.equal((await trail("critic", start.next)).items[0].correction.existing, "proposed");
+  assert.equal((await post("critic", { action: "read", work: original })).version, 3);
+});
 
 test("private pilot uses separate real Workflow instances across restarts and proves revocation in 29 calls", async t => {
   const { invoke, seedActivity, restart, db } = await boot(t, true);

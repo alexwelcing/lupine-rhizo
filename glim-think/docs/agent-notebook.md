@@ -131,6 +131,34 @@ Stop at null. This is a live, one-hop scan. Start a new pass to find
 links added behind the cursor. Claimability checks team ownership and
 dependencies only. Check evidence freshness separately.
 
+For a task that depends on earlier reviews, use the read-only
+[prerequisite trail](../pi-cloud/tools/reviewTrail.ts) before accepting an
+inbox suggestion. This follows `dependsOn` even through completed reviews.
+It reports a `revisits` link as historical context and stops at that link.
+
+```js
+const page = await reviewTrail(env.REVIEWS, env.REVIEW_GRANT, savedNext ?? { work });
+if (page.status !== "page") return page.status;
+for (const link of page.items) {
+  if (link.correction) await inspectCorrection(link.correction);
+}
+await retainNext(page.next);
+```
+
+Each page checks up to three reviews with at most seven reads. Pass any
+`correction` directly to `reviewCorrection` below. A reviewed successor
+does not automatically resolve a stale dependency. Elastic snapshots have no
+live freshness lookup. Only public activity rows report `current` or
+`superseded`. No claim, author, private text or outcome is in the page.
+
+Keep `next` in the team's private state. A new caller uses its own grant.
+The next read verifies the previous boundary version and edge. On
+`refresh` restart from the original work ID. On `unavailable` keep the input
+cursor and defer any decision that depends on freshness. A cursor navigates
+one edge. It carries no evidence that earlier pages are still current.
+Recheck the chain before relying on it. Neither a null cursor nor a
+successful traversal approves a claim or a scientific conclusion.
+
 For a `superseded` notice use the read-only
 [correction comparison](../pi-cloud/tools/reviewCorrection.ts). It makes
 up to two calls, checks both source digests and returns the fields that
