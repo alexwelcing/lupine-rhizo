@@ -10,26 +10,16 @@ jobs:
     name: Check deployment access without changing resources
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    permissions:
+      contents: read
     steps:
-      - name: Verify account API capabilities
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check identity and routing without modifying resources
+        working-directory: glim-think/pi-cloud
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
-          if (!/^[0-9a-f]{32}$/.test(account) || !token) throw Error("Missing release settings");
-          for (const [capability, path] of [
-            ["Workers", "workers/subdomain"],
-            ["Existing workspace", "workers/scripts/glim-think-v1/settings"],
-            ["Pilot name", "workers/scripts/rhizo-pi-cloud/settings"],
-            ["Containers", "containers/me"],
-            ["Access applications", "access/apps?per_page=50"],
-          ]) {
-            const r = await fetch("https://api.cloudflare.com/client/v4/accounts/" + account + "/" + path,
-              { headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(15000), redirect: "error" });
-            const result = await r.json().catch(() => ({}));
-            const codes = (result.errors || []).map(e => e.code).filter(Number.isInteger);
-            console.log(capability, r.status, r.ok && result.success ? "readable" : "unavailable", ...codes);
-          }
-          JS
+          RHIZO_PI_ADMIN: ${{ secrets.RHIZO_PI_ADMIN }}
+        run: node inspect.mjs
