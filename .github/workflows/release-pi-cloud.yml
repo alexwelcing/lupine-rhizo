@@ -38,7 +38,12 @@ jobs:
           revision=0b7984a103dc923854d17fe67d159f81cccd288c
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/251" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$revision" HEAD
-          test "$(node --input-type=module -e 'import {revision} from "./stage.mjs"; console.log(revision)')" = "$revision"
+          previous=$revision
+          revision=34210d8ec2bf2761540fcd64e3339bd46f984f8a
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/253" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$previous" "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
           git diff --exit-code --quiet "$revision" HEAD -- src roam wrangler.jsonc package*.json ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts
           # Reproduce the pilot dependency tree in the disposable checkout.
           # Other services can independently upgrade the parent dependencies.
@@ -61,10 +66,10 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo '5e25255265631a63ad02d477e842b000356c62449d36886878776f247e53b876  .wrangler/dry/worker.js' | sha256sum --check -
+          echo 'e64a5c5ad53028022ceb20925b35d15734c638a3dca3e84ff82eb588cf5caaaa  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Operate only the dedicated private pilot
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RHIZO_PI_ADMIN: ${{ secrets.RHIZO_PI_ADMIN }}
           OPERATION: ${{ inputs.action }}
