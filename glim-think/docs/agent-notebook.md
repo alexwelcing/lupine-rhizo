@@ -261,6 +261,49 @@ Run `node --test --test-name-pattern='private pilot' test/agent-notebook.test.mj
 to repeat the exercise locally. The harness seeds local D1, uses the real
 workflow exports and restarts the runtime before each invocation.
 
+### One-time private release
+
+Use the manual private Pi release on main. Its agent operations serialize
+with both Pi and Glim releases. With the two approved Workers already
+staged, `audit-agents` checks their code, fixed bindings, private triggers
+and disabled routes. It cannot provision credentials. The supply of
+prepared versions must match the four approved deployment IDs.
+
+Cloudflare may omit service binding properties from all three inspection
+views. Report those fields as unreported. Reject any contradictory value.
+Private routing, exact destination, named export and the module byte digest
+are mandatory. Use the receiver to establish effective identity. The
+scout must pass a scoped list and two pinned lookups before proposing,
+and the critic must read the scout's handoff before writing. Missing runtime
+selectors or cross-role credentials fail these reads. Receiving Workers
+never infer a missing selector from the submitted command.
+
+`run-agents` first rehearses the pinned pair offline. An existing instance,
+different version or changed public lineage blocks execution. A single
+process generates three independent temporary capabilities. It sends
+each only to its intended Worker. Receivers get the corresponding verifier
+and exact synthetic scope. Versions are staged through the binding-only
+API and compared to the prior runtime and complete binding inventory
+before activation. There are no changes to hostname settings, Access,
+evidence, tracing, namespaces or checkpoints.
+
+The runner prepares fresh versions without those capabilities before
+starting the six phases. It closes the notebook and evidence receiver,
+proves denial for both callers, and retires both caller secrets. The
+private modules stay staged. The synthetic notebook persists under its
+existing team ID. A later run cannot reuse its occupied team or instance
+IDs. Use `receipts-agents` for an independent read of the closed
+configuration and eight execution receipts. It never starts a Workflow.
+
+On an incomplete phase the runner still attempts closure for every Worker.
+If interrupted or if closure cannot be verified, stop. Inspect active and
+latest versions first. Use the reviewed forward versions with the temporary
+bindings removed in notebook, evidence, then caller order. Require a
+separate pinned recovery if another upload or deployment intervened.
+Never force a deployment, restore a retired verifier or retry an uncertain
+invocation. The live run proves independent Workflow instances and a
+durable reread. Only the local acceptance deliberately restarts workerd.
+
 
 Deployment-selected binding properties are selectors. Both services also
 require proof of possession of a separate caller capability. Each is 32

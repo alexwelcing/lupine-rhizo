@@ -91,7 +91,8 @@ test("both callers are role-specific with exact props and no fallback to public 
   }
 });
 
-test("resuming a partial private upload rejects an extra file or a changed module", async () => {
+test("resuming a partial private upload rejects an extra file or a changed module", async t => {
+  t.mock.method(console, "log", () => {});
   const response = extra => {
     const form = new FormData();
     form.set("caller.js", new Blob(["wrong"]), "caller.js");
