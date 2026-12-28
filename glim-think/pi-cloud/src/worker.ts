@@ -24,6 +24,21 @@ export class PiChat extends DurableObject<Settings> {
     const entries = [...this.ctx.storage.kv.list<Entry>({ prefix: "turn:" + thread + ":" })].map(([, value]) => value);
     return { thread, current: this.thread(), entries, busy: this.busy };
   }
+  // Notes live only on the first turn. Page by chat number to include prior
+  // releases without a migration, index writes or an unbounded history scan.
+  notes(end = this.thread()) {
+    if (!Number.isSafeInteger(end) || end < 1 || end > this.thread()) return deny(400);
+    const start = Math.max(1, end - 11);
+    const items = [];
+    for (let thread = end; thread >= start; thread--) {
+      const first = this.ctx.storage.kv.get<Entry>("turn:" + thread + ":00");
+      if (first?.benchmark && first.answer && first.review) {
+        const { savedAt, note } = first.review;
+        items.push({ thread, savedAt, preview: Array.from(note).slice(0, 100).join("") });
+      }
+    }
+    return json({ start, end, items });
+  }
   fresh(thread: number) {
     if (this.busy || thread !== this.thread() || !this.history().entries.length) return deny(409);
     this.ctx.storage.kv.put("thread", thread + 1);
@@ -107,6 +122,7 @@ export default {
           return json({ chat: await chat.history(body.thread), roam: await box.status() });
         }
         case "/rhizo/ask": return await chat.ask(body.thread, body.id, body.text, body.benchmark === true);
+        case "/rhizo/notes": return await chat.notes(body.end);
         case "/rhizo/review": return await chat.review(body.thread, body.id, body.note);
         case "/rhizo/new": return await chat.fresh(body.thread);
         case "/rhizo/open": return await box.open(url.host, user.expires, body.recover === true);
