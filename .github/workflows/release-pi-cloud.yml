@@ -35,12 +35,12 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/244" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$revision" HEAD
           dependencies=$revision
-          revision=0b7984a103dc923854d17fe67d159f81cccd288c
-          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/251" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
-          git merge-base --is-ancestor "$revision" HEAD
-          previous=$revision
           revision=34210d8ec2bf2761540fcd64e3339bd46f984f8a
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/253" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          previous=$revision
+          revision=0d4ae0b5e2864dbc399ab11fd6c881bb0f117c98
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/255" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$previous" "$revision"
           git merge-base --is-ancestor "$revision" HEAD
           test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
@@ -66,7 +66,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo 'e64a5c5ad53028022ceb20925b35d15734c638a3dca3e84ff82eb588cf5caaaa  .wrangler/dry/worker.js' | sha256sum --check -
+          echo 'e0e7e0565f717aea7166ec5de8aafbe562c7d3f11313bb8e6ec9edee85d779c2  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
