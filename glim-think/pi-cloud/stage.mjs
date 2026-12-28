@@ -5,6 +5,9 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, client, path, target, worker } from "./account.mjs";
 
+export const previous = "274a33d2cbade002987ddca71ac86d997c419adb";
+export const revision = "0b7984a103dc923854d17fe67d159f81cccd288c";
+
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
   const current = await api(path + "/subdomain", {label:"Pilot route status"});
@@ -36,7 +39,7 @@ export function upload({account, token, containers}) {
       if (process.env[key]) env[key] = process.env[key];
     }
     const result = spawnSync(resolve("node_modules/.bin/wrangler"), ["deploy","--config",manifest,
-      "--var","PILOT_REVISION:274a33d2cbade002987ddca71ac86d997c419adb",
+      "--var","PILOT_REVISION:" + revision,
       "--var","PILOT_MODE:" + (containers ? "full" : "storage")], {
       encoding: "utf8", timeout: 540000, env, maxBuffer: 16 * 1024 * 1024,
     });
@@ -54,15 +57,15 @@ export function upload({account, token, containers}) {
   }
 }
 
-export function ours(settings) {
-  return settings?.bindings?.some(b => b.name === "PILOT_REVISION" && b.text === "274a33d2cbade002987ddca71ac86d997c419adb");
+export function ours(settings, expected = revision) {
+  return settings?.bindings?.some(b => b.name === "PILOT_REVISION" && b.text === expected);
 }
 
 export async function stage(api, deploy) {
   await target(api);
   const existing = await api(path + "/settings", {absent:true, label:"Pilot settings"});
   if (existing) {
-    check(ours(existing), "Occupied Worker name");
+    check(ours(existing) || ours(existing, previous), "Occupied Worker name");
     const before = await api(path + "/subdomain", {label:"Pilot route status"});
     check(before.enabled === false && before.previews_enabled === false, "Refusing a routed Worker");
     await offline(api);

@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 import { access, check, client, inventory, path, worker } from "./account.mjs";
 import { offline, ours, route } from "./stage.mjs";
 
-function complete(settings) {
-  return ours(settings) && settings.bindings.some(b => b.name === "PILOT_MODE" && b.text === "full") &&
+export function complete(settings, expected) {
+  return ours(settings, expected) && settings.bindings.some(b => b.name === "PILOT_MODE" && b.text === "full") &&
     ["PI","ROAM","AI"].every(key => settings.bindings.some(b => b.name === key));
 }
 
@@ -22,8 +22,7 @@ export async function challenges({host,team}, send = fetch) {
   return true;
 }
 
-export async function activate(api, { dest, existing, containers, selected }, verify = challenges) {
-  check(complete(existing) && containers, "Full pilot must be staged first");
+export async function checkContainer(api) {
   const namespaces = await api("/workers/durable_objects/namespaces?per_page=1000", {label:"Object namespaces"});
   const hosted = namespaces.filter(n => n.script === worker && n.class === "RoamBox" &&
     !n.preview && !n.dispatch_namespace);
@@ -36,6 +35,11 @@ export async function activate(api, { dest, existing, containers, selected }, ve
   check(container.configuration?.wrangler_ssh?.enabled === false &&
     !container.configuration.authorized_keys?.length && container.observability?.logs?.enabled === false &&
     !container.configuration.observability?.logs?.enabled, "Container isolation unconfirmed");
+}
+
+export async function activate(api, { dest, existing, containers, selected }, verify = challenges) {
+  check(complete(existing) && containers, "Full pilot must be staged first");
+  await checkContainer(api);
   const prior = await api(path + "/subdomain");
   check(prior.enabled === false && prior.previews_enabled === false, "Already routed");
   await offline(api);

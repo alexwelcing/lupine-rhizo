@@ -4,8 +4,8 @@ on:
     inputs:
       action:
         type: choice
-        description: Inspect, stage privately, or activate a verified Access-protected deployment
-        options: [inspect, stage, activate]
+        description: Inspect, stage privately, upgrade, or activate a verified Access-protected deployment
+        options: [inspect, stage, activate, upgrade]
         default: inspect
 permissions:
   contents: read
@@ -34,11 +34,16 @@ jobs:
           revision=274a33d2cbade002987ddca71ac86d997c419adb
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/244" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$revision" HEAD
+          dependencies=$revision
+          revision=0b7984a103dc923854d17fe67d159f81cccd288c
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/251" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          test "$(node --input-type=module -e 'import {revision} from "./stage.mjs"; console.log(revision)')" = "$revision"
           git diff --exit-code --quiet "$revision" HEAD -- src roam wrangler.jsonc package*.json ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts
           # Reproduce the pilot dependency tree in the disposable checkout.
           # Other services can independently upgrade the parent dependencies.
           for manifest in package.json package-lock.json; do
-            git show "$revision:glim-think/$manifest" > "../$manifest"
+            git show "$dependencies:glim-think/$manifest" > "../$manifest"
           done
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -56,7 +61,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo '374ded065ac394d5c2ab9755545153625eb2c44a865150de8602f7d186975678  .wrangler/dry/worker.js' | sha256sum --check -
+          echo '5e25255265631a63ad02d477e842b000356c62449d36886878776f247e53b876  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
@@ -68,5 +73,6 @@ jobs:
             inspect) node inspect.mjs ;;
             stage) node stage.mjs ;;
             activate) node activate.mjs ;;
+            upgrade) node upgrade.mjs ;;
             *) exit 1 ;;
           esac
