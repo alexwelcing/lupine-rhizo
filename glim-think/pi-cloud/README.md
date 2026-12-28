@@ -10,6 +10,10 @@ the primary model pinned. The two applications keep separate conversations.
 The hosted Pi interface is text chat. The terminal coding CLI remains a
 separate workstation client.
 
+An [optional Google Cloud route](google/README.md) is disabled by default.
+It adds a separate model in Roam only after a reviewed private release.
+The normal chat, critiques, evidence services and agent grants stay separate.
+
 ## Review a public benchmark
 
 In an empty chat at `/rhizo`, expand **Compare nickel elastic constants**.

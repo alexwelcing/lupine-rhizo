@@ -1,7 +1,8 @@
+import { controls, panel } from "../google/panel";
 import { benchmark } from "./benchmark";
 import { privateHeaders } from "./common";
 
-export function consolePage() {
+export function consolePage(google = false) {
   const nonce = crypto.randomUUID();
   return new Response(`<!doctype html>
 <html lang="en">
@@ -131,6 +132,7 @@ dd{margin:5px 0 16px}
 <p>Roam runs in a private container for up to 30 minutes. Opening it starts metered compute. Pi and Roam keep separate conversations.</p>
 <p>Return here to save and stop Roam. A clean stop saves its conversation databases. An unexpected stop loses changes since the last save. Files and uploads are temporary.</p>
 <p>Keep credentials and sensitive files out of this pilot.</p>
+${google ? panel : ""}
 </aside></div>
 </main>
 <script nonce="${nonce}">
@@ -390,6 +392,7 @@ el("open").onclick=()=>act("Starting Roam…",async()=>{
   location.assign(result.path);
 });
 el("save").onclick=()=>act("Saving Roam…",async()=>{state.roam=await rpc("save");});
+${google ? controls : ""}
 window.addEventListener("pageshow",()=>load());
 </script></body></html>`, {
     headers: { ...privateHeaders, "Content-Type": "text/html; charset=utf-8",

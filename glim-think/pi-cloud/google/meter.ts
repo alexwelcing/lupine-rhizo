@@ -108,7 +108,7 @@ export class GoogleMeter {
     if (state.fingerprint !== fingerprint) return deny();
     if (op.action === "status") {
       return json({ provider, model, mode, hold, stopped: state.stopped, expiresAt: policy.expiresAt,
-        budgetMicros: policy.budgetMicros, total: state.total, active: state.active.length,
+        budgetMicros: policy.budgetMicros, attempts: policy.attempts, total: state.total, active: state.active.length,
         agents: policy.agents.map(limit => ({ ...limit, used: state.agents.find(a => a.agent === limit.agent) ?? counters() })) });
     }
     if (op.action === "stop") {

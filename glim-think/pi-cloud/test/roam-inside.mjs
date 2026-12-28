@@ -10,6 +10,8 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const PRIMARY = "@cf/deepseek-ai/deepseek-v4.1-flash-1214";
+const google = process.argv[2] === "google";
+const selected = google ? "gemini-3.1-flash-lite" : PRIMARY;
 const PUBLIC_HOST = "roam.example";
 const base = "http://127.0.0.1:8788";
 let phase = "isolation", calls = 0, accepted = 0;
@@ -18,17 +20,22 @@ const check = condition => { if (!condition) throw Error(); };
 const mock = createServer(async (request, response) => {
   calls++;
   try {
-    check(calls <= 2 && request.method === "POST" && request.url === "/v1/chat/completions");
+    check(calls <= 2 && request.method === "POST" && request.url === (google ? "/google" : "") + "/v1/chat/completions");
     check(request.headers.host === "rhizo.internal" && request.headers.authorization === "Bearer binding-only");
     let body = "";
     for await (const chunk of request) body += chunk;
     const job = JSON.parse(body);
-    check(job.stream && job.model === PRIMARY && !job.tools?.length);
+    check(job.stream && job.model === selected && !job.tools?.length);
+    if (google) {
+      const content = job.messages.at(-1).content;
+      const text = typeof content === "string" ? content : content.map(p => p.text).join("");
+      check(text.includes("RHIZO-GOOGLE-V1 00000000-0000-4000-8000-000000000001\nReply RHIZOONLINE\nEND-RHIZO-GOOGLE"));
+    }
     const expected = calls === 1 ? "RHIZOONLINE" : "RESUMED";
     check(job.messages.at(-1).role === "user" && JSON.stringify(job.messages.at(-1)).includes(expected));
     if (calls === 2) check(job.messages.some(m => m.role === "assistant" && JSON.stringify(m).includes("RHIZOONLINE")));
     const event = (delta, finish_reason) => "data: " + JSON.stringify({
-      model: PRIMARY, object: "chat.completion.chunk", id: "fixture", created: 1,
+      model: selected, object: "chat.completion.chunk", id: "fixture", created: 1,
       choices: [{ index: 0, delta, finish_reason }],
     }) + "\n\n";
     accepted++;
@@ -180,8 +187,9 @@ try {
   mock.listen(80, "127.0.0.1");
   await once(mock, "listening");
   const checkpoint = await boot();
-  await boot(checkpoint);
-  if (process.argv[2] === "locked") console.log("Locked image passed startup, owner page, save and restore.");
+  if (!google) await boot(checkpoint);
+  if (google) console.log("Pi Roam selected the Google profile and sent one synthetic command over loopback.");
+  else if (process.argv[2] === "locked") console.log("Locked image passed startup, owner page, save and restore.");
   else console.log("Pi Roam passed owner sign-in, streamed turn and cold restore checks with one local model call per turn.");
 } catch {
   console.error("Roam container check failed during " + phase + " (requests " + calls + ", accepted " + accepted + ")");

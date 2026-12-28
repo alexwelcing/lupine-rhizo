@@ -5,6 +5,8 @@ import { followUp, prompt, proposal, uuid, type Critique, type Decision, type Fo
 import { turn } from "./harness";
 import { consolePage } from "./page";
 import { notebook, type Agent } from "./agentNotebook";
+import { configured, meterName } from "../google/provider";
+import { GoogleMeter, type readTurn } from "../google/meter";
 export { AgentNotebook } from "./agentNotebook";
 export { RoamBox, RoamInference } from "./roam";
 
@@ -21,6 +23,17 @@ type Entry = { id: string, text: string, answer?: string, benchmark?: true, revi
 
 export class PiChat extends DurableObject<Settings> {
   private busy = false;
+  private meter?: GoogleMeter;
+  private google() {
+    if (!this.ctx.id.equals(this.env.PI.idFromName(meterName))) throw Error();
+    return this.meter ??= new GoogleMeter(this.ctx.storage, this.env);
+  }
+  googleControl(input: unknown, generation?: string) {
+    return this.google().operate(input, generation);
+  }
+  googleTurn(generation: string, turn: NonNullable<ReturnType<typeof readTurn>>) {
+    return this.google().complete(generation, turn);
+  }
   private thread() { return this.ctx.storage.kv.get<number>("thread") ?? 1; }
   private decision(thread: number) {
     return this.ctx.storage.kv.get<Decision>("decision:" + thread);
@@ -172,7 +185,7 @@ export default {
       // inference and Roam closed in that case, after normal Access checks.
       if (!env.AI && !["/rhizo", "/rhizo/status", "/rhizo/new", "/rhizo/notes", "/rhizo/review",
         "/rhizo/propose", "/rhizo/append"].includes(url.pathname)) return deny(503);
-      if (url.pathname === "/rhizo") return request.method === "GET" ? consolePage() : deny(405);
+      if (url.pathname === "/rhizo") return request.method === "GET" ? consolePage(!!configured(env)) : deny(405);
       const box = env.ROAM.getByName(user.name);
       if (!api) {
         if (/^\/(?:_pi-roam|_p4)\/invite(?:\/|$)/.test(url.pathname)) return deny();
@@ -187,6 +200,11 @@ export default {
       if (!body || typeof body !== "object" || Array.isArray(body)) return deny(400);
       const chat = env.PI.getByName(user.name);
       switch (url.pathname) {
+        case "/rhizo/google": {
+          if (!configured(env)) return deny(404);
+          const generation = body.action === "approve" ? await box.googleSession() : undefined;
+          return await env.PI.getByName(meterName).googleControl(body, generation);
+        }
         case "/rhizo/status": {
           if (body.thread !== undefined && (!Number.isSafeInteger(body.thread) || body.thread < 1)) return deny(400);
           return json({ chat: await chat.history(body.thread), roam: await box.status() });

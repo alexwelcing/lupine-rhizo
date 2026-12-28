@@ -1,23 +1,35 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
-import { completion, deny, json, PRIMARY, privateHeaders, readBounded, reserve, type Settings } from "./common";
+import { completion, deny, json, PRIMARY, privateHeaders, readBounded, reserve, textCompletion, type Settings } from "./common";
+import { configured, endpoint, meterName, model } from "../google/provider";
+import { marker, readTurn } from "../google/meter";
 
-type Lease = { control: string, generation: string, until: number, phase: 'starting' | 'ready' | 'closing' };
+type Lease = { control: string, generation: string, until: number, phase: 'starting' | 'ready' | 'closing', google?: true };
 type Destination = { id: string, generation: string };
 const limit = 16 * 1024 * 1024;
 const idle = 40 * 60000;
 const asBytes = (buffer: ArrayBuffer) => new Uint8Array(buffer);
 
-// Internal loopback only. The container cannot select an object, model or URL.
+// Internal loopback only. Each path accepts exactly one pinned model.
 // Credentials, including Access JWTs, never cross into the Roam process.
 export class RoamInference extends WorkerEntrypoint<Settings, Destination> {
   async fetch(request: Request) {
-    if (request.method !== "POST" || request.url !== "http://rhizo.internal/v1/chat/completions" ||
+    const google = request.url === endpoint;
+    if (request.method !== "POST" || (!google && request.url !== "http://rhizo.internal/v1/chat/completions") ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json") return deny();
     try {
       const body = JSON.parse(await readBounded(request, 131072));
-      if (body?.model !== PRIMARY) return deny();
       const { id, generation } = this.ctx.props;
       const owner = this.env.ROAM.get(this.env.ROAM.idFromString(id));
+      if (google) {
+        const turn = readTurn(body);
+        if (!turn || configured(this.env)?.mode !== "enabled") return deny();
+        if (!await owner.charge(generation, true)) return deny(429);
+        const result = await this.env.PI.getByName(meterName).googleTurn(generation, turn);
+        if (!result.ok) return result;
+        return textCompletion(model, (await result.json<{content: string}>()).content, turn.stream);
+      }
+      // Do not silently send an approval pasted under the wrong model to Workers AI.
+      if (body?.model !== PRIMARY || JSON.stringify(body.messages ?? []).includes(marker)) return deny();
       if (!await owner.charge(generation)) return deny(429);
       return await completion(this.env, "roam", body);
     } catch { return deny(503); }
@@ -46,9 +58,13 @@ export class RoamBox extends DurableObject<Settings> {
     const props = { id: this.ctx.id.toString(), generation: lease.generation };
     return this.ctx.container!.interceptOutboundHttp("rhizo.internal", this.ctx.exports.RoamInference({ props }));
   }
-  charge(generation: string) {
+  googleSession() {
     const lease = this.current();
-    return !!lease && generation === lease.generation && reserve(this.ctx.storage);
+    return lease?.google ? lease.generation : undefined;
+  }
+  charge(generation: string, google = false) {
+    const lease = this.current();
+    return !!lease && (!google || !!lease.google) && generation === lease.generation && reserve(this.ctx.storage);
   }
 
   status() {
@@ -95,6 +111,7 @@ export class RoamBox extends DurableObject<Settings> {
       if (!lease) {
         const snapshot = this.checkpoint();
         lease = { phase: 'starting', control: crypto.randomUUID(), generation: crypto.randomUUID(),
+          ...(configured(this.env)?.mode === "enabled" ? { google: true } : {}),
           until: Math.min(expires, Date.now() + 30 * 60000) };
         await this.ctx.storage.setAlarm(lease.until);
         this.ctx.storage.kv.put("lease", lease);

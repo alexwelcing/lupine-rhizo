@@ -15,11 +15,15 @@ const options = [
   "--volume", resolve(import.meta.dirname, "roam-inside.mjs") + ":/test.mjs:ro",
 ];
 docker([...options, "rhizo-pi-roam:local", "node", "/test.mjs", "locked"]);
-docker(["build", "--network=none", "-t", "rhizo-pi-roam:fixture", "-"], `
-FROM rhizo-pi-roam:local
+for (const profile of ["primary", "google"]) {
+  const image = profile === "google" ? "rhizo-pi-roam:google" : "rhizo-pi-roam:local";
+  if (profile === "google") docker(["build", "-t", image, "--build-arg", "PI_GOOGLE_PROFILE=enabled", "roam"]);
+  docker(["build", "--network=none", "-t", "rhizo-pi-roam:fixture", "-"], `
+FROM ${image}
 USER root
 RUN node -e 'const p=require("/etc/pi/pi.json"); p.plugins.ownFolder=true; require("fs").writeFileSync("/etc/pi/pi.json", JSON.stringify(p))'
 USER node
 `);
-docker([...options, "--volume", resolve(import.meta.dirname, "../roam/test-plugin") + ":/app/test-plugin:ro",
-  "rhizo-pi-roam:fixture", "node", "/test.mjs"]);
+  docker([...options, "--volume", resolve(import.meta.dirname, "../roam/test-plugin") + ":/app/test-plugin:ro",
+    "rhizo-pi-roam:fixture", "node", "/test.mjs", profile]);
+}
