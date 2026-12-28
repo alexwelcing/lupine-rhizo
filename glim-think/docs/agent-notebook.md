@@ -215,6 +215,8 @@ Do not enable in an environment without that isolation.
    `RHIZO_AGENDA_EVIDENCE_SHA256` matching Pi's `AGENDA_EVIDENCE_GRANT`
    and a service binding with fixed `props: {scope:"agenda-review-v1"}`
    from Pi as `AGENDA_EVIDENCE`. Never reuse this grant for a caller.
+   Glim must also have an approved `RHIZO_AGENDA_EVIDENCE_POLICY` JSON
+   string. A missing or malformed policy denies evidence requests.
 2. In a separate reviewed release, pin the accepted Pi revision, prior
    active revision and bundle digest in the existing private release
    workflow and staging checks. Cover the new shared agenda, evidence,
@@ -229,6 +231,26 @@ Do not enable in an environment without that isolation.
    `AgentNotebook` named export with fixed `props: {team, agent}`.
    Smoke-test with synthetic material in isolation. Keep agent identities
    outside the operator session. No publication or paid inference is needed.
+
+### Restrict a pilot to reviewed versions
+
+Start with an empty, dedicated team. For an approved public activity use
+`{kind:"pinned", activityId, versions:[{id, sha256}, ...]}` encoded as JSON.
+Allow one to twelve distinct public version IDs in a single lineage. Use
+the [archive hashes](../../docs/public-research-activity.md) of normalized
+records. The receiving Glim Worker checks the lineage and hash itself.
+Supply the exact ID on discovery. Listing the feed, querying elastic records
+and requesting an unapproved version are denied. If a newer head falls
+outside the allowlist, freshness is unavailable until that version has
+been separately reviewed and authorized. Do not automatically extend pins.
+
+The wider `{"kind":"indexed"}` policy enables the existing reviewed
+activity and indexed elastic projections. It requires separate approval.
+Neither mode grants arbitrary queries or writes. A narrower policy
+controls future reads from Glim. It cannot redact team history already
+stored in Pi. Never reassign an existing team to a narrower audience.
+Remove the evidence verifier before reverting Glim to a version that
+predates this policy.
 
 For revocation remove the caller's policy entry and binding. Drain old
 instances and verify denial before reassigning work. Rotate with a fresh

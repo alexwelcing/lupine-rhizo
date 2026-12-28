@@ -5,13 +5,17 @@ import { agendaTaskId } from "../agenda";
 import { readBounded } from "../middleware/boundedBody";
 import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
 import type { Env } from "../types";
-import { getPublicResearchActivity, listPublicResearchActivity } from "./researchActivity";
+import { listPublicResearchActivity } from "./researchActivity";
+import { agendaAccess, scopedActivity } from "./agendaAccess";
 import { publicActivitySha256 } from "./researchActivityContracts";
 import { evidenceEndpoint, evidenceQuery, hasReviewGrant, record } from "./reviewSources";
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: WORKSPACE_PRIVATE_HEADERS });
 
-type EvidenceEnv = Pick<Env, "LEDGER"> & { RHIZO_AGENDA_EVIDENCE_SHA256?: string };
+type EvidenceEnv = Pick<Env, "LEDGER"> & {
+  RHIZO_AGENDA_EVIDENCE_SHA256?: string;
+  RHIZO_AGENDA_EVIDENCE_POLICY?: string;
+};
 
 // Only the named service binding can reach this entrypoint. Never route it
 // through the public handler, the broad internal token or a model tool.
@@ -23,11 +27,13 @@ export class AgendaEvidence extends WorkerEntrypoint<EvidenceEnv, { scope: strin
     try {
       const query = evidenceQuery.safeParse(JSON.parse(await readBounded(request, 512)));
       if (!query.success) return reply(null, 400);
+      const scope = agendaAccess(this.env.RHIZO_AGENDA_EVIDENCE_POLICY, query.data);
+      if (!scope) return reply(null, 403);
       const { kind } = query.data;
       if (query.data.kind === "head") {
         // Only look up the lineage of this exact reviewed record. A missing
         // source or invalid chain must never be reported as "current".
-        const pinned = await getPublicResearchActivity(this.env, query.data.id);
+        const pinned = await scopedActivity(this.env, scope, query.data.id);
         if (!pinned || await publicActivitySha256(JSON.stringify(pinned)) !== query.data.archiveSha256)
           return reply(null, 503);
         const heads = await this.env.LEDGER.prepare(`
@@ -35,7 +41,7 @@ export class AgendaEvidence extends WorkerEntrypoint<EvidenceEnv, { scope: strin
             AND NOT EXISTS (SELECT 1 FROM public_research_activity b WHERE b.supersedes_id = a.id)
           LIMIT 2`).bind(pinned.activityId).all<{ id: string }>();
         if (!heads.success || heads.results.length !== 1) return reply(null, 503);
-        const head = await getPublicResearchActivity(this.env, heads.results[0].id);
+        const head = await scopedActivity(this.env, scope, heads.results[0].id);
         if (!head || head.activityId !== pinned.activityId || head.evidenceKind !== pinned.evidenceKind ||
             (head.id !== pinned.id && head.reviewedAt <= pinned.reviewedAt)) return reply(null, 503);
         return reply({ kind: "activity", items: [head] });
@@ -43,7 +49,8 @@ export class AgendaEvidence extends WorkerEntrypoint<EvidenceEnv, { scope: strin
       if (query.data.kind === "activity") {
         const id = query.data.id;
         if (!id) return reply({ kind, items: (await listPublicResearchActivity(this.env, 6)).items });
-        const item = await getPublicResearchActivity(this.env, id);
+        const item = await scopedActivity(this.env, scope, id);
+        if (!item && scope.kind === "pinned") return reply(null, 503);
         return reply({ kind, items: item ? [item] : [] });
       }
       const { element, recordId } = query.data;

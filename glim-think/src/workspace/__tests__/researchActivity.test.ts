@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 // @ts-expect-error Test-only fixtures, excluded from Worker types.
 import { readFileSync } from "node:fs";
 import type { Env } from "../../types";
+import { agendaAccess, scopedActivity } from "../agendaAccess";
 import {
   decodePublicResearchActivity, isPublicSourceUrl, privateTermsFrom, PUBLIC_ACTIVITY_MAX_BYTES,
   publicActivitySha256, type PublicResearchActivity,
@@ -68,6 +69,34 @@ function harness() {
 }
 
 describe("reviewed public activity contract", () => {
+  it("requires a receiving policy and checks every pinned activity against its normalized hash", async () => {
+    const { env, queries } = harness();
+    const value = record();
+    await importPublicResearchActivity(env, value);
+    const { id, activityId } = value;
+    const sha256 = await publicActivitySha256(JSON.stringify(value));
+    const grant = { kind:"pinned", activityId, versions:[{ id, sha256 }] };
+    const raw = JSON.stringify(grant);
+    const query = { kind:"activity" as const, id };
+    for (const policy of [undefined, "", "{", "null", "{}",
+      JSON.stringify({ ...grant, kind:"indexed" }), JSON.stringify({ ...grant, versions:[] }),
+      JSON.stringify({ ...grant, versions:[...grant.versions,...grant.versions] })])
+      expect(agendaAccess(policy, query)).toBeUndefined();
+    expect(agendaAccess(raw, { kind:"activity" })).toBeUndefined();
+    expect(agendaAccess(raw, { kind:"elastic", element:"Ni" })).toBeUndefined();
+    expect(agendaAccess(raw, { kind:"head", id, archiveSha256:"0".repeat(64) })).toBeUndefined();
+    const scope = agendaAccess(raw, { kind:"head", id, archiveSha256:sha256 })!;
+    const before = queries.length;
+    expect(await scopedActivity(env, scope, "not-pinned")).toBeNull();
+    expect(queries.length).toBe(before);
+    expect(await scopedActivity(env, scope, id)).toEqual(value);
+    for (const wrong of [{ ...grant, activityId:"different" },
+      { ...grant, versions:[{ id, sha256:"0".repeat(64) }] }]) {
+      const other = agendaAccess(JSON.stringify(wrong), query)!;
+      expect(await scopedActivity(env, other, id)).toBeNull();
+    }
+  });
+
   it("shares a strict consumer contract without any private receipt fields", () => {
     const value = decodePublicResearchActivity(record());
     expect(Object.keys(value).sort()).toEqual([...recordContract.required].sort());
