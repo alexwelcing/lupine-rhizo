@@ -39,6 +39,7 @@ export async function target(api) {
   const settings = await api("/workers/scripts/glim-think-v1/settings", {label: "Workspace"});
   check(["ADMIN_EMAIL", "CF_ACCESS_TEAM_DOMAIN", "CF_ACCESS_AUD", "AI"].every(
     key => settings.bindings?.some(binding => binding.name === key)), "Missing workspace identity bindings");
+  check(!settings.bindings.some(b => b.name === "RHIZO_AGENDA_EVIDENCE_SHA256"), "Unexpected evidence grant");
   const challenge = await fetch("https://" + source + "/workspace/model-console", {
     redirect: "manual", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(15000),
   });
@@ -47,6 +48,19 @@ export async function target(api) {
   check(challenge.status === 302 && team && login.protocol === "https:" &&
     login.pathname === "/cdn-cgi/access/login/" + source, "Workspace challenge unavailable");
   return { source, host, team };
+}
+
+// Read-only inspection. Return only the public revision and coarse health.
+export async function workspaceHealth(api, dest, send = fetch) {
+  const settings = await api("/workers/scripts/glim-think-v1/settings", {label:"Workspace revision"});
+  const pin = settings.bindings?.find(b => b.name === "COMMIT_SHA" && b.type === "plain_text")?.text;
+  check(/^[a-f0-9]{40}$/.test(pin), "Missing workspace revision");
+  const response = await send("https://" + dest.source + "/health?check=" + Date.now(), {
+    redirect:"error", headers:{ Accept:"application/json" }, signal:AbortSignal.timeout(15000),
+  });
+  const data = response.ok && await response.json();
+  check(data.commit_sha === pin && ["ok","degraded"].includes(data.status), "Workspace read-back mismatch");
+  return { revision: pin, status: data.status };
 }
 
 async function details(api, app) {

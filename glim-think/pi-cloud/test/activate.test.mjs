@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import { activate, challenges } from "../activate.mjs";
-import { access, path, worker } from "../account.mjs";
+import { access, path, worker, workspaceHealth } from "../account.mjs";
 
 const dest = { source:"workspace.example", host:"pi.example", team:"example" };
 const login = "https://example.cloudflareaccess.com/cdn-cgi/access/login/pi.example";
@@ -22,7 +22,7 @@ test("all anonymous paths must redirect to this Access team and hostname", async
 function fixture({create = false, dropMfa = false, active = false} = {}) {
   const email = "operator@example.test";
   const existing = { bindings: [
-    {name:"PILOT_REVISION",text:"0d4ae0b5e2864dbc399ab11fd6c881bb0f117c98"},
+    {name:"PILOT_REVISION",text:revision},
     {name:"PILOT_MODE",text:"full"}, {name:"PI"}, {name:"ROAM"}, {name:"AI"},
   ] };
   const source = {
@@ -165,11 +165,13 @@ import { previous, revision } from "../stage.mjs";
 test("upgrade checks the live release before writes, then stages privately and verifies activation", async t => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.redirect("https://example.cloudflareaccess.com/cdn-cgi/access/login/glim-think-v1.fixture.workers.dev",302));
-  for (const scenario of ["missing permission", "unknown revision", "missing challenge", "bad upload", "success"]) {
+  for (const scenario of ["missing permission", "unknown revision", "missing challenge", "bad upload",
+    "AGENT_NOTEBOOK", "AGENDA_EVIDENCE_GRANT", "AGENDA_EVIDENCE", "success"]) {
     const {api, args, source, writes} = fixture({active:true});
     source.domain = "glim-think-v1.fixture.workers.dev";
     args.selected.app.domain = worker + ".fixture.workers.dev";
     const pin = args.existing.bindings[0];
+    if (scenario.startsWith("AG")) args.existing.bindings.push({name:scenario});
     pin.text = scenario === "unknown revision" ? "unknown" : previous;
     const pilot = async (url,opts) => {
       if (url === "/workers/subdomain") return {subdomain:"fixture"};
@@ -194,4 +196,17 @@ test("upgrade checks the live release before writes, then stages privately and v
       assert.deepEqual(writes, scenario === "bad upload" ? [false,"upload"] : []);
     }
   }
+});
+
+test("read-back matches the public health result against the deployed workspace pin without sending credentials", async () => {
+  const api = async () => ({ bindings: [{ name:"COMMIT_SHA", type:"plain_text", text:revision }] });
+  const send = async (url, options) => {
+    assert.match(url, /^https:\/\/workspace\.example\/health\?check=\d+$/);
+    assert.deepEqual(options.headers, { Accept:"application/json" });
+    assert.equal(options.redirect, "error");
+    return Response.json({ commit_sha:revision, status:"ok", extra:"omitted" });
+  };
+  assert.deepEqual(await workspaceHealth(api, dest, send), { revision, status:"ok" });
+  await assert.rejects(workspaceHealth(api, dest, async () => Response.json({commit_sha:previous, status:"ok"})),
+    /read-back mismatch/);
 });
