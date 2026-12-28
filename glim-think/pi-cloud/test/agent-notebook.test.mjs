@@ -279,6 +279,7 @@ test("revocation releases the stale claim before expiry and a replacement cannot
   await restart({ rotate: true });
   await post("former", delayed, 403);
   await post("former", { action: "read", work }, 403);
+  assert.deepEqual((await post("scout", { action:"related", match:{ mine:true } })).items, []);
   await post("scout", first, 409);
   await post("scout", delayed, 409);
   assert.ok(status.revoked && status.claimable && !status.expired);
@@ -436,6 +437,7 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   const corrected = { ...fixture, id: "fixture-162-v2", supersedes: fixture.id,
     reviewedAt: "2026-01-03T00:00:00.000Z", correctionReason: "Clarify projected evaluation counts." };
   await seedActivity(corrected);
+  const previousHead = (await post("critic", updates)).head;
   const latest = { ...corrected, id: "fixture-162-v3", supersedes: corrected.id,
     reviewedAt: "2026-01-04T00:00:00.000Z", correctionReason: "State the denominator and scope.",
     findings: ["The projection covers 29 analyzable paths. No DFT execution was timed."] };
@@ -447,6 +449,10 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   assert.ok(!recent.items.some(i => i.source.activity.id === latest.id));
   const alert = await post("scout", updates);
   assert.equal(alert.status, "superseded");
+  const outdated = write("revisit", previousHead.work, undefined,
+    { revisits: { work, version: result.version }, plan: proposal.plan });
+  assert.equal((await post("critic", outdated, 409)).error, "source_changed");
+  await post("scout", { action: "read", work: previousHead.work }, 404);
   assert.equal(alert.review, null);
   assert.deepEqual(alert.head.source.activity, latest);
   assert.equal(alert.head.source.archiveSha256, sha(JSON.stringify(latest)));
@@ -481,6 +487,136 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
     outcome: result.outcome, correction: latest.id, nextReview: alert.head.work, originalPreserved: true }));
 });
 
+// Exact public export records. In shallow or archive-only builds the two
+// pinned hashes remain mandatory. A full checkout also checks both Git blobs.
+async function panelRecords() {
+  const rows = JSON.parse(await readFile(new URL("./fixtures/common-error.json", import.meta.url), "utf8"));
+  const pins = [
+    ["98c5187da7e8a076174947f3a5ce7493ed926884", "213c8f1da5a965942d1c4c0374563409b16995a76a2fe5a4b15641121d13649f"],
+    ["a970109d9ce5f1603d0e7ef87fe9f9849c00bfee", "4f285911691c6ad5f20d5deb485cb7f565b853010611fdfe1b235cd84b41a292"],
+  ];
+  assert.equal(rows.length, pins.length);
+  const full = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { encoding:"utf8" }).stdout?.trim() === "false";
+  for (const [i, [rev, hash]] of pins.entries()) {
+    const blob = spawnSync("git", ["--no-lazy-fetch", "cat-file", "blob", rev + ":exports/research-activity/latest.json"],
+      { encoding:"utf8" });
+    assert.equal(sha(JSON.stringify(rows[i])), hash);
+    if (full || blob.status === 0) {
+      assert.equal(blob.status, 0);
+      assert.deepEqual(JSON.parse(blob.stdout).items.find(r => r.id === rows[i].id), rows[i]);
+    }
+  }
+  return rows;
+}
+
+test("an archived panel correction produces independent work and a resumable evidence graph", async t => {
+  const { post, inbox, seedActivity, restart, db } = await boot(t);
+  const [first, corrected] = await panelRecords();
+  await seedActivity(first);
+  const query = { kind: "activity", id: first.id };
+  const { work } = (await post("scout", { action: "discover", query })).items[0];
+  const initial = { kind: "activity", hypothesis: "The summary might imply every configuration passed.",
+    falsifier: "Find any configuration at or below one half.", cites: [0] };
+  await post("scout", write("propose", work, undefined, { query, plan: initial }));
+  const claim = write("claim", work, 1);
+  await post("scout", claim);
+  const dependent = (await post("scout", { action: "discover", query: source })).items[0].work;
+  await post("scout", write("propose", dependent, undefined, { query: source, plan, dependsOn: work }));
+  const related = match => ({ action: "related", match });
+  const lookup = match => post("critic", related(match));
+  assert.equal((await lookup({ work })).items[0].waiting, true);
+  const other = { kind: "activity", hypothesis: "Both panel means exceed one half, but some individual cases do not.",
+    falsifier: "Reject if either mean is at most one half or both panels have all cases above it.", cites: [0] };
+  const revisit = (target, version) => write("revisit", target, undefined, { revisits: { work, version }, plan: other });
+  await post("critic", revisit("f".repeat(64), 2), 409);
+  await seedActivity(corrected);
+  await restart();
+  const notice = (await inbox("critic")).notices.find(n => n.work === work);
+  assert.equal(notice.reason, "superseded");
+  assert.equal(notice.id, corrected.id);
+  const head = notice.replacement;
+  const old = revisit(head, notice.version);
+  await post("scout", write("progress", work, 2, { claimId: claim.requestId, text: "Private denominator check." }));
+  assert.equal((await post("critic", old, 409)).error, "stale_review");
+  const before = await post("critic", { action: "read", work });
+  const proposal = revisit(head, before.version);
+  await post("copy", proposal, 403);
+  await post("visitor", related({ work }), 403);
+  await post("critic", related({ work, evidence: first.id }), 400);
+  await post("critic", { ...proposal, revisits: { work: dependent, version: 1 } }, 400);
+  await post("critic", { ...proposal, dependsOn: work }, 400);
+  await post("critic", { ...proposal, plan: { ...other, cites: [1] } }, 400);
+  await post("critic", { ...proposal, work: "e".repeat(64) }, 409);
+  assert.equal((await lookup({ activityId: first.activityId })).items.length, 1);
+  const lost = () => post("critic", proposal, 503, { "X-Fixture-Lost":"1" });
+  assert.deepEqual(await Promise.all([lost(), lost()]), [{ lost: true }, { lost: true }]);
+  await restart({ offline: true });
+  assert.deepEqual(await post("critic", proposal), { work: head, version: 1, duplicate: true });
+  await post("critic", { ...proposal, plan: initial }, 409);
+  await post("scout", revisit(head, before.version), 503);
+  const graph = await lookup({ work });
+  assert.deepEqual(graph.items.map(row => row.work).sort(), [head, dependent].sort());
+  assert.equal(graph.items.find(row => row.dependsOn === work).waiting, true);
+  const follow = graph.items.find(row => row.revisits);
+  assert.deepEqual(follow, { work: head, version: 1, evidence: corrected.id, activityId: corrected.activityId,
+    kind: "activity", revisits: { work, version: 3 }, state: "proposed", waiting: false, claimable: true });
+  assert.doesNotMatch(JSON.stringify(graph), /Private|hypothesis|claimId|critic|scout|findings/);
+  assert.deepEqual((await lookup({ evidence: corrected.id })).items, [follow]);
+  assert.equal((await lookup({ activityId: first.activityId })).items.length, 2);
+  assert.equal((await lookup({ concept: "agenda/agenda:verification:ni:now" })).items[0].work, dependent);
+  assert.equal((await lookup({ concept: "records/fixture-1" })).items[0].evidence, "record:fixture-1");
+  await restart();
+  await post("scout", revisit(head, before.version), 409);
+  const resume = await post("scout", { action: "read", work: follow.work });
+  assert.equal(resume.events.length, 1);
+  assert.equal(resume.events[0].actor, "agent:critic");
+  assert.equal(resume.outcome, undefined);
+  assert.equal(resume.lease, undefined);
+  assert.deepEqual(resume.source.activity, corrected);
+  assert.equal(resume.source.archiveSha256, sha(JSON.stringify(corrected)));
+  assert.deepEqual(await post("critic", { action: "brief", work: head }), { publicActivity: corrected });
+  assert.deepEqual(resume.plan, other);
+  const second = write("claim", follow.work, resume.version);
+  await post("scout", second);
+  await restart();
+  const mine = related({ mine: true });
+  await post("critic", related({ mine: "scout" }), 400);
+  assert.deepEqual((await post("critic", mine)).items, []);
+  assert.deepEqual((await post("scout", mine)).items.map(item => item.work).sort(), [work, head].sort());
+  const notices = (await inbox("scout")).notices;
+  assert.deepEqual(notices.find(n => n.work === head),
+    { work: head, version: 2, evidence: corrected.id, reason: "resume" });
+  assert.equal(notices.find(n => n.work === work).reason, "superseded");
+  const recovered = await post("scout", { action:"read", work:head, after:follow.version });
+  assert.equal(recovered.lease.owner, "agent:scout");
+  assert.equal(recovered.lease.claimId, second.requestId);
+  const counts = [...resume.source.activity.findings[2].matchAll(/(\d+) of (\d+) (MatPES|OMat24)/g)];
+  assert.deepEqual(counts.map(([, , n, panel]) => [panel, Number(n)]), [["MatPES",400], ["OMat24",400]]);
+  assert.match(resume.source.activity.summary, /71\.00 percent .*MatPES and 76\.52 percent on OMat24/);
+  const below = counts.map(([, n, total]) => Number(total) - Number(n));
+  assert.deepEqual(below, [94, 71]);
+  const review = { finding: "Both panel means passed. At or below half on MatPES and OMat24 respectively: " +
+    below.join(" and ") + " cases. Archived descriptive result only.", cites: [0] };
+  const finish = write("finish", head, recovered.version, { claimId: recovered.lease.claimId, review });
+  await post("critic", finish, 409);
+  await post("scout", finish);
+  await restart({ revoke: true });
+  await post("scout", related({ work }), 403);
+  await post("scout", finish, 403);
+  const tail = await post("critic", { action: "read", work: head, after: follow.version });
+  assert.deepEqual(tail.events.map(e => e.action), ["claim","finish"]);
+  assert.deepEqual(tail.outcome, { kind: "agent_review", ...review });
+  assert.equal((await lookup({ work })).items.find(row => row.work === dependent).waiting, true);
+  const original = await post("critic", { action: "read", work });
+  assert.deepEqual(original.events, before.events);
+  assert.equal(original.outcome, undefined);
+  assert.equal(original.revoked, true);
+  assert.deepEqual((await (await db()).prepare("SELECT payload FROM public_research_activity ORDER BY id").all())
+    .results.map(row => JSON.parse(row.payload)), [first, corrected]);
+  t.diagnostic(JSON.stringify({ prior: first.id, priorVersion: follow.revisits.version, head: corrected.id,
+    proposal: follow.work, actions: [...resume.events, ...tail.events].map(e => [e.actor,e.action]), below }));
+});
+
 test("static grants only, no browser or token fallback, bounded private input", async t => {
   const { post, restart, operatorRpc } = await boot(t);
   const list = { action: "list" };
@@ -503,6 +639,8 @@ test("static grants only, no browser or token fallback, bounded private input", 
   await post("scout", discover, 503);
   await restart({ disabled: true });
   await post("scout", list, 403);
+  await post("scout", { action: "related", match: { work } }, 403);
+  await post("scout", { action: "revisit", work }, 403);
 });
 
 test("discovery requires indexed links, the board pages frozen versions even after their upstream changes", async t => {
@@ -524,6 +662,13 @@ test("discovery requires indexed links, the board pages frozen versions even aft
   const last = await post("critic", { action: "list", after: first.next });
   assert.equal(last.next, null);
   assert.deepEqual([...first.items, ...last.items].map(item => item.work), ids.sort());
+  const empty = await post("critic", { action:"related", match:{ work: ids[0] } });
+  assert.deepEqual(empty, { items: [], next: first.next });
+  const edges = { action:"related", match:{ evidence:"record:fixture-1" } };
+  const a = await post("critic", edges);
+  const b = await post("critic", { ...edges, after:a.next });
+  assert.deepEqual([...a.items,...b.items].map(row => row.work), ids);
+  assert.equal(b.next, null);
   const scanned = [];
   let after;
   for (let n = 0; n < 5; n++) {
@@ -560,6 +705,7 @@ test("a changed source requires rediscovery, concurrent retries commit once, exp
   assert.equal((await post("scout", first)).duplicate, true);
   const item = (await post("critic", { action: "list" })).items[0];
   assert.ok(item.expired && item.claimable);
+  assert.deepEqual((await post("scout", { action:"related", match:{ mine:true } })).items, []);
   assert.equal((await inbox("critic")).notices[0].reason, "reclaim");
   const claimId = first.requestId;
   await post("scout", write("finish", work, 2, { claimId }), 409);

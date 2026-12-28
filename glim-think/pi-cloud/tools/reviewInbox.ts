@@ -7,7 +7,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const item = z.object({
   work: digest, version: z.int().positive(), kind: z.enum(["elastic", "activity"]),
   evidence: z.string(), state: z.enum(["proposed", "claimed", "available", "blocked", "reviewed"]),
-  claimable: z.boolean(), dependsOn: digest.optional(),
+  claimable: z.boolean(), mine: z.boolean().optional(), dependsOn: digest.optional(),
 });
 const page = z.object({ items: z.array(item).max(12), next: digest.nullable() });
 const update = z.discriminatedUnion("status", [
@@ -21,7 +21,7 @@ type Alert = { reason: "unavailable"; affected: string } |
   { reason: "superseded"; affected: string; replacement: string; id: string;
     citable: boolean; existing: Item["state"] | null };
 type Notice = Pick<Item, "work" | "version" | "evidence"> & (Alert |
-  { reason: "handoff" | "blocked" | "reclaim" | "proposed" });
+  { reason: "handoff" | "blocked" | "reclaim" | "proposed" | "resume" });
 
 // Three candidates per pass. At most one list, three activity checks,
 // three prerequisite reads and three prerequisite checks. No recursive walk.
@@ -66,12 +66,13 @@ export async function reviewInbox(binding: Pick<Fetcher, "fetch">, capability: s
   for (const row of items.slice(0, 3)) {
     const { work, version, evidence } = row;
     let alert = await check(work);
-    if (!alert && row.claimable && row.dependsOn) {
+    if (!alert && (row.claimable || row.mine) && row.dependsOn) {
       alert = await check(row.dependsOn);
       // A review of the corrected version may intentionally cite its predecessor.
       if (alert?.reason === "superseded" && alert.replacement === work) alert = null;
     }
     if (alert) notices.push({ work, version, evidence, ...alert });
+    else if (row.mine) notices.push({ work, version, evidence, reason: "resume" });
     else if (row.claimable && row.state !== "reviewed") {
       const reason = row.state === "available" ? "handoff" : row.state === "claimed" ? "reclaim" : row.state;
       notices.push({ work, version, evidence, reason });
