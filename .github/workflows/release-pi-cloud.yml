@@ -1,25 +1,63 @@
 name: Private Pi Cloud release
 on:
   push:
-    branches: [codex/release-pi-private]
-    paths: ['.github/workflows/release-pi-cloud.yml', 'glim-think/pi-cloud/account.mjs']
+    branches: [release/pi-cloud-244]
   workflow_dispatch:
-permissions: {}
+    inputs:
+      action:
+        type: choice
+        description: Check account access or stage the approved pilot with all routes disabled
+        options: [inspect, stage]
+        default: inspect
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: private-pi-cloud
+  cancel-in-progress: false
 jobs:
-  preflight:
-    name: Check deployment access without changing resources
+  release:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: glim-think/pi-cloud
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Check identity and routing without modifying resources
-        working-directory: glim-think/pi-cloud
+          fetch-depth: 0
+      - name: Require merged pilot and unchanged deployment inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          revision=274a33d2cbade002987ddca71ac86d997c419adb
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/244" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          git diff --exit-code --quiet "$revision" HEAD -- src roam wrangler.jsonc package*.json ../package*.json ../src/middleware ../src/agents/piBinding.ts ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.15.1'
+      - name: Check the Worker, backup and container without cloud credentials
+        if: github.event_name == 'push' || inputs.action == 'stage'
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          npm ci --prefix .. --no-audit --ignore-scripts
+          npm ci --no-audit --ignore-scripts
+          npm run check
+          npm test
+          npm run test:storage
+          npm run test:roam
+          npm run build
+      - name: Check or stage only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RHIZO_PI_ADMIN: ${{ secrets.RHIZO_PI_ADMIN }}
-        run: node inspect.mjs
+          INSPECT: ${{ inputs.action == 'inspect' }}
+        run: |
+          if [ "$INSPECT" = "true" ]; then node inspect.mjs; else node stage.mjs; fi

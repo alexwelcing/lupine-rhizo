@@ -1,0 +1,91 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { check, client, path, target, worker } from "./account.mjs";
+
+export async function route(api, enabled) {
+  await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
+  const current = await api(path + "/subdomain", {label:"Pilot route status"});
+  check(current.enabled === enabled && current.previews_enabled === false, "Unexpected hostname state");
+}
+
+export async function offline(api) {
+  const [routes, domains] = await Promise.all([
+    api(path + "/routes", {label:"Worker routes"}),
+    api("/workers/domains/records?service=" + worker + "&environment=production", {label:"Custom domains"}),
+  ]);
+  check(routes.length === 0 && domains.length === 0, "Route conflict");
+}
+
+export function upload({account, token, containers}) {
+  const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
+  check(config.name === worker && config.workers_dev === false && config.preview_urls === false &&
+    !config.routes && !config.route && config.containers.length === 1 && config.containers[0].class_name === "RoamBox",
+    "Unexpected Worker target");
+  if (!containers) delete config.containers;
+  const temp = mkdtempSync(join(tmpdir(), "rhizo-release-"));
+  const manifest = ".pi-stage.json";
+  writeFileSync(manifest, JSON.stringify(config), { flag:"wx", mode:0o600 });
+  try {
+    const env = { HOME:temp, DOCKER_CONFIG:join(temp, ".docker"), PATH:process.env.PATH, CI:"true",
+      WRANGLER_SEND_METRICS:"false", WRANGLER_LOG_SANITIZE:"true", WRANGLER_HIDE_BANNER:"true",
+      CLOUDFLARE_ACCOUNT_ID:account, CLOUDFLARE_API_TOKEN:token };
+    for (const key of ["NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"]) {
+      if (process.env[key]) env[key] = process.env[key];
+    }
+    const result = spawnSync(resolve("node_modules/.bin/wrangler"), ["deploy","--config",manifest,
+      "--var","PILOT_REVISION:274a33d2cbade002987ddca71ac86d997c419adb",
+      "--var","PILOT_MODE:" + (containers ? "full" : "storage")], {
+      encoding: "utf8", timeout: 540000, env, maxBuffer: 16 * 1024 * 1024,
+    });
+    if (result.status) {
+      const output = result.stdout + result.stderr;
+      const codes = output.match(/\[code: \d+\]/g) ?? [];
+      const phase = ["upload", "migration", "registry", "container", "permission", "authentication", "build"]
+        .filter(word => output.toLowerCase().includes(word));
+      console.error("Wrangler declined deployment", ...phase, ...codes);
+    }
+    return result.status === 0;
+  } finally {
+    unlinkSync(manifest);
+    rmSync(temp, { recursive:true, force:true });
+  }
+}
+
+export function ours(settings) {
+  return settings?.bindings?.some(b => b.name === "PILOT_REVISION" && b.text === "274a33d2cbade002987ddca71ac86d997c419adb");
+}
+
+export async function stage(api, deploy) {
+  await target(api);
+  const existing = await api(path + "/settings", {absent:true, label:"Pilot settings"});
+  if (existing) {
+    check(ours(existing), "Occupied Worker name");
+    const before = await api(path + "/subdomain", {label:"Pilot route status"});
+    check(before.enabled === false && before.previews_enabled === false, "Refusing a routed Worker");
+    await offline(api);
+  }
+  const containers = await api("/containers/me", {label:"Containers"}).then(() => true, () => false);
+  console.log(containers ? "Staging Worker with container" : "Container permission unavailable. Staging Worker and storage only.");
+  if (existing && !containers) throw Error("Container access required to advance staged pilot");
+  let deployed = false;
+  try { deployed = await deploy(containers); }
+  finally {
+    const after = await api(path + "/settings", {absent:true, label:"Pilot inspection"});
+    check(ours(after), "No staged pilot");
+    await route(api, false);
+    await offline(api);
+    console.log("Confirmed workers.dev and previews disabled, no routes or custom domains");
+    check(["PI","ROAM","AI"].every(name => after.bindings.some(b => b.name === name)), "Incomplete bindings");
+  }
+  check(deployed, "Deployment incomplete");
+  console.log(containers ? "Worker and container staged privately" : "Worker and both Durable Objects staged privately");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
+  try { await stage(client(account, token), containers => upload({account, token, containers})); }
+  catch { console.error("Staging did not complete. Check safe status messages above."); process.exitCode = 1; }
+}

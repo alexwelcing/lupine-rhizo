@@ -1,7 +1,7 @@
 # Private Pi on Cloudflare
 
 This is a single-operator pilot. It ships with no domain, Workers.dev route,
-preview URL or deployment workflow. The existing Rhizo Worker and optional
+preview URL or automatic activation. The existing Rhizo Worker and optional
 workstation pairing stay independent.
 
 At `/rhizo`, a named Cloudflare Access operator can chat with Pi or open the
@@ -48,7 +48,7 @@ change opens separate storage. Requests that can change state require the
 same browser origin. The proxy sends an allowlist of headers to Roam and
 keeps Access assertions and cookies outside the container.
 
-The container runs as a non-root user. Its immutable device policy disables
+The image requests a non-root user. Cloudflare's Durable Object scheduling policy can grant root-equivalent capabilities inside the VM. Treat the whole VM as untrusted and enforce access, network isolation and inference limits outside it. The device policy disables
 third-party plugin sources and limits provider creation to the listed
 profile. Roam has owner controls and file access within the isolated
 container. Never give it host mounts, Worker secrets or service credentials.
@@ -107,3 +107,20 @@ and repeat the two-turn cold restore with synthetic text. Verify cost and
 checkpoint size before widening access. To withdraw the pilot, save and
 stop Roam and remove the dedicated route. Retain the private namespaces
 for recovery. Keep the production Rhizo release process separate.
+
+
+### Private staging
+
+The private release workflow checks the merged pilot revision and refuses
+changed deployable inputs. The release branch for PR 244 requests private
+staging. A manual run on main defaults to read-only inspection. The stage
+action does not enable a hostname. If the deployment identity cannot read
+the Containers API, the first stage provisions only the Worker and its two
+SQLite namespaces. The second stage requires a Containers-enabled token.
+No requests can reach the pilot through a public route during this step.
+
+The workflow can use a dedicated `RHIZO_PI_CLOUDFLARE_TOKEN` repository
+secret. Keep it limited to the pilot account. The existing workspace token
+is otherwise used. Never log Wrangler's raw output or the access application
+inventory. A successful stage still requires private Access setup, separate
+activation and live checks.
