@@ -42,9 +42,19 @@ jobs:
           revision=0d4ae0b5e2864dbc399ab11fd6c881bb0f117c98
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/255" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$previous" "$revision"
+          previous=$revision
+          revision=60bd9f7ced17e676d818d6e7f4e075f30a0891ba
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/257" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$previous" "$revision"
           git merge-base --is-ancestor "$revision" HEAD
           test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
-          git diff --exit-code --quiet "$revision" HEAD -- src roam wrangler.jsonc package*.json ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts
+          # This release adds no binding, namespace migration or checkpoint change.
+          git diff --exit-code --quiet "$previous" "$revision" -- roam src/roam.ts wrangler.jsonc package*.json
+          git diff --exit-code --quiet "$revision" HEAD -- src roam wrangler.jsonc package*.json \
+            ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts \
+            ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts \
+            ../src/agenda.ts ../src/research/evidenceIds.ts ../src/research/recordValidation.ts \
+            ../src/workspace/reviewSources.ts ../src/workspace/researchActivityContracts.ts
           # Reproduce the pilot dependency tree in the disposable checkout.
           # Other services can independently upgrade the parent dependencies.
           for manifest in package.json package-lock.json; do
@@ -66,7 +76,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo 'e0e7e0565f717aea7166ec5de8aafbe562c7d3f11313bb8e6ec9edee85d779c2  .wrangler/dry/worker.js' | sha256sum --check -
+          echo '5e0eb87ad2ac48a1ef86be83e688ee33d7f94aa1144398b076d0ee9e4fc26620  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}

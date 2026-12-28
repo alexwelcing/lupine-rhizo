@@ -1,4 +1,4 @@
-import { access, check, client, path, target } from "./account.mjs";
+import { access, check, client, path, target, workspaceHealth } from "./account.mjs";
 import { challenges, checkContainer, complete } from "./activate.mjs";
 import { offline, ours, previous, revision } from "./stage.mjs";
 try {
@@ -26,6 +26,9 @@ try {
   if (pinned && complete(settings, pinned)) {
     await checkContainer(api);
     console.log("Verified container isolation");
+    const workspace = await workspaceHealth(api, dest);
+    console.log("Workspace revision verified", workspace.revision, "health", workspace.status);
+    console.log("Agent notebook and evidence grants absent");
   }
 } catch (error) {
   console.error(["No visible Access applications", "Access application or operator policy requires review"].includes(error.message) ? error.message : "Preflight incomplete");

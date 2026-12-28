@@ -5,8 +5,8 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, client, path, target, worker } from "./account.mjs";
 
-export const previous = "34210d8ec2bf2761540fcd64e3339bd46f984f8a";
-export const revision = "0d4ae0b5e2864dbc399ab11fd6c881bb0f117c98";
+export const previous = "0d4ae0b5e2864dbc399ab11fd6c881bb0f117c98";
+export const revision = "60bd9f7ced17e676d818d6e7f4e075f30a0891ba";
 
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
@@ -24,6 +24,7 @@ export async function offline(api) {
 
 export function upload({account, token, containers}) {
   const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
+  check(!config.services?.length && !config.vars, "Unexpected pilot service or settings");
   check(config.name === worker && config.workers_dev === false && config.preview_urls === false &&
     !config.routes && !config.route && config.containers.length === 1 && config.containers[0].class_name === "RoamBox",
     "Unexpected Worker target");
@@ -58,7 +59,9 @@ export function upload({account, token, containers}) {
 }
 
 export function ours(settings, expected = revision) {
-  return settings?.bindings?.some(b => b.name === "PILOT_REVISION" && b.text === expected);
+  const bindings = settings?.bindings;
+  return bindings?.some(b => b.name === "PILOT_REVISION" && b.text === expected) &&
+    !bindings.some(b => ["AGENT_NOTEBOOK", "AGENDA_EVIDENCE", "AGENDA_EVIDENCE_GRANT"].includes(b.name));
 }
 
 export async function stage(api, deploy) {
