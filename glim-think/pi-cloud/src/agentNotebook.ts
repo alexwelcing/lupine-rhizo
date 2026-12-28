@@ -49,7 +49,8 @@ const match = z.union([
 const reference = z.strictObject({ work: digest, version: z.int().positive() });
 const write = { requestId: z.uuidv4(), work: digest };
 const update = { ...write, version: z.int().positive() };
-const owned = { ...update, claimId: z.uuidv4() };
+const correction = { archiveSha256: digest.optional() };
+const owned = { ...update, ...correction, claimId: z.uuidv4() };
 const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("discover"), query: sourceQuery }),
   z.strictObject({ action: z.literal("list"), after: digest.optional() }),
@@ -58,12 +59,14 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("brief"), work: digest }),
   z.strictObject({ action: z.literal("updates"), work: digest }),
   z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
-  z.strictObject({ action: z.literal("revisit"), ...write, revisits: reference, plan: activityPlan }),
-  z.strictObject({ action: z.literal("claim"), ...update }),
+  z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
+  z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
   z.strictObject({ action: z.literal("message"), ...update, text, cites: citations.optional() }),
   z.strictObject({ action: z.enum(["progress", "handoff", "block"]), ...owned, text, cites: citations.optional() }),
   z.strictObject({ action: z.literal("finish"), ...owned,
     review: z.strictObject({ finding: text, cites: citations }).optional() }),
+  z.strictObject({ action: z.literal("disagree"), ...update, archiveSha256: digest,
+    finishVersion: z.int().positive(), finding: text, cites: citations }),
 ]);
 export type Command = z.infer<typeof commands>;
 type Mutation = Extract<Command, { requestId: string }>;
@@ -97,6 +100,7 @@ type Review = Snapshot & {
   revisits?: z.infer<typeof reference>;
   version: number;
   state: "proposed" | "claimed" | "blocked" | "available" | "reviewed";
+  dispute?: { finishVersion: number; count: number };
   lease?: { owner: string; claimId: string; until: number; authority?: string };
   outcome?: { kind: "agent_review"; finding: string; cites: number[] } |
     { kind: "record_arithmetic"; absoluteErrorGPa: number; withinProposedLimit: boolean };
@@ -117,10 +121,12 @@ function validLease(row: Review, access: Access) {
 function summary(storage: DurableObjectStorage, review: Review, now: number, access: Access) {
   const { work, version, source, dependsOn, proposedBy, state } = review;
   const lease = validLease(review, access);
-  const waiting = !!dependsOn && storage.kv.get<Review>(reviewKey(dependsOn))?.state !== "reviewed";
+  const prerequisite = dependsOn && storage.kv.get<Review>(reviewKey(dependsOn));
+  const waiting = !!dependsOn && (!prerequisite || prerequisite.state !== "reviewed" || !!prerequisite.dispute);
   const expired = !!lease && lease.until <= now;
   return {
-    work, version, proposedBy, state, dependsOn, waiting, owner: lease?.owner, revoked: !!review.lease && !lease,
+    work, version, proposedBy, state, dependsOn, waiting, dispute: review.dispute,
+    owner: lease?.owner, revoked: !!review.lease && !lease,
     mine: !!lease && !expired && lease.owner === access.actor,
     until: lease?.until, expired, claimable: !waiting && state !== "reviewed" && (!lease || expired),
     subject: source.kind === "elastic" ? [source.element, source.property, source.potential].join(" ") : source.activity.title,
@@ -155,7 +161,8 @@ function related(storage: DurableObjectStorage, row: Review, query: z.infer<type
   if ("mine" in query && !mine) return [];
   const links = source.kind === "elastic" ? { concept: source.concept, agendaConcept: source.agendaConcept } :
     { activityId: source.activity.activityId };
-  return [{ work, version, evidence, kind: source.kind, state, dependsOn, revisits, waiting, claimable, ...links }];
+  return [{ work, version, evidence, kind: source.kind, state, dependsOn, revisits, waiting, claimable,
+    dispute: row.dispute, ...links }];
 }
 
 function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "list" | "related" | "read" | "brief" }>, access: Access) {
@@ -185,7 +192,22 @@ function cited(row: Snapshot, indices: number[]) {
   return source.kind === "activity" && indices.every(index => index < source.activity.sources.length);
 }
 
-function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" }>, access: Access, now: number) {
+// Read the original finish event inside the write transaction, including for
+// older reviews. A counter-review neither takes a lease nor replaces a finding.
+function disagree(storage: DurableObjectStorage, row: Review,
+    cmd: Extract<Mutation, { action: "disagree" }>, actor: string) {
+  if (row.version !== cmd.version || row.state !== "reviewed" || row.outcome?.kind !== "agent_review" ||
+      cmd.finishVersion !== (row.dispute?.finishVersion ?? row.version)) return conflict("stale_review");
+  if (!cited(row, cmd.cites)) return deny(400);
+  const original = storage.kv.get<{ action: string; actor: string }>(eventKey(row.work, cmd.finishVersion));
+  if (original?.action !== "finish" || !original.actor || original.actor === actor) return conflict("independent_review_required");
+  const marker = "disagreement:" + row.work + ":" + actor;
+  if (storage.kv.get(marker)) return conflict("already_disagreed");
+  row.dispute = { finishVersion: cmd.finishVersion, count: (row.dispute?.count ?? 0) + 1 };
+  storage.kv.put(marker, row.version + 1);
+}
+
+function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" | "disagree" }>, access: Access, now: number) {
   if (row.version !== cmd.version || row.state === "reviewed") return conflict("stale_or_closed");
   if ("cites" in cmd && cmd.cites && !cited(row, cmd.cites)) return deny(400);
   if (cmd.action === "message") return;
@@ -273,6 +295,13 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const head = await activityHead(env, old.source);
     if (head.work === cmd.work && head.work !== old.work && head.source.activity.supersedes &&
         head.source.activity.reviewedAt > old.source.activity.reviewedAt) snapshot = head;
+  } else if (cmd.action === "claim" || cmd.action === "finish" || cmd.action === "disagree") {
+    // Claims and decisions about a correction require a fresh ledger read.
+    // Keep handing off or blocking stale work possible, and replay receipts
+    // before this check even if the source is now superseded or offline.
+    const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
+    if (source?.kind === "activity" && source.activity.supersedes &&
+        (await activityHead(env, source)).work !== cmd.work) return conflict("source_changed");
   }
   // Re-read after every await. Ownership, revision, dependencies, expiry and
   // duplicate detection guard the same transaction as the immutable event.
@@ -282,6 +311,11 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const key = reviewKey(cmd.work);
     let row = storage.kv.get<Review>(key);
     const now = Date.now();
+    if ("archiveSha256" in cmd && cmd.archiveSha256) {
+      const source = cmd.action === "revisit" ? snapshot?.source : row?.source;
+      if (source?.kind !== "activity" || !source.activity.supersedes || source.archiveSha256 !== cmd.archiveSha256)
+        return conflict("source_changed");
+    }
     if (cmd.action === "propose" || cmd.action === "revisit") {
       if (row) return conflict("review_exists");
       if (!snapshot) return conflict("source_changed");
@@ -300,13 +334,14 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
       }
     } else {
       if (!row) return deny(404);
-      if (cmd.action === "claim" && summary(storage, row, now, access).waiting) return conflict("waiting_for_review");
-      const failure = transition(row, cmd, access, now);
+      if ((cmd.action === "claim" || cmd.action === "finish") && summary(storage, row, now, access).waiting)
+        return conflict("waiting_for_review");
+      const failure = cmd.action === "disagree" ? disagree(storage, row, cmd, actor) : transition(row, cmd, access, now);
       if (failure) return failure;
     }
     const version = ++row.version;
     storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
-      outcome: row.outcome });
+      outcome: cmd.action === "finish" ? row.outcome : undefined });
     storage.kv.put(key, row);
     storage.kv.put(receiptKey, { work: cmd.work, version, fingerprint });
     return json({ work: cmd.work, version, duplicate: false });

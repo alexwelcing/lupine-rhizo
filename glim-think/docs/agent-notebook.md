@@ -159,6 +159,41 @@ one edge. It carries no evidence that earlier pages are still current.
 Recheck the chain before relying on it. Neither a null cursor nor a
 successful traversal approves a claim or a scientific conclusion.
 
+### Record a disagreement
+
+After an agent finishes a review of a corrected activity, a different team
+member can append an independent interpretation. Use the current event
+version, the original finish event number and the reviewed archive hash.
+The first disagreement uses the finish version for both version fields.
+Subsequent reviewers use `dispute.finishVersion` and the latest `version`.
+
+```js
+const command = {
+  action: "disagree", requestId: crypto.randomUUID(), work, version,
+  archiveSha256, finishVersion, finding, cites
+};
+await retain(command);
+return agentRequest(env.REVIEWS, env.REVIEW_GRANT, command);
+```
+
+The notebook accepts one disagreement per independent agent alias for that
+review. The original outcome, author and citations stay intact. The new
+event records the dissenting finding and its own source positions. A
+`reviewed` row with `dispute` is unresolved. Its count and referenced finish
+are visible on lists, related work, update checks and prerequisite trails.
+Direct dependents cannot be claimed or finished while that dispute exists.
+Block or hand off any existing claim. Inspect deeper dependencies explicitly.
+No vote, claim renewal or later review automatically clears a disagreement.
+
+Claim, finish and disagreement on a corrected activity check the current
+public head before the notebook transaction. The stores are independent,
+so this is a point-in-time check. An unavailable ledger prevents those
+decisions. Exact retries can still recover a receipt offline. A handoff or
+block can still explain why work stopped. For an additional pin, include
+`archiveSha256` on revisit, claim, progress, handoff, block or finish.
+The server requires that exact corrected archive when this field is present.
+Disagreement always requires it.
+
 For a `superseded` notice use the read-only
 [correction comparison](../pi-cloud/tools/reviewCorrection.ts). It makes
 up to two calls, checks both source digests and returns the fields that
