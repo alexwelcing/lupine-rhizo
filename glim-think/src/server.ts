@@ -67,6 +67,7 @@ import { createLabBroadcast, FLEET_ELEMENTS, runDailyVignette, scheduled as sche
 import { respondToCritique } from "./critiques/dispatcher";
 import { openApiSpec } from "./openapi";
 import { getRecentEvals, getEvalSummary, getAgentQualityTrend } from "./evals/store";
+import { weeklyResponse } from "./evals/weekly";
 import { searchLiterature, isLiteratureSource, rowToPaper } from "./literature";
 import { enqueueTask, consumeBatch, type ResearchTask } from "./research/queue";
 import {
@@ -222,10 +223,12 @@ const baseHandler = {
         const allowed = [env.ADMIN_EMAIL ?? ""].filter(Boolean);
         const denial = await checkAccess(request, env, allowed);
         if (denial) {
-          if (url.pathname === "/ops/agent-trace-check") denial.headers.set("Cache-Control", "no-store");
+          if (url.pathname === "/ops/agent-trace-check" || url.pathname === "/admin/evals/weekly")
+            denial.headers.set("Cache-Control", "no-store");
           return denial;
         }
       }
+      if (url.pathname === "/admin/evals/weekly") return weeklyResponse(request, env);
       // Reject input before generic body parsing. Only the internal service may emit a probe.
       if (url.pathname === "/ops/agent-trace-check") return checkAgentTraces(request, env);
 
