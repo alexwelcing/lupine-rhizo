@@ -7,6 +7,9 @@ export { PRIMARY, readBounded };
 
 export interface Settings extends Pick<Env, "AI" | "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "ADMIN_EMAIL"> {
   PI_CLOUD_ORIGIN?: string;
+  AGENT_NOTEBOOK?: string;
+  AGENDA_EVIDENCE?: Fetcher;
+  AGENDA_EVIDENCE_GRANT?: string;
   PI: DurableObjectNamespace<import("./worker").PiChat>;
   ROAM: DurableObjectNamespace<import("./roam").RoamBox>;
 }

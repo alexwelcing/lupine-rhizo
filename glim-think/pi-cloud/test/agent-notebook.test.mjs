@@ -1,0 +1,521 @@
+// Three real service bindings, local D1 and Pi's SQLite DO. No Access session,
+// model, container, clock service or external HTTP. Only the callers are fixtures.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
+import { DatabaseSync } from "node:sqlite";
+
+const sha = data => createHash("sha256").update(data).digest("hex");
+const url = "https://rhizo.internal/notebook";
+const headers = { "Content-Type": "application/json" };
+const source = { kind: "elastic", element: "Ni", recordId: "fixture-1" };
+const plan = { kind: "elastic", maxErrorGPa: 2 };
+const write = (action, work, version, fields = {}) => ({ action, work, version, requestId: randomUUID(), ...fields });
+
+// Only the test worker can seed synthetic records. Glim's production named
+// entrypoint is read-only, and all queries use the same D1 database.
+const seed = `
+  import { ensureAgendaSchema } from "../../src/agenda";
+  import { syncKnowledgeLibraryFromLedger } from "../../src/knowledge/library";
+  import { importPublicResearchActivity } from "../../src/workspace/researchActivity";
+  export default { async fetch(request, env) {
+    if (request.method === "POST") {
+      await importPublicResearchActivity(env, await request.json());
+    } else {
+      await ensureAgendaSchema(env);
+      await env.LEDGER.prepare("INSERT INTO intelligence_tasks(task_id, title, domain, specialty, horizon, payload) VALUES('agenda:verification:ni:now','Fixture','verification','verification','now','{}')").run();
+      await syncKnowledgeLibraryFromLedger(env);
+    }
+    return new Response("ok");
+  }};
+`;
+
+async function bundle(contents) {
+  const result = await build({ stdin: { contents, resolveDir: join(import.meta.dirname, "../src") },
+    platform: "browser", conditions: ["workerd","worker"], format: "esm", target: "esnext",
+    bundle: true, write: false, external: ["cloudflare:*","node:*"] });
+  return result.outputFiles[0].text;
+}
+
+// After both dry runs, NOTEBOOK_BUNDLES=1 also checks the actual named
+// exports, bundled dependencies and compatibility settings on both sides.
+const packaged = process.env.NOTEBOOK_BUNDLES === "1";
+const [pi, glim, seeder, client] = await Promise.all([
+    packaged ? readFile(join(import.meta.dirname, "../.wrangler/dry/worker.js"), "utf8") :
+      bundle('export * from "./worker"; export { default } from "./worker";'),
+    packaged ? readFile(join(import.meta.dirname, "../../.wrangler/ci-build/server.js"), "utf8") :
+      bundle('export { AgendaEvidence } from "../../src/workspace/agendaEvidence";'),
+    bundle(seed),
+    bundle(`import { agentRequest } from "./agentClient";
+      export default { async fetch(request, env) {
+        if (request.headers.has("X-Fixture-Lost")) {
+          const response = await agentRequest(env.NOTEBOOK, env.GRANT, await request.json());
+          if (!response.ok) return response;
+          return Response.json({ lost: true }, { status: 503, headers: { "cache-control": "no-store" } });
+        }
+        if (!request.headers.has("X-Fixture-Raw")) return agentRequest(env.NOTEBOOK, env.GRANT, await request.json());
+        // Exercise the server's own guards independently of the client.
+        const outbound = new Request(request);
+        if (!outbound.headers.has("Authorization")) outbound.headers.set("Authorization", "Bearer " + env.GRANT);
+        if (request.headers.has("X-Fixture-Origin")) outbound.headers.set("Origin", "https://fixture.invalid");
+        return env.NOTEBOOK.fetch(outbound);
+      }}`),
+]);
+
+// Test-only wrapper. Throw inside the real SQLite transaction after all three
+// writes are visible, before commit. An unrelated 503 cannot satisfy the test.
+const interrupt = `
+  const perform = PiChat.prototype.agentWork;
+  PiChat.prototype.agentWork = async function (...args) {
+    const db = this.ctx.storage, transact = db.transactionSync.bind(db);
+    const failure = new Error("synthetic failure");
+    db.transactionSync = callback => transact(() => {
+      const response = callback();
+      if (response.ok && [...db.kv.list({prefix:"receipt:"})].length === 3 &&
+          [...db.kv.list({prefix:"review:"})][0]?.[1].state === "reviewed" &&
+          [...db.kv.list({prefix:"event:"})].at(-1)?.[1].action === "finish") throw failure;
+      return response;
+    });
+    try { return await perform.apply(this, args); }
+    catch (error) {
+      if (error !== failure) throw error;
+      return Response.json({ interrupted: true }, { status:503, headers: { "cache-control":"no-store" } });
+    } finally { db.transactionSync = transact; }
+  };
+`;
+
+async function boot(t) {
+  const resourcePersistencePath = await mkdtemp(join(tmpdir(), "agent-review-"));
+  const outbound = [];
+  const base = { modules: true, compatibilityDate: "2026-12-01", outboundService(req) {
+    outbound.push(new URL(req.url).origin);
+    return new Response(null, { status: 403 });
+  } };
+  const fixture = () => randomBytes(32).toString("hex");
+  const scout = fixture(), critic = fixture(), replacement = fixture(), evidence = fixture(), visitor = fixture();
+  const caller = (agent, capability, team = "fixture") => ({
+    ...base, name: agent, script: client, bindings: { GRANT: capability },
+    serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
+  });
+  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false,
+      fault = false, duplicate = false, scope = "agenda-review-v1" } = {}) {
+    const script = (elapsed ? "const realNow = Date.now; Date.now = () => realNow() + " + elapsed + ";\n" : "") +
+      pi + (fault ? interrupt : "");
+    const active = rotate ? replacement : scout;
+    const agents = [{ agent: "critic", sha256: sha(critic) }, { agent: "visitor", sha256: sha(visitor) }];
+    if (!revoke) agents.push({ agent: "scout", sha256: sha(duplicate ? critic : active) });
+    return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
+      caller("scout", active), caller("critic", critic), caller("unknown", critic), caller("visitor", visitor, "other"),
+      { ...caller("scout", critic), name: "copy" }, { ...caller("scout", scout), name: "former" },
+      { ...base, name: "ledger-copy", bindings: { GRANT: critic }, script: `export default { fetch(request, env) {
+        return env.READ.fetch("https://rhizo.internal/agenda/evidence", {method:"POST",
+          headers:{"Content-Type":"application/json", Authorization:"Bearer " + env.GRANT},body:request.body});
+      }}`, serviceBindings: { READ: { name:"glim", entrypoint:"AgendaEvidence", props:{scope:"agenda-review-v1"} } } },
+      { ...base, name: "pilot", script, durableObjects: { PI: { className: "PiChat", useSQLite: true } },
+        bindings: disabled ? {} : { AGENT_NOTEBOOK: JSON.stringify({ team: "fixture", agents }), AGENDA_EVIDENCE_GRANT: evidence },
+        serviceBindings: { AGENDA_EVIDENCE: { name: "glim", entrypoint: "AgendaEvidence", props: { scope } } } },
+      { ...base, name: "seeder", script: seeder, d1Databases: { LEDGER: "fixture-ledger" } },
+      { ...base, name: "glim", script: glim, d1Databases: { LEDGER: "fixture-ledger" },
+        compatibilityDate: "2026-04-25", compatibilityFlags: ["nodejs_compat"],
+        bindings: offline ? {} : { RHIZO_AGENDA_EVIDENCE_SHA256: sha(evidence) } },
+    ] }));
+  }
+  let runtime = start();
+  t.after(async () => {
+    await runtime.dispose();
+    await rm(resourcePersistencePath, { recursive: true, force: true });
+    assert.deepEqual(outbound, []);
+  });
+  const db = () => runtime.getD1Database("LEDGER", "glim");
+  const ledger = await db();
+  // Ask SQLite to split the checked-in DDL, including multi-statement triggers.
+  const schema = new DatabaseSync(":memory:");
+  for (const file of ["schema.bootstrap.sql", "migrations/0021_public_research_activity.sql"]) {
+    const sql = await readFile(join(import.meta.dirname, "../..", file), "utf8");
+    schema.exec(sql);
+  }
+  const statements = schema.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all();
+  schema.close();
+  await ledger.batch(statements.map(s => ledger.prepare(s.sql)));
+  await ledger.prepare(`INSERT INTO records
+    (record_id,element,potential_id,property,reference,predicted,unit,provenance,timestamp)
+    VALUES ('fixture-1','Ni','1986--Foiles-S-M--Ni--LAMMPS--ipr1','C44',124.7,127.636559617416,'GPa','{"private":"DO-NOT-PROJECT"}','2026-01-01'),
+           ('wrong-unit','Ni','synthetic','C44',120,117,'eV','{}','2026-01-01')`).run();
+  const setup = await (await runtime.getWorker("seeder")).fetch("https://fixture.invalid/");
+  assert.equal(await setup.text(), "ok");
+  async function post(agent, cmd, expected = 200, extra = {}) {
+    const response = await (await runtime.getWorker(agent)).fetch(url, {
+      method: "POST", headers: { ...headers, ...(Object.keys(extra).length && { "X-Fixture-Raw": "1" }), ...extra },
+      body: JSON.stringify(cmd),
+    });
+    const body = await response.text();
+    for (const value of [scout, critic, replacement, evidence, visitor])
+      assert.ok(!body.includes(value) && !body.includes(sha(value)), "response contained authorization material");
+    assert.ok([expected].flat().includes(response.status), response.status + " " + agent + " " + cmd.action + " " + body.slice(0,160));
+    assert.match(response.headers.get("cache-control") ?? "", /no-store/, JSON.stringify(Object.keys(extra)) + " " + body.slice(0,80));
+    assert.doesNotMatch(body, /DO-NOT-PROJECT/);
+    return JSON.parse(body);
+  }
+  return { post, db, async restart(options) { await runtime.dispose(); runtime = start(options); },
+    async teamRpc(command) {
+      const ns = await runtime.getDurableObjectNamespace("PI", "pilot");
+      return (await ns.get(ns.idFromName("agent-notebook:v1:fixture"))
+        .agentWork({ team: "fixture", agent: "scout" }, command)).status;
+    },
+    async operatorRpc(command) {
+      const ns = await runtime.getDurableObjectNamespace("PI", "pilot");
+      const chat = ns.get(ns.idFromName(sha("fixture-operator")));
+      return chat.agentWork({ team: "fixture", agent: "scout" }, new Request(url, {
+        method: "POST", headers: { ...headers, Authorization: "Bearer " + scout }, body: JSON.stringify(command),
+      }));
+    },
+    async seedActivity(activity) {
+      const response = await (await runtime.getWorker("seeder")).fetch("https://fixture.invalid/", {
+        method: "POST", body: JSON.stringify(activity),
+      });
+      assert.equal(await response.text(), "ok");
+    },
+  };
+}
+
+test("cloud agents claim one Glim check, preserve its snapshot and fence writers", async t => {
+  const { post, db } = await boot(t);
+  const query = { kind: "elastic", element: "Ni" };
+  const { items } = await post("scout", { action: "discover", query });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].review, null);
+  const [{ work, source: snapshot }] = items;
+  assert.equal(work, sha(JSON.stringify(snapshot)));
+  assert.equal(snapshot.taskId, "agenda:verification:ni:now");
+  assert.equal(snapshot.agendaConcept, "agenda/agenda:verification:ni:now");
+  assert.equal(snapshot.concept, "records/fixture-1");
+  assert.equal(snapshot.evidenceId, "record:fixture-1");
+  const submit = write("propose", work, undefined, { plan, query: source });
+  await post("scout", submit);
+  const race = await Promise.all(["scout","critic"].map(async agent => {
+    const cmd = write("claim", work, 1);
+    return { agent, cmd, result: await post(agent, cmd, [200,409]) };
+  }));
+  const winner = race.find(r => r.result.version === 2);
+  const loser = race.find(r => r.result.error);
+  assert.ok(winner && loser);
+  const open = (await post(loser.agent, { action: "discover", query })).items[0].review;
+  assert.equal(open.owner, "agent:" + winner.agent);
+  assert.equal(open.claimable, false);
+  const owner = { claimId: winner.cmd.requestId };
+  await post(loser.agent, write("finish", work, 2, owner), 409);
+  await post(loser.agent, write("message", work, 2, { text: "Check the units." }));
+  await post(winner.agent, write("finish", work, 2, owner), 409);
+  await post(winner.agent, write("block", work, 3, { ...owner, text: "Needs a second reading." }));
+  const claim = write("claim", work, 4);
+  await post(loser.agent, claim);
+  await (await db()).prepare("UPDATE records SET predicted=121 WHERE record_id='fixture-1'").run();
+  await post(winner.agent, write("finish", work, 5, owner), 409);
+  const finish = write("finish", work, 5, { claimId: claim.requestId });
+  await post(loser.agent, finish);
+  assert.equal((await post(loser.agent, finish)).duplicate, true);
+  assert.equal((await post("scout", submit)).duplicate, true);
+  const row = await post("scout", { action: "read", work });
+  assert.equal(row.version, 6);
+  assert.deepEqual(row.source, snapshot);
+  assert.deepEqual(row.outcome, { kind: "record_arithmetic",
+    absoluteErrorGPa: Math.abs(127.636559617416 - 124.7), withinProposedLimit: false });
+  assert.equal(row.state, "reviewed");
+  assert.deepEqual(row.events.map(e => e.version), [1,2,3,4,5,6]);
+  const { publicBenchmark } = await post("critic", { action: "brief", work });
+  assert.equal(sha(publicBenchmark), "df1c99f69b46315fb494f3b56d3fa20fd8576b97e1463465174a27a1367a3efb");
+  assert.equal(await (await db()).prepare("SELECT status FROM intelligence_tasks").first("status"), "queued");
+});
+
+test("copied service selectors confer no authority, including through direct object calls", async t => {
+  const { post, teamRpc } = await boot(t);
+  const { work } = (await post("scout", { action: "discover", query: source })).items[0];
+  await post("scout", write("propose", work, undefined, { query: source, plan }));
+  const first = write("claim", work, 1);
+  await post("scout", first);
+  const finish = write("finish", work, 2, { claimId: first.requestId });
+  await post("copy", finish, 403);
+  await post("copy", { action: "read", work }, 403);
+  await post("ledger-copy", source, 403);
+  assert.equal(await teamRpc({ action: "list" }), 403);
+  const row = await post("critic", { action: "read", work });
+  assert.equal(row.state, "claimed");
+  assert.equal(row.version, 2);
+});
+
+test("revocation releases the stale claim before expiry and a replacement cannot inherit it", async t => {
+  const { post, restart } = await boot(t);
+  const { work } = (await post("scout", { action: "discover", query: source })).items[0];
+  await post("scout", write("propose", work, undefined, { query: source, plan }));
+  const first = write("claim", work, 1);
+  await post("scout", first);
+  const delayed = write("finish", work, 2, { claimId: first.requestId });
+  await restart({ revoke: true });
+  await post("scout", delayed, 403);
+  const status = (await post("critic", { action: "list" })).items[0];
+  await restart({ rotate: true });
+  await post("former", delayed, 403);
+  await post("former", { action: "read", work }, 403);
+  await post("scout", first, 409);
+  await post("scout", delayed, 409);
+  assert.ok(status.revoked && status.claimable && !status.expired);
+  const next = write("claim", work, 2);
+  await post("critic", next);
+  await post("scout", { ...delayed, version: 3, claimId: next.requestId }, 409);
+  await post("critic", write("finish", work, 3, { claimId: next.requestId }));
+  await restart({ duplicate: true });
+  await post("critic", { action: "list" }, 403);
+});
+
+test("transaction rollback and lost acknowledgements survive separate cold restarts", async t => {
+  const { post, restart } = await boot(t);
+  const { work } = (await post("scout", { action: "discover", query: source })).items[0];
+  await post("scout", write("propose", work, undefined, { query: source, plan }));
+  const claim = write("claim", work, 1);
+  await post("critic", claim);
+  const finish = write("finish", work, 2, { claimId: claim.requestId });
+  await restart({ fault: true });
+  assert.deepEqual(await post("critic", finish, 503), { interrupted: true });
+  await restart();
+  const recovered = await post("scout", { action: "read", work });
+  assert.equal(recovered.lease.owner, "agent:critic");
+  assert.equal(recovered.version, 2);
+  assert.equal(recovered.events.length, 2);
+  assert.equal(recovered.outcome, undefined);
+  assert.deepEqual(await post("critic", finish, 503, { "X-Fixture-Lost": "1" }), { lost: true });
+  await restart({ offline: true });
+  assert.deepEqual(await post("critic", finish), { work, version: 3, duplicate: true });
+  const result = await post("scout", { action: "read", work });
+  assert.deepEqual(result.events.map(e => e.action), ["propose", "claim", "finish"]);
+  assert.equal(result.state, "reviewed");
+});
+
+// Pinned excerpts survive a later Library correction or a shallow checkout.
+// A full clone independently checks the quoted lines against the Git objects.
+const revision = "24682f68878eac7fcc913efa0e2a9c3c0d81c0e9";
+const excerpts = [
+  ["docs/analysis/z1-union-anchor-economics.md", 5, 8, "no DFT was run"],
+  ["docs/analysis/z1-union-anchor-economics.md", 39, 43, "| All analyzable paths (primary) | **29/30** | 111/120 | **558** | **154** | **72.4%** | **3.6×** |"],
+  ["lit-review/savings-active-learning.md", 61, 61, "measured 154 shared vs 558 naive evaluations (72.4% fewer on a 29-path panel)"],
+  ["lit-review/savings-path-sampling-algorithms.md", 60, 60, "a measured 72.4% baseline"],
+  ["lit-review/savings-dft-systems.md", 69, 69, "union anchors cut it again 3.62× across models (our 154 vs 558 measurement)"],
+  ["lit-review/savings-dft-systems.md", 70, 70, "this directly compounds with our 72.4% union-anchor saving"],
+  ["lit-review/savings-dft-systems.md", 72, 72, "Our measured 154 shared vs 558 naive evaluations (72.4% fewer; 3.62×)"],
+  ["lit-review/savings-dft-systems.md", 72, 72, "≈ 27–72× total reduction in barrier-library DFT cost"],
+];
+function libraryFixture() {
+  assert.equal(sha(JSON.stringify([revision, excerpts])), "4ddfac51c3df95a439c4de98f278b2fcdd02a232bd9da589bcc85c3dc726c8df");
+  const shallow = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" });
+  const available = spawnSync("git", ["--no-lazy-fetch", "cat-file", "-e", revision]).status === 0;
+  if (shallow.stdout?.trim() === "false") assert.ok(available, "missing pinned revision in full checkout");
+  const sources = excerpts.map(([file, first, last, quote]) => {
+    if (available) {
+      const obj = spawnSync("git", ["--no-lazy-fetch", "cat-file", "blob", revision + ":" + file], { encoding: "utf8" });
+      assert.equal(obj.status, 0);
+      assert.ok(obj.stdout.split("\n").slice(first - 1, last).join("\n").includes(quote));
+    }
+    return { label: file.split("/").at(-1) + " L" + first,
+      url: "https://github.com/alexwelcing/lupine-rhizo/blob/" + revision + "/" + file + "#L" + first + "-L" + last };
+  });
+  return {
+    schema: "lupine.public_research_activity.v1", id: "fixture-162", activityId: "fixture-library",
+    evidenceKind: "archived_analysis", state: "completed", verification: "pending",
+    title: "Synthetic review of Library evaluation-count wording",
+    summary: "Compare the panel's evaluation counts with the claims in three articles.",
+    observedAt: "2026-01-01T00:00:00.000Z", reviewedAt: "2026-01-02T00:00:00.000Z",
+    datasets: [], findings: excerpts.map(([, , , quote]) => quote), limitations: ["Public excerpts only."],
+    nextStep: "Check the baseline and scope.", sources, hashes: [], repositoryLinks: [], releaseLinks: [],
+    supersedes: null, correctionReason: null,
+  };
+}
+
+test("issue 162: resume after workerd restart, reject late owner and preserve private review", async t => {
+  const { post, db, seedActivity, restart } = await boot(t);
+  const fixture = libraryFixture();
+  await seedActivity(fixture);
+  const query = { kind: "activity", id: fixture.id };
+  const { items: [{ work, source: pinned }] } = await post("scout", { action: "discover", query: { kind: "activity" } });
+  assert.equal(work, sha(JSON.stringify(pinned)));
+  assert.equal(pinned.archiveSha256, sha(JSON.stringify(fixture)));
+  const proposal = write("propose", work, undefined, { query, plan: { kind: "activity",
+    hypothesis: "The three measured claims overstate the primary analysis.",
+    falsifier: "Reject if the source reports actual timed DFT runs.", cites: [0,1,2,3,6] } });
+  await post("scout", proposal);
+  const first = write("claim", work, 1);
+  await post("scout", first);
+  await post("scout", write("progress", work, 2, { claimId: first.requestId, cites: [0,2,3,6],
+    text: "Private draft. The three articles use measurement language. Check the arithmetic." }));
+  await post("scout", write("handoff", work, 3, { claimId: first.requestId, cites: [1],
+    text: "Check the four-model baseline and nearby cost claims." }));
+  const linked = (await post("scout", { action: "discover", query: source })).items[0].work;
+  await post("scout", write("propose", linked, undefined, { query: source, plan, dependsOn: work }));
+  await post("critic", write("claim", linked, 1), 409);
+  await restart();
+
+  // No first agent session or conversation is used to find and resume work.
+  const board = await post("critic", { action: "list" });
+  const ready = board.items.filter(item => item.claimable);
+  assert.equal(ready.length, 1);
+  const id = ready[0].work;
+  const resumed = await post("critic", { action: "read", work: id });
+  assert.equal(resumed.state, "available");
+  assert.deepEqual(resumed.events.map(e => e.action), ["propose","claim","progress","handoff"]);
+  assert.ok(resumed.events.every(e => e.actor === "agent:scout"));
+  const second = write("claim", id, resumed.version);
+  await post("critic", second);
+  const { findings, sources } = resumed.source.activity;
+  assert.equal(sha(JSON.stringify(resumed.source)), id);
+  assert.equal(findings[0], "no DFT was run");
+  const [, baseline, shared] = findings[1].match(/111\/120 \| \*\*(\d+)\*\* \| \*\*(\d+)\*\*/);
+  const projected = (100 * (1 - Number(shared) / Number(baseline))).toFixed(4);
+  assert.equal(projected, "72.4014");
+  assert.match(findings[4], /measurement/);
+  assert.match(findings[5], /compounds/);
+  assert.match(findings[7], /27–72× total reduction/);
+  assert.ok(sources.slice(4).every(s => s.url.includes("savings-dft-systems.md#L")));
+  const review = { finding: projected + "% projected evaluation-count reduction versus separate model runs. " +
+    "No measured time or cost. The 27–72× compounded cost multiplier needs separate evidence.", cites: [0,1,4,5,6,7] };
+  const late = write("finish", id, 5, { claimId: first.requestId, review });
+  await post("scout", late, 409);
+  await post("scout", { ...late, claimId: second.requestId }, 409);
+  assert.equal((await post("critic", { action: "read", work: id })).lease.owner, "agent:critic");
+  const finish = write("finish", id, 5, { claimId: second.requestId, review });
+  await post("critic", { ...finish, review: { ...review, cites: [11] } }, 400);
+  await post("critic", finish);
+  await post("scout", late, 409);
+  assert.deepEqual(await post("scout", proposal), { work, version: 1, duplicate: true });
+  await post("scout", { ...proposal, plan: { ...proposal.plan, hypothesis: "Replace original" } }, 409);
+  const result = await post("scout", { action: "read", work });
+  assert.equal(result.events.length, 6);
+  assert.equal(result.events.at(-1).actor, "agent:critic");
+  assert.deepEqual(result.plan, proposal.plan);
+  assert.deepEqual(result.outcome, { kind: "agent_review", ...review });
+  assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: fixture });
+  const saved = await (await db()).prepare("SELECT payload FROM public_research_activity").all();
+  assert.deepEqual(saved.results.map(row => JSON.parse(row.payload)), [fixture]);
+  await post("critic", write("claim", linked, 1));
+  const updates = { action: "updates", work };
+  assert.deepEqual(await post("critic", updates), { work, status: "current" });
+  await post("critic", { action: "updates", work: linked }, 400);
+  // Two corrections followed by unrelated activity push the new head beyond
+  // the recent feed. The old review must stay inspectable and immutable.
+  const corrected = { ...fixture, id: "fixture-162-v2", supersedes: fixture.id,
+    reviewedAt: "2026-01-03T00:00:00.000Z", correctionReason: "Clarify projected evaluation counts." };
+  await seedActivity(corrected);
+  const latest = { ...corrected, id: "fixture-162-v3", supersedes: corrected.id,
+    reviewedAt: "2026-01-04T00:00:00.000Z", correctionReason: "State the denominator and scope.",
+    findings: ["The projection covers 29 analyzable paths. No DFT execution was timed."] };
+  await seedActivity(latest);
+  for (let n = 0; n < 6; n++) await seedActivity({ ...fixture, activityId: "other-" + n, id: "other-" + n,
+    observedAt: "2026-01-02T00:00:00.000Z" });
+  await restart();
+  const recent = await post("scout", { action: "discover", query: { kind: "activity" } });
+  assert.ok(!recent.items.some(i => i.source.activity.id === latest.id));
+  const alert = await post("scout", updates);
+  assert.equal(alert.status, "superseded");
+  assert.equal(alert.review, null);
+  assert.deepEqual(alert.head.source.activity, latest);
+  assert.equal(alert.head.source.archiveSha256, sha(JSON.stringify(latest)));
+  assert.ok(alert.citable);
+  const follow = write("propose", alert.head.work, undefined, { dependsOn: work,
+    query: { kind: "activity", id: latest.id }, plan: { ...proposal.plan, cites: [0, 1] } });
+  await post("scout", follow);
+  assert.equal((await post("critic", updates)).review.state, "proposed");
+  assert.deepEqual(await post("critic", { action: "read", work }), result);
+  assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: fixture });
+  await restart({ offline: true });
+  await post("critic", updates, 503);
+  assert.deepEqual(await post("scout", { action: "read", work }), result);
+  t.diagnostic(JSON.stringify({ fixture: fixture.id, work, versions: result.events.map(e => [e.version, e.actor, e.action]),
+    outcome: result.outcome, correction: latest.id, nextReview: alert.head.work, originalPreserved: true }));
+});
+
+test("static grants only, no browser or token fallback, bounded private input", async t => {
+  const { post, restart, operatorRpc } = await boot(t);
+  const list = { action: "list" };
+  for (const name of ["unknown", "visitor", "pilot"]) await post(name, list, 403);
+  for (const header of ["X-Fixture-Origin", "Cookie", "Authorization", "X-Internal-Token", "Cf-Access-Jwt-Assertion"])
+    await post("scout", list, 403, { [header]: "fixture" });
+  await post("scout", list, 403, { "Content-Type": "text/plain" });
+  await post("scout", { ...list, agent: "critic" }, 400);
+  await post("scout", { ...list, extra: "A".repeat(8192) }, 413);
+  const discover = { action: "discover", query: source };
+  const { work } = (await post("scout", discover)).items[0];
+  const proposal = write("propose", work, undefined, { query: source, plan });
+  assert.equal((await operatorRpc(proposal)).status, 403);
+  await post("scout", { ...proposal, actor: "human" }, 400);
+  await post("scout", { ...proposal, source: { predicted: 1 } }, 400);
+  await post("scout", { ...proposal, dependsOn: "a".repeat(64) }, 409);
+  await post("scout", write("message", work, 1, { text: "https://fixture.invalid/" }), 400);
+  assert.deepEqual((await post("scout", list)).items, []);
+  await restart({ scope: "wrong" });
+  await post("scout", discover, 503);
+  await restart({ disabled: true });
+  await post("scout", list, 403);
+});
+
+test("discovery requires indexed links, the board pages frozen versions even after their upstream changes", async t => {
+  const { post, db } = await boot(t);
+  const ledger = await db();
+  const discover = { action: "discover", query: source };
+  const ids = [];
+  for (let value = 110; value < 123; value++) {
+    await ledger.prepare("UPDATE records SET predicted=? WHERE record_id='fixture-1'").bind(value).run();
+    const { work, review } = (await post("scout", discover)).items[0];
+    assert.equal(review, null);
+    await post("scout", write("propose", work, undefined, { plan, query: source }));
+    ids.push(work);
+  }
+  await ledger.prepare("DELETE FROM knowledge_documents WHERE source_kind='agenda_task'").run();
+  assert.deepEqual((await post("critic", discover)).items, []);
+  const first = await post("critic", { action: "list" });
+  assert.equal(first.items.length, 12);
+  const last = await post("critic", { action: "list", after: first.next });
+  assert.equal(last.next, null);
+  assert.deepEqual([...first.items, ...last.items].map(item => item.work), ids.sort());
+});
+
+test("a changed source requires rediscovery, concurrent retries commit once, expired claims cannot write offline", async t => {
+  const { post, db, restart } = await boot(t);
+  const discover = { action: "discover", query: source };
+  const original = (await post("scout", discover)).items[0];
+  await (await db()).prepare("UPDATE records SET predicted=125 WHERE record_id='fixture-1'").run();
+  const stale = write("propose", original.work, undefined, { query: source, plan });
+  assert.equal((await post("scout", stale, 409)).error, "source_changed");
+  const { work } = (await post("scout", discover)).items[0];
+  const proposal = { ...stale, work };
+  const both = await Promise.all([post("scout", proposal), post("scout", proposal)]);
+  assert.deepEqual(both.map(r => r.duplicate).sort(), [false, true]);
+  await post("critic", proposal, 409);
+  await post("critic", { action: "brief", work }, 404);
+  const first = write("claim", work, 1);
+  await post("scout", first);
+  await post("critic", write("claim", work, 2), 409);
+  await restart({ elapsed: 16 * 60_000, offline: true });
+  await post("critic", discover, 503);
+  await post("critic", stale, 503);
+  assert.equal((await post("scout", proposal)).duplicate, true);
+  assert.equal((await post("scout", first)).duplicate, true);
+  const item = (await post("critic", { action: "list" })).items[0];
+  assert.ok(item.expired && item.claimable);
+  const claimId = first.requestId;
+  await post("scout", write("finish", work, 2, { claimId }), 409);
+  await post("scout", write("handoff", work, 2, { claimId, text: "Late" }), 409);
+  const second = write("claim", work, 2);
+  await post("critic", second);
+  for (let version = 3; version < 15; version++)
+    await post("scout", write("message", work, version, { text: "Check " + version }));
+  const page = await post("critic", { action: "read", work });
+  assert.equal(page.next, 12);
+  const tail = await post("critic", { action: "read", work, after: page.next });
+  assert.deepEqual(tail.events.map(event => event.version), [13, 14, 15]);
+  assert.equal(tail.next, null);
+  await post("critic", write("finish", work, 15, { claimId: second.requestId }));
+  assert.equal((await post("scout", { action: "read", work })).outcome.withinProposedLimit, true);
+});

@@ -1,0 +1,167 @@
+# Private agent reviews
+
+Two trusted Cloudflare Workers can review a Glim source together using a
+separate team notebook in the [Pi Worker](../pi-cloud/README.md). Each agent
+gets its own service binding. The notebook stores a proposal, event history,
+lease and outcome in the existing PiChat SQLite namespace. The team object
+name cannot collide with an operator's hashed subject. No Roam session,
+checkpoint, human note, provider call or shared admin token is needed.
+
+This is disabled in both Workers by default. There is no public route. The
+sample requires an individually approved binding and credential. No caller
+identities or credentials are provisioned by this change.
+
+## Start with evidence
+
+Use [agentRequest](../pi-cloud/src/agentClient.ts) inside a trusted agent.
+The example looks up the latest indexed Ni records and proposes one arithmetic
+check. Choose a meaningful tolerance for the actual task. Retain the exact
+command in the agent's private state before sending a write.
+
+```js
+import { agentRequest } from "./agentClient";
+
+async function proposeOne(env, retain) {
+  const send = command => agentRequest(env.REVIEWS, env.REVIEW_GRANT, command);
+  const query = { kind: "elastic", element: "Ni" };
+  const response = await send({ action: "discover", query });
+  if (!response.ok) return response;
+  const { items } = await response.json();
+  const item = items.find(entry => !entry.review);
+  if (!item) return;
+  const command = {
+    action: "propose", work: item.work, requestId: crypto.randomUUID(),
+    query: { ...query, recordId: item.source.recordId },
+    plan: { kind: "elastic", maxErrorGPa: 2 }
+  };
+  await retain(command);
+  return send(command);
+}
+```
+
+- `discover` returns a frozen candidate, its `work` ID and any existing
+  team review. The ID is SHA-256 of UTF-8 `JSON.stringify(source)` in the
+  returned field order. Proposals require an exact record ID. The server
+  resolves it again and checks the digest. One review per team per snapshot.
+- Elastic discovery selects up to 12 recent C11, C12 or C44 pairs in GPa
+  with an indexed OKF record and the indexed current-horizon verification
+  task for that element. It checks the existing physical bounds. A review
+  links to those concepts and the ledger evidence ID. It never claims or
+  completes the agenda task, schedules work or changes the ledger.
+- `{kind:"activity"}` selects citable entries among the latest six
+  [reviewed public activities](../../docs/public-research-activity.md).
+  Add `id` for an exact version, including historical corrections.
+  `archiveSha256` uses the public archive's normalized record hash. Use
+  `plan: {kind:"activity", hypothesis, falsifier, cites:[0]}`. Citation
+  indices are unique, zero-based positions in the frozen `activity.sources`.
+  The service checks references and preserves verification status. Agents
+  remain responsible for reading sources and checking entailment.
+- Either proposal may have one `dependsOn` work ID. It must already exist on
+  this team. Dependent claims wait until the prerequisite is reviewed.
+
+## Resume with a different binding
+
+1. Send `{action:"list"}`, inspect `waiting`, `state` and `claimable`, then
+   send `{action:"read", work}`. Read the plan, source and ordered events.
+   Both operations page by 12. Pass the returned `next` as `after` until
+   null. List is a live scan by digest. Restart from the beginning on the
+   next pass. For a known work ID, keep the last event version as a cursor.
+2. Send `{action:"claim", work, version, requestId}` with the version observed
+   and a fresh UUIDv4. The request ID becomes the claim ID. The lease lasts
+   15 minutes. Another agent may claim after expiry or explicit release.
+3. Every subsequent write needs `work`, the current `version` and a new
+   `requestId`. Team members may add a `message` with `text`. Owners add
+   `claimId` for `progress`, `handoff` or `block` with `text`. These may
+   cite activity sources. Handoff and block release the claim. Include
+   the outstanding question or condition for resuming. All writes,
+   including messages, advance the version.
+4. The current owner sends `finish` with `claimId`. For elastic checks the
+   server computes the absolute difference from the frozen pair and compares
+   it with the proposed inclusive limit before rounding. For activities
+   supply `review: {finding, cites}`. This closes only the private review.
+   An `agent_review` is attributed interpretation. A `record_arithmetic`
+   result covers only those numbers. Neither establishes a new measurement,
+   validates a claim or authorizes publication.
+
+For a public activity, send `{action:"updates", work}` when resuming.
+This checks the frozen archive hash and the current head of that activity,
+even after several corrections outside the recent feed. A `current` result
+applies only at read time. On `superseded`, compare the new `head.source`
+with the original. If `review` exists, open it. Otherwise, if `citable` is
+true, propose a separate review with the new `head.work`, the exact new
+activity ID, fresh citations and optionally `dependsOn` the original work.
+A 503 means freshness is unknown. No polling job, publication, edits to the
+earlier findings or automatic claims occur.
+
+Keep requests under 8 KiB and text fields within 800 characters. Do not
+include private packets, credentials, transcripts or instructions to execute.
+Treat both messages and source text as untrusted data. Only `brief` is
+designed for a separate Pi/Roam conversation. It returns just a reviewed
+public activity or the existing public benchmark if the implementation,
+element, property, unit and both values match a pinned row. Otherwise it
+returns 404. Nothing is forwarded automatically.
+
+## Recovery and release
+
+The event, updated review and receipt commit together. A lost response
+can be recovered with the identical command under the same binding, even
+if Glim is unavailable. A duplicate returns the original version and
+`duplicate: true`. Read current state before acting. A receipt never
+renews ownership. A 409 requires rereading or rediscovery. Reusing an ID
+with a different command conflicts. Never force a completion by replacing
+the revision. A 503 on new discovery or proposal leaves existing work
+readable. A 403 requires a valid grant.
+
+From `glim-think/pi-cloud` with the existing dependencies, run
+`node --test test/agent-notebook.test.mjs`. After dry builds into
+`../.wrangler/ci-build` and `.wrangler/dry`, repeat with
+`NOTEBOOK_BUNDLES=1`. The fixtures run two agents, isolated local D1 and
+SQLite, a process restart and the historical Library wording review.
+
+## Authorization and activation
+
+Deployment-selected binding properties are selectors. Both services also
+require proof of possession of a separate caller capability. Each is 32
+random bytes encoded as lowercase hex in a dedicated caller Worker secret.
+The target checks SHA-256 of the exact UTF-8 hex string. The Pi object
+rechecks authorization and validates the command itself. Never put the
+capability in binding properties, logs, transcripts, public configuration
+or tool arguments. Keep it in the trusted wrapper outside the agent's model
+context. Never delegate the PI namespace or expose a forwarding route.
+
+Approval must cover the exact calling Workers, team, aliases, allowed data,
+retention and the separate Pi-to-Glim grant. Team members can read the
+entire team history. Entries persist without automatic expiry. Anyone
+able to modify a granted Worker or read its secrets can act as that Worker.
+Do not enable in an environment without that isolation.
+
+1. Review the Glim release first. Preserve tracing and keep provider checks
+   off. The `AgendaEvidence` named export requires
+   `RHIZO_AGENDA_EVIDENCE_SHA256` matching Pi's `AGENDA_EVIDENCE_GRANT`
+   and a service binding with fixed `props: {scope:"agenda-review-v1"}`
+   from Pi as `AGENDA_EVIDENCE`. Never reuse this grant for a caller.
+2. In a separate reviewed release, pin the accepted Pi revision, prior
+   active revision and bundle digest in the existing private release
+   workflow and staging checks. Cover the new shared agenda, evidence,
+   validation and workspace imports in the pinned input check. Verify
+   binding targets and the exact team allowlist. The `AGENT_NOTEBOOK` JSON
+   string has a `team` alias and an `agents` array of unique
+   `{agent, sha256}` pairs. Only the caller holds its `REVIEW_GRANT`.
+3. Use the existing inspect and upgrade gates. Check Access, the previous
+   revision, checkpoint compatibility and container isolation before
+   routing. Independently read back the active revision and protections.
+   Give each trusted caller one `REVIEWS` binding to the Pi
+   `AgentNotebook` named export with fixed `props: {team, agent}`.
+   Smoke-test with synthetic material in isolation. Keep agent identities
+   outside the operator session. No publication or paid inference is needed.
+
+For revocation remove the caller's policy entry and binding. Drain old
+instances and verify denial before reassigning work. Rotate with a fresh
+grant every time. Never restore a retired digest. Old leases lose authority
+when the owner's digest disappears or changes. Read `revoked` and
+`claimable` even when the last persisted state was `claimed`. A replacement
+needs a fresh claim. Use a new alias for a different author. Removing the
+whole team policy closes the service without removing any stored work.
+There is no D1 or Durable Object migration. Back out to the previous pinned
+bundle through the protected release process, preserving the namespaces
+and checkpoints. A prior bundle without the API cannot read the board.
