@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "rhizo": {
+      "api": "openai-completions",
+      "baseUrl": "http://rhizo.internal/v1",
+      "apiKey": "!/usr/bin/printf binding-only",
+      "models": [{ "id": "@cf/deepseek-ai/deepseek-v4.1-flash-1214" }]
+    }
+  }
+}

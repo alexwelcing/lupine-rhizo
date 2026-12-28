@@ -1,0 +1,109 @@
+# Private Pi on Cloudflare
+
+This is a single-operator pilot. It ships with no domain, Workers.dev route,
+preview URL or deployment workflow. The existing Rhizo Worker and optional
+workstation pairing stay independent.
+
+At `/rhizo`, a named Cloudflare Access operator can chat with Pi or open the
+stock Pi Roam application. Both use the shared Rhizo Workers AI adapter, with
+the primary model pinned. The two applications keep separate conversations.
+The hosted Pi interface is text chat. The terminal coding CLI remains a
+separate workstation client.
+
+## What survives a restart
+
+- Pi runs [Pi Durable](https://github.com/earendil-works/pi/tree/v1.12.0/packages/durable)
+  1.12.0 inside a SQLite Durable Object. A server-selected thread number
+  namespaces its tables. An operator can read earlier threads from another
+  authenticated device. Duplicate request IDs return the saved answer. Pi
+  never replays an interrupted model request. Start a new thread after a
+  failed or interrupted turn or after 24 turns. The underlying harness is
+  experimental. Review stored-format changes before upgrading.
+- Roam needs Node, child processes, local sockets and files. The second
+  Durable Object starts its own [Cloudflare Container](https://developers.cloudflare.com/containers/)
+  on demand. Opening it obtains a one-use local owner sign-in through the
+  private control port. The browser handles the fragment and stores its
+  Roam session. Treat the entire origin and its browser storage as private.
+- Return to `/rhizo` and choose **Save and stop** after the last answer.
+  Roam also attempts to stop at 30 minutes or the opening Access token's
+  expiry, whichever comes first. A clean stop closes the session workers.
+  The controller replaces its previous SQLite checkpoint atomically only
+  after the supervisor validates the stopped stores. A fresh container
+  restores those stores before accepting traffic. The cap is 16 MiB with
+  one server store and up to 63 worker stores. Uploads, scratch files,
+  installed plugins, settings files, logs and vault material are excluded.
+- A crash, unclean stop or failed checkpoint can lose Roam work since the
+  last save. Check the last saved time. Restoring after interruption needs
+  an explicit operator action. A corrupt snapshot blocks startup. This is
+  a pilot for disposable conversations. Keep important work, credentials
+  and private research packets out of it. Conversations and saved checkpoints
+  remain in private object storage without automatic expiry.
+
+## Isolation and cost
+
+Use a dedicated origin protected on every path, including WebSocket upgrades.
+The Worker checks the exact HTTPS origin and verifies the Access JWT, issuer,
+audience, named email, subject, application type and expiry. A signed subject
+change opens separate storage. Requests that can change state require the
+same browser origin. The proxy sends an allowlist of headers to Roam and
+keeps Access assertions and cookies outside the container.
+
+The container runs as a non-root user. Its immutable device policy disables
+third-party plugin sources and limits provider creation to the listed
+profile. Roam has owner controls and file access within the isolated
+container. Never give it host mounts, Worker secrets or service credentials.
+The harmless fixed printf command in the device profile supplies a required
+non-secret placeholder. It cannot authenticate to any service. The container
+starts with public Internet disabled. Its only model destination is a
+[private HTTP interception](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
+checked against the live generation and deadline. Both apps strip tool
+definitions before inference and refuse tool responses. Calls have a
+4,096-token output ceiling, a 128 KiB message limit, one start per second
+and 24 starts per rolling hour per app and signed subject. Failed calls
+can consume allowance. Roam can initiate further attempts within that cap.
+The Worker buffers each text completion before delivering it.
+
+Workers AI, Durable Objects and Containers may incur charges. Reopening
+Roam can start another metered interval. This is no account-wide spending
+cap. Review the [Containers plan and rates](https://developers.cloudflare.com/containers/platform/pricing/)
+before activation. No Phoenix, public bucket or individual model key is used.
+
+## Local verification
+
+Use Node 26.15.1, Docker with BuildKit and Chrome. Set `CHROME_BIN` to a
+Chromium executable if needed. Install the parent Worker's dependencies
+for the shared model adapter. From this directory run
+
+```sh
+npm ci --prefix ..
+npm ci
+npm run check
+npm test
+npm run test:storage
+npm run test:roam
+npm run build
+```
+
+The Worker tests run real workerd SQLite objects with a local JWT issuer
+and simulated inference. The offline Docker test first boots the locked
+image and exercises owner sign-in and recovery. It then uses a separate
+test image that admits one diagnostic plugin, sends a fixed prompt and
+continues the same conversation after restoring the checkpoint. The image
+build excludes the plugin. The build script performs a Wrangler dry run.
+
+## Activation boundary
+
+This requires a new Worker with two SQLite object classes, a container
+application and a dedicated Access application. Configure a private origin
+and Access policy before adding a route. Set the exact origin in
+`PI_CLOUD_ORIGIN` and supply `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` and
+`ADMIN_EMAIL` for that application through private deployment settings.
+Use an independent Access audience. Do not share the existing workspace
+origin with the Roam owner application.
+
+Before real use, confirm anonymous denial across the entire origin, perform
+a named sign-in, verify the hosted WebSocket and outbound interception,
+and repeat the two-turn cold restore with synthetic text. Verify cost and
+checkpoint size before widening access. To withdraw the pilot, save and
+stop Roam and remove the dedicated route. Retain the private namespaces
+for recovery. Keep the production Rhizo release process separate.

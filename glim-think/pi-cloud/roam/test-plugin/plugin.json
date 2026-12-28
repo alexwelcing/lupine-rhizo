@@ -1,0 +1,7 @@
+{
+  "name": "rhizo.check",
+  "title": "Rhizo connection test",
+  "description": "Checks a fixed prompt in a new private Roam test session.",
+  "version": "0.1.0",
+  "requires": ["pi.providers", "pi.sessions", "pi.harness", "pi.context"]
+}
