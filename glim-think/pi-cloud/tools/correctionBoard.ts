@@ -2,6 +2,7 @@
 // or retries. A cursor, command or digest never supplies an identity.
 import { z } from "zod";
 import { agentRequest } from "../src/agentClient";
+import { acknowledgement, affectedPage, impactCursor } from "../src/impactContracts";
 import type { Command } from "../src/agentNotebook";
 import { publicActivitySha256 as hash, publicResearchActivitySchema as activity }
   from "../../src/workspace/researchActivityContracts";
@@ -80,6 +81,25 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
   }
 
   return {
+    async affected(cursor?: z.infer<typeof impactCursor>) {
+      const result = await send({ action: "affected", cursor: impactCursor.optional().parse(cursor) });
+      if (!result.ok) throw Error("Affected work lookup declined (" + result.status + ")");
+      return affectedPage.parse(await result.json());
+    },
+
+    async acknowledge(item: z.infer<typeof acknowledgement>) {
+      const command = acknowledgement.parse(item);
+      let response: Response;
+      try { response = await send({ action: "acknowledge", ...command }); }
+      catch { return { status: "unconfirmed" } as const; }
+      if (response.status === 409) return { status: "refresh" } as const;
+      if (response.status >= 500) return { status: "unconfirmed" } as const;
+      if (!response.ok) throw Error("Acknowledgement declined (" + response.status + ")");
+      const saved = z.object({ delivery: digest, duplicate: z.boolean() }).safeParse(await response.json().catch(() => null));
+      if (!saved.success || saved.data.delivery !== command.delivery) return { status: "unconfirmed" } as const;
+      return { status: "acknowledged", ...saved.data } as const;
+    },
+
     // Recover this identity's active revisit claims independently of the
     // ledger, including work that has been superseded since the last pass.
     async mine(after?: string) {

@@ -8,6 +8,8 @@ import { benchmark, rows } from "./benchmark";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
 import { observe, prerequisites } from "./decisionGate";
+import { affectedWork } from "./affectedWork";
+import { acknowledgement, impactCursor } from "./impactContracts";
 
 const alias = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const grant = z.strictObject({ team: alias, agent: alias });
@@ -60,6 +62,8 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("brief"), work: digest }),
   z.strictObject({ action: z.literal("updates"), work: digest }),
   z.strictObject({ action: z.literal("assess"), work: digest }),
+  z.strictObject({ action: z.literal("affected"), cursor: impactCursor.optional() }),
+  z.strictObject({ action: z.literal("acknowledge"), ...acknowledgement.shape }),
   z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
   z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
@@ -266,6 +270,10 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   const cmd = body.data;
   const storage = ctx.storage;
   const { actor } = access;
+  if (cmd.action === "affected" || cmd.action === "acknowledge") {
+    const queue = affectedWork(storage, actor, access.authority, source => activityHead(env, source));
+    return cmd.action === "affected" ? queue.scan(cmd.cursor) : queue.acknowledge(cmd);
+  }
   const checkHead = async ({ work, source }: Review) =>
     source.kind === "activity" && (await activityHead(env, source)).work === work;
   if (cmd.action === "assess") {
