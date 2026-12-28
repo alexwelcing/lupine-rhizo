@@ -18,10 +18,11 @@ const update = z.discriminatedUnion("status", [
 ]);
 type Item = z.infer<typeof item>;
 type Alert = { reason: "unavailable"; affected: string } |
-  { reason: "superseded"; affected: string; replacement: string; id: string;
+  { reason: "superseded"; affected: string; affectedVersion: number; replacement: string; id: string;
     citable: boolean; existing: Item["state"] | null };
 type Notice = Pick<Item, "work" | "version" | "evidence"> & (Alert |
   { reason: "handoff" | "blocked" | "reclaim" | "proposed" | "resume" });
+export type CorrectionNotice = Extract<Notice, { reason: "superseded" }>;
 
 // Three candidates per pass. At most one list, three activity checks,
 // three prerequisite reads and three prerequisite checks. No recursive walk.
@@ -55,7 +56,7 @@ export async function reviewInbox(binding: Pick<Fetcher, "fetch">, capability: s
     const status = update.parse(await result.json());
     if (status.work !== work) throw Error("Mismatched activity");
     const alert: Alert | null = status.status === "current" ? null : {
-      reason: "superseded", affected: work, replacement: status.head.work,
+      reason: "superseded", affected: work, affectedVersion: row.version, replacement: status.head.work,
       id: status.head.source.activity.id, citable: status.citable, existing: status.review?.state ?? null,
     };
     alerts.set(work, alert);

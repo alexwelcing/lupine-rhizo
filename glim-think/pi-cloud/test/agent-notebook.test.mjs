@@ -54,6 +54,7 @@ const [pi, glim, seeder, client] = await Promise.all([
     bundle(seed),
     bundle(`import { agentRequest } from "./agentClient";
       import { reviewInbox } from "../tools/reviewInbox";
+      import { reviewCorrection } from "../tools/reviewCorrection";
       export default { async fetch(request, env) {
         if (request.headers.has("X-Fixture-Inbox")) {
           const headers = { "cache-control": "private, no-store" };
@@ -63,8 +64,10 @@ const [pi, glim, seeder, client] = await Promise.all([
             return env.NOTEBOOK.fetch(url, options);
           } };
           try {
-            const inbox = await reviewInbox(binding, env.GRANT, (await request.json()).after);
-            return Response.json({ ...inbox, calls }, { headers });
+            const { after, notice } = await request.json();
+            const result = notice ? await reviewCorrection(binding, env.GRANT, notice) :
+              await reviewInbox(binding, env.GRANT, after);
+            return Response.json({ ...result, calls }, { headers });
           } catch { return Response.json({ calls }, { status: 503, headers }); }
         }
         if (request.headers.has("X-Fixture-Lost")) {
@@ -178,7 +181,8 @@ async function boot(t) {
     return JSON.parse(body);
   }
   const inbox = (agent, after, status) => post(agent, { after }, status, { "X-Fixture-Inbox": "1" });
-  return { post, db, inbox, async restart(options) { await runtime.dispose(); runtime = start(options); },
+  const compare = (agent, notice, status) => post(agent, { notice }, status, { "X-Fixture-Inbox": "1" });
+  return { post, db, inbox, compare, async restart(options) { await runtime.dispose(); runtime = start(options); },
     async teamRpc(command) {
       const ns = await runtime.getDurableObjectNamespace("PI", "pilot");
       return (await ns.get(ns.idFromName("agent-notebook:v1:fixture"))
@@ -356,7 +360,7 @@ function libraryFixture() {
 }
 
 test("issue 162: resume after workerd restart, reject late owner and preserve private review", async t => {
-  const { post, db, inbox, seedActivity, restart } = await boot(t);
+  const { post, db, inbox, compare, seedActivity, restart } = await boot(t);
   const fixture = libraryFixture();
   await seedActivity(fixture);
   const query = { kind: "activity", id: fixture.id };
@@ -440,6 +444,7 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
     reviewedAt: "2026-01-03T00:00:00.000Z", correctionReason: "Clarify projected evaluation counts." };
   await seedActivity(corrected);
   const previousHead = (await post("critic", updates)).head;
+  const oldNotice = (await inbox("critic")).notices.find(n => n.work === linked);
   const latest = { ...corrected, id: "fixture-162-v3", supersedes: corrected.id,
     reviewedAt: "2026-01-04T00:00:00.000Z", correctionReason: "State the denominator and scope.",
     findings: ["The projection covers 29 analyzable paths. No DFT execution was timed."] };
@@ -460,6 +465,7 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   assert.equal(alert.head.source.archiveSha256, sha(JSON.stringify(latest)));
   assert.ok(alert.citable);
   const changed = await inbox("scout");
+  assert.deepEqual(await compare("scout", oldNotice), { status:"refresh", calls:["updates"] });
   assert.deepEqual(changed.calls, ["list", "updates"]);
   assert.equal(changed.notices.length, 2);
   assert.ok(changed.notices.every(n => n.reason === "superseded" && n.affected === work &&
@@ -468,6 +474,21 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   const later = await inbox("scout", work);
   assert.deepEqual(later.calls, ["list", "read", "updates"]);
   assert.deepEqual(later.notices, changed.notices.filter(n => n.work === linked));
+  const [affected] = later.notices;
+  assert.equal(affected.version, 3);
+  const impact = await compare("scout", affected);
+  assert.deepEqual(impact.calls, ["updates","brief"]);
+  assert.deepEqual(impact.revisits, { work, version:6 });
+  assert.equal(impact.to.work, alert.head.work);
+  assert.equal(impact.from.archiveSha256, pinned.archiveSha256);
+  assert.equal(impact.to.archiveSha256, alert.head.source.archiveSha256);
+  assert.equal(impact.supersedes, corrected.id);
+  assert.equal(impact.to.verification, "pending");
+  assert.notEqual(impact.supersedes, impact.from.id);
+  assert.equal(impact.next, "propose");
+  assert.doesNotMatch(JSON.stringify(impact), /Private|critic|scout|claimId|agent_review/);
+  assert.deepEqual(await compare("copy", affected, 503), { calls:["updates"] });
+  assert.deepEqual(await compare("critic", { ...affected, affectedVersion: 0 }, 503), { calls:[] });
   assert.doesNotMatch(JSON.stringify(changed), /Private|critic|scout|scope|29 analyzable/);
   const follow = write("propose", alert.head.work, undefined, { dependsOn: work,
     query: { kind: "activity", id: latest.id }, plan: { ...proposal.plan, cites: [0, 1] } });
@@ -476,15 +497,22 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   const revised = await inbox("critic");
   assert.equal(revised.notices.find(n => n.work === alert.head.work).reason, "proposed");
   assert.equal(revised.notices.find(n => n.work === linked).existing, "proposed");
+  assert.equal((await compare("scout", affected)).next, "open");
   assert.deepEqual(await post("critic", { action: "read", work }), result);
   assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: fixture });
   await restart({ offline: true });
   await post("critic", updates, 503);
   const quiet = await inbox("scout");
+  assert.deepEqual(await compare("scout", affected), { status:"unavailable", calls:["updates"] });
   assert.equal(quiet.notices.length, 3);
   assert.ok(quiet.notices.every(n => n.reason === "unavailable"));
   assert.deepEqual(quiet.calls, ["list", "updates", "updates"]);
   assert.deepEqual(await post("scout", { action: "read", work }), result);
+  await restart();
+  await seedActivity({ ...latest, id:"fixture-162-v4", supersedes:latest.id, sources:[],
+    reviewedAt:"2026-01-05T00:00:00.000Z", correctionReason:"Synthetic removal of the citation list." });
+  const uncitable = (await inbox("critic")).notices.find(n => n.work === linked);
+  assert.equal((await compare("critic", uncitable)).next, "uncitable");
   t.diagnostic(JSON.stringify({ fixture: fixture.id, work, versions: result.events.map(e => [e.version, e.actor, e.action]),
     outcome: result.outcome, correction: latest.id, nextReview: alert.head.work, originalPreserved: true }));
 });
@@ -512,7 +540,7 @@ async function panelRecords() {
 }
 
 test("an archived panel correction produces independent work and a resumable evidence graph", async t => {
-  const { post, inbox, seedActivity, restart, db } = await boot(t);
+  const { post, inbox, compare, seedActivity, restart, db } = await boot(t);
   const [first, corrected] = await panelRecords();
   await seedActivity(first);
   const query = { kind: "activity", id: first.id };
@@ -541,7 +569,21 @@ test("an archived panel correction produces independent work and a resumable evi
   await post("scout", write("progress", work, 2, { claimId: claim.requestId, text: "Private denominator check." }));
   assert.equal((await post("critic", old, 409)).error, "stale_review");
   const before = await post("critic", { action: "read", work });
-  const proposal = revisit(head, before.version);
+  const fresh = (await inbox("critic")).notices.find(n => n.work === work);
+  const delta = await compare("critic", fresh);
+  assert.equal(delta.status, "compared");
+  assert.equal(delta.next, "propose");
+  assert.equal(delta.reason, corrected.correctionReason);
+  assert.equal(delta.supersedes, first.id);
+  assert.equal(delta.activityId, first.activityId);
+  assert.equal(delta.evidenceKind, "archived_analysis");
+  assert.equal(delta.to.verification, "arithmetic_checked");
+  assert.deepEqual(delta.changes.map(change => change.field), ["summary","findings"]);
+  assert.deepEqual(delta.sources, corrected.sources);
+  assert.equal(delta.to.work, head);
+  assert.equal(delta.revisits.version, before.version);
+  assert.deepEqual(await compare("critic", { ...fresh, id:"unrelated" }, 503), { calls:["updates","brief"] });
+  const proposal = write("revisit", delta.to.work, undefined, { revisits:delta.revisits, plan:other });
   await post("copy", proposal, 403);
   await post("visitor", related({ work }), 403);
   await post("critic", related({ work, evidence: first.id }), 400);
