@@ -183,6 +183,9 @@ test("a private note binds once to the verified first comparison and stays out o
   await request("/rhizo/review", review, 409, { token: jwt({ sub: "other" }) });
   await request("/rhizo/review", { ...review, id: randomUUID() }, 409);
   await request("/rhizo/review", { ...review, note: "x".repeat(1001) }, 400);
+  await request("/rhizo/notes", {}, 403, { token: null });
+  await request("/rhizo/notes", {}, 403, { source: "https://other.example" });
+  assert.deepEqual((await request("/rhizo/notes", {})).items, []);
   const saved = await request("/rhizo/review", review);
   assert.equal(saved.entries[0].review.note, review.note);
   assert.deepEqual(await request("/rhizo/review", review), saved);
@@ -194,4 +197,10 @@ test("a private note binds once to the verified first comparison and stays out o
   assert.ok(!JSON.stringify(calls).includes(review.note));
   await request("/rhizo/new", { thread: 1 });
   assert.deepEqual((await request("/rhizo/status", { thread: 1 })).chat.entries[0], saved.entries[0]);
+  const item = { thread: 1, preview: review.note, savedAt: saved.entries[0].review.savedAt };
+  assert.deepEqual(await request("/rhizo/notes", {}), { start: 1, end: 2, items: [item] });
+  assert.deepEqual(await request("/rhizo/notes", { end: 1 }), { start: 1, end: 1, items: [item] });
+  assert.deepEqual((await request("/rhizo/notes", {}, 200, { token: jwt({ sub: "other" }) })).items, []);
+  for (const end of [0, 3, "1", 1.1, null]) await request("/rhizo/notes", { end }, 400);
+  assert.equal(calls.length, 2);
 });

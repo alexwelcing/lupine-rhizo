@@ -20,8 +20,11 @@ before rounding. This comparison only covers the tabulated Ni constants.
 
 **Send comparison to Pi** uses one ordinary turn. After the reply, write
 a next check and what would change your choice. **Save final note** records
-one immutable private note with that first turn. Use the chat arrows to
-reopen the saved snapshot, answer and note. Unsaved drafts do not survive
+one immutable private note with that first turn. Open **Saved research notes**
+to browse private previews in groups of 12 chats, newest chat first.
+Choose a preview to reopen its full note, evidence and answer. Use
+**Return to current chat** to resume the latest conversation. Browsing
+makes no model calls and does not start Roam. Unsaved drafts do not survive
 a reload. Notes stay out of model context and public research activity.
 Neither the answer nor the note establishes evidence or changes a status.
 

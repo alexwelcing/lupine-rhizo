@@ -18,7 +18,12 @@ async function exercise() {
   window.fetch = async (path, req) => {
     check(req.method === "POST" && req.redirect === "error", "unsafe request");
     const { text, id, benchmark, note, thread } = JSON.parse(req.body);
-    if (path === "/rhizo/status") return Response.json({ chat: thread===2 ? {thread:2,current:2,entries:[]} : chat, roam: { interrupted: true, lastSave: 10000 } });
+    if (path === "/rhizo/status") return Response.json({ chat: (thread??chat.current)===13 ? {thread:13,current:13,entries:[]} : chat, roam: { interrupted: true, lastSave: 10000 } });
+    if (path === "/rhizo/notes") {
+      const {end}=JSON.parse(req.body);
+      const {note:preview,savedAt}=chat.entries[0].review;
+      return Response.json(end===1 ? {start:1,end:1,items:[{thread:1,preview,savedAt}]} : {start:2,end:13,items:[]});
+    }
     if (path === "/rhizo/ask") {
       calls++;
       chat.entries.push({ text, id, benchmark, answer: "<img src=x>" });
@@ -30,8 +35,8 @@ async function exercise() {
       return Response.json(chat);
     }
     if (path === "/rhizo/new") {
-      chat.current=2;
-      return Response.json({ thread: 2, current: 2, entries: [] });
+      chat.current=13;
+      return Response.json({ thread: 13, current: 13, entries: [] });
     }
     throw Error("unexpected request");
   };
@@ -62,15 +67,26 @@ async function exercise() {
     check(document.documentElement.scrollWidth <= innerWidth, "overflow");
     get("new").click();
     await tick();
-    check(get("prev").disabled === false && get("thread").textContent === "Chat 2 of 2", "new chat");
+    check(get("prev").disabled === false && get("thread").textContent === "Chat 13 of 13", "new chat");
     check(get("review").hidden,"leaked note");
-    get("prev").click();
+    get("browse").click();
+    await tick();
+    check(!get("notebook").hidden && get("range").textContent.includes("No saved notes") && !get("older").disabled, "empty range");
+    get("older").click();
+    await tick();
+    check(get("items").textContent.includes("private <img> decision") && !get("items").querySelector("img"), "unsafe preview");
+    check(get("older").disabled && !get("newer").disabled && document.documentElement.scrollWidth<=innerWidth,"pagination");
+    get("items").querySelector("button").click();
     await tick();
     check(get("decision").textContent.includes("private <img> decision") && !get("decision").querySelector("img"),"lost note");
     get("case").open=true;
     get("copy").click();
     await tick();
     check(copied===packet && !copied.includes("private") && calls===2,"unsafe handoff");
+    check(get("notebook").hidden && get("send").disabled && !get("latest").hidden,"note navigation");
+    get("latest").click();
+    await tick();
+    check(!get("send").disabled && get("review").hidden && !get("items").textContent && calls===2,"return to active chat");
     document.body.dataset.outcome = "pass";
   } catch (error) { document.body.dataset.outcome = error.message; }
 }

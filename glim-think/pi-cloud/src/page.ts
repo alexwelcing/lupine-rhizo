@@ -32,6 +32,9 @@ details,#review{margin:16px 0;padding:14px;background:#ecefe7;overflow-wrap:anyw
 summary{cursor:pointer;font-weight:600}
 #snapshot,#decision{white-space:pre-wrap;font-size:14px}
 #review textarea{margin:8px 0}
+#notes{margin-top:12px}
+#items button{display:block;width:100%;margin:8px 0;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;background:white}
+#items button:hover{background:var(--ink)}
 #notice{min-height:24px;color:#8e3000}
 #log{max-height:50vh;overflow:auto;padding:16px 0}
 article{padding:12px 0;border-bottom:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -50,6 +53,12 @@ dd{margin:5px 0 16px}
 <div class="layout">
 <section aria-label="Pi">
 <div class="bar"><h1>Pi</h1><nav><button id="prev" disabled aria-label="Previous chat">←</button><small id="thread">Chat</small><button id="next" disabled aria-label="Next chat">→</button><button id="new" disabled>New chat</button></nav></div>
+<nav id="notes"><button id="browse" aria-expanded="false" aria-controls="notebook" disabled>Saved research notes</button><button id="latest" hidden>Return to current chat</button></nav>
+<div id="notebook" hidden>
+<p class="quiet" id="range" role="status"></p>
+<div id="items"></div>
+<nav><button id="newer">Newer chats</button><button id="older">Older chats</button></nav>
+</div>
 <details id="case" hidden>
 <summary>Compare nickel elastic constants · Foiles vs Mishin</summary>
 <p id="snapshot"></p>
@@ -63,7 +72,7 @@ dd{margin:5px 0 16px}
 <div id="draft"><label for="note">Which potential would you check next, and what would change your choice?</label>
 <textarea id="note" rows="3" maxlength="1000"></textarea>
 <button id="record">Save final note</button></div>
-<div id="decision"></div>
+<div id="decision" tabindex="-1"></div>
 </div>
 <form><textarea id="message" required maxlength="4096" rows="4" aria-label="Message" placeholder="Ask Pi a question…" disabled></textarea>
 <span class="quiet" id="count"></span><button class="primary" id="send" disabled>Send to Pi</button></form>
@@ -82,7 +91,7 @@ dd{margin:5px 0 16px}
 <script nonce="${nonce}">
 const el = id => document.getElementById(id);
 const brief = ${JSON.stringify(benchmark).replaceAll("<", "\\u003c")};
-let state, working = false;
+let state, notes, working = false;
 const drafts = new Map();
 el("note").oninput=()=>drafts.set(state.chat.thread,el("note").value);
 el("copy").onclick=async()=>{
@@ -121,6 +130,27 @@ function render() {
   el("new").disabled=working||chat.busy||!active||!chat.entries.length;
   el("send").disabled=el("message").disabled=working||!active||chat.busy||blocked||chat.entries.length>=24;
   el("count").textContent=!active?"Previous chat":chat.busy?"Pi is answering…":blocked?"Interrupted. Start a new chat.":chat.entries.length>=24?"Start a new chat.":chat.entries.length+" of 24 turns";
+  el("latest").hidden=active;
+  el("browse").disabled=el("latest").disabled=working;
+  el("browse").setAttribute("aria-expanded",String(!!notes));
+  el("notebook").hidden=!notes;
+  el("items").replaceChildren();
+  if(notes) {
+    const {start,end,items}=notes;
+    el("range").textContent="Chats "+start+"–"+end+" · "+(items.length?"Newest chat first":"No saved notes in this range");
+    el("newer").disabled=working||end>=chat.current;
+    el("older").disabled=working||start<=1;
+    for(const item of items) {
+      const button=document.createElement("button");
+      button.textContent="Chat "+item.thread+" · Ni elasticity · "+new Date(item.savedAt).toLocaleString()+"\\n"+item.preview;
+      button.disabled=working;
+      button.onclick=async()=>{
+        await load(item.thread);
+        if(!notes) el("decision").focus();
+      };
+      el("items").append(button);
+    }
+  }
   const first=chat.entries[0];
   const reviewed=first?.benchmark;
   el("case").hidden=!!first&&!reviewed;
@@ -153,7 +183,19 @@ async function act(message, task) {
   catch(error){ el("notice").textContent=error.message; }
   finally { working=false; render(); }
 }
-const load = thread => act("Loading…",async()=>{state=await rpc("status",{thread});});
+const load = thread => act("Loading…",async()=>{
+  state=await rpc("status",{thread});
+  notes=undefined;
+});
+const browse = end => act("Loading private notes…",async()=>{notes=await rpc("notes",{end});});
+el("browse").onclick=()=>{
+  if(!notes) return browse();
+  notes=undefined;
+  render();
+};
+el("older").onclick=()=>browse(notes.start-1);
+el("newer").onclick=()=>browse(Math.min(state.chat.current,notes.end+12));
+el("latest").onclick=()=>load();
 el("refresh").onclick=()=>load(state?.chat.thread);
 el("compare").onclick=()=>act("Waiting for Pi…",async()=>{
   state.chat=await rpc("ask",{thread:state.chat.thread,text:brief,id:crypto.randomUUID(),benchmark:true});
@@ -165,12 +207,13 @@ el("record").onclick=()=>{
   act("Saving private note…",async()=>{
     const {thread,entries}=state.chat;
     state.chat=await rpc("review",{thread,id:entries[0].id,note});
+    notes=undefined;
     drafts.delete(thread);
   });
 };
 el("prev").onclick=()=>load(state.chat.thread-1);
 el("next").onclick=()=>load(state.chat.thread+1);
-el("new").onclick=()=>act("Opening chat…",async()=>{state.chat=await rpc("new",{thread:state.chat.thread});});
+el("new").onclick=()=>act("Opening chat…",async()=>{state.chat=await rpc("new",{thread:state.chat.thread}); notes=undefined;});
 document.querySelector("form").onsubmit=event=>{
   event.preventDefault();
   const text=el("message").value.trim();
