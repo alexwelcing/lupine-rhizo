@@ -1,10 +1,6 @@
 // Like the model console test, the HTML here never uses live credentials or a network.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { launch } from "./browser.mjs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -97,17 +93,13 @@ test("private console renders text, new threads and recovery on mobile and deskt
   const response = page.consolePage();
   assert.match(response.headers.get("Content-Security-Policy"), /frame-ancestors 'none'/);
   const html = (await response.text()).replace("</script>", "(" + exercise.toString() + ")();</script>");
-  const root = await mkdtemp(join(tmpdir(), "pi-page-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const file = join(root, "test.html");
-  await writeFile(file, html);
+  const browser = await launch(t);
   for (const width of [375, 1280]) {
-    const run = spawnSync(process.env.CHROME_BIN || "google-chrome", [
-      "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-extensions", "--disable-features=OptimizationGuideModelDownloading", "--no-first-run", "--timeout=3500", "--disable-gpu", "--disable-background-networking",
-      "--user-data-dir=" + join(root, "profile-" + width), "--window-size=" + width + ",900",
-      "--virtual-time-budget=2500", "--dump-dom", pathToFileURL(file).href,
-    ], { encoding: "utf8", timeout: 30000, env: { HOME: root, PATH: process.env.PATH, LANG: "C.UTF-8" } });
-    assert.equal(run.status, 0, run.stderr.slice(-250));
-    assert.equal(run.stdout.match(/data-outcome="([^"]+)"/)?.[1], "pass", run.stdout.match(/<body[^>]*>/)?.[0] || run.stderr.slice(-250));
+    const tab = await browser.newPage({ viewport: { width, height: 900 } });
+    await tab.route("**/*", route => route.fulfill({ contentType: "text/html", body: html }));
+    await tab.goto("https://pi.example/rhizo");
+    await tab.waitForSelector("body[data-outcome]");
+    assert.equal(await tab.locator("body").getAttribute("data-outcome"), "pass");
+    await tab.close();
   }
 });

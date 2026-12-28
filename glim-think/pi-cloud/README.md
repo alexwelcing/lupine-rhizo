@@ -18,6 +18,29 @@ and [Mishin rows](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e7
 The brief averages the three absolute prediction errors per potential
 before rounding. This comparison only covers the tabulated Ni constants.
 
+### Save a decision first
+
+Enter a hypothesis and the specific result that would falsify it. For example,
+predict that a potential will stay within a chosen C44 error tolerance on a
+separate strain series and specify the error threshold in GPa. This is a
+proposed test. If an observation already exists, enter it separately with a
+source or run reference. **Save without Pi** stores this human entry, the
+public benchmark snapshot and its source links in the signed subject's chat.
+No model or Roam startup is required.
+
+**Request Pi critique** optionally uses one metered attempt. It sends the
+public snapshot, hypothesis and criterion. Keep private information out of
+those fields. Observations, source fields and follow-ups stay out of the
+request. An interrupted attempt is never replayed. Advice is displayed
+separately and has no effect on the human record or research status.
+
+Append up to 12 proposed checks or sourced observations, including in older
+decision threads and after failed critique. Entries are immutable. Sources
+are human-supplied references and are neither fetched nor verified. The
+existing notebook reads both decisions and earlier notes without migration.
+
+### Continue with a chat instead
+
 **Send comparison to Pi** uses one ordinary turn. After the reply, write
 a next check and what would change your choice. **Save final note** records
 one immutable private note with that first turn. Open **Saved research notes**
@@ -108,7 +131,8 @@ npm run build
 ```
 
 The Worker tests run real workerd SQLite objects with a local JWT issuer
-and simulated inference. The offline Docker test first boots the locked
+and simulated inference. Playwright Core drives the installed Chrome through
+the Worker for both successful and failed critique. The offline Docker test first boots the locked
 image and exercises owner sign-in and recovery. It then uses a separate
 test image that admits one diagnostic plugin, sends a fixed prompt and
 continues the same conversation after restoring the checkpoint. The image
