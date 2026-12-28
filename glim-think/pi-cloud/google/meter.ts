@@ -1,0 +1,200 @@
+import { z } from "zod";
+import { deny, json } from "../src/common";
+import { alias, configured, generate, hold, model, probe, prompt, provider, selection,
+  type GoogleSettings, type Policy } from "./provider";
+
+export const marker = "RHIZO-GOOGLE-V1 ";
+const end = "\nEND-RHIZO-GOOGLE";
+const id = z.uuidv4();
+const command = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("status") }),
+  z.strictObject({ action: z.literal("probe") }),
+  z.strictObject({ action: z.literal("stop") }),
+  z.strictObject({ action: z.literal("approve"), ...selection, agent: alias, text: prompt }),
+]);
+type Permit = { id: string, textHash: string, session: string, agent: string, until: number };
+type Seat = { id: string, agent: string, until: number };
+function counters() {
+  return { attempts: 0, micros: 0, input: 0, output: 0, ok: 0, refused: 0, throttled: 0, failed: 0 };
+}
+type Counts = ReturnType<typeof counters>;
+type State = {
+  revision: number, fingerprint: string, stopped: boolean,
+  permits: Permit[], active: Seat[], total: Counts, agents: (Counts & { agent: string })[],
+};
+const key = "google:spend";
+const hash = async (text: string) => {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+};
+
+function available(used: Counts, limit: Policy | Policy["agents"][number], active: number) {
+  return active < limit.concurrent && used.attempts < limit.attempts && used.micros + hold <= limit.budgetMicros;
+}
+
+// Only an Access-verified operator may authorize a prompt. Roam is untrusted,
+// including its session metadata, role labels, tools and surrounding history.
+// The opaque ID selects one already approved message in this lease.
+export function readTurn(body: unknown) {
+  const parsed = z.object({ model: z.literal(model), stream: z.boolean().optional(),
+    messages: z.array(z.unknown()).min(1).max(256) }).safeParse(body);
+  if (!parsed.success) return;
+  const last = z.object({ role: z.literal("user"), content: z.union([z.string(),
+    z.array(z.object({ type: z.literal("text"), text: z.string() })).transform(parts => parts.map(p => p.text).join("")),
+  ]) }).safeParse(parsed.data.messages.at(-1));
+  if (!last.success) return;
+  const parts = last.data.content.split(marker);
+  if (parts.length !== 2) return;
+  const request = parts[1];
+  const boundary = request.indexOf("\n");
+  const requestId = id.safeParse(request.slice(0, boundary));
+  const finish = request.indexOf(end);
+  if (boundary < 0 || !requestId.success || finish < boundary) return;
+  const value = prompt.safeParse(request.slice(boundary + 1, finish));
+  if (value.success) return { id: requestId.data, text: value.data, stream: parsed.data.stream === true };
+}
+
+// One reserved Pi object for every operator and agent. No budget bucket is
+// derived from a request field, a thread, an account token or a UTC rollover.
+export class GoogleMeter {
+  private pending = new Map<string, AbortController>();
+  private storage: DurableObjectStorage;
+  private env: GoogleSettings;
+  constructor(storage: DurableObjectStorage, env: GoogleSettings) {
+    this.storage = storage;
+    this.env = env;
+  }
+
+  private state() {
+    const state = this.storage.kv.get<State>(key) ?? {
+      revision: 0, fingerprint: "", stopped: false, active: [], permits: [], total: counters(), agents: [],
+    };
+    const now = Date.now();
+    state.permits = state.permits.filter(p => p.until > now);
+    state.active = state.active.filter(a => a.until > now);
+    return state;
+  }
+
+  private async current() {
+    const route = configured(this.env);
+    if (!route) return;
+    const { policy, mode } = route;
+    const fingerprint = await hash(JSON.stringify([mode, policy]));
+    const state = this.state();
+    if (state.revision > policy.revision ||
+        (state.revision === policy.revision && state.fingerprint !== fingerprint)) return;
+    if (state.revision < policy.revision) {
+      // A new reviewed version retires all prior authorizations. Preserve
+      // lifetime charges and outstanding holds across rotations and rollback.
+      state.permits = [];
+      state.revision = policy.revision;
+      state.fingerprint = fingerprint;
+      state.stopped = false;
+      this.storage.kv.put(key, state);
+    }
+    return { route, fingerprint };
+  }
+
+  async operate(input: unknown, session?: string) {
+    const parsed = command.safeParse(input);
+    if (!parsed.success) return deny(400);
+    const current = await this.current();
+    if (!current) return deny();
+    const { route, fingerprint } = current;
+    const { policy, mode } = route;
+    const op = parsed.data;
+    const textHash = op.action === "approve" ? await hash(op.text) : "";
+    const state = this.state();
+    if (state.fingerprint !== fingerprint) return deny();
+    if (op.action === "status") {
+      return json({ provider, model, mode, hold, stopped: state.stopped, expiresAt: policy.expiresAt,
+        budgetMicros: policy.budgetMicros, total: state.total, active: state.active.length,
+        agents: policy.agents.map(limit => ({ ...limit, used: state.agents.find(a => a.agent === limit.agent) ?? counters() })) });
+    }
+    if (op.action === "stop") {
+      state.stopped = true;
+      state.permits = [];
+      this.storage.kv.put(key, state);
+      for (const controller of this.pending.values()) controller.abort();
+      return json({ stopped: true });
+    }
+    if (state.stopped || policy.expiresAt <= Date.now()) return deny();
+    if (op.action === "probe") {
+      try {
+        const status = await probe(route);
+        return status === 200 ? json({ predictPermission: true }) : deny(status);
+      } catch { return deny(503); }
+    }
+    if (!session || mode !== "enabled" || !policy.agents.some(a => a.agent === op.agent) ||
+        op.text.includes(marker) || op.text.includes(end)) return deny();
+    const ticket = crypto.randomUUID();
+    const until = Math.min(policy.expiresAt, Date.now() + 300_000);
+    // At most one unconsumed approval per agent. Replacing it revokes it.
+    state.permits = state.permits.filter(p => p.agent !== op.agent);
+    state.permits.push({ id: ticket, session, textHash, until, agent: op.agent });
+    this.storage.kv.put(key, state);
+    return json({ until, command: marker + ticket + "\n" + op.text + end });
+  }
+
+  async complete(session: string, turn: NonNullable<ReturnType<typeof readTurn>>) {
+    const current = await this.current();
+    if (!current || current.route.mode !== "enabled") return deny();
+    const { route, fingerprint } = current;
+    const { policy } = route;
+    const textHash = await hash(turn.text);
+    // All reads, one-shot consumption and both holds commit as one write,
+    // without yielding to a competing request.
+    const state = this.state();
+    const permit = state.permits.find(p => p.id === turn.id);
+    if (!session || state.stopped || state.fingerprint !== fingerprint || !permit ||
+        permit.session !== session || permit.textHash !== textHash) return deny();
+    const limit = policy.agents.find(a => a.agent === permit.agent);
+    if (!limit) return deny();
+    state.permits = state.permits.filter(p => p.id !== turn.id);
+    const used = state.agents.find(a => a.agent === permit.agent) ?? { agent: permit.agent, ...counters() };
+    if (!available(state.total, policy, state.active.length) ||
+        !available(used, limit, state.active.filter(s => s.agent === permit.agent).length)) {
+      this.storage.kv.put(key, state);
+      return deny(429);
+    }
+    if (!state.agents.includes(used)) {
+      if (state.agents.length >= 32) return deny();
+      state.agents.push(used);
+    }
+    for (const bucket of [used, state.total]) {
+      bucket.attempts++;
+      bucket.micros += hold;
+    }
+    const until = Math.min(Date.now() + 45_000, permit.until);
+    state.active.push({ id: turn.id, agent: permit.agent, until });
+    this.storage.kv.put(key, state);
+    await this.storage.sync();
+
+    // Re-check withdrawal after the output gate. On a crash or ambiguous
+    // outcome the full charge survives. Never replay a provider request.
+    const controller = new AbortController();
+    const before = this.state();
+    if (before.stopped || before.fingerprint !== fingerprint || until <= Date.now()) return deny();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]);
+    this.pending.set(turn.id, controller);
+    try {
+      const result = await generate(route, turn.text, signal).catch(() => ({ status: 503 } as const));
+      const latest = this.state();
+      latest.active = latest.active.filter(s => s.id !== turn.id);
+      const revoked = latest.stopped || latest.fingerprint !== fingerprint || signal.aborted || until <= Date.now();
+      const success = !revoked && "content" in result && result.content !== undefined ? result : undefined;
+      for (const bucket of [latest.total, latest.agents.find(a => a.agent === permit.agent)!]) {
+        if (success) {
+          bucket.micros -= hold - success.micros;
+          bucket.input += success.input;
+          bucket.output += success.output;
+          bucket.ok++;
+        } else if (result.status === 429) bucket.throttled++;
+        else if ([401, 403].includes(result.status)) bucket.refused++;
+        else bucket.failed++;
+      }
+      this.storage.kv.put(key, latest);
+      return success ? json({ content: success.content }) : deny(revoked ? 403 : result.status);
+    } finally { this.pending.delete(turn.id); }
+  }
+}
