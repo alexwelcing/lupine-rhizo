@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stage } from "../stage.mjs";
 import { path } from "../account.mjs";
 
-const revision = {name:"PILOT_REVISION",text:"274a33d2cbade002987ddca71ac86d997c419adb"};
+const revision = {name:"PILOT_REVISION",text:"0b7984a103dc923854d17fe67d159f81cccd288c"};
 const staged = {bindings: [revision, {name:"PI"},{name:"ROAM"},{name:"AI"}]};
 
 test("stage only this pilot and keep the hostname closed even when deployment fails", async t => {

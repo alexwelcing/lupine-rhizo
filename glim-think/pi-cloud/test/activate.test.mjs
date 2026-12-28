@@ -19,10 +19,10 @@ test("all anonymous paths must redirect to this Access team and hostname", async
   assert.equal(await challenges(dest, async () => new Response(null, {status:403})), false);
 });
 
-function fixture({create = false, dropMfa = false} = {}) {
+function fixture({create = false, dropMfa = false, active = false} = {}) {
   const email = "operator@example.test";
   const existing = { bindings: [
-    {name:"PILOT_REVISION",text:"274a33d2cbade002987ddca71ac86d997c419adb"},
+    {name:"PILOT_REVISION",text:"0b7984a103dc923854d17fe67d159f81cccd288c"},
     {name:"PILOT_MODE",text:"full"}, {name:"PI"}, {name:"ROAM"}, {name:"AI"},
   ] };
   const source = {
@@ -37,7 +37,7 @@ function fixture({create = false, dropMfa = false} = {}) {
     type:"self_hosted", id:"00000000-0000-4000-8000-000000000001", name:"Rhizo Pi",
     domain:dest.host, aud:"1".repeat(64),
   };
-  let enabled = false;
+  let enabled = active;
   const writes = [];
   const container = {name:worker + "-roambox", configuration:{wrangler_ssh:{enabled:false}},
     observability:{logs:{enabled:false}}};
@@ -157,4 +157,41 @@ test("recheck restrictions immediately before enabling the hostname", async () =
   };
   await assert.rejects(activate(update,args,async()=>true), /requires review/);
   assert.deepEqual(writes, ["settings"]);
+});
+
+import { upgrade } from "../upgrade.mjs";
+import { previous, revision } from "../stage.mjs";
+
+test("upgrade checks the live release before writes, then stages privately and verifies activation", async t => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.redirect("https://example.cloudflareaccess.com/cdn-cgi/access/login/glim-think-v1.fixture.workers.dev",302));
+  for (const scenario of ["missing permission", "unknown revision", "missing challenge", "bad upload", "success"]) {
+    const {api, args, source, writes} = fixture({active:true});
+    source.domain = "glim-think-v1.fixture.workers.dev";
+    args.selected.app.domain = worker + ".fixture.workers.dev";
+    const pin = args.existing.bindings[0];
+    pin.text = scenario === "unknown revision" ? "unknown" : previous;
+    const pilot = async (url,opts) => {
+      if (url === "/workers/subdomain") return {subdomain:"fixture"};
+      if (url.includes("glim-think-v1/settings"))
+        return {bindings:["ADMIN_EMAIL","CF_ACCESS_AUD","CF_ACCESS_TEAM_DOMAIN","AI"].map(name=>({name}))};
+      if (url === "/containers/me") {
+        if (scenario === "missing permission") throw Error();
+        return {};
+      }
+      return api(url,opts);
+    };
+    const result = upgrade(pilot, () => {
+      writes.push("upload");
+      if (scenario !== "bad upload") pin.text = revision;
+      return true;
+    }, async () => scenario !== "missing challenge");
+    if (scenario === "success") {
+      await result;
+      assert.deepEqual(writes,[false,"upload",false,"settings",true]);
+    } else {
+      await assert.rejects(result, /Expected a running|hostname unconfirmed|No staged pilot/);
+      assert.deepEqual(writes, scenario === "bad upload" ? [false,"upload"] : []);
+    }
+  }
 });

@@ -36,6 +36,7 @@ async function exercise() {
     throw Error("unexpected request");
   };
   try {
+    await new Promise(resolve => window.addEventListener("pageshow",resolve,{once:true}));
     await tick();
     check(!get("send").disabled && get("save").disabled, "first load");
     check(get("open").textContent === "Restore last save", "missing recovery");

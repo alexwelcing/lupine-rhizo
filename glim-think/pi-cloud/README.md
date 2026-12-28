@@ -131,9 +131,9 @@ for recovery. Keep the production Rhizo release process separate.
 
 ### Private staging
 
-The private release workflow checks the merged pilot revision and refuses
-changes to the pilot runtime. It uses the parent dependency manifests from
-that revision in the temporary runner checkout and checks the compiled
+The private release workflow checks the merged runtime in #251 and refuses
+changes to its inputs. It uses the original parent dependency manifests from
+#244 in the temporary runner checkout and checks the compiled
 Worker against the pilot bundle digest before staging or activating. A
 future runtime upgrade requires a reviewed revision and digest update.
 Manual runs on main default to read-only inspection. The stage action
@@ -157,3 +157,19 @@ Access Apps and Policies Edit for the same account. An empty app list cannot
 establish an authorized operator. If a workspace has multiple named users,
 the private `RHIZO_PI_ADMIN` secret can select one of those addresses.
 Prefer the existing single-operator policy. Never send these values in chat.
+
+
+### Upgrade the active pilot
+
+Run **inspect** first. Read the revision, routing and anonymous challenge
+receipt even if the subsequent Access or container inventory fails. Resolve
+missing permissions through the scoped deployment identity before proceeding.
+
+**Upgrade** is for the active #244 pilot only. It verifies the existing
+dedicated policy, isolation and challenges before closing the hostname.
+Expect a brief interruption while the standard private stage and activation
+steps run. The upgrade requires the same dedicated policy and operator after
+staging. A failed preflight leaves routing untouched. If a later step fails,
+inspect again. For an offline previous revision repeat **stage**, then use
+**activate** only with the verified full #251 revision. Never enable a route
+manually. Run **inspect** again to confirm the serving revision and challenges.
