@@ -6,6 +6,8 @@
 
 **[Download Lupine 1.0.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.0.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.0.0/Lupine-1.0.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
 
+**[Reproduce three public results](docs/releases/replay-2026-12-28.md)** · Check the erased gap, projected DFT counts and a failed adsorption correction offline. The release note also identifies the later revision behind the attached desktop ZIP and HTML.
+
 [![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
 
 ## Zero-Python Lab Quickstart (`lupinectl`)
