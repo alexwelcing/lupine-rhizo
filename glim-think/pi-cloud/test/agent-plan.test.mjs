@@ -69,6 +69,11 @@ test("both callers are role-specific with exact props and no fallback to public 
       entrypoint: "AgentNotebook", props: { team: "public-pilot-v1", agent: c.agent } });
     checkService(b, b);
     checkService({ ...b, props: JSON.stringify(b.props) }, b);
+    const hidden = { ...b, props: undefined };
+    assert.throws(() => checkService(hidden, b));
+    assert.equal(checkService(hidden, b, { allowUnreported: true }), "unreported");
+    for (const props of [null, {}, { team: "other", agent: c.agent }, { ...b.props, extra: "visitor" }])
+      assert.throws(() => checkService({ ...b, props }, b, { allowUnreported: true }));
     for (const drift of [{ service: "other" }, { entrypoint: null }, { props: { ...b.props, extra: true } },
         { props: callers.find(x => x !== c).binding.props }, { environment: "staging" }, { cross_account_grant: "other" }])
       assert.throws(() => checkService({ ...b, ...drift }, b));
@@ -113,6 +118,11 @@ test("a caller cannot have an extra binding even with a valid marker and role", 
   await verifyCaller(api, c);
   bindings[0] = { ...c.binding, props: undefined };
   await assert.rejects(verifyCaller(api, c));
+  const hidden = async path => path.endsWith("/settings") ? { bindings } :
+    path.startsWith("/workers/workers/") ? { id, env: { REVIEWS: bindings[0] } } : api(path);
+  assert.equal((await verifyCaller(hidden, c)).selector, "unreported");
+  await assert.rejects(verifyCaller(async path => path.startsWith("/workers/workers/") ?
+    { id, env: { REVIEWS: callers[1].binding } } : hidden(path), c));
   await verifyCaller(async path => path.endsWith("/settings") ? { bindings: [c.binding] } : api(path), c);
   bindings[0] = c.binding;
   bindings.push({ name: "REVIEW_GRANT", type: "secret_text" });
