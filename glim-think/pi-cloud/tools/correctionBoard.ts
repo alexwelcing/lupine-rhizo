@@ -1,0 +1,149 @@
+// One call to one method per agent step. No timers, model, implicit writes
+// or retries. A cursor, command or digest never supplies an identity.
+import { z } from "zod";
+import { agentRequest } from "../src/agentClient";
+import type { Command } from "../src/agentNotebook";
+import { publicActivitySha256 as hash, publicResearchActivitySchema as activity }
+  from "../../src/workspace/researchActivityContracts";
+import type { CorrectionNotice } from "./reviewInbox";
+import { reviewCorrection } from "./reviewCorrection";
+import { reviewTrail } from "./reviewTrail";
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const version = z.int().positive();
+const ref = z.object({ work: digest, version });
+const dispute = z.object({ finishVersion: version, count: version });
+const overview = ref.extend({
+  state: z.enum(["proposed", "available", "claimed", "blocked", "reviewed"]),
+  claimable: z.boolean(), mine: z.boolean(), waiting: z.boolean(), dispute: dispute.optional(),
+});
+const listing = z.object({
+  items: z.array(overview.extend({ kind: z.enum(["activity", "elastic"]), evidence: z.string() })).max(12),
+  next: digest.nullable(),
+});
+const update = z.discriminatedUnion("status", [
+  z.object({ work: digest, status: z.literal("current") }),
+  z.object({ work: digest, status: z.literal("superseded"), citable: z.boolean(),
+    head: z.object({ work: digest, source: z.object({ activity: z.object({ id: z.string() }) }) }),
+    review: overview.nullable() }),
+]);
+const citations = z.array(z.int().nonnegative());
+const page = overview.extend({
+  source: z.object({ kind: z.literal("activity"), activity, archiveSha256: digest }),
+  revisits: ref.optional(), dependsOn: digest.optional(),
+  plan: z.object({ hypothesis: z.string(), falsifier: z.string(), cites: citations }),
+  lease: z.object({ claimId: z.uuidv4(), until: version }).optional(),
+  outcome: z.object({ kind: z.literal("agent_review"), finding: z.string(), cites: citations }).optional(),
+  events: z.array(z.object({
+    version, at: version, actor: z.string(), action: z.string(), text: z.string().optional(),
+    finding: z.string().optional(), cites: citations.optional(), finishVersion: version.optional(),
+  })).max(12),
+  next: version.nullable(),
+});
+const receipt = ref.extend({ duplicate: z.boolean() });
+const claims = z.object({ items: z.array(ref.extend({ revisits: ref.optional() })).max(12), next: digest.nullable() });
+const writes = ["revisit", "claim", "progress", "block", "handoff", "finish", "disagree"] as const;
+type Submission = Extract<Command, { action: typeof writes[number] }> & { archiveSha256: string };
+type Attention = { notice: CorrectionNotice; next: "propose" | "uncitable" |
+  "resume" | "claim" | "blocked" | "waiting" | "busy" };
+type Unavailable = { next: "unavailable"; affected: string };
+type Disputed = { next: "disputed"; work: string; version: number; dispute: z.infer<typeof dispute> };
+
+function nextAction(row: z.infer<typeof overview>): Attention["next"] | null {
+  if (row.state === "reviewed") return null;
+  if (row.waiting) return "waiting";
+  if (row.mine) return "resume";
+  if (row.state === "blocked") return "blocked";
+  return row.claimable ? "claim" : "busy";
+}
+
+// Create in an already-authorized Worker. Only resume returns private review
+// content, and only the current owner receives a usable claim ID.
+export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: string) {
+  const send = (cmd: Command) => agentRequest(binding, capability, cmd);
+  async function freshness(work: string) {
+    const result = await send({ action: "updates", work });
+    if (result.status === 503) return null;
+    if (!result.ok) throw Error("Freshness check declined (" + result.status + ")");
+    const row = update.parse(await result.json());
+    if (row.work !== work || (row.status === "superseded" && row.review && row.review.work !== row.head.work))
+      throw Error("Mismatched activity");
+    return row;
+  }
+
+  return {
+    // Recover this identity's active revisit claims independently of the
+    // ledger, including work that has been superseded since the last pass.
+    async mine(after?: string) {
+      const result = await send({ action: "related", match: { mine: true }, after: digest.optional().parse(after) });
+      if (!result.ok) throw Error("Claim lookup declined (" + result.status + ")");
+      const rows = claims.parse(await result.json());
+      return { items: rows.items.filter(item => item.revisits), next: rows.next };
+    },
+
+    // One list and up to three freshness checks. Scan disputes on their own
+    // row, even if the team never opened the predecessor or a newer head exists.
+    async scan(after?: string) {
+      const result = await send({ action: "list", after: digest.optional().parse(after) });
+      if (!result.ok) throw Error("Correction scan declined (" + result.status + ")");
+      const rows = listing.parse(await result.json());
+      const items: (Attention | Unavailable | Disputed)[] = [];
+      for (const { work, version, evidence, kind, dispute } of rows.items.slice(0, 3)) {
+        if (kind !== "activity") continue;
+        if (dispute) items.push({ next: "disputed", work, version, dispute });
+        const entry = await freshness(work);
+        if (!entry) items.push({ next: "unavailable", affected: work });
+        if (entry?.status !== "superseded") continue;
+        const { head, citable, review } = entry;
+        const next = review ? nextAction(review) : citable ? "propose" : "uncitable";
+        if (next) items.push({ next, notice: {
+          work, evidence, version, reason: "superseded", affected: work, affectedVersion: version,
+          replacement: head.work, id: head.source.activity.id, citable, existing: review?.state ?? null,
+        } });
+      }
+      return { items, next: rows.items.length > 3 ? rows.items[2].work : rows.next };
+    },
+
+    follow: (cursor: Parameters<typeof reviewTrail>[2]) => reviewTrail(binding, capability, cursor),
+    compare: (notice: CorrectionNotice) => reviewCorrection(binding, capability, notice),
+
+    // One event page and a live freshness check. A ledger outage should
+    // not make private history or a handoff inaccessible.
+    async resume(work: string, after = 0) {
+      const found = await send({ action: "read", work: digest.parse(work), after: z.int().nonnegative().parse(after) });
+      if (found.status === 503) return { status: "unavailable" } as const;
+      if (!found.ok) throw Error("Correction read declined (" + found.status + ")");
+      const { source, lease, ...row } = page.parse(await found.json());
+      const end = after + row.events.length;
+      if (row.work !== work || !source.activity.supersedes || await hash(JSON.stringify(source)) !== work ||
+          await hash(JSON.stringify(source.activity)) !== source.archiveSha256 ||
+          row.events.some((event, i) => event.version !== after + i + 1) ||
+          end > row.version || row.next !== (end < row.version ? end : null) || (row.mine && !lease))
+        throw Error("Inconsistent correction history");
+      const current = await freshness(work);
+      return { status: "page", ...row, source, freshness: current?.status ?? "unavailable",
+        lease: row.mine ? lease : undefined,
+        finishVersion: row.outcome ? row.dispute?.finishVersion ?? row.version : undefined } as const;
+    },
+
+    // Persist this exact command before submitting. Avoid a pre-read here:
+    // duplicate receipts must survive lease loss and a later ledger outage.
+    async submit(command: Submission) {
+      z.enum(writes).parse(command.action);
+      digest.parse(command.archiveSha256);
+      digest.parse(command.work);
+      z.uuidv4().parse(command.requestId);
+      let response: Response;
+      try { response = await send(command); }
+      catch { return { status: "unconfirmed" } as const; }
+      if (response.status === 409) return { status: "conflict" } as const;
+      if (response.status >= 500) return { status: "unconfirmed" } as const;
+      if (!response.ok) throw Error("Correction write declined (" + response.status + ")");
+      const saved = receipt.safeParse(await response.json().catch(() => null));
+      if (!saved.success || saved.data.work !== command.work ||
+          saved.data.version !== (command.action === "revisit" ? 1 : command.version + 1))
+        return { status: "unconfirmed" } as const;
+      return { status: "saved", ...saved.data } as const;
+    },
+  };
+}

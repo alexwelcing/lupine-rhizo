@@ -59,16 +59,24 @@ const [pi, glim, seeder, client] = await Promise.all([
       import { reviewInbox } from "../tools/reviewInbox";
       import { reviewCorrection } from "../tools/reviewCorrection";
       import { reviewTrail } from "../tools/reviewTrail";
+      import { correctionBoard } from "../tools/correctionBoard";
       export default { async fetch(request, env) {
         if (request.headers.has("X-Fixture-Inbox")) {
           const headers = { "cache-control": "private, no-store" };
           const calls = [];
           const binding = { async fetch(url, options) {
             calls.push(JSON.parse(options.body).action);
-            return env.NOTEBOOK.fetch(url, options);
+            const response = await env.NOTEBOOK.fetch(url, options);
+            if (request.headers.has("X-Fixture-Drop") && response.ok) throw Error("lost");
+            return response;
           } };
           try {
-            const { after, notice, trail } = await request.json();
+            const { after, notice, trail, method, input } = await request.json();
+            if (["scan","mine","follow","compare","resume","submit"].includes(method)) {
+              const board = correctionBoard(binding, env.GRANT);
+              const reply = await board[method](input, after);
+              return Response.json({ ...reply, calls }, { headers });
+            }
             const result = trail ? await reviewTrail(binding, env.GRANT, trail) :
               notice ? await reviewCorrection(binding, env.GRANT, notice) :
               await reviewInbox(binding, env.GRANT, after);
@@ -212,7 +220,9 @@ async function boot(t, liveScenario = false, omitSelector = false) {
   const inbox = (agent, after, status) => post(agent, { after }, status, { "X-Fixture-Inbox": "1" });
   const compare = (agent, notice, status) => post(agent, { notice }, status, { "X-Fixture-Inbox": "1" });
   const trail = (agent, trail, status) => post(agent, { trail }, status, { "X-Fixture-Inbox": "1" });
-  return { post, db, inbox, compare, trail, async restart(options) { await runtime.dispose(); runtime = start(options); },
+  const boardStep = (agent, method, input, { after, status, drop } = {}) => post(agent,
+    { method, input, after }, status, { "X-Fixture-Inbox": "1", ...(drop && { "X-Fixture-Drop": "1" }) });
+  return { post, db, inbox, compare, trail, boardStep, async restart(options) { await runtime.dispose(); runtime = start(options); },
     async invoke(agent, id, params = {}) {
       const workflows = await runtime.getBindings("invoker");
       const instance = await workflows[agent].create({ id, params });
@@ -580,7 +590,9 @@ async function panelRecords() {
 }
 
 test("a deep archived correction survives handoff without carrying claim, event or chat data", async t => {
-  const { trail, post, restart, seedActivity, db, compare } = await boot(t);
+  const { post, restart, seedActivity, db, boardStep } = await boot(t);
+  const trail = (agent, input, status) => boardStep(agent, "follow", input, { status });
+  const compare = (agent, input) => boardStep(agent, "compare", input);
   const [old, head] = await panelRecords();
   await seedActivity(old);
   const chain = [];
@@ -796,6 +808,118 @@ function correctionPair() {
     sources: first.sources.slice(0, 2) }];
 }
 
+test("correction board resumes a paged handoff and keeps cited disagreement discoverable", async t => {
+  const { boardStep: step, post, restart, seedActivity } = await boot(t);
+  const [first, second] = correctionPair();
+  await seedActivity(first);
+  const query = { kind: "activity", id: first.id };
+  const { work: prior } = (await post("scout", { action: "discover", query })).items[0];
+  const initial = { kind: "activity", hypothesis: "Synthetic original hypothesis.",
+    falsifier: "A different denominator would change the interpretation.", cites: [1] };
+  await post("scout", write("propose", prior, undefined, { query, plan: initial }));
+  const old = await post("scout", { action: "read", work: prior });
+  assert.deepEqual((await step("critic", "scan")).items, []);
+  await seedActivity(second);
+  const start = await step("scout", "scan");
+  assert.equal(start.next, null);
+  assert.equal(start.items[0].next, "propose");
+  assert.equal(start.items[0].notice.affected, prior);
+  assert.deepEqual(start.calls, ["list", "updates"]);
+  const delta = await step("critic", "compare", start.items[0].notice);
+  assert.equal(delta.status, "compared");
+  assert.equal(delta.sources.length, 2);
+  const { work, archiveSha256 } = delta.to;
+  const pin = { work, archiveSha256 };
+  const proposal = { ...pin, action: "revisit", requestId: randomUUID(), revisits: delta.revisits,
+    plan: { kind: "activity", hypothesis: "Projected evaluation counts could imply less elapsed time.",
+      falsifier: "If evaluations have unequal costs, comparing counts alone is insufficient.", cites: [0, 1] } };
+  const submit = (agent, command, options) => step(agent, "submit", command, options);
+  assert.deepEqual(await submit("scout", { ...proposal, archiveSha256: undefined }, { status: 503 }), { calls: [] });
+  assert.deepEqual(await submit("scout", { ...proposal, action: "propose" }, { status: 503 }), { calls: [] });
+  assert.equal((await submit("critic", { ...proposal, archiveSha256: delta.from.archiveSha256 })).status, "conflict");
+  assert.equal((await submit("critic", proposal, { drop: true })).status, "unconfirmed");
+  await restart({ offline: true });
+  const again = await submit("critic", proposal);
+  assert.deepEqual(again, { status: "saved", work, version: 1, duplicate: true, calls: ["revisit"] });
+  assert.equal((await step("referee", "resume", work)).freshness, "unavailable");
+  assert.ok((await step("scout", "scan")).items.every(i => i.next === "unavailable"));
+  await restart();
+  const claims = ["scout", "critic"].map(agent => ({ agent, cmd: write("claim", work, 1, pin) }));
+  const race = await Promise.all(claims.map(({ agent, cmd }) => submit(agent, cmd)));
+  assert.deepEqual(race.map(r => r.status).sort(), ["conflict", "saved"]);
+  const winner = race.findIndex(r => r.status === "saved");
+  const { agent: owner, cmd: { requestId: claimId } } = claims[winner];
+  const { agent: other } = claims[1 - winner];
+  assert.equal((await step(owner, "scan")).items[0].next, "resume");
+  assert.equal((await step(other, "scan")).items[0].next, "busy");
+  const observed = await step(other, "resume", work);
+  assert.equal(observed.lease, undefined);
+  assert.ok(!JSON.stringify(observed).includes(claimId));
+  for (let version = 2; version < 12; version++) {
+    const progress = write("progress", work, version, { ...pin, claimId, text: "Private check " + version });
+    assert.equal((await submit(owner, progress)).version, version + 1);
+  }
+  const transfer = write("handoff", work, 12, { ...pin, claimId, text: "Check time assumptions.", cites: [1] });
+  assert.equal((await submit(owner, transfer)).version, 13);
+  await restart();
+  const queue = await step(other, "scan");
+  assert.equal(queue.items[0].next, "claim");
+  assert.doesNotMatch(JSON.stringify(queue), /Private|claimId|agent:|hypothesis|sources|time assumptions/);
+  const page = await step(other, "resume", work);
+  assert.equal(page.next, 12);
+  assert.deepEqual(page.source.activity, second);
+  assert.deepEqual(page.revisits, { work: prior, version: 1 });
+  const tail = await step(other, "resume", work, { after: page.next });
+  assert.equal(tail.next, null);
+  assert.equal(tail.events[0].text, transfer.text);
+  assert.equal(tail.events[0].actor, "agent:" + owner);
+  const takeover = write("claim", work, tail.version, pin);
+  assert.equal((await submit(other, takeover)).version, 14);
+  await restart();
+  assert.deepEqual((await step(owner, "mine")).items, []);
+  assert.deepEqual(await step(other, "mine"), {
+    items: [{ work, version: 14, revisits: delta.revisits }], next: null, calls: ["related"],
+  });
+  const resumed = await step(other, "resume", work, { after: tail.version });
+  assert.equal(resumed.lease.claimId, takeover.requestId);
+  assert.equal(resumed.freshness, "current");
+  const finish = write("finish", work, resumed.version, { ...pin, claimId: resumed.lease.claimId,
+    review: { finding: "Counts might proxy elapsed time under a uniform cost assumption.", cites: [1] } });
+  assert.equal((await submit(owner, { ...finish, claimId })).status, "conflict");
+  assert.equal((await submit(owner, finish)).status, "conflict");
+  assert.equal((await submit(other, finish)).version, 15);
+  assert.deepEqual((await step("referee", "scan")).items, []);
+  const result = await step("referee", "resume", work, { after: 14 });
+  const dissent = write("disagree", work, result.version, { ...pin, finishVersion: result.finishVersion,
+    finding: "The source gives no measurement of cost per evaluation.", cites: [0, 1] });
+  assert.equal((await submit(other, dissent)).status, "conflict");
+  assert.equal((await submit("referee", dissent)).version, 16);
+  await restart({ revoke: true });
+  assert.deepEqual(await step("scout", "scan", undefined, { status: 503 }), { calls: ["list"] });
+  assert.deepEqual(await step("copy", "resume", work, { status: 503 }), { calls: ["read"] });
+  const follow = await step("critic", "scan");
+  assert.equal(follow.items[0].next, "disputed");
+  assert.doesNotMatch(JSON.stringify(follow), /measurement|Private|agent:|claimId|finding/);
+  const history = await step("critic", "resume", work, { after: result.version });
+  assert.equal(history.events[0].finding, dissent.finding);
+  assert.equal(history.events[0].actor, "agent:referee");
+  assert.equal(history.outcome.finding, finish.review.finding);
+  assert.equal(history.finishVersion, 15);
+  assert.deepEqual(await post("critic", { action: "read", work: prior }), old);
+  await seedActivity({ ...second, id: "fixture-third", supersedes: second.id,
+    reviewedAt: "2026-01-04T00:00:00.000Z", summary: "Another synthetic change." });
+  assert.equal((await step("critic", "resume", work)).freshness, "superseded");
+  const superseded = await step("critic", "scan");
+  assert.ok(superseded.calls.length <= 4);
+  assert.ok(superseded.items.some(i => i.next === "disputed" && i.work === work));
+  assert.ok(superseded.items.some(i => i.next === "propose" && i.notice.affected === work));
+  assert.equal((await submit("referee", dissent)).duplicate, true);
+  assert.equal((await submit("critic", { ...dissent, requestId: randomUUID(), version: 16 })).status, "conflict");
+  assert.equal((await step("critic", "compare", start.items[0].notice)).status, "refresh");
+  t.diagnostic(JSON.stringify({ page: page.next, handoff: tail.version, finish: history.finishVersion,
+    disagreement: history.version, next: follow.items[0].next, priorPreserved: true }));
+});
+
 test("independent disagreement targets a frozen finish and fences direct dependents after restart", async t => {
   const { post, restart, seedActivity, trail } = await boot(t);
   const [first, latest] = correctionPair();
@@ -865,7 +989,7 @@ test("independent disagreement targets a frozen finish and fences direct depende
 });
 
 test("a pinned evidence grant cannot enumerate, widen scope or mistake an unapproved correction for current", async t => {
-  const { post, restart, seedActivity, inbox } = await boot(t);
+  const { post, restart, seedActivity, inbox, boardStep } = await boot(t);
   const [original, corrected] = await panelRecords();
   await seedActivity(original);
   await seedActivity(corrected);
@@ -901,6 +1025,8 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   await post("ledger-authorized", { kind:"activity", id:"fixture-later" }, 403);
   assert.equal(await post("ledger-authorized", { kind:"head", id:original.id, archiveSha256:versions[0].sha256 }, 503), null);
   await post("critic", { action:"updates", work }, 503);
+  assert.deepEqual((await boardStep("scout", "mine")).items, [{ work: follow.work, version: 2, revisits: prior }]);
+  assert.deepEqual((await boardStep("critic", "mine")).items, []);
   const finish = write("finish", follow.work, 2, { claimId: claim.requestId, review: { finding: "Superseded.", cites: [0] } });
   await post("scout", finish, 503);
   const batch = await inbox("scout");
@@ -910,6 +1036,8 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   assert.deepEqual((await post("critic", { action:"read", work })).source.activity, original);
   await restart();
   assert.equal((await post("scout", finish, 409)).error, "source_changed");
+  const [stale] = (await boardStep("scout", "mine")).items;
+  assert.equal((await boardStep("scout", "resume", stale.work)).freshness, "superseded");
   await post("scout", write("handoff", follow.work, 2, { claimId: claim.requestId, text: "A newer correction exists." }));
   assert.equal((await post("critic", write("claim", follow.work, 3), 409)).error, "source_changed");
 });
@@ -941,7 +1069,7 @@ test("static grants only, no browser or token fallback, bounded private input", 
 });
 
 test("discovery requires indexed links, the board pages frozen versions even after their upstream changes", async t => {
-  const { post, db, inbox } = await boot(t);
+  const { post, db, inbox, boardStep } = await boot(t);
   const ledger = await db();
   const discover = { action: "discover", query: source };
   const ids = [];
@@ -970,6 +1098,7 @@ test("discovery requires indexed links, the board pages frozen versions even aft
   let after;
   for (let n = 0; n < 5; n++) {
     const batch = await inbox("critic", after);
+    assert.deepEqual(await boardStep("critic", "scan", after), { items: [], next: batch.next, calls: ["list"] });
     assert.deepEqual(batch.calls, ["list"]);
     assert.ok(batch.notices.length <= 3);
     scanned.push(...batch.notices.map(i => i.work));
