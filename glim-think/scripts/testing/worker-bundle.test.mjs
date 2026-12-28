@@ -10,6 +10,7 @@ import { unstable_readConfig, unstable_splitSqlQuery } from "wrangler";
 import { reportOps } from "../report-ops.mjs";
 import { recover } from "../recover-research.mjs";
 import { weeklyReview } from "../../evals/weekly-review.mjs";
+import "./job-status.test.mjs";
 
 const config = unstable_readConfig({});
 const base = "https://worker.example";
