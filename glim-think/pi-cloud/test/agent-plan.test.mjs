@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { client, worker } from "../account.mjs";
-import { checkService, closedRoutes, moduleFor, privateTrigger, verifyCaller } from "../pilot/prepare.mjs";
+import { checkService, closedRoutes, moduleFor, privateTrigger, verifyCaller, verifyModule } from "../pilot/prepare.mjs";
 import { callers, checkPins, current, disabled, evidence, piRevision, pins, vacant, workspaceRevision } from "../pilot/plan.mjs";
 
 test("pilot checks both pinned archived records with one bounded metadata SELECT", async () => {
@@ -61,12 +61,14 @@ test("exact private names, no writes, no replacement or permission fallback", as
   await assert.rejects(vacant(api, callers[1]), /occupied/);
 });
 
-test("both callers are role-specific with exact props and no fallback to public URLs", async () => {
+test("both callers are role-specific with exact props and no fallback to public URLs", async t => {
+  t.mock.method(console, "log", () => {});
   for (const c of callers) {
     const b = c.binding;
     assert.deepEqual(b, { name: "REVIEWS", type: "service", service: "rhizo-pi-cloud",
       entrypoint: "AgentNotebook", props: { team: "public-pilot-v1", agent: c.agent } });
     checkService(b, b);
+    checkService({ ...b, props: JSON.stringify(b.props) }, b);
     for (const drift of [{ service: "other" }, { entrypoint: null }, { props: { ...b.props, extra: true } },
         { props: callers.find(x => x !== c).binding.props }, { environment: "staging" }, { cross_account_grant: "other" }])
       assert.throws(() => checkService({ ...b, ...drift }, b));
@@ -84,7 +86,19 @@ test("both callers are role-specific with exact props and no fallback to public 
   }
 });
 
-test("a caller cannot have an extra binding even with a valid marker and role", async () => {
+test("resuming a partial private upload rejects an extra file or a changed module", async () => {
+  const response = extra => {
+    const form = new FormData();
+    form.set("caller.js", new Blob(["wrong"]), "caller.js");
+    if (extra) form.set("extra.js", "unexpected");
+    return new Response(form, { headers: { "cf-entrypoint": "caller.js" } });
+  };
+  await assert.rejects(verifyModule(async () => response(false), callers[0]), /Module changed/);
+  await assert.rejects(verifyModule(async () => response(true), callers[0]), /Extra/);
+});
+
+test("a caller cannot have an extra binding even with a valid marker and role", async t => {
+  t.mock.method(console, "log", () => {});
   const [c] = callers;
   const bindings = [c.binding, { name: "PILOT_MODULE_SHA256", type: "plain_text",
     text: "9574ab0282a66c727b1593f293f3500177e9a9a94874866808ed3d7905862386" }];
@@ -97,6 +111,10 @@ test("a caller cannot have an extra binding even with a valid marker and role", 
     return [];
   };
   await verifyCaller(api, c);
+  bindings[0] = { ...c.binding, props: undefined };
+  await assert.rejects(verifyCaller(api, c));
+  await verifyCaller(async path => path.endsWith("/settings") ? { bindings: [c.binding] } : api(path), c);
+  bindings[0] = c.binding;
   bindings.push({ name: "REVIEW_GRANT", type: "secret_text" });
   await assert.rejects(verifyCaller(api, c));
   await verifyCaller(api, c, { grant: true });
