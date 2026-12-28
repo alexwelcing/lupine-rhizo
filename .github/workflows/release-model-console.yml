@@ -1,5 +1,5 @@
 name: Release reviewed Glim versions
-# Only explicitly dispatched weekly operations can reach the weekly steps.
+# Only explicitly dispatched status operations can reach the read-only probes.
 # The existing gateway branch and dispatch remain pinned to #242.
 on:
   create:
@@ -8,7 +8,7 @@ on:
       operation:
         type: choice
         description: Pinned version operation
-        options: [gateway-242, inspect-weekly, release-weekly]
+        options: [gateway-242, inspect-job-status, release-job-status]
         default: gateway-242
 permissions:
   contents: read
@@ -50,17 +50,20 @@ jobs:
           else
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$OPERATION" == inspect-weekly || "$OPERATION" == release-weekly ]]
-            runtime=$(gh api "repos/$GITHUB_REPOSITORY/pulls/290" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
-            test "$runtime" = "$(node --input-type=module -e 'import { revision } from "./scripts/release-weekly.mjs"; console.log(revision)')"
-            prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-weekly.mjs"; console.log(previous)')
-            git merge-base --is-ancestor "$prior" "$runtime"
+            [[ "$OPERATION" == inspect-job-status || "$OPERATION" == release-job-status ]]
+            runtime=$(gh api "repos/$GITHUB_REPOSITORY/pulls/292" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
+            test "$runtime" = "$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')"
+            prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
+            controls=0bef20e9fe9d517c989815433c34d61d3270ca7f
+            git merge-base --is-ancestor "$prior" "$controls"
+            git merge-base --is-ancestor "$controls" "$runtime"
             git merge-base --is-ancestor "$runtime" HEAD
-            git diff --quiet "$prior" "$runtime" -- . ':!docs' ':!pi-cloud' ':!src/server.ts' ':!src/evals/weekly.ts' \
-              ':!src/evals/__tests__/weekly.test.ts' ':!scripts/testing/worker-bundle.test.mjs' ':!evals/weekly-review*.mjs'
-            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-weekly*.mjs' ':!scripts/release-model-console.mjs' ':!scripts/inspect-agent-traces*.mjs'
+            git diff --quiet "$prior" "$controls" -- . ':!scripts/release-weekly*.mjs' ':!scripts/release-model-console.mjs' ':!scripts/inspect-agent-traces*.mjs'
+            git diff --quiet "$controls" "$runtime" -- . ':!README.md' ':!docs/job-status.md' ':!src/server.ts' ':!src/research/jobStatus.ts' \
+              ':!scripts/testing/job-status.test.mjs' ':!scripts/testing/worker-bundle.test.mjs'
+            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-weekly*.mjs' ':!scripts/release-glim-read*.mjs'
             revisions+=("$runtime")
-            echo "WEEKLY_REVISION=$runtime" >> "$GITHUB_ENV"
+            echo "GLIM_READ_REVISION=$runtime" >> "$GITHUB_ENV"
           fi
           for sha in "${revisions[@]}"; do
             for workflow in verify.yml glim-think.yml; do
@@ -68,7 +71,7 @@ jobs:
             done
           done
       - name: Rebuild and exercise the release bundle without production credentials
-        if: inputs.operation != 'inspect-weekly'
+        if: inputs.operation != 'inspect-job-status'
         run: |
           npm ci --no-audit
           npm ci --prefix evals --no-audit
@@ -88,16 +91,16 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs
       - name: Check pinned Pi metadata, container isolation and Access without reading research
-        if: inputs.operation == 'inspect-weekly' || inputs.operation == 'release-weekly'
+        if: inputs.operation == 'inspect-job-status' || inputs.operation == 'release-job-status'
         env:
           RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node scripts/release-weekly.mjs inspect-pi
-      - name: Check Glim version, trace policy and protected weekly route
-        if: inputs.operation == 'inspect-weekly' || inputs.operation == 'release-weekly'
+        run: node scripts/release-glim-read.mjs inspect-pi
+      - name: Check Glim version, trace policy and both protected reads
+        if: inputs.operation == 'inspect-job-status' || inputs.operation == 'release-job-status'
         env:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
-        run: node scripts/release-weekly.mjs "$OPERATION"
+        run: node scripts/release-glim-read.mjs "$OPERATION"

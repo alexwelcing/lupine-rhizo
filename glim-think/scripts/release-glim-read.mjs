@@ -7,12 +7,12 @@ import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
 import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "5a804a45ac132a6ea3309d1de7b5623f094426b3";
-export const prior = "bd8b5493-8efc-4a9e-b803-49b569e05ec4";
-export const revision = "0d0e6cb99fa72017ec94567bba43991f33be0248";
+export const previous = "0d0e6cb99fa72017ec94567bba43991f33be0248";
+export const prior = "a52d1532-7c9f-4b20-b96b-f9a8cf4bf01c";
+export const revision = "3057e5e3a1d627494debe9d69c8311354e76e078";
 const piRevision = "471def23371182cb320e1295676262cd5700b0c7";
 const piVersion = "9f5fc927-001a-45c9-a016-664e4059be13";
-const message = "Weekly prompt coverage #290";
+const message = "Private job status #292";
 
 // A separate step uses only the existing Pi identity, with GETs throughout.
 async function companion(env) {
@@ -42,22 +42,26 @@ export function validateBase(resources, origin) {
 }
 
 export async function probe(origin, secret, deployed, send = fetch) {
-  const url = origin + "/admin/evals/weekly";
-  const head = headers => send(url, { method: "HEAD", redirect: "manual", headers, signal: AbortSignal.timeout(10000) });
-  const denied = await head({});
-  check(denied.status === 403, "Expected anonymous denial");
-  if (!deployed) return;
-  const response = await head({ "X-Internal-Token": secret });
-  check(response.status === 204 && response.headers.get("X-Rhizo-Weekly") === "1" &&
-    response.headers.get("X-Rhizo-Revision") === revision &&
-    response.headers.get("Cache-Control")?.includes("no-store"), "Weekly route unconfirmed");
+  const routes = [
+    ["/admin/evals/weekly", "X-Rhizo-Weekly"],
+    ["/admin/research/job-status", "X-Rhizo-Job-Status"],
+  ];
+  for (const [path, marker] of routes) {
+    const head = headers => send(origin + path, { method: "HEAD", redirect: "manual", headers, signal: AbortSignal.timeout(10000) });
+    check((await head({})).status === 403, "Expected anonymous denial");
+    if (!deployed && path !== "/admin/evals/weekly") continue;
+    const response = await head({ "X-Internal-Token": secret });
+    check(response.status === 204 && response.headers.get(marker) === "1" &&
+      response.headers.get("X-Rhizo-Revision") === (deployed ? revision : previous) &&
+      response.headers.get("Cache-Control")?.includes("no-store"), "Private route unconfirmed");
+  }
 }
 
 // During read-back compare again with the archived baseline version. No
 // dependency on a previous runner's output, client cache or upload receipt.
 export async function rollout(operation, ops) {
-  check(["inspect-weekly", "release-weekly"].includes(operation), "Unknown operation");
-  const publishing = operation === "release-weekly";
+  check(["inspect-job-status", "release-job-status"].includes(operation), "Unknown operation");
+  const publishing = operation === "release-job-status";
   const live = await ops.active();
   check(!publishing || live === prior, "Baseline changed");
   const base = await ops.resources(prior);
@@ -71,7 +75,7 @@ export async function rollout(operation, ops) {
     check(await ops.active() === id, "Concurrent release");
     console.log("Glim 100%", id, id === prior ? previous : revision,
       "binding inventory preserved, capture off, grants absent, Cloudflare traces 10%, anonymous 403",
-      id === prior ? "baseline" : "weekly HEAD 204 revision confirmed");
+      id === prior ? "baseline weekly HEAD 204" : "weekly and job status HEAD 204 revision confirmed");
   };
   await confirm(live);
   if (!publishing) return;
@@ -90,7 +94,7 @@ export async function rollout(operation, ops) {
         if (id === candidate) {
           try { await ops.probe(true); break; }
           catch (error) {
-            if (error.message !== "Weekly route unconfirmed" || i === 11) throw error;
+            if (error.message !== "Private route unconfirmed" || i === 11) throw error;
           }
         } else check(id === prior, "Concurrent release");
         await ops.wait();
@@ -104,7 +108,7 @@ async function run(operation, env) {
   check(env.GITHUB_REF === "refs/heads/main", "Expected main");
   if (operation === "inspect-pi") return companion(env);
   check(/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID) && env.CLOUDFLARE_API_TOKEN &&
-    env.INTERNAL_TASK_TOKEN && env.WEEKLY_REVISION === revision, "Missing release identity");
+    env.INTERNAL_TASK_TOKEN && env.GLIM_READ_REVISION === revision, "Missing release identity");
   const { subdomain } = await api("subdomain");
   check(/^[a-z0-9-]{1,63}$/.test(subdomain), "Unexpected account");
   const origin = "https://" + worker + "." + subdomain + ".workers.dev";
@@ -134,11 +138,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const reason = String(error.message);
     const safe = ["Unexpected Pi version", "Pi boundary changed", "Pi access or identity changed",
       "Container isolation unconfirmed", "Unexpected production boundary", "Expected anonymous denial",
-      "Weekly route unconfirmed", "Baseline changed", "Unexpected upload order", "Concurrent release",
+      "Private route unconfirmed", "Baseline changed", "Unexpected upload order", "Concurrent release",
       "Trace policy unavailable", "Unexpected staged version ancestry", "Unexpected binding inventory or revision",
       "Binding or runtime drift. Candidate remains inactive.", "Inactive upload failed. Traffic unchanged.",
       "Rollback not confirmed", "Live version changed during verification", "Unexpected version response"];
-    console.error("Weekly release stopped", safe.includes(reason) ||
+    console.error("Glim release stopped", safe.includes(reason) ||
       /^Cloudflare operation returned HTTP [0-9]{3}$/.test(reason) ? reason : "verification failed");
     process.exitCode = 1;
   });
