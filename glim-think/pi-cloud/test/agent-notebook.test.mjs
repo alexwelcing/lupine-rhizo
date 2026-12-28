@@ -119,7 +119,8 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     return new Response(null, { status: 403 });
   } };
   const fixture = () => randomBytes(32).toString("hex");
-  const scout = fixture(), critic = fixture(), replacement = fixture(), evidence = fixture(), visitor = fixture();
+  const replacement = fixture(), visitor = fixture();
+  let scout = fixture(), critic = fixture(), evidence = fixture();
   const pilotWorkers = liveScenario ? await Promise.all(callers.map(async c => ({
     ...base, name: c.name, script: await bundleCaller(c.agent),
     bindings: { REVIEW_GRANT: c.agent === "scout" ? scout : critic },
@@ -134,8 +135,15 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     ...base, name: agent, script: client, bindings: { GRANT: capability },
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
   });
-  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false,
+  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false,
       fault = false, duplicate = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
+    if (freshPilot) {
+      scout = fixture();
+      critic = fixture();
+      evidence = fixture();
+      for (const { name, agent } of callers)
+        pilotWorkers.find(w => w.name === name).bindings.REVIEW_GRANT = agent === "scout" ? scout : critic;
+    }
     const script = (elapsed ? "const realNow = Date.now; Date.now = () => realNow() + " + elapsed + ";\n" : "") +
       pi + (fault ? interrupt : "");
     const active = rotate ? replacement : scout;
@@ -640,7 +648,11 @@ test("private pilot uses separate real Workflow instances across restarts and pr
   assert.equal((await invoke("scout", "other", { action: "list" })).status, "errored");
   let count = 0;
   for (const [role, instance, calls] of phases) {
-    await restart({ policy: pins, disabled: instance === "panel-v1-closed" });
+    if (instance === "panel-v1-compare") {
+      await restart({ disabled: true, offline: true });
+      await (await db()).prepare("SELECT 1").first();
+    }
+    await restart({ policy: pins, disabled: instance === "panel-v1-closed", freshPilot: instance === "panel-v1-compare" });
     const result = await invoke(role, instance);
     assert.equal(result.status, "complete", instance + " " + result.error?.message);
     assert.deepEqual(result.output, { role, instance, calls, passed: true });

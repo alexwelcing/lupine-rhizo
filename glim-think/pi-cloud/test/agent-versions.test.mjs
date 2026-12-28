@@ -5,7 +5,7 @@ import { worker } from "../account.mjs";
 import { callers, evidence, pins } from "../pilot/plan.mjs";
 import { grants, patch, publish, close } from "../pilot/versions.mjs";
 import { handoff, receipt } from "../pilot/instances.mjs";
-import { exercise } from "../pilot/once.mjs";
+import { confirmResume, exercise } from "../pilot/once.mjs";
 import { phases } from "../tools/pilotSpec.ts";
 
 function fixture(extra, name) {
@@ -99,6 +99,13 @@ test("fixed private receipt requires a successful API invocation, exact counts a
   await receipt(api, phase, true);
   detail.steps[0].name = "verified review-1";
   await handoff(api);
+  const targets = ["27f17364-909b-4dab-9070-d5c7ed923056", "d4bd6c8f-aa15-4cdc-9d75-1b08fffaff1a",
+    "d26570ea-cd16-4b00-a3ec-8848ea02bd50", "5ead0626-3ca7-4e53-84d6-242a650ab607"].map(id => ({ base: { id } }));
+  await confirmResume(targets, api);
+  await assert.rejects(confirmResume(targets.toReversed(), api), /Unexpected active versions/);
+  await assert.rejects(confirmResume(targets, async (path, opts) => path.includes("critic") ? [{}] : api(path, opts)), /Already/);
+  await assert.rejects(confirmResume(targets, async (path, opts) =>
+    path.endsWith("/instances") ? [{ id: "other", status: "complete" }] : api(path, opts)), /Unexpected instance/);
   await assert.rejects(handoff(async (path, opts) => path.includes("critic") ? [{}] : api(path, opts)), /Already/);
   detail.steps[0].name = "verified review-2";
   await assert.rejects(handoff(api), /Receipt mismatch/);
@@ -134,20 +141,21 @@ test("briefly stale deployment reads do not cause a second deployment", async t 
 
 test("early failure, denial failure and success all close grants in reverse order", async t => {
   t.mock.method(console, "log", () => {});
-  for (const fail of [1, 4, 7, 0]) {
+  for (const fail of [1, 4, 6, 7, 0]) {
     const entries = [...callers.map(c => c.name), evidence.service, worker].map(name => fixture({}, name));
     const issued = [], verified = [];
     const run = exercise(entries.map(e => e.target), async enabled => verified.push(enabled),
       async phase => {
         issued.push(phase);
         const live = entries.map(e => e.state.live === e.target.candidate);
-        assert.deepEqual(live, [true, true, issued.length <= 6, issued.length <= 6]);
+        assert.deepEqual(live, [true, true, issued.length <= 5, issued.length <= 5]);
         if (issued.length === fail) throw Error("stop");
       }, () => {}, async () => {});
     if (fail) await assert.rejects(run, /stop/);
     else await run;
     assert.deepEqual(verified, fail ? [true] : [true, false]);
-    assert.deepEqual(issued, phases.slice(0, fail || 8));
+    assert.deepEqual(issued, phases.slice(1, 1 + (fail || 7)));
+    if (!fail) assert.equal(issued.reduce((n, [, , calls]) => n + calls, 0), 22);
     for (const { state, target } of entries) {
       assert.deepEqual(state.changes, [target.candidate, target.closed]);
       assert.deepEqual(state.versionsById.get(state.live).resources, target.base.resources);
