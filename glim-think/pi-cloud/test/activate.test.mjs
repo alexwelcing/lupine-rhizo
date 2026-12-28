@@ -1,7 +1,37 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import { activate, challenges } from "../activate.mjs";
-import { access, path, worker, workspaceHealth } from "../account.mjs";
+import { access, client, path, worker, workspaceHealth } from "../account.mjs";
+
+test("only transient Access reads retry with per-request and per-release limits", async t => {
+  const api = client("0".repeat(32), "fixture");
+  const inventory = "/access/apps?per_page=50";
+  const app = "/access/apps/00000000-0000-4000-8000-000000000001";
+  let queue = [];
+  let calls = [];
+  t.mock.method(console, "log", () => {});
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.redirect, "error");
+    calls.push([url.split("0".repeat(32))[1], options.method]);
+    const status = queue.shift();
+    if (!status) throw Error("Unexpected retry");
+    return Response.json({ success: status === 200, result: ["fresh"] }, { status });
+  });
+  for (const [endpoint, method, status] of [[app,"GET",403],[app,"GET",429],
+    [inventory,"POST",504],[app,"PATCH",504],[path + "/deployments","GET",504]]) {
+    calls = [];
+    queue = [status];
+    await assert.rejects(api(endpoint, { method }), /unavailable/);
+    assert.deepEqual(calls, [[endpoint, method]]);
+  }
+  calls = [];
+  queue = [504, 200, 503, 502, 504, 504];
+  assert.deepEqual(await api(inventory), ["fresh"]);
+  await assert.rejects(api(app), /unavailable/);
+  await assert.rejects(api(app + "/policies"), /unavailable/);
+  assert.deepEqual(calls, [inventory,inventory,app,app,app,app + "/policies"].map(url => [url, "GET"]));
+  assert.deepEqual(queue, []);
+});
 
 const dest = { source:"workspace.example", host:"pi.example", team:"example" };
 const login = "https://example.cloudflareaccess.com/cdn-cgi/access/login/pi.example";
