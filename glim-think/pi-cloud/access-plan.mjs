@@ -1,5 +1,7 @@
 // Pure checks over a complete account inventory. No API data, emails or
 // policy contents in errors. Callers must keep the result out of logs.
+import { isDeepStrictEqual } from "node:util";
+
 const name = "Rhizo Pi";
 const consolePath = "/workspace/model-console";
 
@@ -85,13 +87,16 @@ function address(value) {
   return local + "@" + domain;
 }
 
-function duration(value) {
-  if (value == null) return "1h";
+function seconds(value) {
   check(typeof value === "string" && /^(?:\d+[hms])+$/.test(value));
-  const seconds = [...value.matchAll(/(\d+)([hms])/g)].reduce((sum, [, count, unit]) =>
+  const total = [...value.matchAll(/(\d+)([hms])/g)].reduce((sum, [, count, unit]) =>
     sum + Number(count) * ({ h: 3600, m: 60, s: 1 })[unit], 0);
-  check(seconds > 0);
-  return seconds < 3600 ? value : "1h";
+  check(Number.isSafeInteger(total) && total > 0);
+  return total;
+}
+
+function duration(value) {
+  return value != null && seconds(value) < 3600 ? value : "1h";
 }
 
 function copy(source, keys) {
@@ -136,4 +141,27 @@ export function planAccess({ apps, policies, source, host, admin }) {
     ...copy(app, ["allowed_idps", "auto_redirect_to_identity", "enable_binding_cookie",
       "same_site_cookie_attribute", "mfa_config"]),
   } };
+}
+
+// Compare readback to the independently derived policy, including after a
+// partial creation or retry. A shorter session is safe. Missing factors are not.
+export function verifyRestrictions(expected, app, policy) {
+  const allow = expected.policies[0];
+  check(app.http_only_cookie_attribute === true);
+  check(seconds(app.session_duration) <= seconds(expected.session_duration));
+  if (allow.session_duration || policy.session_duration) {
+    check(seconds(policy.session_duration ?? app.session_duration) <=
+      seconds(allow.session_duration ?? expected.session_duration));
+  }
+  for (const key of ["allowed_idps", "auto_redirect_to_identity", "enable_binding_cookie",
+    "same_site_cookie_attribute", "mfa_config"]) {
+    if (expected[key] != null) check(isDeepStrictEqual(expected[key], app[key]));
+  }
+  for (const key of ["require", "exclude", "approval_groups"]) {
+    check(isDeepStrictEqual(allow[key] ?? [], policy[key] ?? []));
+  }
+  for (const key of ["approval_required", "isolation_required", "purpose_justification_required",
+    "mfa_config", "purpose_justification_prompt", "connection_rules", "policy_resolution_account_id"]) {
+    if (allow[key] != null) check(isDeepStrictEqual(allow[key], policy[key]));
+  }
 }

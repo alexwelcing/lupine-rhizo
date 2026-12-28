@@ -31,28 +31,23 @@ export async function activate(api, { dest, existing, containers, selected }, ve
   const namespace = hosted[0].id;
   const container = await api("/containers/applications/" + namespace, {label:"Roam container"});
   check(container.id === namespace && container.durable_objects?.namespace_id === namespace &&
-    container.scheduling_policy === "durable_object", "Container application is not provisioned");
+    container.name === worker + "-roambox" && container.scheduling_policy === "durable_object",
+    "Container application is not provisioned");
+  check(container.configuration?.wrangler_ssh?.enabled === false &&
+    !container.configuration.authorized_keys?.length && container.observability?.logs?.enabled === false &&
+    !container.configuration.observability?.logs?.enabled, "Container isolation unconfirmed");
   const prior = await api(path + "/subdomain");
   check(prior.enabled === false && prior.previews_enabled === false, "Already routed");
   await offline(api);
+  let pinned = selected.app;
   if (!selected.existing) {
-    const added = await api("/access/apps", {method:"POST",body:selected.payload,label:"Dedicated Access application"});
-    check(added.id && added.domain === dest.host && added.aud !== selected.app.aud, "Missing dedicated application");
+    pinned = await api("/access/apps", {method:"POST",body:selected.payload,label:"Dedicated Access application"});
+    check(pinned.id && pinned.domain === dest.host && pinned.aud !== selected.app.aud, "Missing dedicated application");
     console.log("Created dedicated Access policy");
   }
   const policy = await access(api, dest, selected.email);
-  if (!selected.existing) {
-    check(policy.app.aud !== selected.app.aud, "Reused audience");
-    const expected = selected.payload.policies[0];
-    const applied = policy.policies[0];
-    for (const key of ["require", "exclude", "approval_groups"]) {
-      check(JSON.stringify(expected[key] ?? []) === JSON.stringify(applied[key] ?? []), "Policy restriction drift");
-    }
-    for (const key of ["approval_required", "isolation_required", "purpose_justification_required"]) {
-      check(!expected[key] || applied[key] === true, "Policy restriction dropped");
-    }
-  }
-  check(policy.existing && policy.app.domain === dest.host && policy.email === selected.email, "Policy readback failed");
+  check(policy.existing && policy.app.domain === dest.host && policy.email === selected.email &&
+    policy.app.id === pinned.id && policy.app.aud === pinned.aud, "Policy readback failed");
   const values = {
     CF_ACCESS_AUD: policy.app.aud, ADMIN_EMAIL: policy.email,
     CF_ACCESS_TEAM_DOMAIN: dest.team, PI_CLOUD_ORIGIN: "https://" + dest.host,

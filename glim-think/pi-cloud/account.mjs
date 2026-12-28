@@ -1,5 +1,5 @@
 // Fixed resource names only. Keep Cloudflare responses, identity and auth out of CI logs.
-import { planAccess, selectAccess } from "./access-plan.mjs";
+import { planAccess, selectAccess, verifyRestrictions } from "./access-plan.mjs";
 
 export const worker = "rhizo-pi-cloud";
 export const path = "/workers/scripts/" + worker;
@@ -23,7 +23,9 @@ export function client(account, token) {
       console.log(label, method, "HTTP", result.status, ...codes);
       throw Error("Account operation unavailable");
     }
-    if (Array.isArray(data.result) && data.result_info?.total_count > data.result.length)
+    const info = data.result_info;
+    if (Array.isArray(data.result) && (info?.total_count > data.result.length ||
+        info?.total_pages > 1 || info?.cursors?.after || info?.cursor))
       throw Error("Incomplete account inventory");
     return data.result;
   };
@@ -47,29 +49,36 @@ export async function target(api) {
   return { source, host, team };
 }
 
-export async function access(api, {source, host}, admin) {
-  const apps = await api("/access/apps?per_page=50", { label: "Access inventory" });
-  check(apps.length > 0, "No visible Access applications");
-  const { app, existing } = selectAccess(apps, source, host);
-  if (existing && !admin) {
-    // Never trust an existing pilot as its own source of operator identity.
-    const baseline = apps.filter(candidate => candidate.id !== app.id);
-    const original = selectAccess(baseline, source, host).app;
-    check(/^[0-9a-f-]{36}$/.test(original.id), "Invalid workspace application");
-    const policies = await api("/access/apps/" + original.id + "/policies", { label:"Workspace policies" });
-    admin = planAccess({apps:baseline, source, host, policies}).email;
-  }
+async function details(api, app) {
   check(/^[a-f0-9-]{36}$/.test(app.id), "Invalid Access app ID");
   const resource = "/access/apps/" + app.id;
   const full = await api(resource, { label: "Access application" });
   check(full.id === app.id && full.domain === app.domain && /^[a-f0-9]{64}$/.test(full.aud), "Application changed");
-  const policies = full.policies?.length && full.policies.every(p => p.include) ?
-    full.policies : await api(resource + "/policies", { label: "Access policies" });
-  console.log(existing ? "Dedicated application" : "Workspace baseline",
-    "allow policies", policies.filter(p => p.decision === "allow").length,
-    "named selectors", policies.filter(p => p.decision === "allow").flatMap(p => p.include || []).filter(r => r.email).length);
-  const plan = planAccess({apps: apps.map(a => a.id === full.id ? full : a), source, host, policies, admin});
-  return { ...plan, app: full, policies, existing };
+  const policies = await api(resource + "/policies", { label: "Access policies" });
+  return { app: full, policies };
+}
+
+export async function access(api, {source, host}, admin) {
+  const apps = await api("/access/apps?per_page=50", { label: "Access inventory" });
+  check(apps.length > 0, "No visible Access applications");
+  const { app, existing } = selectAccess(apps, source, host);
+  // The operator must still be eligible in the workspace, even on retries
+  // and when a deployment secret narrows a multi-user policy.
+  const baseline = existing ? apps.filter(candidate => candidate.id !== app.id) : apps;
+  const original = selectAccess(baseline, source, host);
+  check(!original.existing, "Missing independent Access policy");
+  const workspace = await details(api, original.app);
+  const inventory = baseline.map(a => a.id === workspace.app.id ? workspace.app : a);
+  const plan = planAccess({apps: inventory, source, host, policies: workspace.policies, admin});
+  check(plan.payload, "Missing independent operator plan");
+  if (!existing) return { ...plan, ...workspace, existing };
+  const pilot = await details(api, app);
+  check(pilot.app.aud !== workspace.app.aud, "Reused audience");
+  const verified = planAccess({apps:[...inventory, pilot.app], source, host,
+    policies:pilot.policies, admin:plan.email});
+  check(verified.payload === null, "Missing dedicated application");
+  verifyRestrictions(plan.payload, pilot.app, pilot.policies[0]);
+  return { ...verified, ...pilot, existing };
 }
 
 export async function inventory(api) {
