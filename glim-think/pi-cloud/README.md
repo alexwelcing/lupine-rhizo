@@ -112,8 +112,12 @@ for recovery. Keep the production Rhizo release process separate.
 ### Private staging
 
 The private release workflow checks the merged pilot revision and refuses
-changed deployable inputs. Manual runs on main default to read-only inspection. The stage
-action does not enable a hostname. If the deployment identity cannot read
+changes to the pilot runtime. It uses the parent dependency manifests from
+that revision in the temporary runner checkout and checks the compiled
+Worker against the pilot bundle digest before staging or activating. A
+future runtime upgrade requires a reviewed revision and digest update.
+Manual runs on main default to read-only inspection. The stage action
+does not enable a hostname. If the deployment identity cannot read
 the Containers API, the first stage provisions only the Worker and its two
 SQLite namespaces. The second stage requires a Containers-enabled token.
 No requests can reach the pilot through a public route during this step.
