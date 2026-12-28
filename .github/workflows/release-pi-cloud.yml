@@ -73,13 +73,20 @@ jobs:
           revision=de8470453e2ca41d5c21138ad31f22075a18a0f0
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/280" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$previous" "$revision"
-          git merge-base --is-ancestor "$revision" HEAD
-          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
           # Only the named Google service and meter change. No image, notebook,
           # storage migration, operator policy or deployment binding changes.
           git diff --exit-code --quiet "$previous" "$revision" -- src roam wrangler.jsonc package*.json \
             ':(exclude)src/worker.ts'
           git diff --exit-code --quiet "$revision" HEAD -- tools/googlePacket.ts test/google-packet.test.mjs
+          previous=$revision
+          revision=a98fb253aef83460ef896f5b39b43f14eae518b9
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/282" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$previous" "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
+          # Only the private notebook and its bounded decision gate change.
+          git diff --exit-code --quiet "$previous" "$revision" -- src google roam wrangler.jsonc package*.json \
+            ':(exclude)src/agentNotebook.ts' ':(exclude)src/decisionGate.ts'
           git diff --exit-code --quiet "$revision" HEAD -- src google roam wrangler.jsonc package*.json \
             ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts \
             ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts \
@@ -114,7 +121,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo '427b9daddf4daac16ee48153e2158d3ccd0b39298032378177d4c5424a9c8c16  .wrangler/dry/worker.js' | sha256sum --check -
+          echo 'e92f2df77083d9c8a34344a8e39cc31ada1ffc62aa8cc03a3da8e68ca716c948  .wrangler/dry/worker.js' | sha256sum --check -
           node google-readiness.mjs
           GOOGLE_BUNDLE=1 node --test --test-name-pattern='no-inference packet|real Workflow sends' test/google-packet.test.mjs
       - name: Test agent release gates without credentials
