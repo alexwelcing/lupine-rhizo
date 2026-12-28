@@ -134,7 +134,7 @@ for recovery. Keep the production Rhizo release process separate.
 
 ### Private staging
 
-The private release workflow checks the merged runtime in #251 and refuses
+The private release workflow checks the merged runtime in #253 and refuses
 changes to its inputs. It uses the original parent dependency manifests from
 #244 in the temporary runner checkout and checks the compiled
 Worker against the pilot bundle digest before staging or activating. A
@@ -145,9 +145,9 @@ the Containers API, the first stage provisions only the Worker and its two
 SQLite namespaces. The second stage requires a Containers-enabled token.
 No requests can reach the pilot through a public route during this step.
 
-The workflow can use a dedicated `RHIZO_PI_CLOUDFLARE_TOKEN` repository
-secret. Keep it limited to the pilot account. The existing workspace token
-is otherwise used. Never log Wrangler's raw output or the access application
+The workflow requires the dedicated `RHIZO_PI_CLOUDFLARE_TOKEN` repository
+secret. Keep it limited to the pilot account. Never log Wrangler's raw output
+or the access application
 inventory. Activation is an explicit separate operation. It checks for a
 Containers application attached to RoamBox, creates or checks a dedicated
 self-hosted application using the named workspace policy, installs the
@@ -155,8 +155,10 @@ four identity settings as Worker secrets and only then enables the hostname.
 Preview URLs stay off. An unexpected challenge on any checked path triggers
 a rollback to a disabled hostname.
 
-The deployment identity needs Workers Scripts Edit, Containers Edit and
-Access Apps and Policies Edit for the same account. An empty app list cannot
+For an existing dedicated policy, use the pilot-specific Worker editor,
+Workers metadata read, Containers write and Access apps and policies read.
+Only creating a new Access application would require Access write permission.
+An empty app list cannot
 establish an authorized operator. If a workspace has multiple named users,
 the private `RHIZO_PI_ADMIN` secret can select one of those addresses.
 Prefer the existing single-operator policy. Never send these values in chat.
@@ -168,11 +170,11 @@ Run **inspect** first. Read the revision, routing and anonymous challenge
 receipt even if the subsequent Access or container inventory fails. Resolve
 missing permissions through the scoped deployment identity before proceeding.
 
-**Upgrade** is for the active #244 pilot only. It verifies the existing
+**Upgrade** is for the active #251 pilot only. It verifies the existing
 dedicated policy, isolation and challenges before closing the hostname.
 Expect a brief interruption while the standard private stage and activation
 steps run. The upgrade requires the same dedicated policy and operator after
 staging. A failed preflight leaves routing untouched. If a later step fails,
 inspect again. For an offline previous revision repeat **stage**, then use
-**activate** only with the verified full #251 revision. Never enable a route
+**activate** only with the verified full #253 revision. Never enable a route
 manually. Run **inspect** again to confirm the serving revision and challenges.

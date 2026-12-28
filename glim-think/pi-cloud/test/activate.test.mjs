@@ -22,7 +22,7 @@ test("all anonymous paths must redirect to this Access team and hostname", async
 function fixture({create = false, dropMfa = false, active = false} = {}) {
   const email = "operator@example.test";
   const existing = { bindings: [
-    {name:"PILOT_REVISION",text:"0b7984a103dc923854d17fe67d159f81cccd288c"},
+    {name:"PILOT_REVISION",text:"34210d8ec2bf2761540fcd64e3339bd46f984f8a"},
     {name:"PILOT_MODE",text:"full"}, {name:"PI"}, {name:"ROAM"}, {name:"AI"},
   ] };
   const source = {
