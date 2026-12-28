@@ -19,6 +19,8 @@ export function client(account, token) {
         ...(resource.endsWith("/subdomain") ? {"Cloudflare-Workers-Script-Api-Date": "2025-08-01"} : {}) },
       body: multipart ? body : body && JSON.stringify(body),
     });
+    if (result.ok && /^\/workers\/scripts\/rhizo-review-(scout|critic)\/content\/v2$/.test(resource))
+      return result;
     const data = await result.json().catch(() => ({}));
     const codes = (data.errors ?? []).map(e => e.code).filter(Number.isInteger);
     if (absent && result.status === 404 && codes.length === 1 &&
