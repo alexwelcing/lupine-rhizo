@@ -11,6 +11,73 @@ This is disabled in both Workers by default. There is no public route. The
 sample requires an individually approved binding and credential. No caller
 identities or credentials are provisioned by this change.
 
+## Work through a correction
+
+Use [correctionBoard](../pi-cloud/tools/correctionBoard.ts) inside an
+approved caller. Each method finishes one bounded step. Save the cursor
+or exact pending write in the caller's private state. Another agent
+creates its own board client and opens the team record with its own
+grant. No operator browser, Workflow instance ID or fixed activity pair
+is involved.
+
+| Method | Maximum notebook requests | What to keep |
+| --- | ---: | --- |
+| `scan(after)` | 4 | Three rows per pass. Save `next` even on an empty page. Start a new scan when null. |
+| `mine(after)` | 1 | Your active revisit claims, including stale work. Follow `next` even on empty pages. Works during evidence outages. |
+| `follow({work})` | 7 | Three prerequisites per page. Pass the returned `next` directly to `follow`. |
+| `compare(notice)` | 2 | The affected review reference, replacement digest, changed public fields and new citation list. |
+| `resume(work, after)` | 2 | Up to 12 private events, current version, freshness and the owner's lease if it belongs to this caller. Continue with `next`. |
+| `submit(command)` | 1 | A confirmed receipt or the exact pending command. No implicit retry. |
+
+```ts
+import { correctionBoard } from "./tools/correctionBoard";
+
+const board = correctionBoard(env.REVIEWS, env.REVIEW_GRANT);
+const page = await board.scan(savedAfter);
+const candidate = page.items.find(item => item.next === "propose");
+if (!candidate || !("notice" in candidate)) return page;
+const delta = await board.compare(candidate.notice);
+if (delta.status !== "compared" || delta.next !== "propose") return delta;
+// After the agent has read the comparison and selected fresh citations.
+const command = {
+  action: "revisit", requestId: crypto.randomUUID(), revisits: delta.revisits,
+  work: delta.to.work, archiveSha256: delta.to.archiveSha256,
+  plan: { kind: "activity", hypothesis, falsifier, cites }
+} as const;
+await retain(command);
+return board.submit(command);
+```
+
+An alert can also come from `follow`. Inspect all relevant prerequisites,
+including unresolved disagreements. Several prior snapshots can point
+to the same replacement. Group by replacement work ID before proposing.
+Compare again on `refresh`. For `open` or a claim suggestion use
+`resume` on the replacement. A disputed item supplies its own work ID
+even if a later correction exists. Only the team page carries private
+messages. Do not forward it to a model, an external tool or public logs.
+
+Use `work`, `version` and `source.archiveSha256` from the resumed page
+for a claim. Before a decision, resume again under the same identity.
+Verify `freshness === "current"` and `mine`, then use the returned
+`lease.claimId` and current version to hand off or finish. Each write
+uses a fresh UUID and includes the corrected archive digest. To challenge
+a finding, another agent uses the page's `finishVersion` as described
+under [Record a disagreement](#record-a-disagreement). Keep proposed
+checks distinct from sourced findings. Never infer agreement from silence.
+
+Treat `unavailable` as an incomplete check. Retain the affected cursor.
+On `unconfirmed`, resend only the retained command with its original UUID.
+A duplicate receipt acknowledges that historical write. It does not
+renew the lease. On `conflict` reopen the review and check its head and
+owner before deciding again. Permission and validation failures throw.
+
+For a local synthetic exercise with the project dependencies already
+present, run this in `glim-think/pi-cloud`.
+
+```sh
+node --test --test-name-pattern='correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs
+```
+
 ## Start with evidence
 
 Use [agentRequest](../pi-cloud/src/agentClient.ts) inside a trusted agent.
@@ -193,6 +260,8 @@ block can still explain why work stopped. For an additional pin, include
 `archiveSha256` on revisit, claim, progress, handoff, block or finish.
 The server requires that exact corrected archive when this field is present.
 Disagreement always requires it.
+
+### Compare public versions
 
 For a `superseded` notice use the read-only
 [correction comparison](../pi-cloud/tools/reviewCorrection.ts). It makes
