@@ -168,12 +168,15 @@ test("successful fan-out can have one missing child and a current claim can be w
     job("sensitive-other", "causal_screen", { ...success, key: "round-causal:element:old-timestamp" }),
     job("sensitive-other-round", "round", { ...success, task: { element: "Ni", analysis_types: ["causal"] } }),
     job("sensitive-legacy", "round", { ...success, task }),
+    job("sensitive-family", "manifold_analysis", { ...success, task: { element: "Cu", family: "eam/alloy" } }),
   ]);
   const id = "current:ManifoldAnalysis:element=Cu:family=all";
-  const claim = canonical => JSON.stringify({ current_state: { canonical, dimensions: { element: "Cu", family: "all" } },
+  const claim = (canonical, family = "all") => JSON.stringify({ current_state: { canonical, dimensions: { element: "Cu", family } },
     previous_success: { description: "sensitive" } });
   await db.prepare("INSERT INTO claims (claim_id,claim_type,claim_data,evidence_ids) VALUES (?,'ManifoldAnalysis',?,?)")
     .bind(id, claim(true), '["sensitive-reference"]').run();
+  await db.prepare("INSERT INTO claims (claim_id,claim_type,claim_data,evidence_ids) VALUES (?,'ManifoldAnalysis',?,?)")
+    .bind("current:ManifoldAnalysis:element=Cu:family=eam%2Falloy", claim(false, "eam/alloy"), "[]").run();
   const { jobs } = await read();
   assert.equal(jobs[0].completionScope, "fanout");
   assert.equal(jobs[0].phase, "success_recorded");
@@ -184,6 +187,7 @@ test("successful fan-out can have one missing child and a current claim can be w
   assert.deepEqual(jobs[1].evidence, { relation: "same_dimensions_only", state: "canonical_with_references" });
   assert.equal(jobs[3].evidence.children.length, 1);
   assert.ok(jobs[4].evidence.children.every(child => !child.refs.length));
+  assert.deepEqual(jobs[5].evidence, { relation: "same_dimensions_only", state: "withdrawn" });
   await db.prepare("UPDATE claims SET claim_data=?, evidence_ids='[]' WHERE claim_id=?").bind(claim(false), id).run();
   const child = (await read("?row=2")).jobs[0];
   assert.equal(child.evidence.state, "withdrawn");

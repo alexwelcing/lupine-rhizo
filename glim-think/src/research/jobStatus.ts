@@ -132,13 +132,16 @@ async function artifact(env: Env, job: Job, ceiling: number) {
       .includes(cell.status) ? cell.status : "unknown", accuracyWithUnit: cell.accuracy === 1, speedWithUnit: cell.speed === 1 };
   }
   if (job.kind === "manifold_analysis") {
-    if (!tag(task.element) || !tag(task.family ?? "all")) return unknown;
-    const id = canonicalRecurringClaimId("ManifoldAnalysis", { element: task.element, family: task.family ?? "all" });
+    // Pair styles such as eam/alloy are exact DB dimensions. The canonical
+    // ID encoder escapes the slash. Keep the stricter R2 key check below.
+    const family = task.family ?? "all";
+    if (!tag(task.element) || typeof family !== "string" || !family.trim() || family.length > 180) return unknown;
+    const id = canonicalRecurringClaimId("ManifoldAnalysis", { element: task.element, family });
     const state = await db.prepare(`SELECT json_type(claim_data,'$.current_state.canonical') AS flag,
       json_array_length(evidence_ids) AS n FROM claims WHERE claim_id=? AND claim_type='ManifoldAnalysis'
       AND json_extract(claim_data,'$.current_state.dimensions.element')=?
       AND json_extract(claim_data,'$.current_state.dimensions.family')=?`)
-      .bind(id, task.element, task.family ?? "all").first<{flag: string; n: number}>();
+      .bind(id, task.element, family).first<{flag: string; n: number}>();
     return { relation: "same_dimensions_only", state: !state ? "no_match" : state.flag === "false" ? "withdrawn"
       : state.flag === "true" && state.n > 0 ? "canonical_with_references" : "unverified" };
   }
