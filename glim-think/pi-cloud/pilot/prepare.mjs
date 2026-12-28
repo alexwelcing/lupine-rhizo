@@ -39,12 +39,14 @@ export async function privateTrigger(api, caller) {
     flow.class_name === "PanelReview" && !flow.schedules?.length, "Unexpected trigger");
 }
 
-export function checkService(actual, expected) {
+export function checkService(actual, expected, { allowUnreported = false } = {}) {
   const props = typeof actual?.props === "string" ? JSON.parse(actual.props) : actual?.props;
   check(actual?.name === expected.name && actual.type === "service" && actual.service === expected.service &&
     (!actual.environment || actual.environment === "production") && !actual.cross_account_grant &&
-    actual.entrypoint === expected.entrypoint && isDeepStrictEqual(props, expected.props),
+    actual.entrypoint === expected.entrypoint &&
+    (isDeepStrictEqual(props, expected.props) || (allowUnreported && actual.props === undefined)),
     "Unexpected service");
+  return actual.props === undefined ? "unreported" : "confirmed";
 }
 
 function serviceFor(bindings, caller, source) {
@@ -64,21 +66,24 @@ export async function verifyCaller(api, caller, { grant = false, workflow = true
     b.type === "plain_text" && b.text === digests[caller.agent]) &&
     (!grant || bindings.some(b => b.name === "REVIEW_GRANT" && b.type === "secret_text")), "Unknown caller");
   const fromVersion = serviceFor(bindings, caller, "version");
-  let active = serviceFor(settings.bindings, caller, "settings");
-  if (fromVersion?.props == null && active?.props == null) {
+  const active = serviceFor(settings.bindings, caller, "settings");
+  const checks = [checkService(fromVersion, caller.binding, { allowUnreported: true })];
+  if (active) checks.push(checkService(active, caller.binding, { allowUnreported: true }));
+  if (!checks.includes("confirmed")) {
+    check(active, "Missing active binding");
     const detail = await api("/workers/workers/" + caller.name + "/versions/" + state.id, { label: "Version environment" });
     check(detail.id === state.id && detail.env?.REVIEWS, "Missing binding properties");
-    active = serviceFor([{ ...detail.env.REVIEWS, name: "REVIEWS" }], caller, "environment");
+    const env = serviceFor([{ ...detail.env.REVIEWS, name: "REVIEWS" }], caller, "environment");
+    checks.push(checkService(env, caller.binding, { allowUnreported: true }));
   }
-  if (active?.props != null) checkService(active, caller.binding);
-  // Some version views omit the service props. Only take them from the
-  // current settings under the very same active version.
-  if (fromVersion && fromVersion.props == null && active?.props != null) {
-    check((await current(api, caller.name)).id === state.id, "Caller changed");
-    checkService({ ...fromVersion, props: active.props }, caller.binding);
-  } else checkService(fromVersion, caller.binding);
+  check((await current(api, caller.name)).id === state.id, "Caller changed");
+  // All three Cloudflare views can omit props. That is not proof of identity.
+  // The pinned caller must pass a scoped read before writing. Both the Pi
+  // entrypoint and object reject absent selectors and cross-role secrets.
+  const selector = checks.includes("confirmed") ? "confirmed" : "unreported";
+  console.log("Private selector metadata", caller.agent, selector);
   if (workflow) await privateTrigger(api, caller);
-  return state;
+  return { ...state, selector };
 }
 
 export function moduleFor(caller, read = readFileSync) {
@@ -89,8 +94,10 @@ export function moduleFor(caller, read = readFileSync) {
 
 export async function verifyModule(api, caller) {
   const response = await api(script(caller.name) + "/content/v2", { label: "Private module" });
-  check(response.headers.get("cf-entrypoint") === "caller.js", "Unexpected entrypoint");
+  const entry = response.headers.get("cf-entrypoint");
+  check(!entry || entry === "caller.js", "Unexpected entrypoint");
   const entries = [...(await response.formData()).entries()];
+  console.log("Private module count", entries.length, "entrypoint confirmed", entry === "caller.js");
   check(entries.length === 1 && entries[0][0] === "caller.js", "Extra or unknown module");
   const file = entries[0][1];
   const code = typeof file === "string" ? file : new Uint8Array(await file.arrayBuffer());

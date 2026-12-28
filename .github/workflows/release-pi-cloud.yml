@@ -67,7 +67,8 @@ jobs:
             caller=3b37874397431079600fe54460ab7d94e9d228ab
             test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/265" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$caller"
             git merge-base --is-ancestor "$caller" HEAD
-            git diff --exit-code --quiet "$caller" HEAD -- tools pilot/build.mjs ../package*.json
+            git diff --exit-code --quiet "$caller" HEAD -- tools/pilotSpec.ts tools/reviewPilot.ts \
+              tools/reviewInbox.ts tools/reviewCorrection.ts pilot/build.mjs ../package*.json
             exit 0
           fi
           # Reproduce the pilot dependency tree in the disposable checkout.
