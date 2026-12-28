@@ -17,6 +17,16 @@ type Path = { rows: Review[]; issue?: Issue };
 type Load = (work: string) => Review | undefined;
 
 export function prerequisites(root: Review, load: Load): Path {
+  return lineage(root, load, limit, row => {
+    if (row.dispute) return { status: "blocked", reason: "disputed", affected: row.work };
+    if (row !== root && row.state !== "reviewed")
+      return { status: "blocked", reason: "pending", affected: row.work };
+  });
+}
+
+// A queue scan follows the same edges past a pending or disputed review.
+// Only prerequisites() applies the decision policy and its fixed bound.
+export function lineage(root: Review, load: Load, maxRows: number, stop?: (row: Review) => Issue | undefined): Path {
   const rows: Review[] = [];
   const seen = new Set<string>();
   let id: string | undefined = root.work;
@@ -24,7 +34,7 @@ export function prerequisites(root: Review, load: Load): Path {
     if (!/^[a-f0-9]{64}$/.test(id))
       return { rows, issue: { status: "unknown", reason: "invalid", affected: root.work } };
     if (seen.has(id)) return { rows, issue: { status: "unknown", reason: "cycle", affected: id } };
-    if (rows.length === limit) return { rows, issue: { status: "unknown", reason: "limit", affected: id } };
+    if (rows.length === maxRows) return { rows, issue: { status: "unknown", reason: "limit", affected: id } };
     const row: Review | undefined = rows.length ? load(id) : root;
     if (!row) return { rows, issue: { status: "unknown", reason: "missing", affected: id } };
     if (row.work !== id || !Number.isSafeInteger(row.version) || row.version < 1 ||
@@ -34,9 +44,8 @@ export function prerequisites(root: Review, load: Load): Path {
       return { rows, issue: { status: "unknown", reason: "invalid", affected: id } };
     seen.add(id);
     rows.push(row);
-    if (row.dispute) return { rows, issue: { status: "blocked", reason: "disputed", affected: id } };
-    if (row !== root && row.state !== "reviewed")
-      return { rows, issue: { status: "blocked", reason: "pending", affected: id } };
+    const issue = stop?.(row);
+    if (issue) return { rows, issue };
     id = row.dependsOn;
   }
   return { rows };

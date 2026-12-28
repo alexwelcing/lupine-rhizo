@@ -72,7 +72,7 @@ const [pi, glim, seeder, client] = await Promise.all([
           } };
           try {
             const { after, notice, trail, method, input } = await request.json();
-            if (["scan","mine","follow","compare","assess","resume","submit"].includes(method)) {
+            if (["scan","mine","follow","compare","assess","resume","submit","affected","acknowledge"].includes(method)) {
               const board = correctionBoard(binding, env.GRANT);
               const reply = await board[method](input, after);
               return Response.json({ ...reply, calls }, { headers });
@@ -106,6 +106,7 @@ const interrupt = `
     const failure = new Error("synthetic failure");
     db.transactionSync = callback => transact(() => {
       const response = callback();
+      if (response.ok && [...db.kv.list({prefix:"impact-seen:", limit:1})].length) throw failure;
       if (response.ok && [...db.kv.list({prefix:"disagreement:"})].length === 1 &&
           [...db.kv.list({prefix:"event:"})].some(([, e]) => e.action === "disagree")) throw failure;
       if (response.ok && [...db.kv.list({prefix:"receipt:"})].length === 3 &&
@@ -708,8 +709,200 @@ async function branchFixture(api, corrected) {
   const finish = await claim(leaf);
   const sibling = await branch(parent, 4);
   const separate = await branch(undefined, 5);
-  return { work, leaf, finish, sibling, separate, claim, original, v2 };
+  return { work, mid, parent, leaf, finish, sibling, separate, claim, original, v2, branch };
 }
+
+// Advance even on empty and incomplete pages. Persist the input cursor for
+// retry, and require a strictly advancing position for the next step.
+async function impacts({ boardStep }, agent = "critic") {
+  const items = [], unknown = [], cursors = [];
+  let cursor;
+  do {
+    assert.ok(cursors.length < 90, "unbounded traversal");
+    const page = await boardStep(agent, "affected", cursor);
+    assert.deepEqual(page.calls, ["affected"]);
+    assert.doesNotMatch(JSON.stringify(page), /agent:|claimId|lease|finding|cites|events|sources|hypothesis|Synthetic/);
+    assert.ok(page.items.length <= 12 && page.unknown.length <= 9);
+    cursors.push(cursor);
+    items.push(...page.items);
+    unknown.push(...page.unknown);
+    if (cursor && page.next) assert.ok(cursor.work < page.next.work ||
+      (cursor.work === page.next.work && cursor.offset && (!page.next.offset || page.next.offset > cursor.offset)));
+    cursor = page.next;
+  } while (cursor);
+  assert.equal(new Set(items.map(i => i.delivery)).size, items.length);
+  return { items, unknown, cursors };
+}
+
+test("affected work reaches completed and active descendants, with grant-local receipts across restarts", async t => {
+  const api = await boot(t);
+  const { boardStep: step, post, restart, seedActivity } = api;
+  const { work, mid, parent, sibling, leaf, finish, separate, original, v2, claim } = await branchFixture(api, false);
+  assert.deepEqual((await impacts(api)).items, []);
+  const prior = await post("critic", { action: "read", work: parent });
+  await seedActivity(v2);
+  const { head } = await post("scout", { action: "updates", work });
+  await post("critic", write("revisit", head.work, undefined, { revisits: { work, version: 3 },
+    plan: { kind: "activity", hypothesis: "Synthetic threshold.", falsifier: "A mean at or below half.", cites: [0] } }));
+  const page = await impacts(api);
+  assert.deepEqual(page.unknown, []);
+  assert.deepEqual(page.items.map(i => i.work).sort(), [mid, parent, leaf, sibling].sort());
+  assert.ok(page.cursors.length > 1);
+  const replacement = { work: head.work, id: v2.id, archiveSha256: pins.versions[1].sha256 };
+  for (const item of page.items) {
+    assert.deepEqual(item.origin, { work, version: 3, id: original.source.activity.id, archiveSha256: pins.versions[0].sha256 });
+    assert.equal(item.reason, "superseded");
+    assert.deepEqual(item.replacement, replacement);
+    assert.equal(item.distance, item.work === mid ? 1 : item.work === parent ? 2 : 3);
+    assert.equal(item.state, item.work === leaf ? "claimed" : item.work === sibling ? "proposed" : "reviewed");
+  }
+  const item = page.items.find(i => i.work === leaf);
+  const command = { action: "acknowledge", work: leaf, distance: 3, reason: item.reason, delivery: item.delivery };
+  for (const altered of [{ work: sibling }, { work: separate }, { delivery: sha("forged") }, { distance: 2 }, { reason: "disputed" }])
+    await post("critic", { ...command, ...altered }, 409);
+  await post("critic", { ...command, actor: "agent:scout" }, 400);
+  const ack = (agent, row, options) => step(agent, "acknowledge", row, options);
+  await restart({ fault: true });
+  assert.deepEqual(await post("critic", command, 503), { interrupted: true });
+  await restart();
+  assert.deepEqual(await impacts(api), page);
+  assert.equal((await ack("critic", item, { drop: true })).status, "unconfirmed");
+  await restart({ offline: true });
+  assert.deepEqual(await ack("critic", item), { status: "acknowledged", delivery: item.delivery, duplicate: true,
+    calls: ["acknowledge"] });
+  const outage = await impacts(api);
+  assert.deepEqual(outage.items, []);
+  assert.deepEqual(outage.unknown, page.items.map(({ work: target }) => ({ work: target, affected: work, reason: "unavailable" })));
+  assert.equal((await ack("scout", item)).status, "unconfirmed");
+  await post("scout", await claim(separate));
+  await restart({ policy: pins });
+  assert.deepEqual((await impacts(api)).items, page.items.filter(i => i.work !== leaf));
+  assert.deepEqual((await impacts(api, "scout")).items, page.items);
+  const receipts = await Promise.all([ack("scout", item), ack("scout", item)]);
+  assert.deepEqual(receipts.map(r => r.duplicate).sort(), [false, true]);
+  assert.deepEqual((await impacts(api, "scout")).items, page.items.filter(i => i.work !== leaf));
+  assert.equal((await post("scout", finish, 409)).gate.reason, "superseded");
+  assert.deepEqual(await post("critic", { action: "read", work: parent }), prior);
+  assert.deepEqual(await post("critic", { action: "read", work }), original);
+  await restart({ rotate: true });
+  await post("former", command, 403);
+  assert.deepEqual((await impacts(api, "scout")).items, page.items);
+  await restart({ revoke: true });
+  for (const agent of ["scout", "copy", "visitor"]) {
+    await post(agent, { action: "affected", cursor: page.cursors[1] }, 403);
+    await post(agent, command, 403);
+  }
+  assert.deepEqual((await impacts(api)).items, page.items.filter(i => i.work !== leaf));
+  t.diagnostic(JSON.stringify({ pages: page.cursors.length, affected: page.items.length,
+    reviewed: page.items.filter(i => i.state === "reviewed").length, offline: outage.unknown.length }));
+});
+
+function nextPanel(v2) {
+  return { ...v2, id: "fixture-panel-third", supersedes: v2.id, reviewedAt: "2026-10-07T01:00:00.000Z",
+    summary: "Synthetic update to the panel scope.", correctionReason: "Synthetic scope clarification." };
+}
+
+test("affected work follows pending intermediates across restarts and keeps dissent distinct from supersession", async t => {
+  const api = await boot(t);
+  const { boardStep: step, post, restart, seedActivity } = api;
+  const { work, sibling, leaf, finish, branch, original, v2 } = await branchFixture(api, true);
+  const challenge = write("disagree", work, 3, { archiveSha256: original.source.archiveSha256, finishVersion: 3,
+    finding: "Synthetic challenge to applying a panel mean to every case.", cites: [0] });
+  const cursor = { work: leaf, offset: 2 };
+  const { response } = await raceHead(restart, () => step("critic", "affected", cursor), () => post("critic", challenge));
+  assert.deepEqual(response.unknown[0], { work: leaf, affected: work, reason: "changed" });
+  assert.equal((await post("critic", challenge)).duplicate, true);
+  let last = sibling;
+  for (let n = 6; n <= 16; n++) last = await branch(last, n);
+  let calls = 0;
+  await restart({ onHead: async () => { calls++; } });
+  const first = await impacts(api);
+  assert.equal(first.items.length, 15);
+  assert.ok(calls > 0 && calls <= first.cursors.length, "a shared head is observed once per page");
+  assert.deepEqual(first.unknown, []);
+  const deepest = first.items.find(i => i.work === last);
+  assert.equal(deepest.distance, 14);
+  assert.deepEqual([deepest.reason, deepest.finishVersion, deepest.count, deepest.origin.version], ["disputed", 3, 1, 4]);
+  const boundary = first.cursors.findLast(c => c?.work === last && c.offset > 0);
+  assert.ok(boundary.offset >= 8);
+  const page = await step("critic", "affected", boundary);
+  assert.deepEqual(page.items[0], deepest);
+  for (const forged of [{ work: last, offset: -1 }, { work: last, offset: 48 },
+    { work: last, offset: 15 }, { work: sha("absent"), offset: 1 }, { ...boundary, origin: work }])
+    await post("critic", { action: "affected", cursor: forged }, 400);
+  await restart({ offline: true });
+  const offline = await step("critic", "affected", boundary);
+  assert.deepEqual(offline.items[0], deepest);
+  assert.deepEqual(offline.next, page.next);
+  assert.deepEqual(offline.unknown[0], { work: last, affected: work, reason: "unavailable" });
+  assert.equal((await step("critic", "acknowledge", deepest)).duplicate, false);
+  assert.equal((await post("scout", finish, 409)).gate.reason, "disputed");
+  await restart();
+  assert.ok(!(await step("critic", "affected", boundary)).items.some(i => i.work === last));
+  await post("referee", { ...challenge, requestId: randomUUID(), version: 4,
+    finding: "Synthetic challenge to the sampling scope." });
+  assert.equal((await step("scout", "acknowledge", deepest)).status, "refresh");
+  const v3 = nextPanel(v2);
+  await seedActivity(v3);
+  const updated = await step("critic", "affected", boundary);
+  const [dispute, change] = updated.items.filter(i => i.work === last);
+  assert.equal(dispute.count, 2);
+  assert.equal(dispute.finishVersion, 3);
+  assert.notEqual(dispute.delivery, deepest.delivery);
+  assert.equal(change.reason, "superseded");
+  assert.equal(change.replacement.id, v3.id);
+  assert.equal((await step("critic", "acknowledge", deepest)).duplicate, true);
+  assert.deepEqual(await step("critic", "affected", boundary), updated);
+  const read = await post("critic", { action: "read", work });
+  assert.deepEqual(read.outcome, original.outcome);
+  assert.deepEqual(read.events.slice(0, 3), original.events);
+  assert.equal((await post("critic", { action: "read", work: last })).version, 1);
+  t.diagnostic(JSON.stringify({ distance: deepest.distance, pages: first.cursors.length, affected: first.items.length,
+    reasons: [dispute.reason, change.reason], originalPreserved: true }));
+});
+
+test("affected work acknowledges only the observed head during a concurrent Glim publication", async t => {
+  const api = await boot(t);
+  const { boardStep: step, restart, seedActivity } = api;
+  const { leaf, v2 } = await branchFixture(api, false);
+  await seedActivity(v2);
+  const old = (await impacts(api)).items.find(i => i.work === leaf);
+  const { response } = await raceHead(restart, () => step("critic", "acknowledge", old), () => seedActivity(nextPanel(v2)));
+  assert.equal(response.status, "acknowledged");
+  assert.equal(response.delivery, old.delivery);
+  assert.equal((await step("scout", "acknowledge", old)).status, "refresh");
+  const newer = (await impacts(api)).items.find(i => i.work === leaf);
+  assert.notEqual(newer.delivery, old.delivery);
+  assert.equal(newer.replacement.id, nextPanel(v2).id);
+  assert.equal((await step("critic", "acknowledge", old)).duplicate, true);
+  await restart({ policy: pins });
+  const restricted = await impacts(api);
+  assert.deepEqual(restricted.items, []);
+  assert.equal(restricted.unknown.length, 4);
+  assert.ok(restricted.unknown.every(i => i.reason === "unavailable"));
+  assert.ok(!JSON.stringify(restricted).includes(newer.replacement.id));
+});
+
+test("affected work reports an unexamined tail at the depth ceiling and advances", async t => {
+  const api = await boot(t);
+  const { boardStep: step, seedActivity } = api;
+  const { work, sibling, branch, v2 } = await branchFixture(api, false);
+  let last = sibling;
+  for (let i = 0; i < 45; i++) last = await branch(last, 6 + i);
+  const beyond = await branch(last, 51);
+  await seedActivity(v2);
+  const tail = id => step("scout", "affected", { work: id, offset: 42 });
+  const covered = await tail(last);
+  assert.equal(covered.items[0].distance, 48);
+  assert.equal(covered.items[0].origin.work, work);
+  assert.deepEqual(covered.unknown, []);
+  const cutoff = await tail(beyond);
+  assert.deepEqual(cutoff.items, []);
+  assert.deepEqual(cutoff.unknown, [{ work: beyond, affected: work, reason: "limit" }]);
+  if (cutoff.next) assert.deepEqual(cutoff.next, { work: beyond, offset: 0 });
+  const decision = await step("scout", "assess", beyond);
+  assert.equal(decision.reason, "pending");
+});
 
 test("decision gate rechecks a deep archived head changed during finish and keeps unrelated work eligible", async t => {
   const api = await boot(t);

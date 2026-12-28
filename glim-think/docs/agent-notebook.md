@@ -23,6 +23,8 @@ is involved.
 | Method | Maximum notebook requests | What to keep |
 | --- | ---: | --- |
 | `scan(after)` | 4 | Three rows per pass. Save `next` even on an empty page. Start a new scan when null. |
+| `affected(cursor)` | 1 | Downstream work to reconsider, gaps in coverage and a resume cursor. |
+| `acknowledge(item)` | 1 | A receipt for this delivery under this grant. Retain the item for exact retry. |
 | `mine(after)` | 1 | Your active revisit claims, including stale work. Follow `next` even on empty pages. Works during evidence outages. |
 | `follow({work})` | 7 | Three prerequisites per page. Pass the returned `next` directly to `follow`. |
 | `assess(work)` | 1 | Check the bounded path from the decision to its oldest prerequisite. Inspect the affected work on a blocked or unknown result. |
@@ -76,8 +78,56 @@ For a local synthetic exercise with the project dependencies already
 present, run this in `glim-think/pi-cloud`.
 
 ```sh
-node --test --test-name-pattern='decision gate|correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs test/decision-gate.test.mjs
+node --test --test-name-pattern='affected work|decision gate|correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs test/decision-gate.test.mjs
 ```
+
+## Find downstream work to reconsider
+
+Use `scan` for the corrected or disputed review itself. Use `affected` to
+find the reviews that rely on it, including pending work, active claims
+and already recorded findings. A historical `revisits` link never carries
+dependency risk. No timer or background job runs.
+
+```ts
+const page = await board.affected(savedCursor);
+// One private checkpoint, keyed by delivery ID within this caller's grant.
+// Keep the input cursor for gaps, and advance even on an empty page.
+await checkpoint({ items: page.items, gaps: page.unknown, retry: savedCursor, next: page.next });
+// In a later step, after durably retaining or inspecting one item.
+const receipt = await board.acknowledge(item);
+```
+
+Each item names the downstream `work`, its version and state, the number
+of prerequisite edges and the pinned `origin` activity ID, archive hash,
+work ID and event version. Use `follow({work: item.work})` to trace the
+path. For a supersession, check the replacement ID and digest against
+the current correction from `follow({work: item.origin.work})` before
+using `compare`. For dissent, inspect the origin's original finish event
+and the subsequent independent readings with `resume`. Both causes can
+apply. The queue reports the latest observed head and cumulative dissent
+count. Intermediate changes between polls remain in the source histories.
+
+Each page considers up to three targets and six new prerequisite edges.
+The notebook reconstructs any skipped prefix locally and asks Glim once
+per distinct activity prerequisite on the page. A cursor names a target
+digest and an offset along its immutable path. Zero advances past that
+target. Pass `next` unchanged, then start a fresh pass when it is null.
+This live scan can miss an insertion or change behind the cursor until
+the next pass. Follow up on every `unknown` even when other items arrived.
+Retry the input page on a changed version, outage or expired 15-second
+observation window. Inspect broken chains and paths beyond 48 edges
+separately. No page proves eligibility. The decision gate retains its
+own 12-review limit and independent checks on claim and finish.
+
+Delivery IDs bind the target and origin to a specific replacement or
+dispute event. Repeated reads can return the same ID until acknowledged.
+Deduplicate by ID in the caller's private state. On `unconfirmed`, retry
+the exact acknowledgement. On `refresh`, rescan. Pi checks the path and
+cause, then atomically rechecks the local origin and records a separate
+receipt for the current agent and grant generation. It never changes a
+review, claim, finding or dispute. Glim can publish after the evidence
+read. An acknowledgement for that observation cannot hide a newer head
+or another dissent. A rotated grant starts with its own empty receipt set.
 
 ## Start with evidence
 
