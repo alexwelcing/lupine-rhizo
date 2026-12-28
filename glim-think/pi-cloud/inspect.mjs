@@ -20,6 +20,7 @@ try {
     }
   }
   const selected = await access(api, dest, process.env.RHIZO_PI_ADMIN);
+  if (process.argv[2] === "require-active") check(active && pinned === revision, "Missing active pilot");
   check(!active || selected.existing, "Missing dedicated policy");
   console.log("Named operator plan verified");
   await api("/containers/me", {label:"Containers"});

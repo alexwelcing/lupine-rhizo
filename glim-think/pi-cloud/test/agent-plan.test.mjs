@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { client, worker } from "../account.mjs";
+import { checkService, closedRoutes, moduleFor, privateTrigger, verifyCaller } from "../pilot/prepare.mjs";
 import { callers, checkPins, current, disabled, evidence, piRevision, pins, vacant, workspaceRevision } from "../pilot/plan.mjs";
 
 test("pilot checks both pinned archived records with one bounded metadata SELECT", async () => {
@@ -41,6 +42,7 @@ test("only the reviewed, disabled predecessors at full traffic qualify", async (
 
 test("exact private names, no writes, no replacement or permission fallback", async t => {
   const paths = [];
+  t.mock.method(console, "log", () => {});
   let status = 404;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.method, "GET");
@@ -57,4 +59,47 @@ test("exact private names, no writes, no replacement or permission fallback", as
   await assert.rejects(vacant(api, callers[0]), /unavailable/);
   status = 200;
   await assert.rejects(vacant(api, callers[1]), /occupied/);
+});
+
+test("both callers are role-specific with exact props and no fallback to public URLs", async () => {
+  for (const c of callers) {
+    const b = c.binding;
+    assert.deepEqual(b, { name: "REVIEWS", type: "service", service: "rhizo-pi-cloud",
+      entrypoint: "AgentNotebook", props: { team: "public-pilot-v1", agent: c.agent } });
+    checkService(b, b);
+    for (const drift of [{ service: "other" }, { entrypoint: null }, { props: { ...b.props, extra: true } },
+        { props: callers.find(x => x !== c).binding.props }, { environment: "staging" }, { cross_account_grant: "other" }])
+      assert.throws(() => checkService({ ...b, ...drift }, b));
+    assert.throws(() => moduleFor(c, () => "changed module"));
+    const flow = { name: c.workflow, class_name: "PanelReview", script_name: c.name };
+    await privateTrigger(async () => flow, c);
+    for (const drift of [{ schedules: [{}] }, { script_name: "other" }, { class_name: "Other" }])
+      await assert.rejects(privateTrigger(async () => ({ ...flow, ...drift }), c));
+    const route = { enabled: false, previews_enabled: false };
+    const state = path => path.endsWith("/subdomain") ? route : path.endsWith("/settings") ? {} : [];
+    await closedRoutes(async path => state(path), c);
+    for (const [selector, value] of [["/routes", [{}]], ["/domains/", [{}]], ["/settings", { logpush: true }],
+      ["/subdomain", { ...route, previews_enabled: true }], ["/subdomain", { ...route, enabled: true }]])
+      await assert.rejects(closedRoutes(async path => path.includes(selector) ? value : state(path), c));
+  }
+});
+
+test("a caller cannot have an extra binding even with a valid marker and role", async () => {
+  const [c] = callers;
+  const bindings = [c.binding, { name: "PILOT_MODULE_SHA256", type: "plain_text",
+    text: "9574ab0282a66c727b1593f293f3500177e9a9a94874866808ed3d7905862386" }];
+  const id = randomUUID();
+  const api = async path => {
+    if (path.endsWith("/deployments")) return { deployments: [{ versions: [{ version_id: id, percentage: 100 }] }] };
+    if (path.endsWith("/versions/" + id)) return { id, resources: { bindings, script_runtime: {} } };
+    if (path.endsWith("/subdomain")) return { enabled: false, previews_enabled: false };
+    if (path.startsWith("/workflows/")) return { name: c.workflow, script_name: c.name, class_name: "PanelReview" };
+    return [];
+  };
+  await verifyCaller(api, c);
+  bindings.push({ name: "REVIEW_GRANT", type: "secret_text" });
+  await assert.rejects(verifyCaller(api, c));
+  await verifyCaller(api, c, { grant: true });
+  bindings.push({ name: "AI", type: "ai" });
+  await assert.rejects(verifyCaller(api, c, { grant: true }));
 });

@@ -7,6 +7,10 @@ import { pins } from "../tools/pilotSpec.ts";
 export { pins };
 
 export const board = "public-pilot-v1";
+export const pilotVersions = {
+  pi: "e65237da-18ad-46c0-a4ff-a3ec029e85b5",
+  sources: "034ba6c8-fadb-4c98-a77a-de93fbf5ae1d",
+};
 export const callers = ["scout", "critic"].map(agent => ({
   agent, name: "rhizo-review-" + agent, workflow: "rhizo-review-" + agent + "-once",
   binding: { name: "REVIEWS", type: "service", service: worker,
@@ -72,6 +76,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     phase = "disabled predecessor";
     check(disabled(resources, name), "Unexpected predecessor");
     console.log("Pilot preflight", mode, "version", id, "disabled");
+    if (process.argv[3] === "pinned") check(id === pilotVersions[mode], "Unexpected active version");
     if (mode === "sources") {
       phase = "public pins";
       await checkPins(api, resources);
