@@ -212,6 +212,28 @@ SQLite, a process restart and the historical Library wording review.
 
 ## Authorization and activation
 
+The [bounded pilot](../pi-cloud/tools/reviewPilot.ts) compiles one private
+Workflow per role with `node pilot/build.mjs` from `pi-cloud`. Each accepts
+only its own fixed instance IDs with empty parameters. There is no HTTP
+handler, scheduled run, model call or general command interface. Keep
+Workflow invocation under the same access controls as the release.
+
+The six phases use the archived common-error pair and an empty synthetic
+team. Scout checks denial and hands off an interpretation. Critic verifies
+both digests and proposes a separate review, including a duplicate retry.
+Scout claims it. Critic must receive an ownership conflict. Scout resumes
+from the notebook and checks the two denominators. Critic checks all six
+attributed events and the unchanged predecessor. Only the role, fixed phase,
+success flag and request count enter the receipt. The sequence uses 27
+notebook requests. Two final denial checks after revocation bring the total
+to 29. Stop on the first unexpected response. Do not replay a failed run
+or reuse a team that already contains work.
+
+Run `node --test --test-name-pattern='private pilot' test/agent-notebook.test.mjs`
+to repeat the exercise locally. The harness seeds local D1, uses the real
+workflow exports and restarts the runtime before each invocation.
+
+
 Deployment-selected binding properties are selectors. Both services also
 require proof of possession of a separate caller capability. Each is 32
 random bytes encoded as lowercase hex in a dedicated caller Worker secret.

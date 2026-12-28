@@ -10,6 +10,9 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 import { DatabaseSync } from "node:sqlite";
+import { bundleCaller } from "../pilot/build.mjs";
+import { callers, pins, board } from "../pilot/plan.mjs";
+import { phases } from "../tools/pilotSpec.ts";
 
 const sha = data => createHash("sha256").update(data).digest("hex");
 const url = "https://rhizo.internal/notebook";
@@ -106,7 +109,7 @@ const interrupt = `
   };
 `;
 
-async function boot(t) {
+async function boot(t, liveScenario = false) {
   const resourcePersistencePath = await mkdtemp(join(tmpdir(), "agent-review-"));
   const outbound = [];
   const base = { modules: true, compatibilityDate: "2026-12-01", outboundService(req) {
@@ -115,6 +118,15 @@ async function boot(t) {
   } };
   const fixture = () => randomBytes(32).toString("hex");
   const scout = fixture(), critic = fixture(), replacement = fixture(), evidence = fixture(), visitor = fixture();
+  const pilotWorkers = liveScenario ? await Promise.all(callers.map(async c => ({
+    ...base, name: c.name, script: await bundleCaller(c.agent),
+    bindings: { REVIEW_GRANT: c.agent === "scout" ? scout : critic },
+    serviceBindings: { REVIEWS: { name: "pilot", entrypoint: c.binding.entrypoint, props: c.binding.props } },
+    workflowExports: { PanelReview: { name: c.workflow } },
+  }))) : [];
+  if (liveScenario) pilotWorkers.push({ ...base, name: "invoker", script: "export default {}",
+    workflows: Object.fromEntries(callers.map(c => [c.agent,
+      { name: c.workflow, className: "PanelReview", scriptName: c.name }])) });
   const caller = (agent, capability, team = "fixture") => ({
     ...base, name: agent, script: client, bindings: { GRANT: capability },
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
@@ -124,9 +136,11 @@ async function boot(t) {
     const script = (elapsed ? "const realNow = Date.now; Date.now = () => realNow() + " + elapsed + ";\n" : "") +
       pi + (fault ? interrupt : "");
     const active = rotate ? replacement : scout;
-    const agents = [{ agent: "critic", sha256: sha(critic) }, { agent: "visitor", sha256: sha(visitor) }];
+    const agents = [{ agent: "critic", sha256: sha(critic) }];
+    if (!liveScenario) agents.push({ agent: "visitor", sha256: sha(visitor) });
     if (!revoke) agents.push({ agent: "scout", sha256: sha(duplicate ? critic : active) });
     return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
+      ...pilotWorkers,
       caller("scout", active), caller("critic", critic), caller("unknown", critic), caller("visitor", visitor, "other"),
       { ...caller("scout", critic), name: "copy" }, { ...caller("scout", scout), name: "former" },
       ...["ledger-copy","ledger-authorized"].map(name => ({ ...base, name,
@@ -135,7 +149,7 @@ async function boot(t) {
           headers:{"Content-Type":"application/json", Authorization:"Bearer " + env.GRANT},body:request.body});
       }}`, serviceBindings: { READ: { name:"glim", entrypoint:"AgendaEvidence", props:{scope:"agenda-review-v1"} } } })),
       { ...base, name: "pilot", script, durableObjects: { PI: { className: "PiChat", useSQLite: true } },
-        bindings: disabled ? {} : { AGENT_NOTEBOOK: JSON.stringify({ team: "fixture", agents }), AGENDA_EVIDENCE_GRANT: evidence },
+        bindings: disabled ? {} : { AGENT_NOTEBOOK: JSON.stringify({ team: liveScenario ? board : "fixture", agents }), AGENDA_EVIDENCE_GRANT: evidence },
         serviceBindings: { AGENDA_EVIDENCE: { name: "glim", entrypoint: "AgendaEvidence", props: { scope } } } },
       { ...base, name: "seeder", script: seeder, d1Databases: { LEDGER: "fixture-ledger" } },
       { ...base, name: "glim", script: glim, d1Databases: { LEDGER: "fixture-ledger" },
@@ -144,7 +158,7 @@ async function boot(t) {
           ...(policy && { RHIZO_AGENDA_EVIDENCE_POLICY: JSON.stringify(policy) }) } },
     ] }));
   }
-  let runtime = start();
+  let runtime = start(liveScenario ? { policy: pins } : {});
   t.after(async () => {
     await runtime.dispose();
     await rm(resourcePersistencePath, { recursive: true, force: true });
@@ -183,6 +197,16 @@ async function boot(t) {
   const inbox = (agent, after, status) => post(agent, { after }, status, { "X-Fixture-Inbox": "1" });
   const compare = (agent, notice, status) => post(agent, { notice }, status, { "X-Fixture-Inbox": "1" });
   return { post, db, inbox, compare, async restart(options) { await runtime.dispose(); runtime = start(options); },
+    async invoke(agent, id, params = {}) {
+      const workflows = await runtime.getBindings("invoker");
+      const instance = await workflows[agent].create({ id, params });
+      for (let n = 0; n < 150; n++) {
+        const state = await instance.status();
+        if (["complete", "errored"].includes(state.status)) return state;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      throw Error("Pilot instance did not stop");
+    },
     async teamRpc(command) {
       const ns = await runtime.getDurableObjectNamespace("PI", "pilot");
       return (await ns.get(ns.idFromName("agent-notebook:v1:fixture"))
@@ -538,6 +562,26 @@ async function panelRecords() {
   }
   return rows;
 }
+
+test("private pilot uses separate real Workflow instances across restarts and proves revocation in 29 calls", async t => {
+  const { invoke, seedActivity, restart, db } = await boot(t, true);
+  const records = await panelRecords();
+  for (const row of records) await seedActivity(row);
+  assert.equal((await invoke("critic", phases[0][1])).status, "errored");
+  assert.equal((await invoke("scout", "panel-v1-fence", { action: "list" })).status, "errored");
+  assert.equal((await invoke("scout", "other", { action: "list" })).status, "errored");
+  let count = 0;
+  for (const [role, instance, calls] of phases) {
+    await restart({ policy: pins, disabled: instance === "panel-v1-closed" });
+    const result = await invoke(role, instance);
+    assert.equal(result.status, "complete", instance + " " + result.error?.message);
+    assert.deepEqual(result.output, { role, instance, calls, passed: true });
+    count += calls;
+  }
+  assert.equal(count, 29);
+  assert.deepEqual((await (await db()).prepare("SELECT payload FROM public_research_activity ORDER BY id").all())
+    .results.map(r => JSON.parse(r.payload)), records);
+});
 
 test("an archived panel correction produces independent work and a resumable evidence graph", async t => {
   const { post, inbox, compare, seedActivity, restart, db } = await boot(t);

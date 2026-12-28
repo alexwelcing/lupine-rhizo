@@ -3,6 +3,8 @@ import { pathToFileURL } from "node:url";
 import { soleVersion } from "../../scripts/release-model-console.mjs";
 import { check, client, worker } from "../account.mjs";
 import { complete } from "../activate.mjs";
+import { pins } from "../tools/pilotSpec.ts";
+export { pins };
 
 export const board = "public-pilot-v1";
 export const callers = ["scout", "critic"].map(agent => ({
@@ -12,12 +14,6 @@ export const callers = ["scout", "critic"].map(agent => ({
 }));
 export const evidence = { name: "AGENDA_EVIDENCE", type: "service", service: "glim-think-v1",
   entrypoint: "AgendaEvidence", props: { scope: "agenda-review-v1" } };
-export const pins = {
-  kind: "pinned", activityId: "common-error-20261006", versions: [
-    { id: "common-error-20261006-completed-v1", sha256: "213c8f1da5a965942d1c4c0374563409b16995a76a2fe5a4b15641121d13649f" },
-    { id: "common-error-20261006-completed-v2", sha256: "4f285911691c6ad5f20d5deb485cb7f565b853010611fdfe1b235cd84b41a292" },
-  ],
-};
 export const piRevision = "34370e642845d121265c4a7cc491272600544cf7";
 export const workspaceRevision = "5a804a45ac132a6ea3309d1de7b5623f094426b3";
 
