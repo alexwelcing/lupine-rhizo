@@ -258,6 +258,8 @@ so these checks need no credentials or paid calls.
 
 - [Private job status](docs/job-status.md) separates a reservation, a recorded
   handler outcome, downstream work and the artifacts available for review.
+  An authorized operator can [save and compare bounded inspections](docs/job-status.md#compare-private-inspections)
+  without pulling messages or triggering recovery.
 - The nightly fleet records dispatch separately from execution. Check
   `/fleet/status` for individual queue outcomes and errors.
 - Manifold analysis uses complete C11, C12 and C44 rows. It requires at least
