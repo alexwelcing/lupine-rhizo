@@ -3,6 +3,7 @@ import { WORKSPACE_PRIVATE_HEADERS } from "../middleware/workspaceAccess";
 import type { Env } from "../types";
 import type { ResearchJobRow, ResearchTaskKind } from "./queue";
 import { canonicalRecurringClaimId } from "./recurringClaims";
+import { fingerprint, identity, inspection } from "./jobManifest";
 
 // #235 deployment 52156073996. Keep both boundary seconds in the
 // uncertain interval. One runner's read-back cannot date a retry.
@@ -22,10 +23,10 @@ const take = 8;
 const windowSize = 128;
 const span = "rowid AS ref, kind, outcome, attempts, enqueued_at, started_at, finished_at";
 type Receipt = Pick<ResearchJobRow, "kind" | "outcome" | "attempts" | "enqueued_at" | "started_at" | "finished_at"> & { ref: number };
-type Job = Receipt & { job_id: string | null; dedup_key: string | null; intent: string | null };
+type Job = Receipt & { job_id: string | null; dedup_key: string | null; intent: string | null; stored?: string | null };
 
-// Only project fields used by a documented linkage. Never select error text,
-// prompts, search terms, arbitrary addresses, raw metrics or the whole payload.
+// Linkage queries and routine status inspect only the required dimensions.
+// The opt-in export separately hashes bounded stored bytes inside the Worker.
 const intent = `CASE WHEN kind IN ('round','causal_screen','manifold_analysis','claim-image','claim-audio','mlip_cell_run')
   AND length(CAST(payload AS BLOB)) <= 16384 AND json_valid(payload)
   THEN CASE WHEN json_extract(payload, '$.kind') = kind
@@ -87,7 +88,7 @@ async function reservations(db: D1Database, job: Job, ceiling: number) {
     nonFailedRefs: sample.map(peer => peer.ref), laterInsertedSameKindSuccessRef: success?.ref ?? null };
 }
 
-async function artifact(env: Env, job: Job, ceiling: number) {
+async function artifact(env: Env, job: Job, ceiling: number, manifest: boolean) {
   const db = env.LEDGER;
   if (!["round", "claim-image", "claim-audio", "mlip_cell_run", "manifold_analysis"].includes(job.kind))
     return { relation: "no_direct_link" };
@@ -138,11 +139,15 @@ async function artifact(env: Env, job: Job, ceiling: number) {
     if (!tag(task.element) || typeof family !== "string" || !family.trim() || family.length > 180) return unknown;
     const id = canonicalRecurringClaimId("ManifoldAnalysis", { element: task.element, family });
     const state = await db.prepare(`SELECT json_type(claim_data,'$.current_state.canonical') AS flag,
-      json_array_length(evidence_ids) AS n FROM claims WHERE claim_id=? AND claim_type='ManifoldAnalysis'
+      json_array_length(evidence_ids) AS n
+      ${manifest ? ", CASE WHEN json_type(evidence_ids)='array' AND length(CAST(evidence_ids AS BLOB)) <= 16384 THEN evidence_ids END AS ids" : ""}
+      FROM claims WHERE claim_id=? AND claim_type='ManifoldAnalysis'
       AND json_extract(claim_data,'$.current_state.dimensions.element')=?
       AND json_extract(claim_data,'$.current_state.dimensions.family')=?`)
-      .bind(id, task.element, family).first<{flag: string; n: number}>();
-    return { relation: "same_dimensions_only", state: !state ? "no_match" : state.flag === "false" ? "withdrawn"
+      .bind(id, task.element, family).first<{flag: string; n: number; ids?: string}>();
+    return { relation: "same_dimensions_only",
+      ...(manifest ? { referenceListSha256: await fingerprint(state?.ids ?? null) } : {}),
+      state: !state ? "no_match" : state.flag === "false" ? "withdrawn"
       : state.flag === "true" && state.n > 0 ? "canonical_with_references" : "unverified" };
   }
   if (!tag(task.claim)) return unknown;
@@ -154,16 +159,9 @@ async function artifact(env: Env, job: Job, ceiling: number) {
     env.ARTIFACTS?.head(key).catch(() => undefined),
   ]);
   return { relation: "same_claim_path_only",
+    ...(manifest ? { objectVersionSha256: await fingerprint(object?.version ?? null) } : {}),
     claim: link === undefined ? "unavailable" : !link ? "absent" : link.linked === 1 ? "linked" : "unlinked",
     object: object === undefined ? "unavailable" : !object ? "absent" : object.size > 0 ? "nonempty" : "empty" };
-}
-
-// Match a producer's private receipt without printing its job ID or putting
-// it in a request URL. Row numbers alone can change after a table rebuild.
-async function fingerprint(id: string | null) {
-  if (!id) return null;
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id));
-  return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 }
 
 function selection(url: URL) {
@@ -191,42 +189,71 @@ export async function jobStatus(request: Request, env: Env) {
   if (!expected || !timingSafeEqual(request.headers.get("X-Internal-Token") ?? "", expected)) return deny(403);
   const url = new URL(request.url);
   const id = request.headers.get("X-Rhizo-Job-Id");
+  const mode = request.headers.get("X-Rhizo-Job-Manifest");
+  const cursor = request.headers.get("X-Rhizo-Job-After");
+  const manifest = mode === "1";
+  if (!manifest && (mode !== null || cursor !== null)) return deny(400);
+  if (manifest) {
+    if (request.headers.has("Origin") || request.headers.has("Sec-Fetch-Site")) return deny(403);
+    if (id !== null || (request.method === "HEAD" && cursor !== null)) return deny(400);
+    if (!/^[a-f0-9]{40}$/.test(env.COMMIT_SHA ?? "")) return deny(503);
+  }
   if (id !== null && (url.search || !/^job-[a-z_-]{1,48}-\d{13}-[a-z0-9]{1,6}$/.test(id))) return deny(400);
   if (request.method === "HEAD" && !url.search && !id) return new Response(null, { status: 204,
-    headers: { ...headers, "X-Rhizo-Job-Status": "1", "X-Rhizo-Revision": env.COMMIT_SHA ?? "" } });
+    headers: { ...headers, "X-Rhizo-Job-Status": "1", "X-Rhizo-Revision": env.COMMIT_SHA ?? "",
+      ...(manifest ? { "X-Rhizo-Job-Manifest": "1" } : {}) } });
   if (request.method !== "GET") return deny(405);
   const filter = selection(url);
   if (!filter) return deny(400);
   try {
+    if (manifest) {
+      // The only continuation in this mode is the signed header. Reject
+      // mixed, duplicated, escaped or silently ignored query parameters.
+      const query = new URLSearchParams();
+      if (filter.kind) query.set("kind", filter.kind);
+      if (filter.outcome) query.set("outcome", filter.outcome);
+      if (url.search !== (query.toString() ? "?" + query : "")) return deny(400);
+    }
+    const report = manifest ? await inspection(expected, url.origin, env.COMMIT_SHA!, filter) : null;
+    const position = report ? await report.resume(cursor) : filter;
+    if (!position) return deny(400);
     const readAt = new Date().toISOString();
     const db = env.LEDGER;
     const max = await db.prepare("SELECT coalesce(max(rowid),0) AS n FROM research_jobs").first<number>("n");
     if (max === null || !Number.isSafeInteger(max) || max < 0) return deny(503);
-    const ceiling = filter.cap ?? max;
+    const ceiling = position.cap ?? max;
     if (ceiling > max) return deny(409);
     if (filter.row && filter.row > ceiling) return deny(404);
-    const end = filter.row ?? Math.min(filter.after + windowSize, ceiling);
+    const end = filter.row ?? Math.min(position.after + windowSize, ceiling);
+    // Only an authenticated manifest reads bounded intent bytes for hashing.
+    // The ordinary status projection still never selects a full task.
     const select = `SELECT ${span},
-      CASE WHEN length(CAST(job_id AS BLOB)) BETWEEN 1 AND 256 THEN job_id END AS job_id,
-      CASE WHEN length(CAST(dedup_key AS BLOB)) BETWEEN 1 AND 1024 THEN dedup_key END AS dedup_key,
+      CASE WHEN typeof(job_id)='text' AND length(CAST(job_id AS BLOB)) BETWEEN 1 AND 256 THEN job_id END AS job_id,
+      CASE WHEN typeof(dedup_key)='text' AND length(CAST(dedup_key AS BLOB)) BETWEEN 1 AND 1024 THEN dedup_key END AS dedup_key,
+      ${manifest ? "CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND 16384 THEN payload END AS stored," : ""}
       ${intent} FROM research_jobs`;
     const page = await rows<Job>(id
       ? db.prepare(select + " WHERE job_id = ? AND rowid <= ? LIMIT 1").bind(id, ceiling)
       : db.prepare(select + `
       WHERE rowid > ? AND rowid <= ? AND (? IS NULL OR kind = ?) AND (? IS NULL OR outcome = ?)
-      ORDER BY rowid LIMIT ?`).bind(filter.after, end, filter.kind, filter.kind, filter.outcome, filter.outcome, take + 1));
+      ORDER BY rowid LIMIT ?`).bind(position.after, end, filter.kind, filter.kind, filter.outcome, filter.outcome, take + 1));
     if ((id || filter.row) && !page.length) return deny(404);
     const through = id ? page[0].ref : page.length > take ? page[take - 1].ref : end;
     const jobs = await Promise.all(page.slice(0, take).map(async job => {
       const kind = kinds.includes(job.kind as ResearchTaskKind) ? job.kind : "unknown";
+      const extra = manifest ? await identity(job, kind) : null;
       const [dedup, evidence] = await Promise.all([
         reservations(db, job, ceiling).catch(() => ({ coverage: "unavailable" })),
-        artifact(env, job, ceiling).catch(() => ({ relation: "unavailable" })),
+        extra && extra.envelope !== "matches" ? { relation: "unverifiable" } :
+          artifact(env, job, ceiling, manifest).catch(() => ({ relation: "unavailable" })),
       ]);
       const completionScope = kind === "round" ? "fanout" :
         ["mlip_cell_run", "model_geometry_distill"].includes(kind) ? "dispatch" : "handler";
-      return { ...receipt(job), kind, jobIdSha256: await fingerprint(job.job_id), completionScope, dedup, evidence };
+      return { ...receipt(job), kind, jobIdSha256: await fingerprint(job.job_id), ...extra, completionScope, dedup, evidence };
     }));
+    if (report) return Response.json(await report.seal(position, readAt, { ceiling, through, rollout, jobs }),
+      { headers: { ...headers, "X-Rhizo-Job-Manifest": "1", "X-Rhizo-Revision": env.COMMIT_SHA!,
+        "Content-Disposition": "attachment; filename=job-manifest.json" } });
     return Response.json({ readAt, rollout, pendingCause: "unknown", ceiling, through,
       nextCursor: !id && !filter.row && through < ceiling ? `${filter.scope}.${ceiling}.${through}` : null, jobs }, { headers });
   } catch { return deny(503); }

@@ -1,10 +1,13 @@
 // Real packaged Worker with local D1 and R2. No queue, model or network binding.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { Miniflare, convertV4MiniflareOptions, Response } from "miniflare";
 import { unstable_readConfig } from "wrangler";
+import { manifest } from "../job-manifest.mjs";
 
 const before = "2026-12-27T18:59:29.999Z";
 const upload = "2026-12-27T18:59:30.000Z";
@@ -12,7 +15,8 @@ const match = "2026-12-27T18:59:39.000Z";
 const later = "2026-12-27T19:00:00.000Z";
 const config = unstable_readConfig({});
 const origin = "https://fixture.example/admin/research/job-status";
-const revision = randomUUID();
+const sha = text => createHash("sha256").update(text).digest("hex");
+const revision = sha(randomUUID()).slice(0, 40);
 const token = randomUUID();
 const headers = { "X-Internal-Token": token };
 
@@ -51,7 +55,8 @@ async function fixture(t) {
       (job_id,kind,dedup_key,payload,enqueued_at,started_at,finished_at,attempts,outcome,error)
       VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id, kind, key, payload, time, start, finish, attempts, outcome, "sensitive error");
   }
-  return { db, bucket, job, schema, read, send };
+  const dispatch = (url, options) => worker.dispatchFetch(url, options);
+  return { db, bucket, job, schema, read, send, dispatch };
 }
 
 test("job status rejects invalid access and inputs, HEAD and missing storage never bootstrap the ledger", async t => {
@@ -246,4 +251,241 @@ test("media object and claim pointer can exist separately without a completion r
   assert.deepEqual((await read("?row=1")).jobs[0].evidence,
     { relation: "same_claim_path_only", claim: "unavailable", object: "nonempty" });
   assert.equal(await (await bucket.get(key)).text(), "synthetic bytes");
+});
+
+const manifestHeaders = { ...headers, "X-Rhizo-Job-Manifest": "1" };
+const settings = { WORKER_URL: new URL(origin).origin, GLIM_REVISION: revision, INTERNAL_TASK_TOKEN: token };
+
+function files(t) {
+  const dir = mkdtempSync(join(tmpdir(), "rhizo-private-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return name => join(dir, name + ".json");
+}
+
+test("manifest HEAD works without a ledger, refuses browser, mixed selectors and anonymous access", async t => {
+  const { send, db } = await fixture(t);
+  for (const method of ["HEAD", "GET"]) {
+    for (const extra of [{}, { ...headers, Origin: "https://fixture.example" }, { ...headers, "Sec-Fetch-Site": "cross-site" },
+      { "X-Internal-Token": "other" }]) {
+      const res = await send("", { method, headers: { "X-Rhizo-Job-Manifest": "1", ...extra } });
+      assert.equal(res.status, 403);
+      assert.match(res.headers.get("cache-control"), /no-store/);
+    }
+  }
+  const head = await send("", { method: "HEAD", headers: manifestHeaders });
+  assert.equal(head.status, 204);
+  assert.equal(head.headers.get("X-Rhizo-Job-Manifest"), "1");
+  assert.equal(head.headers.get("X-Rhizo-Revision"), revision);
+  assert.equal((await send("", { method: "HEAD" })).headers.has("X-Rhizo-Job-Manifest"), false);
+  assert.equal((await send("", { method: "POST", headers: manifestHeaders })).status, 405);
+  for (const params of ["?kind=literature&kind=literature", "?row=1", "?cursor=v1.all.all.2.1", "?kind=%72ound", "?kind=round&"])
+    assert.equal((await send(params, { headers: manifestHeaders })).status, 400);
+  for (const extra of [{ "X-Rhizo-Job-Manifest": "1, 1" }, { "X-Rhizo-Job-Id": "job-round-1798400000000-abc123" },
+    { "X-Rhizo-Job-After": "v1.all.all.2.1" }])
+    assert.equal((await send("", { headers: { ...manifestHeaders, ...extra } })).status, 400);
+  assert.equal((await send("", { headers: manifestHeaders })).status, 503);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='research_jobs'").first("n"), 0);
+});
+
+test("private export distinguishes byte intent, key reuse, recorded finishes and independently changing evidence", async t => {
+  const { schema, db, bucket, dispatch, job, read } = await fixture(t);
+  await schema();
+  const file = files(t), beforeFile = file("before"), again = file("again"), after = file("after");
+  const key = "literature:sensitive search:Δ", task = { claim_id: "sensitive-claim" };
+  const id = "job-literature-1798400000000-abc123";
+  const done = { time: later, attempts: 1, outcome: "success" };
+  await db.batch([
+    job(id, "literature", { key, attempts: 4 }),
+    job("sensitive-later", "literature", { key, ...done }),
+    job("sensitive-media", "claim-image", { task, attempts: 4 }),
+    job("sensitive-voice", "claim-audio", { task, ...done, outcome: "failed" }),
+    job("sensitive-canonical", "manifold_analysis", { task: { element: "Cu" }, ...done }),
+    job("job-round-1798400000000-abcdef", "literature", { task: { kind: "evaluate" } }),
+    job("sensitive-large", "broadcast", { key: "x".repeat(1025), task: { source: "x".repeat(17000) } }),
+    job("sensitive-malformed", "round"),
+    db.prepare("UPDATE research_jobs SET payload='{' WHERE rowid=8"),
+    db.prepare("INSERT INTO claims(claim_id,claim_data) VALUES(?,?)").bind(task.claim_id,
+      JSON.stringify({ audio_key: "claim-audio/sensitive-claim.wav" })),
+    db.prepare("INSERT INTO claims(claim_id,claim_type,claim_data,evidence_ids) VALUES (?,'ManifoldAnalysis',?,?)")
+      .bind("current:ManifoldAnalysis:element=Cu:family=all",
+        JSON.stringify({ current_state: { canonical: true, dimensions: { element: "Cu", family: "all" } } }), '["sensitive-reference"]'),
+  ]);
+  const object = "claim-images/sensitive-claim.png";
+  await bucket.put(object, "first synthetic bytes");
+  const initial = await db.prepare("SELECT * FROM research_jobs ORDER BY rowid").all();
+  const run = (...args) => manifest(args, settings, dispatch);
+  const baseline = await run("export", beforeFile);
+  assert.deepEqual(await run("export", again), baseline);
+  assert.equal(baseline.rows, 8);
+  assert.equal(baseline.repeatedKeyRows, 1);
+  assert.equal(baseline.uncertainIntents, 3);
+  assert.equal((await run("compare", beforeFile, again)).changedRows, 0);
+  assert.equal(statSync(beforeFile).mode & 0o777, 0o600);
+  const text = readFileSync(beforeFile, "utf8");
+  assert.doesNotMatch(text, /sensitive|literature:|prompt|claim-images|error|payload|dedup_key|fixture\.example|xxxx/);
+  assert.ok(!text.includes(token));
+  const [{ page, sha256 }] = JSON.parse(text);
+  assert.equal(sha(JSON.stringify(page)), sha256);
+  assert.equal(page.pendingCause, "unknown");
+  assert.equal(page.consistency, "non_atomic");
+  const [old, newer, image, voice, canonical, wrong, large, broken] = page.jobs;
+  assert.equal(old.jobId, id);
+  assert.equal(old.jobIdSha256, sha(id));
+  assert.equal(old.keySha256, sha(key));
+  assert.equal(old.intentSha256, sha(initial.results[0].payload));
+  assert.equal(old.phase, "started_pending");
+  assert.equal(old.attempts, 4);
+  assert.equal(old.enqueueCohort, "before_upload");
+  assert.equal(old.dedup.laterInsertedSameKindSuccessRef, 2);
+  assert.equal(newer.keySha256, old.keySha256);
+  assert.equal(newer.jobId, null);
+  assert.equal(newer.phase, "success_recorded");
+  assert.equal(newer.enqueueCohort, "after_first_match");
+  assert.equal(image.evidence.claim, "unlinked");
+  assert.equal(image.evidence.object, "nonempty");
+  assert.equal(image.evidence.objectVersionSha256, sha((await bucket.head(object)).version));
+  assert.equal(voice.evidence.claim, "linked");
+  assert.equal(voice.evidence.object, "absent");
+  assert.equal(canonical.evidence.referenceListSha256, sha('["sensitive-reference"]'));
+  assert.equal(wrong.jobId, null);
+  assert.equal(wrong.envelope, "unverified");
+  assert.equal(large.keySha256, null);
+  assert.equal(large.intentSha256, null);
+  assert.equal(large.envelope, "unavailable");
+  assert.equal(broken.intentSha256, sha("{"));
+  assert.equal(broken.evidence.relation, "unverifiable");
+  assert.deepEqual((await db.prepare("SELECT * FROM research_jobs ORDER BY rowid").all()).results, initial.results);
+  assert.ok(!(await read()).jobs.some(j => "keySha256" in j || "jobId" in j || "objectVersionSha256" in j.evidence));
+
+  await db.prepare("UPDATE research_jobs SET payload=json_set(payload,'$.prompt','changed') WHERE rowid=2").run();
+  await db.prepare("UPDATE research_jobs SET outcome='failed', finished_at=? WHERE rowid=1").bind(later).run();
+  await db.prepare("UPDATE claims SET evidence_ids='[]' WHERE claim_type='ManifoldAnalysis'").run();
+  await bucket.put(object, "replaced");
+  await run("export", after);
+  const diff = await manifest(["compare", beforeFile, after], settings, () => assert.fail("offline comparison"));
+  assert.notEqual(diff.before.sha256, diff.after.sha256);
+  assert.equal(diff.changedIntent, 1);
+  assert.equal(diff.changedReceipt, 1);
+  assert.equal(diff.changedEvidence, 2);
+  assert.equal(diff.changedDedup, 2);
+  assert.equal(diff.matched, 8);
+  assert.equal(readFileSync(beforeFile, "utf8"), text);
+});
+
+test("manifest resumes a sparse scan, fences new inserts and rejects swapped filters, cursor edits and duplicate IDs", async t => {
+  const { db, job, dispatch, send, schema } = await fixture(t);
+  await schema();
+  await db.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<128) " +
+    "INSERT INTO research_jobs(job_id,kind,dedup_key,payload,enqueued_at) " +
+    "SELECT 'skip-'||i,'broadcast','other-'||i,'{}',? FROM n").bind(before).run();
+  await db.batch(Array.from({ length: 26 }, (_, i) => job("legacy-" + i, "literature", { key: "same-key" })));
+  const requests = [];
+  const checked = (url, options) => {
+    assert.equal(url, origin + "?kind=literature&outcome=pending");
+    assert.equal(options.method, "GET");
+    assert.equal(options.redirect, "error");
+    requests.push(url);
+    return dispatch(url, options);
+  };
+  const file = files(t);
+  const run = (...args) => manifest(args, settings, checked);
+  const a = await run("export", file("a"), "literature", "pending");
+  assert.equal(a.rows, 24);
+  assert.equal(a.scan, "partial");
+  assert.equal(a.canResume, true);
+  assert.equal(a.repeatedKeyRows, 23);
+  assert.equal(requests.length, 4);
+  const saved = readFileSync(file("a"), "utf8");
+  const pages = JSON.parse(saved);
+  assert.deepEqual(pages[0].page.jobs, []);
+  assert.equal(pages[1].page.jobs[0].dedup.coverage, "truncated");
+  const cursor = pages.at(-1).nextCursor;
+  const resume = (c, params = "?kind=literature&outcome=pending", h = manifestHeaders) =>
+    send(params, { headers: { ...h, "X-Rhizo-Job-After": c } });
+  assert.equal((await resume(cursor, "?kind=literature")).status, 400);
+  assert.equal((await resume(cursor, undefined, headers)).status, 400);
+  assert.equal((await resume(cursor, undefined, { ...manifestHeaders, "X-Internal-Token": "revoked" })).status, 403);
+  for (const bad of [cursor + ", " + cursor, cursor.replace("154.152", "154.151"), cursor.slice(0, -1),
+    cursor.replace("154.", "0154."), cursor.slice(0, -1) + (cursor.endsWith("f") ? "a" : "f")])
+    assert.equal((await resume(bad)).status, 400);
+  await job("late", "literature").run();
+  const b = await run("resume", file("a"), file("b"));
+  assert.equal(b.pages, 5);
+  assert.equal(b.scan, "at_ceiling");
+  assert.equal(b.rows, 26);
+  assert.equal(b.canResume, false);
+  assert.deepEqual(await run("resume", file("a"), file("retry")), b);
+  const joined = JSON.parse(readFileSync(file("b"), "utf8")).flatMap(p => p.page.jobs);
+  assert.deepEqual(joined.map(j => j.ref), Array.from({ length: 26 }, (_, i) => i + 129));
+  assert.equal(new Set(joined.map(j => j.jobIdSha256)).size, 26);
+  await assert.rejects(run("resume", file("b"), file("invalid")));
+  // A reused job ID beyond the first page cannot silently replace an earlier receipt.
+  await db.prepare("UPDATE research_jobs SET job_id='moved' WHERE rowid=129").run();
+  await db.prepare("UPDATE research_jobs SET job_id='legacy-0' WHERE rowid=153").run();
+  await assert.rejects(run("resume", file("a"), file("duplicate")));
+  await db.prepare("DELETE FROM research_jobs WHERE rowid>152").run();
+  assert.equal((await resume(cursor)).status, 409);
+  await assert.rejects(run("resume", file("a"), file("shortened")));
+  assert.equal(readFileSync(file("a"), "utf8"), saved);
+});
+
+test("manifest verifies the file and source before resuming and never follows redirects or persists partial failures", async t => {
+  const { db, schema, job, dispatch } = await fixture(t);
+  await schema();
+  const file = files(t), a = file("first");
+  const start = await manifest(["export", file("empty")], settings, dispatch);
+  assert.equal(start.rows, 0);
+  assert.equal(start.canResume, false);
+  await db.batch(Array.from({ length: 33 }, (_, i) => job("job-" + i, "literature")));
+  await manifest(["export", a], settings, dispatch);
+  const raw = readFileSync(a, "utf8");
+  const invalid = async (args, override = {}) => {
+    let calls = 0;
+    await assert.rejects(manifest(args, { ...settings, ...override }, () => { calls++; }));
+    assert.equal(calls, 0);
+  };
+  const next = input => ["resume", input, file("new")];
+  for (const change of [
+    p => p.reverse(), p => p.splice(1, 1), p => p.push(p[3]), p => { p[0].readAt = later; },
+    p => { p[0].page.jobs[0].attempts = 10; p[0].sha256 = sha(JSON.stringify(p[0].page)); },
+    p => { p[3].nextCursor = p[2].nextCursor; }, p => { p[0].unapproved = "sensitive"; },
+  ]) {
+    const pages = JSON.parse(raw);
+    change(pages);
+    writeFileSync(file("edited"), JSON.stringify(pages) + "\n", { mode: 0o600 });
+    await invalid(next(file("edited")));
+  }
+  for (const override of [{ GLIM_REVISION: "f".repeat(40) }, { INTERNAL_TASK_TOKEN: "other" },
+    { WORKER_URL: "https://other.example" }, { WORKER_URL: "http://fixture.example" },
+    { WORKER_URL: "https://private@fixture.example" }, { WORKER_URL: settings.WORKER_URL + "/admin/recover-research" }])
+    await invalid(next(a), override);
+  await invalid(["export", a]);
+  await invalid(["export", "relative.json"]);
+  await invalid(["export", file("x"), "arbitrary", "pending"]);
+  await invalid(["recover", file("x")]);
+  symlinkSync(a, file("symlink"));
+  await invalid(next(file("symlink")));
+  writeFileSync(file("unsafe"), "[]");
+  chmodSync(file("unsafe"), 0o644);
+  await invalid(next(file("unsafe")));
+  linkSync(a, file("hardlink"));
+  await invalid(next(a));
+
+  let calls = 0;
+  const failed = async (url, options) => {
+    assert.equal(options.redirect, "error");
+    return ++calls === 1 ? dispatch(url, options) : new globalThis.Response("sensitive", { status: 302 });
+  };
+  await assert.rejects(manifest(["export", file("out")], settings, failed));
+  assert.equal(calls, 2);
+  const untrusted = async (url, options) => {
+    const reply = await dispatch(url, options);
+    const entry = await reply.json();
+    entry.page.jobs[0].query = "sensitive";
+    entry.sha256 = sha(JSON.stringify(entry.page));
+    return new globalThis.Response(JSON.stringify(entry), { headers: reply.headers });
+  };
+  await assert.rejects(manifest(["export", file("out")], settings, untrusted));
+  assert.throws(() => statSync(file("out")), { code: "ENOENT" });
+  assert.equal(readFileSync(a, "utf8"), raw);
 });
