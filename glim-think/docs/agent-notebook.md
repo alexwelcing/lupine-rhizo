@@ -61,6 +61,24 @@ async function proposeOne(env, retain) {
 
 ## Resume with a different binding
 
+For a short list of work needing attention, call the
+[inbox tool](../pi-cloud/tools/reviewInbox.ts) from a trusted caller Worker.
+
+```js
+const { notices, next } = await reviewInbox(env.REVIEWS, env.REVIEW_GRANT, after);
+```
+
+Omit `after` for the first pass. Continue with `next` until null, even
+when one page has no notices. A pass considers three reviews and makes
+at most ten read requests. The tool checks each public activity and the
+direct prerequisite of each claimable review. It reports a corrected
+prerequisite as `superseded` on dependent work instead of suggesting a
+handoff. The review of the replacement itself can reference its
+predecessor. An `unavailable` notice means the evidence could not be
+checked. Access errors abort the pass. The tool does not traverse deeper
+dependencies, make a claim or change a review. Keep these IDs private.
+Read full context and check the current version before any write.
+
 1. Send `{action:"list"}`, inspect `waiting`, `state` and `claimable`, then
    send `{action:"read", work}`. Read the plan, source and ordered events.
    Both operations page by 12. Pass the returned `next` as `after` until

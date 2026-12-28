@@ -53,7 +53,20 @@ const [pi, glim, seeder, client] = await Promise.all([
       bundle('export { AgendaEvidence } from "../../src/workspace/agendaEvidence";'),
     bundle(seed),
     bundle(`import { agentRequest } from "./agentClient";
+      import { reviewInbox } from "../tools/reviewInbox";
       export default { async fetch(request, env) {
+        if (request.headers.has("X-Fixture-Inbox")) {
+          const headers = { "cache-control": "private, no-store" };
+          const calls = [];
+          const binding = { async fetch(url, options) {
+            calls.push(JSON.parse(options.body).action);
+            return env.NOTEBOOK.fetch(url, options);
+          } };
+          try {
+            const inbox = await reviewInbox(binding, env.GRANT, (await request.json()).after);
+            return Response.json({ ...inbox, calls }, { headers });
+          } catch { return Response.json({ calls }, { status: 503, headers }); }
+        }
         if (request.headers.has("X-Fixture-Lost")) {
           const response = await agentRequest(env.NOTEBOOK, env.GRANT, await request.json());
           if (!response.ok) return response;
@@ -162,7 +175,8 @@ async function boot(t) {
     assert.doesNotMatch(body, /DO-NOT-PROJECT/);
     return JSON.parse(body);
   }
-  return { post, db, async restart(options) { await runtime.dispose(); runtime = start(options); },
+  const inbox = (agent, after, status) => post(agent, { after }, status, { "X-Fixture-Inbox": "1" });
+  return { post, db, inbox, async restart(options) { await runtime.dispose(); runtime = start(options); },
     async teamRpc(command) {
       const ns = await runtime.getDurableObjectNamespace("PI", "pilot");
       return (await ns.get(ns.idFromName("agent-notebook:v1:fixture"))
@@ -185,7 +199,7 @@ async function boot(t) {
 }
 
 test("cloud agents claim one Glim check, preserve its snapshot and fence writers", async t => {
-  const { post, db } = await boot(t);
+  const { post, db, inbox } = await boot(t);
   const query = { kind: "elastic", element: "Ni" };
   const { items } = await post("scout", { action: "discover", query });
   assert.equal(items.length, 1);
@@ -213,6 +227,8 @@ test("cloud agents claim one Glim check, preserve its snapshot and fence writers
   await post(loser.agent, write("message", work, 2, { text: "Check the units." }));
   await post(winner.agent, write("finish", work, 2, owner), 409);
   await post(winner.agent, write("block", work, 3, { ...owner, text: "Needs a second reading." }));
+  assert.deepEqual((await inbox(loser.agent)).notices,
+    [{ work, version: 4, evidence: snapshot.evidenceId, reason: "blocked" }]);
   const claim = write("claim", work, 4);
   await post(loser.agent, claim);
   await (await db()).prepare("UPDATE records SET predicted=121 WHERE record_id='fixture-1'").run();
@@ -250,7 +266,7 @@ test("copied service selectors confer no authority, including through direct obj
 });
 
 test("revocation releases the stale claim before expiry and a replacement cannot inherit it", async t => {
-  const { post, restart } = await boot(t);
+  const { post, restart, inbox } = await boot(t);
   const { work } = (await post("scout", { action: "discover", query: source })).items[0];
   await post("scout", write("propose", work, undefined, { query: source, plan }));
   const first = write("claim", work, 1);
@@ -259,6 +275,7 @@ test("revocation releases the stale claim before expiry and a replacement cannot
   await restart({ revoke: true });
   await post("scout", delayed, 403);
   const status = (await post("critic", { action: "list" })).items[0];
+  assert.equal((await inbox("critic")).notices[0].reason, "reclaim");
   await restart({ rotate: true });
   await post("former", delayed, 403);
   await post("former", { action: "read", work }, 403);
@@ -336,7 +353,7 @@ function libraryFixture() {
 }
 
 test("issue 162: resume after workerd restart, reject late owner and preserve private review", async t => {
-  const { post, db, seedActivity, restart } = await boot(t);
+  const { post, db, inbox, seedActivity, restart } = await boot(t);
   const fixture = libraryFixture();
   await seedActivity(fixture);
   const query = { kind: "activity", id: fixture.id };
@@ -353,12 +370,20 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
     text: "Private draft. The three articles use measurement language. Check the arithmetic." }));
   await post("scout", write("handoff", work, 3, { claimId: first.requestId, cites: [1],
     text: "Check the four-model baseline and nearby cost claims." }));
+  // Choose a synthetic digest that sorts after its prerequisite so a later
+  // inbox cursor can force a lookup outside the current page.
+  await (await db()).prepare("UPDATE records SET predicted=125 WHERE record_id='fixture-1'").run();
   const linked = (await post("scout", { action: "discover", query: source })).items[0].work;
+  assert.ok(linked > work);
   await post("scout", write("propose", linked, undefined, { query: source, plan, dependsOn: work }));
   await post("critic", write("claim", linked, 1), 409);
   await restart();
 
   // No first agent session or conversation is used to find and resume work.
+  const received = await inbox("critic");
+  assert.deepEqual(received.notices, [{ work, version: 4, evidence: fixture.id, reason: "handoff" }]);
+  assert.deepEqual(received.calls, ["list", "updates"]);
+  assert.deepEqual(await inbox("copy", undefined, 503), { calls: ["list"] });
   const board = await post("critic", { action: "list" });
   const ready = board.items.filter(item => item.claimable);
   assert.equal(ready.length, 1);
@@ -399,7 +424,10 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: fixture });
   const saved = await (await db()).prepare("SELECT payload FROM public_research_activity").all();
   assert.deepEqual(saved.results.map(row => JSON.parse(row.payload)), [fixture]);
-  await post("critic", write("claim", linked, 1));
+  const check = write("claim", linked, 1);
+  await post("critic", check);
+  await post("critic", write("handoff", linked, 2, { claimId: check.requestId, text: "Private check in progress." }));
+  assert.equal((await inbox("scout")).notices[0].reason, "handoff");
   const updates = { action: "updates", work };
   assert.deepEqual(await post("critic", updates), { work, status: "current" });
   await post("critic", { action: "updates", work: linked }, 400);
@@ -423,14 +451,31 @@ test("issue 162: resume after workerd restart, reject late owner and preserve pr
   assert.deepEqual(alert.head.source.activity, latest);
   assert.equal(alert.head.source.archiveSha256, sha(JSON.stringify(latest)));
   assert.ok(alert.citable);
+  const changed = await inbox("scout");
+  assert.deepEqual(changed.calls, ["list", "updates"]);
+  assert.equal(changed.notices.length, 2);
+  assert.ok(changed.notices.every(n => n.reason === "superseded" && n.affected === work &&
+    n.replacement === alert.head.work && n.existing === null));
+  assert.ok(changed.notices.some(n => n.work === linked));
+  const later = await inbox("scout", work);
+  assert.deepEqual(later.calls, ["list", "read", "updates"]);
+  assert.deepEqual(later.notices, changed.notices.filter(n => n.work === linked));
+  assert.doesNotMatch(JSON.stringify(changed), /Private|critic|scout|scope|29 analyzable/);
   const follow = write("propose", alert.head.work, undefined, { dependsOn: work,
     query: { kind: "activity", id: latest.id }, plan: { ...proposal.plan, cites: [0, 1] } });
   await post("scout", follow);
   assert.equal((await post("critic", updates)).review.state, "proposed");
+  const revised = await inbox("critic");
+  assert.equal(revised.notices.find(n => n.work === alert.head.work).reason, "proposed");
+  assert.equal(revised.notices.find(n => n.work === linked).existing, "proposed");
   assert.deepEqual(await post("critic", { action: "read", work }), result);
   assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: fixture });
   await restart({ offline: true });
   await post("critic", updates, 503);
+  const quiet = await inbox("scout");
+  assert.equal(quiet.notices.length, 3);
+  assert.ok(quiet.notices.every(n => n.reason === "unavailable"));
+  assert.deepEqual(quiet.calls, ["list", "updates", "updates"]);
   assert.deepEqual(await post("scout", { action: "read", work }), result);
   t.diagnostic(JSON.stringify({ fixture: fixture.id, work, versions: result.events.map(e => [e.version, e.actor, e.action]),
     outcome: result.outcome, correction: latest.id, nextReview: alert.head.work, originalPreserved: true }));
@@ -461,7 +506,7 @@ test("static grants only, no browser or token fallback, bounded private input", 
 });
 
 test("discovery requires indexed links, the board pages frozen versions even after their upstream changes", async t => {
-  const { post, db } = await boot(t);
+  const { post, db, inbox } = await boot(t);
   const ledger = await db();
   const discover = { action: "discover", query: source };
   const ids = [];
@@ -479,10 +524,21 @@ test("discovery requires indexed links, the board pages frozen versions even aft
   const last = await post("critic", { action: "list", after: first.next });
   assert.equal(last.next, null);
   assert.deepEqual([...first.items, ...last.items].map(item => item.work), ids.sort());
+  const scanned = [];
+  let after;
+  for (let n = 0; n < 5; n++) {
+    const batch = await inbox("critic", after);
+    assert.deepEqual(batch.calls, ["list"]);
+    assert.ok(batch.notices.length <= 3);
+    scanned.push(...batch.notices.map(i => i.work));
+    after = batch.next;
+  }
+  assert.equal(after, null);
+  assert.deepEqual(scanned, ids);
 });
 
 test("a changed source requires rediscovery, concurrent retries commit once, expired claims cannot write offline", async t => {
-  const { post, db, restart } = await boot(t);
+  const { post, db, restart, inbox } = await boot(t);
   const discover = { action: "discover", query: source };
   const original = (await post("scout", discover)).items[0];
   await (await db()).prepare("UPDATE records SET predicted=125 WHERE record_id='fixture-1'").run();
@@ -504,6 +560,7 @@ test("a changed source requires rediscovery, concurrent retries commit once, exp
   assert.equal((await post("scout", first)).duplicate, true);
   const item = (await post("critic", { action: "list" })).items[0];
   assert.ok(item.expired && item.claimable);
+  assert.equal((await inbox("critic")).notices[0].reason, "reclaim");
   const claimId = first.requestId;
   await post("scout", write("finish", work, 2, { claimId }), 409);
   await post("scout", write("handoff", work, 2, { claimId, text: "Late" }), 409);
