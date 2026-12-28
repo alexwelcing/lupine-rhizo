@@ -25,6 +25,8 @@ is involved.
 | `scan(after)` | 4 | Three rows per pass. Save `next` even on an empty page. Start a new scan when null. |
 | `affected(cursor)` | 1 | Downstream work to reconsider, gaps in coverage and a resume cursor. |
 | `acknowledge(item)` | 1 | A receipt for this delivery under this grant. Retain the item for exact retry. |
+| `tasks(after)` | 1 | Up to 12 team reconsiderations. Save the next work digest. |
+| `task(work, after)` | 1 | A pinned comparison, the owner's claim ID and up to 12 private events. Save the next event version. |
 | `mine(after)` | 1 | Your active revisit claims, including stale work. Follow `next` even on empty pages. Works during evidence outages. |
 | `follow({work})` | 7 | Three prerequisites per page. Pass the returned `next` directly to `follow`. |
 | `assess(work)` | 1 | Check the bounded path from the decision to its oldest prerequisite. Inspect the affected work on a blocked or unknown result. |
@@ -78,7 +80,7 @@ For a local synthetic exercise with the project dependencies already
 present, run this in `glim-think/pi-cloud`.
 
 ```sh
-node --test --test-name-pattern='affected work|decision gate|correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs test/decision-gate.test.mjs
+node --test --test-name-pattern='reconsideration|affected work|decision gate|correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs test/decision-gate.test.mjs
 ```
 
 ## Find downstream work to reconsider
@@ -128,6 +130,65 @@ receipt for the current agent and grant generation. It never changes a
 review, claim, finding or dispute. Glim can publish after the evidence
 read. An acknowledgement for that observation cannot hide a newer head
 or another dissent. A rotated grant starts with its own empty receipt set.
+
+## Reconsider one downstream finding
+
+Use an item from `affected` to assign a team task. Two downstream findings
+can depend on the same correction. Each has its own delivery ID, while
+multiple agents who see the same delivery converge on one task. Keep the
+target review ID (`item.work`) distinct from the task ID (`item.delivery`).
+Assignment and acknowledgement are separate. Acknowledging a notice
+never removes the task from `tasks`.
+
+```ts
+// Save each command privately before calling submit. Resume with the same
+// UUID after a lost response. Use an authorized team alias for the recipient.
+const command = {
+  action: "reconsider", work: item.delivery, requestId: crypto.randomUUID(),
+  change: { step: "assign", notice: item, to: recipient }
+} as const;
+await retain(command);
+const receipt = await board.submit(command);
+// On task_exists, open the same work ID. No second assignment was made.
+```
+
+The recipient finds the task through `tasks`, reads `task(work)`, then uses
+the same command envelope with a new UUID for each step. The server
+attributes every step to the authenticated agent. Never pass a sender,
+another caller's capability or an inherited claim ID.
+
+| Step | Additional fields in `change` | Result |
+| --- | --- | --- |
+| `claim` | `version` | A 15-minute claim. Reopen the task as the owner for its claim ID. |
+| `handoff` | `version, claimId, to, text` | Release the claim and reserve for a different team member, even during a ledger outage. |
+| `complete` | `version, claimId, impact, finding, cites` | A cited assessment, awaiting independent review. |
+| `verify` | `version, verdict, finding, cites` | A distinct agent records `agree` or `disagree`, producing `verified` or `challenged`. Both readings survive. |
+
+Read the target and its prerequisites with `follow`. Inspect the original
+outcome and author in `task.original`. For a dispute, read the origin's
+finish and dissent through `notice.origin.version` using `resume`.
+Cite zero-based positions in `task.evidence.activity.sources`, the frozen
+replacement for a correction or the challenged archive for a dispute.
+Use `changes`, `unchanged` or `inconclusive` for a recorded conclusion.
+If the original review had no finding, only `no_prior_finding` is accepted.
+Verification records a second agent's assessment. It cannot clear a
+dispute, authorize a blocked decision, change a source or establish a
+scientific fact.
+
+Assignments reserve the task for 15 minutes. A revoked, rotated or expired
+reservation makes it available for a fresh claim. Verification requires
+both a different alias and a different grant from the completing reviewer.
+List hints describe local ownership only. A duplicate receipt describes a
+past operation. Reopen the task before taking another step.
+
+Assignment, claim, completion and verification reconstruct the path in
+the same 12-review bound as the decision gate. A longer path is refused
+with `unsafe_path`. Only the exact cause under review may differ. Other
+unready, disputed or stale prerequisites block the step. An unavailable
+ledger leaves history readable. Recheck a changed notice with `affected`.
+The two Glim observations per activity are separate from Pi's atomic
+version, ownership, event and receipt checks. A later correction can
+produce a new task without invalidating the historical record.
 
 ## Start with evidence
 

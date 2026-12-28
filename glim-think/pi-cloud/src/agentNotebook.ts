@@ -9,7 +9,8 @@ import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
 import { observe, prerequisites } from "./decisionGate";
 import { affectedWork } from "./affectedWork";
-import { acknowledgement, impactCursor } from "./impactContracts";
+import { acknowledgement, citations, impactCursor, leaseMs, taskChange, text } from "./impactContracts";
+import { readTasks, prepareTask } from "./reconsideration";
 
 const alias = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 const grant = z.strictObject({ team: alias, agent: alias });
@@ -33,10 +34,7 @@ async function authorize(env: Settings, selector: unknown, request: Request) {
   if (!authority || !await hasReviewGrant(request, authority)) return;
   return { caller: caller.data, actor, authority, agents };
 }
-type Access = NonNullable<Awaited<ReturnType<typeof authorize>>>;
-const text = z.string().min(1).max(800).refine(isPublicText);
-const citations = z.array(z.int().min(0).max(11)).min(1).max(12)
-  .refine(ids => new Set(ids).size === ids.length);
+export type Access = NonNullable<Awaited<ReturnType<typeof authorize>>>;
 const activityPlan = z.strictObject({ kind: z.literal("activity"), hypothesis: text, falsifier: text, cites: citations });
 const plan = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("elastic"), maxErrorGPa: z.number().positive().max(1500) }),
@@ -64,6 +62,9 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("assess"), work: digest }),
   z.strictObject({ action: z.literal("affected"), cursor: impactCursor.optional() }),
   z.strictObject({ action: z.literal("acknowledge"), ...acknowledgement.shape }),
+  z.strictObject({ action: z.literal("tasks"), after: digest.optional() }),
+  z.strictObject({ action: z.literal("task"), work: digest, after: z.int().nonnegative().optional() }),
+  z.strictObject({ action: z.literal("reconsider"), ...write, change: taskChange }),
   z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
   z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
@@ -116,7 +117,6 @@ const reviewKey = (id: string) => "review:" + id;
 const eventKey = (id: string, version: number) => "event:" + id + ":" + String(version).padStart(16, "0");
 const conflict = (error: string) => json({ error }, 409);
 const pageSize = 12;
-const leaseMs = 15 * 60_000;
 
 function validLease(row: Review, access: Access) {
   const lease = row.lease;
@@ -217,7 +217,7 @@ function disagree(storage: DurableObjectStorage, row: Review,
   storage.kv.put(marker, row.version + 1);
 }
 
-function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" | "disagree" }>, access: Access, now: number) {
+function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "revisit" | "disagree" | "reconsider" }>, access: Access, now: number) {
   if (row.version !== cmd.version || row.state === "reviewed") return conflict("stale_or_closed");
   if ("cites" in cmd && cmd.cites && !cited(row, cmd.cites)) return deny(400);
   if (cmd.action === "message") return;
@@ -270,6 +270,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   const cmd = body.data;
   const storage = ctx.storage;
   const { actor } = access;
+  if (cmd.action === "tasks" || cmd.action === "task") return readTasks(storage, access, cmd);
   if (cmd.action === "affected" || cmd.action === "acknowledge") {
     const queue = affectedWork(storage, actor, access.authority, source => activityHead(env, source));
     return cmd.action === "affected" ? queue.scan(cmd.cursor) : queue.acknowledge(cmd);
@@ -311,6 +312,20 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   // A lost response must be recoverable even if the upstream record changed.
   const prior = storage.kv.get<Receipt>(receiptKey);
   if (prior) return replay(prior, fingerprint);
+  // Review events and reconsiderations share the actor's request-ID space.
+  // The receipt always commits in the same transaction as the change.
+  const commit = (apply: () => Response | number) => storage.transactionSync(() => {
+    const duplicate = storage.kv.get<Receipt>(receiptKey);
+    if (duplicate) return replay(duplicate, fingerprint);
+    const version = apply();
+    if (typeof version !== "number") return version;
+    storage.kv.put(receiptKey, { work: cmd.work, version, fingerprint });
+    return json({ work: cmd.work, version, duplicate: false });
+  });
+  if (cmd.action === "reconsider") {
+    return commit(await prepareTask(storage, access, cmd, source => activityHead(env, source),
+      work => storage.kv.get<Review>(reviewKey(work)), eventKey));
+  }
   let snapshot: Snapshot | undefined;
   let verify: Awaited<ReturnType<typeof observe>> | undefined;
   if (cmd.action === "propose") {
@@ -340,9 +355,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   }
   // Re-read after every await. Ownership, revision, dependencies, expiry and
   // duplicate detection guard the same transaction as the immutable event.
-  return storage.transactionSync(() => {
-    const duplicate = storage.kv.get<Receipt>(receiptKey);
-    if (duplicate) return replay(duplicate, fingerprint);
+  return commit(() => {
     const key = reviewKey(cmd.work);
     let row = storage.kv.get<Review>(key);
     const now = Date.now();
@@ -384,8 +397,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
       outcome: cmd.action === "finish" ? row.outcome : undefined });
     storage.kv.put(key, row);
-    storage.kv.put(receiptKey, { work: cmd.work, version, fingerprint });
-    return json({ work: cmd.work, version, duplicate: false });
+    return version;
   });
 }
 
