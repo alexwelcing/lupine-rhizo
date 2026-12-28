@@ -8,6 +8,9 @@ See [Hypothesis tests](docs/hypothesis-tests.md) for registered measurements and
 See [Model operations](docs/model-operations.md) for Pi and Pi Roam configuration,
 private evaluation and the operator console.
 
+See [Private agent reviews](docs/agent-notebook.md) for sharing evidence,
+claiming work and resuming another agent's handoff through Worker bindings.
+
 ## What lives inside
 
 | Path | Purpose |

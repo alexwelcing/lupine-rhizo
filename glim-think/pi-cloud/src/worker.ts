@@ -4,6 +4,8 @@ import { benchmark } from "./benchmark";
 import { followUp, prompt, proposal, uuid, type Critique, type Decision, type FollowUp, type Proposal } from "./decision";
 import { turn } from "./harness";
 import { consolePage } from "./page";
+import { notebook, type Agent } from "./agentNotebook";
+export { AgentNotebook } from "./agentNotebook";
 export { RoamBox, RoamInference } from "./roam";
 
 declare global {
@@ -22,6 +24,9 @@ export class PiChat extends DurableObject<Settings> {
   private thread() { return this.ctx.storage.kv.get<number>("thread") ?? 1; }
   private decision(thread: number) {
     return this.ctx.storage.kv.get<Decision>("decision:" + thread);
+  }
+  agentWork(caller: Agent, request: Request) {
+    return notebook(this.ctx, this.env, caller, request);
   }
   history(thread = this.thread()) {
     const entries = [...this.ctx.storage.kv.list<Entry>({ prefix: "turn:" + thread + ":" })].map(([, value]) => value);

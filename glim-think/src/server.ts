@@ -193,6 +193,7 @@ export const Literaturist = instrumentDO(LiteraturistDO, evaluationConfig);
 export const CampaignConsole = instrumentDO(CampaignConsoleDO, evaluationConfig);
 // Private chat stays outside automatic DO telemetry instrumentation.
 export { ResearchWorkspaceDO as ResearchWorkspace };
+export { AgendaEvidence } from "./workspace/agendaEvidence";
 export class MlipBaselineGridWorkflow extends MlipBaselineGridWorkflowBase {}
 export class DurableRunReconcilerWorkflow extends DurableRunReconcilerWorkflowBase {}
 

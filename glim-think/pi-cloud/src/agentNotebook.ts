@@ -1,0 +1,275 @@
+// Private service binding only. The caller has one deployment-assigned agent
+// identity. Its team has a separate Pi object, never an operator's subject.
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { z } from "zod";
+import { elasticSource, evidenceEndpoint, evidenceQuery, hasReviewGrant, sourcePage, sourceQuery } from "../../src/workspace/reviewSources";
+import { isPublicText, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
+import { benchmark, rows } from "./benchmark";
+import { deny, json, readBounded, type Settings } from "./common";
+import { notebookEndpoint } from "./agentClient";
+
+const alias = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
+const grant = z.strictObject({ team: alias, agent: alias });
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const membership = z.strictObject({
+  team: alias, agents: z.array(z.strictObject({ agent: alias, sha256: digest })).min(1).max(32),
+}).refine(({ agents }) => new Set(agents.map(a => a.agent)).size === agents.length &&
+  new Set(agents.map(a => a.sha256)).size === agents.length);
+export type Agent = z.infer<typeof grant>;
+const teamName = (team: string) => "agent-notebook:v1:" + team;
+
+async function authorize(env: Settings, selector: unknown, request: Request) {
+  if (!env.AGENT_NOTEBOOK || !(request instanceof Request) || request.url !== notebookEndpoint) return;
+  const caller = grant.safeParse(selector);
+  if (!caller.success) return;
+  const policy = membership.safeParse(JSON.parse(env.AGENT_NOTEBOOK));
+  if (!policy.success || caller.data.team !== policy.data.team) return;
+  const agents = new Map(policy.data.agents.map(a => ["agent:" + a.agent, a.sha256]));
+  const actor = "agent:" + caller.data.agent;
+  const authority = agents.get(actor);
+  if (!authority || !await hasReviewGrant(request, authority)) return;
+  return { caller: caller.data, actor, authority, agents };
+}
+type Access = NonNullable<Awaited<ReturnType<typeof authorize>>>;
+const text = z.string().min(1).max(800).refine(isPublicText);
+const citations = z.array(z.int().min(0).max(11)).min(1).max(12)
+  .refine(ids => new Set(ids).size === ids.length);
+const plan = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("elastic"), maxErrorGPa: z.number().positive().max(1500) }),
+  z.strictObject({ kind: z.literal("activity"), hypothesis: text, falsifier: text, cites: citations }),
+]);
+const write = { requestId: z.uuidv4(), work: digest };
+const update = { ...write, version: z.int().positive() };
+const owned = { ...update, claimId: z.uuidv4() };
+const commands = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("discover"), query: sourceQuery }),
+  z.strictObject({ action: z.literal("list"), after: digest.optional() }),
+  z.strictObject({ action: z.literal("read"), work: digest, after: z.int().nonnegative().optional() }),
+  z.strictObject({ action: z.literal("brief"), work: digest }),
+  z.strictObject({ action: z.literal("updates"), work: digest }),
+  z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
+  z.strictObject({ action: z.literal("claim"), ...update }),
+  z.strictObject({ action: z.literal("message"), ...update, text, cites: citations.optional() }),
+  z.strictObject({ action: z.enum(["progress", "handoff", "block"]), ...owned, text, cites: citations.optional() }),
+  z.strictObject({ action: z.literal("finish"), ...owned,
+    review: z.strictObject({ finding: text, cites: citations }).optional() }),
+]);
+export type Command = z.infer<typeof commands>;
+type Mutation = Extract<Command, { requestId: string }>;
+type Query = z.infer<typeof evidenceQuery>;
+
+async function discover(env: Settings, query: Query) {
+  if (!env.AGENDA_EVIDENCE || !digest.safeParse(env.AGENDA_EVIDENCE_GRANT).success) throw Error();
+  const response = await env.AGENDA_EVIDENCE.fetch(evidenceEndpoint, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.AGENDA_EVIDENCE_GRANT },
+    body: JSON.stringify(query), redirect: "manual",
+  });
+  if (!response.ok) throw Error();
+  const page = sourcePage.parse(await response.json());
+  const items = page.kind === "elastic" ? page.items.map(elasticSource) :
+    await Promise.all(page.items.filter(a => query.kind === "head" || a.sources.length > 0).map(async activity => ({
+      kind: "activity" as const, activity, archiveSha256: await sha256(JSON.stringify(activity)),
+    })));
+  return Promise.all(items.map(async source => {
+    if (source.kind === "elastic" ?
+        query.kind !== "elastic" || source.element !== query.element || (query.recordId && source.recordId !== query.recordId) :
+        query.kind !== "head" && (query.kind !== "activity" || (query.id && source.activity.id !== query.id))) throw Error();
+    return { work: await sha256(JSON.stringify(source)), source };
+  }));
+}
+
+type Snapshot = Awaited<ReturnType<typeof discover>>[number];
+type Review = Snapshot & {
+  proposedBy: string;
+  plan: z.infer<typeof plan>;
+  dependsOn?: string;
+  version: number;
+  state: "proposed" | "claimed" | "blocked" | "available" | "reviewed";
+  lease?: { owner: string; claimId: string; until: number; authority?: string };
+  outcome?: { kind: "agent_review"; finding: string; cites: number[] } |
+    { kind: "record_arithmetic"; absoluteErrorGPa: number; withinProposedLimit: boolean };
+};
+type Receipt = { fingerprint: string; work: string; version: number };
+const reviewKey = (id: string) => "review:" + id;
+const eventKey = (id: string, version: number) => "event:" + id + ":" + String(version).padStart(16, "0");
+const conflict = (error: string) => json({ error }, 409);
+const pageSize = 12;
+const leaseMs = 15 * 60_000;
+
+function validLease(row: Review, access: Access) {
+  const lease = row.lease;
+  if (lease?.authority && access.agents.get(lease.owner) === lease.authority)
+    return { owner: lease.owner, claimId: lease.claimId, until: lease.until };
+}
+
+function summary(storage: DurableObjectStorage, review: Review, now: number, access: Access) {
+  const { work, version, source, dependsOn, proposedBy, state } = review;
+  const lease = validLease(review, access);
+  const waiting = !!dependsOn && storage.kv.get<Review>(reviewKey(dependsOn))?.state !== "reviewed";
+  const expired = !!lease && lease.until <= now;
+  return {
+    work, version, proposedBy, state, dependsOn, waiting, owner: lease?.owner, revoked: !!review.lease && !lease,
+    until: lease?.until, expired, claimable: !waiting && state !== "reviewed" && (!lease || expired),
+    subject: source.kind === "elastic" ? [source.element, source.property, source.potential].join(" ") : source.activity.title,
+    kind: source.kind, evidence: source.kind === "elastic" ? source.evidenceId : source.activity.id,
+  };
+}
+
+// Only reviewed public data may cross into a separate Pi/Roam context. Never
+// interpolate an agent message, identity, task payload or private ledger value.
+function brief({ source }: Review) {
+  if (source.kind === "activity") return json({ publicActivity: source.activity });
+  const pinned = rows.some(row => {
+    const [element, , property, ref, predicted, unit, potential] = row.split(",");
+    return element === source.element && potential === source.potential && property === source.property &&
+      unit === source.unit && Number(ref) === source.reference && Number(predicted) === source.predicted;
+  });
+  if (!pinned) return deny(404);
+  return json({ publicBenchmark: benchmark });
+}
+
+function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "list" | "read" | "brief" }>, access: Access) {
+  const now = Date.now();
+  if (cmd.action === "list") {
+    const rows = [...storage.kv.list<Review>({ prefix: "review:", limit: pageSize + 1,
+      ...(cmd.after && { startAfter: reviewKey(cmd.after) }) })];
+    const items = rows.slice(0, pageSize).map(([, row]) => summary(storage, row, now, access));
+    return json({ items, next: rows.length > pageSize ? items.at(-1)!.work : null });
+  }
+  const row = storage.kv.get<Review>(reviewKey(cmd.work));
+  if (!row) return deny(404);
+  if (cmd.action === "brief") return brief(row);
+  const after = cmd.after ?? 0;
+  if (after > row.version) return deny(400);
+  const events = [...storage.kv.list({ prefix: "event:" + cmd.work + ":",
+    startAfter: eventKey(cmd.work, after), limit: pageSize })].map(([, event]) => event);
+  const last = after + events.length;
+  return json({ ...row, lease: validLease(row, access), ...summary(storage, row, now, access),
+    events, next: last < row.version ? last : null });
+}
+
+function cited(row: Snapshot, indices: number[]) {
+  const { source } = row;
+  return source.kind === "activity" && indices.every(index => index < source.activity.sources.length);
+}
+
+function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" }>, access: Access, now: number) {
+  if (row.version !== cmd.version || row.state === "reviewed") return conflict("stale_or_closed");
+  if ("cites" in cmd && cmd.cites && !cited(row, cmd.cites)) return deny(400);
+  if (cmd.action === "message") return;
+  const lease = validLease(row, access);
+  if (cmd.action === "claim") {
+    if (lease && lease.until > now) return conflict("already_claimed");
+    row.state = "claimed";
+    row.lease = { owner: access.actor, authority: access.authority, claimId: cmd.requestId, until: now + leaseMs };
+    return;
+  }
+  if (lease?.owner !== access.actor || lease.claimId !== cmd.claimId || lease.until <= now)
+    return conflict("claim_required");
+  if (cmd.action === "progress") return;
+  if (cmd.action === "finish") {
+    if (row.source.kind === "elastic" && row.plan.kind === "elastic") {
+      if (cmd.review) return deny(400);
+      const absoluteErrorGPa = Math.abs(row.source.predicted - row.source.reference);
+      row.outcome = { kind: "record_arithmetic", absoluteErrorGPa,
+        withinProposedLimit: absoluteErrorGPa <= row.plan.maxErrorGPa };
+    } else {
+      if (!cmd.review || !cited(row, cmd.review.cites)) return deny(400);
+      row.outcome = { kind: "agent_review", ...cmd.review };
+    }
+    row.state = "reviewed";
+  } else {
+    row.state = cmd.action === "block" ? "blocked" : "available";
+  }
+  delete row.lease;
+}
+
+function replay(prior: Receipt, fingerprint: string) {
+  return prior.fingerprint === fingerprint ?
+    json({ work: prior.work, version: prior.version, duplicate: true }) : conflict("request_id_reused");
+}
+
+export async function notebook(ctx: DurableObjectState, env: Settings, caller: Agent, request: Request) {
+  // A namespace caller cannot skip grant, object, size or command validation.
+  const access = await authorize(env, caller, request);
+  if (!access || !ctx.id.equals(env.PI.idFromName(teamName(access.caller.team)))) return deny();
+  const body = commands.safeParse(JSON.parse(await readBounded(request, 8192)));
+  if (!body.success) return deny(400);
+  const cmd = body.data;
+  const storage = ctx.storage;
+  const { actor } = access;
+  if (cmd.action === "updates") {
+    const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
+    if (!source) return deny(404);
+    if (source.kind !== "activity") return deny(400);
+    const [head] = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
+    if (head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId)
+      return deny(503);
+    if (head.work === cmd.work) return json({ work: cmd.work, status: "current" });
+    const existing = storage.kv.get<Review>(reviewKey(head.work));
+    return json({ work: cmd.work, status: "superseded", head,
+      citable: head.source.activity.sources.length > 0,
+      review: existing ? summary(storage, existing, Date.now(), access) : null });
+  }
+  if (cmd.action === "discover") {
+    const items = await discover(env, cmd.query);
+    const now = Date.now();
+    return json({ items: items.map(item => {
+      const row = storage.kv.get<Review>(reviewKey(item.work));
+      return { ...item, review: row ? summary(storage, row, now, access) : null };
+    }) });
+  }
+  if (!("requestId" in cmd)) return read(storage, cmd, access);
+  const receiptKey = "receipt:" + actor + ":" + cmd.requestId;
+  const fingerprint = await sha256(JSON.stringify([access.authority, cmd]));
+  // A lost response must be recoverable even if the upstream record changed.
+  const prior = storage.kv.get<Receipt>(receiptKey);
+  if (prior) return replay(prior, fingerprint);
+  let snapshot: Snapshot | undefined;
+  if (cmd.action === "propose") {
+    if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
+    snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
+  }
+  // Re-read after every await. Ownership, revision, dependencies, expiry and
+  // duplicate detection guard the same transaction as the immutable event.
+  return storage.transactionSync(() => {
+    const duplicate = storage.kv.get<Receipt>(receiptKey);
+    if (duplicate) return replay(duplicate, fingerprint);
+    const key = reviewKey(cmd.work);
+    let row = storage.kv.get<Review>(key);
+    const now = Date.now();
+    if (cmd.action === "propose") {
+      if (row) return conflict("review_exists");
+      if (!snapshot) return conflict("source_changed");
+      if (cmd.plan.kind !== snapshot.source.kind ||
+          (cmd.plan.kind === "activity" && !cited(snapshot, cmd.plan.cites))) return deny(400);
+      // Edges can only point to earlier proposals. No cycles or dangling links.
+      if (cmd.dependsOn && !storage.kv.get(reviewKey(cmd.dependsOn))) return conflict("unknown_dependency");
+      row = { ...snapshot, version: 0, plan: cmd.plan, proposedBy: actor,
+        dependsOn: cmd.dependsOn, state: "proposed" };
+    } else {
+      if (!row) return deny(404);
+      if (cmd.action === "claim" && summary(storage, row, now, access).waiting) return conflict("waiting_for_review");
+      const failure = transition(row, cmd, access, now);
+      if (failure) return failure;
+    }
+    const version = ++row.version;
+    storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
+      outcome: row.outcome });
+    storage.kv.put(key, row);
+    storage.kv.put(receiptKey, { work: cmd.work, version, fingerprint });
+    return json({ work: cmd.work, version, duplicate: false });
+  });
+}
+
+export class AgentNotebook extends WorkerEntrypoint<Settings, { team: string; agent: string }> {
+  async fetch(request: Request) {
+    try {
+      const access = await authorize(this.env, this.ctx.props, request);
+      if (!access) return deny();
+      return await this.env.PI.getByName(teamName(access.caller.team)).agentWork(access.caller, request);
+    } catch (err) {
+      return deny(err instanceof RangeError ? 413 : err instanceof SyntaxError ? 400 : 503);
+    }
+  }
+}
