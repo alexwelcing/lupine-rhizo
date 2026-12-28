@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { worker } from "../account.mjs";
 import { callers, evidence, pins } from "../pilot/plan.mjs";
 import { grants, patch, publish, close } from "../pilot/versions.mjs";
-import { receipt } from "../pilot/instances.mjs";
+import { handoff, receipt } from "../pilot/instances.mjs";
 import { exercise } from "../pilot/once.mjs";
 import { phases } from "../tools/pilotSpec.ts";
 
@@ -85,6 +85,8 @@ test("fixed private receipt requires a successful API invocation, exact counts a
   let starts = 0;
   async function api(path, options) {
     const base = "/workflows/rhizo-review-scout-once/instances";
+    if (path === "/workflows/rhizo-review-critic-once/instances") return [];
+    if (path === base && !options.method) return [{ id: instance, status: "complete" }];
     if (options.method === "POST") {
       starts++;
       assert.equal(path, base);
@@ -95,6 +97,12 @@ test("fixed private receipt requires a successful API invocation, exact counts a
     return detail;
   }
   await receipt(api, phase, true);
+  detail.steps[0].name = "verified review-1";
+  await handoff(api);
+  await assert.rejects(handoff(async (path, opts) => path.includes("critic") ? [{}] : api(path, opts)), /Already/);
+  detail.steps[0].name = "verified review-2";
+  await assert.rejects(handoff(api), /Receipt mismatch/);
+  detail.steps[0].name = "verified review-1";
   detail.steps[0].output = JSON.stringify(output);
   await receipt(api, phase);
   detail.steps[0].output = output;
@@ -105,6 +113,23 @@ test("fixed private receipt requires a successful API invocation, exact counts a
   await assert.rejects(receipt(api, phase), /Receipt mismatch/);
   await assert.rejects(receipt(api, ["critic", instance, 99], true), /Invalid/);
   assert.equal(starts, 1);
+});
+
+test("briefly stale deployment reads do not cause a second deployment", async t => {
+  t.mock.method(console, "log", () => {});
+  const { state, target } = fixture(grants()[1], callers[1].name);
+  target.candidate = await patch(target);
+  const api = target.api;
+  let stale = true;
+  target.api = async (path, opts) => {
+    if (state.changes.length && stale && path.endsWith("/deployments")) {
+      stale = false;
+      return { deployments: [{ versions: [{ version_id: target.base.id, percentage: 100 }] }] };
+    }
+    return api(path, opts);
+  };
+  await publish(target);
+  assert.deepEqual(state.changes, [target.candidate]);
 });
 
 test("early failure, denial failure and success all close grants in reverse order", async t => {
