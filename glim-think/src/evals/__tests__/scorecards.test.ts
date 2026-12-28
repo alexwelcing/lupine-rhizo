@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifySpan } from "../../../evals/openinference";
+import { measuredLifecycleStage } from "../../../evals/evidence";
 import { buildStubEnv, stubLedger } from "../../testing/envStub";
 import { getModelQualityProvenance, getModelQualityTrend } from "../store";
 import { compareScorecards, persistEvalClaim, readEvalClaims, type EvalClaim } from "../../../evals/scorecards";
@@ -22,8 +22,14 @@ const previous = claim(1, { gpt: model(0.8) });
 describe("stored evaluation claims", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("retains lifecycle chains for throughput evaluation", () => {
-    expect(classifySpan("hypothesis.verdict", { "openinference.span.kind": "CHAIN" })).toBe("domain");
+  it("accepts measured verdicts with or without legacy chain metadata", () => {
+    const verdict = {
+      "hypothesis.stage": "verdict", "hypothesis.outcome": "refuted",
+      "hypothesis.resolved": true, "hypothesis.test_name": "contrast",
+    };
+    expect(measuredLifecycleStage("hypothesis.verdict", verdict)).toBe("verdict");
+    expect(measuredLifecycleStage("hypothesis.verdict", { ...verdict, "openinference.span.kind": "CHAIN" })).toBe("verdict");
+    expect(measuredLifecycleStage("hypothesis.verdict", { "openinference.span.kind": "CHAIN" })).toBeNull();
   });
 
   it("reads filtered ledger claims, not the public feed projection", async () => {

@@ -65,6 +65,10 @@ export function evaluationRow(span: EvaluationSpan) {
     }
     const output = attrs["ai.response.text"] ?? attrs["ai.text"];
     if (typeof prompt !== "string" || !prompt.trim() || typeof output !== "string" || !output.trim()) return null;
+    // Preserve the configured model's scorecard bucket when a provider
+    // reports a different snapshot or alias in ai.response.model.
+    const model = attrs["ai.model.id"];
+    if (typeof model === "string" && model.trim()) attributes["llm.model_name"] = model;
     attributes["input.value"] = prompt;
     attributes["output.value"] = output;
   }

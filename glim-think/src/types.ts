@@ -192,6 +192,8 @@ export interface Env {
   RHIZO_PI_ORIGIN?: string;
   RHIZO_PI_API_KEY?: string;
   RHIZO_EVAL_CAPTURE?: string;
+  /** Cloudflare OTLP binding. Only accepts reconstructed GenAI metadata. */
+  AGENT_TRACES?: { ingest(payload: object): Promise<{ ok: boolean }> };
   /** Explicit Workers AI deep profile. defaults to the managed primary,
    * used only when selected, preserving the Scout background fallback. */
   WORKERS_AI_DEEP_MODEL?: string;

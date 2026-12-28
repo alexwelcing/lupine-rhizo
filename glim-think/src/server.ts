@@ -1350,9 +1350,7 @@ ${narrative}
           const now = new Date().toISOString();
 
           try {
-            // Layer 1: open the hypothesis lifecycle trace at formation.
-            // hypothesis.id is the through-line Phoenix groups the whole
-            // lifecycle on (formation→…→verdict).
+            // Link stages from formation to verdict by hypothesis ID.
             await traceHypothesisStage(
               {
                 hypothesisId: id,

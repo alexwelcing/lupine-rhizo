@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { SpanStatusCode } from "@opentelemetry/api";
-import { resourceFromAttributes } from "@opentelemetry/resources";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 import { completedHour } from "../../../evals/evidence";
 import { profileFingerprint } from "../../../evals/piProfile";
@@ -35,6 +34,17 @@ describe("private evaluation capture", () => {
     expect(evaluationRow(span("ai.generateText", "agent.Orchestrator", "x".repeat(32768)))).toBeNull();
   });
 
+  it("attributes approved SDK calls to the configured model without mutating the original span", () => {
+    const sdk = span();
+    const attributes = Object.freeze({ ...sdk.attributes, "ai.response.model": "provider-snapshot" });
+    const row = evaluationRow({ ...sdk, attributes });
+    expect(row?.attributes).toMatchObject({
+      "llm.model_name": "model", "ai.model.id": "model", "ai.response.model": "provider-snapshot",
+    });
+    expect(attributes).not.toHaveProperty("llm.model_name");
+    expect(evaluationRow({ ...sdk, attributes: { ...attributes, "ai.telemetry.metadata.productionSample": false } })).toBeNull();
+  });
+
   it("keeps experiment labels, diagnostics, history and unmeasured lifecycle data out of private capture", () => {
     const agent = span();
     expect(evaluationRow({ ...agent, status: { code: SpanStatusCode.ERROR } })).toBeNull();
@@ -59,7 +69,7 @@ describe("private evaluation capture", () => {
     const put = vi.fn().mockResolvedValue(undefined);
     const env = { INTERNAL_TASK_TOKEN: "fixture", RHIZO_PI_API_KEY: "fixture-key",
       RHIZO_PI_MODELS: models("original"), RHIZO_EVAL_CAPTURE: "1", CONFIG: { put } } as unknown as Env;
-    const input = Object.assign(span(), { resource: resourceFromAttributes({}) }) as ReadableSpan;
+    const input = span() as ReadableSpan;
     const save = (exporter: ReturnType<typeof evaluationConfig>["exporter"]) =>
       new Promise<number>(resolve => exporter.export([input], result => resolve(result.code)));
     for (const override of [{ RHIZO_EVAL_CAPTURE: undefined }, { INTERNAL_TASK_TOKEN: " " },
@@ -77,7 +87,10 @@ describe("private evaluation capture", () => {
     expect(await save(exporter)).toBe(0);
     expect(put).toHaveBeenCalledOnce();
     expect(put.mock.calls[0][0]).toMatch(new RegExp("^" + prefix(evaluationRow(input)!.startTime) + digest + ":"));
-    expect(JSON.stringify(put.mock.calls)).not.toMatch(/fixture-key|gateway\.example/);
+    expect(JSON.parse(put.mock.calls[0][1])).toMatchObject([{ attributes: {
+      "llm.model_name": "model", "input.value": "input", "output.value": "answer",
+    } }]);
+    expect(JSON.stringify(put.mock.calls)).not.toMatch(/fixture-key|gateway\.example|forbidden/);
   });
 
   it("requires capture, internal authentication and matching Pi profiles before KV reads", async () => {

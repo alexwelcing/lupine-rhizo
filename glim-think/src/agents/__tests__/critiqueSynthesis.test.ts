@@ -12,10 +12,10 @@ vi.mock("@cloudflare/think", () => ({
     constructor(_ctx: unknown, env: unknown) { this.env = env; }
   },
 }));
-class TestAgent extends GlimThinkAgent {}
+class Orchestrator extends GlimThinkAgent {}
 function request(provider: "anthropic" | "openai") {
   const env = buildStubEnv({ ANTHROPIC_API_KEY: "test", OPENAI_API_KEY: "test" });
-  return new TestAgent({} as DurableObjectState, env).synthesize({
+  return new Orchestrator({} as DurableObjectState, env).synthesize({
     provider, prompt: "Private question", systemPrompt: "Reply",
   });
 }
@@ -30,14 +30,15 @@ describe("pinned critique requests through the AI SDK", () => {
     const tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
     const writes: string[] = [];
     const put = vi.fn().mockResolvedValue(undefined);
+    const ingest = vi.fn().mockResolvedValue({ ok: true });
     const env = buildStubEnv({
       LEDGER: stubLedger({ onPrepare(sql) { if (sql.includes("INSERT INTO evaluations")) writes.push(sql); } }),
       RHIZO_PI_ORIGIN: "https://worker.example", RHIZO_EVAL_CAPTURE: "1", INTERNAL_TASK_TOKEN: "fixture",
-      CONFIG: { put } as unknown as KVNamespace,
+      CONFIG: { put } as unknown as KVNamespace, AGENT_TRACES: { ingest },
       AI: { run: vi.fn(async () => ({ choices: [{ index: 0, finish_reason: "stop",
         message: { role: "assistant", content: "Answer" } }] })) } as unknown as Ai,
     });
-    const agent = new TestAgent({} as DurableObjectState, env);
+    const agent = new Orchestrator({} as DurableObjectState, env);
     trace.setGlobalTracerProvider(tracer);
     try {
       const common = { provider: "pi" as const, systemPrompt: "private system instructions" };
@@ -54,6 +55,13 @@ describe("pinned critique requests through the AI SDK", () => {
       expect(rows[0]?.attributes).toMatchObject({ "input.value": "real question", "output.value": "Answer" });
       expect(JSON.stringify(rows)).not.toContain("private system instructions");
       expect(writes).toHaveLength(1);
+      expect(ingest).toHaveBeenCalledOnce();
+      const sent = ingest.mock.calls[0][0];
+      expect(sent.resourceSpans[0].scopeSpans[0].spans).toMatchObject([
+        { name: "chat", traceId: rows[0].traceId, spanId: rows[0].id },
+        { name: "invoke_agent agent.Orchestrator", traceId: rows[0].traceId },
+      ]);
+      expect(JSON.stringify(sent)).not.toMatch(/question|diagnostic|Answer|private|worker.example|fixture/);
     } finally {
       trace.disable();
       await tracer.shutdown();
