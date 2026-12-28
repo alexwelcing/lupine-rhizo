@@ -7,12 +7,12 @@ import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
 import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "0d0e6cb99fa72017ec94567bba43991f33be0248";
-export const prior = "a52d1532-7c9f-4b20-b96b-f9a8cf4bf01c";
-export const revision = "3057e5e3a1d627494debe9d69c8311354e76e078";
+export const previous = "3057e5e3a1d627494debe9d69c8311354e76e078";
+export const prior = "2bf5e758-09c8-4268-8d18-d57e135ee2f5";
+export const revision = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
 const piRevision = "471def23371182cb320e1295676262cd5700b0c7";
 const piVersion = "9f5fc927-001a-45c9-a016-664e4059be13";
-const message = "Private job status #292";
+const message = "Private job manifests #294";
 
 // A separate step uses only the existing Pi identity, with GETs throughout.
 async function companion(env) {
@@ -45,13 +45,17 @@ export async function probe(origin, secret, deployed, send = fetch) {
   const routes = [
     ["/admin/evals/weekly", "X-Rhizo-Weekly"],
     ["/admin/research/job-status", "X-Rhizo-Job-Status"],
+    ["/admin/research/job-status", "X-Rhizo-Job-Status", true],
   ];
-  for (const [path, marker] of routes) {
-    const head = headers => send(origin + path, { method: "HEAD", redirect: "manual", headers, signal: AbortSignal.timeout(10000) });
+  for (const [path, marker, manifest] of routes) {
+    const head = headers => send(origin + path, { method: "HEAD", redirect: "manual",
+      headers: manifest ? { ...headers, "X-Rhizo-Job-Manifest": "1" } : headers, signal: AbortSignal.timeout(10000) });
     check((await head({})).status === 403, "Expected anonymous denial");
-    if (!deployed && path !== "/admin/evals/weekly") continue;
     const response = await head({ "X-Internal-Token": secret });
+    // The previous handler ignores the new opt-in header. A regular status
+    // receipt alone cannot demonstrate that manifest support is active.
     check(response.status === 204 && response.headers.get(marker) === "1" &&
+      response.headers.get("X-Rhizo-Job-Manifest") === (manifest && deployed ? "1" : null) &&
       response.headers.get("X-Rhizo-Revision") === (deployed ? revision : previous) &&
       response.headers.get("Cache-Control")?.includes("no-store"), "Private route unconfirmed");
   }
@@ -60,8 +64,8 @@ export async function probe(origin, secret, deployed, send = fetch) {
 // During read-back compare again with the archived baseline version. No
 // dependency on a previous runner's output, client cache or upload receipt.
 export async function rollout(operation, ops) {
-  check(["inspect-job-status", "release-job-status"].includes(operation), "Unknown operation");
-  const publishing = operation === "release-job-status";
+  check(["inspect-job-manifest", "release-job-manifest"].includes(operation), "Unknown operation");
+  const publishing = operation === "release-job-manifest";
   const live = await ops.active();
   check(!publishing || live === prior, "Baseline changed");
   const base = await ops.resources(prior);
@@ -75,7 +79,7 @@ export async function rollout(operation, ops) {
     check(await ops.active() === id, "Concurrent release");
     console.log("Glim 100%", id, id === prior ? previous : revision,
       "binding inventory preserved, capture off, grants absent, Cloudflare traces 10%, anonymous 403",
-      id === prior ? "baseline weekly HEAD 204" : "weekly and job status HEAD 204 revision confirmed");
+      id === prior ? "baseline weekly and job status HEAD 204, manifest absent" : "weekly, status and manifest HEAD 204 revision confirmed");
   };
   await confirm(live);
   if (!publishing) return;
