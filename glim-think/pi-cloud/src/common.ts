@@ -3,9 +3,10 @@ import { verifiedPiOperator } from "../../src/middleware/access";
 import type { Env } from "../../src/types";
 import { MANAGED_PRIMARY as PRIMARY } from "../../evals/evidence";
 import { readBounded } from "../../src/middleware/boundedBody";
+import type { GoogleSettings } from "../google/provider";
 export { PRIMARY, readBounded };
 
-export interface Settings extends Pick<Env, "AI" | "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "ADMIN_EMAIL"> {
+export interface Settings extends GoogleSettings, Pick<Env, "AI" | "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "ADMIN_EMAIL"> {
   PI_CLOUD_ORIGIN?: string;
   AGENT_NOTEBOOK?: string;
   AGENDA_EVIDENCE?: Fetcher;
@@ -60,9 +61,13 @@ export async function completion(env: Settings, caller: "pi" | "roam", input: un
   const content = choice.message?.content;
   if (choice.finish_reason !== "stop" || choice.message.tool_calls?.length || typeof content !== "string" ||
       !content.trim() || content.length > 32768) return deny(502);
-  const base = { id: crypto.randomUUID(), model: PRIMARY, created: Math.floor(Date.now() / 1000) };
+  return textCompletion(PRIMARY, content, !!body.stream);
+}
+
+export function textCompletion(model: string, content: string, stream: boolean) {
+  const base = { id: crypto.randomUUID(), model, created: Math.floor(Date.now() / 1000) };
   const message = { role: "assistant", content };
-  if (!body.stream) return json({ ...base, object: "chat.completion", choices: [{ index: 0, message, finish_reason: "stop" }] });
+  if (!stream) return json({ ...base, object: "chat.completion", choices: [{ index: 0, message, finish_reason: "stop" }] });
   const chunk = (delta: object, finish_reason: string | null) => "data: " + JSON.stringify({
     ...base, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }],
   }) + "\n\n";

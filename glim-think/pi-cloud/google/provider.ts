@@ -27,8 +27,8 @@ export interface GoogleSettings {
 
 const limits = {
   concurrent: z.int().min(1).max(8),
-  budgetMicros: z.int().positive(),
-  attempts: z.int().min(1).max(1000),
+  budgetMicros: z.int().nonnegative(),
+  attempts: z.int().min(0).max(1000),
 };
 const policy = z.strictObject({
   ...selection, ...limits, revision: z.int().positive(),

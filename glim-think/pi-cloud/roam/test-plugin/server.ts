@@ -38,9 +38,11 @@ export default defineFacet(host => {
         await until(available.complete, ready => ready, waiting);
         if (!available.list) return report("profile mismatch");
         const rows = await available.list({}, ctx);
-        const row = rows[0];
-        const offered = row?.models.find(m => m.model === primary);
-        if (rows.length !== 1 || row.name !== "rhizo" || row.providerName !== COMPATIBLE_NAME || !offered) {
+        const google = rows.find(r => r.name === "rhizo-google");
+        const row = google ?? rows[0];
+        const offered = row?.models.find(m => m.model === (google ? "gemini-3.1-flash-lite" : primary));
+        if (rows.length !== (google ? 2 : 1) || !rows.some(r => r.name === "rhizo") ||
+            row.providerName !== COMPATIBLE_NAME || !offered) {
           return report("profile mismatch");
         }
         const by = { kind: "person", person } as const;
@@ -60,7 +62,8 @@ export default defineFacet(host => {
         }, ctx);
         const channel = await ctx.get(SessionControl, { session: sessionOf(created.workspace) });
         await channel.send({
-          text: "Do not use tools. Reply with the single word RHIZOONLINE and no other text.",
+          text: google ? "RHIZO-GOOGLE-V1 00000000-0000-4000-8000-000000000001\nReply RHIZOONLINE\nEND-RHIZO-GOOGLE" :
+            "Do not use tools. Reply with the single word RHIZOONLINE and no other text.",
           author: { kind: "plugin", plugin: check.name, name: title },
           requestId: "rhizo-connection-check",
         }, ctx);

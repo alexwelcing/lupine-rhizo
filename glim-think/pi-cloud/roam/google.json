@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "rhizo-google": {
+      "api": "openai-completions",
+      "baseUrl": "http://rhizo.internal/google/v1",
+      "apiKey": "!/usr/bin/printf binding-only",
+      "models": [{ "id": "gemini-3.1-flash-lite" }]
+    }
+  }
+}

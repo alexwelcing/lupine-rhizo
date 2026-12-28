@@ -99,7 +99,7 @@ test("missing binding, disabled, expired, malformed or unpinned settings never t
 });
 
 test("check mode only tests the project permission, without model calls or token access", async t => {
-  const f = await fixture(t, base, "check");
+  const f = await fixture(t, { ...base, attempts: 0, budgetMicros: 0 }, "check");
   const permission = "aiplatform.endpoints.predict";
   await f.send(approve(), 403);
   assert.equal((await f.status()).hold, hold);

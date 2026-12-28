@@ -1,8 +1,8 @@
 # Google OAuth for hosted Pi Roam
 
 The hosted deployment starts with Google **off**, no Google binding and
-zero approved spend. This directory contains the provider and its shared
-meter. Runtime wiring and release pinning require separate review. Do not
+zero approved spend. The Worker uses the existing private Pi namespace for
+the shared meter. The release pin and any activation require separate review. Do not
 change an active agent pilot, its grants or its deployment pins to test this.
 
 ## Which account pays
@@ -76,7 +76,8 @@ modify this Worker or grant roles in that project.
 
 5. Set `PI_GOOGLE_MODE` to `check` and `PI_GOOGLE_POLICY` to a JSON string
    with the following shape. Replace each placeholder with a reviewed
-   value. Numeric fields are positive integers. Use Unix milliseconds for
+   value. Use positive integers and set budgets and attempts to zero
+   for the permission check. Use Unix milliseconds for
    expiry, USD millionths for budgets and distinct lowercase aliases.
    No settings are included in the checked-in deployment.
 
@@ -91,16 +92,35 @@ modify this Worker or grant roles in that project.
 }
 ```
 
-6. The status operation is local. The probe sends only the permission
+6. At `/rhizo`, expand **Google Cloud · Pi Roam** and choose **Show limits**
+   for a local check. **Check permission** sends only the permission
    name to [projects.testIamPermissions](https://docs.cloud.google.com/resource-manager/reference/rest/v1/projects/testIamPermissions).
    [Cloud Resource Manager is free](https://cloud.google.com/resource-manager/pricing).
    This verifies a permission at that instant. It cannot verify model
    availability, billing, credits or a successful generation. Ordinary
    Worker and storage use can still incur infrastructure charges.
 7. Only after approval for paid inference, stage a higher revision with
-   `PI_GOOGLE_MODE=enabled` through the protected release. Start with a
-   single authorized public or synthetic question and a one-attempt limit.
-   Verify usage, private routing, revocation and billing before expansion.
+   `PI_GOOGLE_MODE=enabled` and `containers[0].images.base.build_vars` set to
+   `{"PI_GOOGLE_PROFILE":"enabled"}` through a reviewed protected release.
+   The optional model must be listed in the read-only device profile.
+   Never change the device policy to allow user-defined providers. Start
+   with one authorized synthetic question and a one-attempt limit. Verify
+   usage, private routing, revocation and billing before expansion.
+
+## Using the signed operator console
+
+Keep the console open in one tab and start Roam from another. Opening Roam
+starts metered compute. Back in the console, refresh the lease and choose
+**Show limits**. Select the authorized agent budget and enter the exact public
+text or choose **Use public nickel brief**. **Approve one metered request**
+returns a command for up to five minutes. Copy it into a new Roam chat,
+explicitly select **rhizo-google** and **gemini-3.1-flash-lite**, then send.
+No other model can redeem the command. Check the counters before approving
+anything else. Save and stop Roam when done.
+
+Agent labels are operator-assigned budget buckets. They grant no independent
+access to a caller. This release does not authorize automatic requests from
+the private review Workflows or enable them to issue their own approvals.
 
 ## Meter and rollback
 
@@ -130,7 +150,8 @@ exclude taxes, infrastructure, price changes and other Cloud usage.
 Use **stop** to retire all pending approvals, abort active requests where
 possible and discard late output. Dispatched requests can still be charged.
 Remove the project IAM grant, disable the provider and remove the binding
-and both settings in a protected release. Allow for IAM propagation and
+and both settings and rebuild without the optional profile in a protected release.
+Allow for IAM propagation and
 cached token expiry. Verify denial and restore the previous approved
 Worker without clearing SQLite or Roam checkpoints. Changing the policy
 or re-enabling after stop requires a higher reviewed revision. Counters

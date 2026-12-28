@@ -44,14 +44,48 @@ const entry = `
   }
 `;
 
-async function boot(t, { legacy, offline, fail, beforeReply } = {}) {
+// The fixture replaces just the container ports. Run the real lease,
+// outbound interceptor, signed operator and shared Google meter.
+const googleEntry = `
+  export { default, PiChat, RoamInference } from "./worker.ts";
+  import { RoamBox as Box } from "./worker.ts";
+  export class RoamBox extends Box {
+    constructor(ctx, env) {
+      const container = {
+        images: { base: "fixture" }, running: false,
+        start({env, enableInternet}) {
+          if (enableInternet || Object.keys(env).some(k => k.includes("GOOGLE"))) throw Error();
+          this.running = true;
+        },
+        async setInactivityTimeout() {},
+        async interceptOutboundHttp(host, handler) { this.handler = handler; },
+        getTcpPort(port) {
+          return { fetch: async (request) => {
+            if (port === 8787) {
+              const { path, input } = await request.json();
+              return this.handler.fetch("http://rhizo.internal" + path, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+              });
+            }
+            if (request === "http://control/") return new Response(null, { status: 403 });
+            return new Response(request.endsWith("/link") ? "x".repeat(43) : "ready");
+          } };
+        },
+      };
+      Object.defineProperty(ctx, "container", { value: container });
+      super(ctx, env);
+    }
+  }
+`;
+
+async function boot(t, { legacy, offline, fail, beforeReply, google } = {}) {
   const { outputFiles } = await build({
     stdin: { contents: legacy ? entry.replace("super(ctx, { ...env, AI: { run } });",
       `super(ctx, { ...env, AI: { run } });
        if (!ctx.storage.kv.get("thread")) {
          ctx.storage.kv.put("turn:1:00", ${JSON.stringify(legacy)});
          ctx.storage.kv.put("thread", 2);
-       }`) : entry, resolveDir: join(import.meta.dirname, "../src") },
+       }`) : google ? googleEntry : entry, resolveDir: join(import.meta.dirname, "../src") },
     bundle: true, write: false, platform: "browser", conditions: ["workerd", "worker"],
     format: "esm", target: "esnext", external: ["cloudflare:*", "node:*"],
   });
@@ -66,6 +100,7 @@ async function boot(t, { legacy, offline, fail, beforeReply } = {}) {
     },
     bindings: {
       PI_CLOUD_ORIGIN: origin, CF_ACCESS_TEAM_DOMAIN: "pi-test", CF_ACCESS_AUD: audience, ADMIN_EMAIL: email,
+      ...(google ? { PI_GOOGLE_POLICY: JSON.stringify(google.policy), PI_GOOGLE_MODE: google.mode } : {}),
     },
     outboundService(request) {
       if (request.method === "GET" && request.url === issuer + "/cdn-cgi/access/certs")
@@ -74,6 +109,7 @@ async function boot(t, { legacy, offline, fail, beforeReply } = {}) {
       return new Response(null, { status: 403 });
     },
     serviceBindings: offline ? {} : {
+      ...(google ? { PI_GOOGLE_WIF: google.binding } : {}),
       async AI(request) {
         const call = await request.json();
         calls.push(call);
@@ -396,4 +432,82 @@ test("browser saves, critiques and reopens a decision after success or failure",
     assert.ok(!JSON.stringify(calls).includes("PRIVATE"));
     await tab.close();
   }
+});
+
+test("Google requires Access plus a matching one-shot approval in the active Roam lease", async t => {
+  const target = { provider: "google-vertex", model: "gemini-3.1-flash-lite" };
+  const limits = { budgetMicros: 1_000_000, attempts: 3, concurrent: 1 };
+  const policy = {
+    ...target, ...limits, project: "example-project", location: "global", data: "public-text",
+    revision: 1, expiresAt: Date.now() + 300_000, agents: [{ agent: "reviewer", ...limits }],
+  };
+  const path = "/google/v1/chat/completions";
+  const text = "Compare the reference nickel elastic constants";
+  const approvals = { action: "approve", ...target, agent: "reviewer", text };
+  const { request: off } = await boot(t);
+  assert.doesNotMatch(await off("/rhizo"), /id="google"/);
+  await off("/rhizo/google", approvals, 404);
+
+  const upstream = [];
+  const google = { mode: "enabled", policy, async binding(req) {
+    const data = await req.json();
+    upstream.push(data);
+    if (req.url.endsWith(":testIamPermissions")) return Response.json({ permissions: ["aiplatform.endpoints.predict"] });
+    return Response.json({
+      candidates: [{ finishReason: "STOP", content: { role: "model", parts: [{ text: "synthetic result" }] } }],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12 },
+    });
+  } };
+  const { worker, jwt, request, calls } = await boot(t, { google });
+  await request("/rhizo/google", { action: "probe" }, 403, { token: null });
+  await request("/rhizo/google", approvals, 403, { source: "https://other.example" });
+  await request("/rhizo/google", approvals, 403);
+  await request("/rhizo/open", { recover: false });
+  assert.deepEqual(upstream, []);
+  const browser = await launch(t);
+  const tab = await browser.newPage({ viewport: { width: 375, height: 820 } });
+  tab.setDefaultTimeout(10000);
+  await tab.route("**/*", async route => {
+    const req = route.request();
+    if (new URL(req.url()).origin !== origin) return route.abort();
+    const res = await worker.dispatchFetch(req.url(), {
+      method: req.method(), body: req.postData(),
+      headers: { ...req.headers(), "Cf-Access-Jwt-Assertion": jwt() },
+    });
+    await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() });
+  });
+  await tab.goto(origin + "/rhizo");
+  await tab.locator("#open:enabled").waitFor();
+  await tab.click("#google summary");
+  await tab.click("#google-status");
+  await tab.locator("#google-agent").waitFor();
+  assert.equal(await tab.inputValue("#google-agent"), "reviewer");
+  assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await tab.click("#google-check");
+  await tab.getByText(/Prediction permission confirmed/).waitFor();
+  await tab.fill("#google-text", text);
+  await tab.click("#google-approve");
+  await tab.locator("#google-command").waitFor();
+  const command = await tab.inputValue("#google-command");
+  assert.equal(upstream.length, 1);
+  const input = { model: target.model, stream: true, messages: [
+    { role: "system", content: "PRIVATE" }, { role: "user", content: command },
+  ] };
+  await request("/fixture", { path: "/v1/chat/completions", input: {
+    ...input, model: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+  } }, 403);
+  await request("/fixture", { path, input: { ...input, model: "unknown" } }, 403);
+  const stream = await request("/fixture", { path, input });
+  assert.match(stream, /synthetic result/);
+  assert.match(stream, /gemini-3.1-flash-lite/);
+  assert.match(stream, /data: \[DONE\]/);
+  assert.deepEqual(upstream[1].contents, [{ role: "user", parts: [{ text }] }]);
+  await delay(1050);
+  await request("/fixture", { path, input }, 403);
+  tab.once("dialog", dialog => dialog.accept());
+  await tab.click("#google-stop");
+  await tab.getByText(/Google stopped for all agents/).waitFor();
+  await request("/rhizo/google", approvals, 403);
+  assert.equal(upstream.length, 2);
+  assert.deepEqual(calls, []);
 });
