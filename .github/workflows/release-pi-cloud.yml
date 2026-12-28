@@ -58,13 +58,21 @@ jobs:
           revision=395ee7b050ae52571404126b0c09a2c263e2e94e
           test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/274" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
           git merge-base --is-ancestor "$previous" "$revision"
-          git merge-base --is-ancestor "$revision" HEAD
-          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
           # Only the optional device profile and its offline test may change
           # in the image. Keep policy, supervisor, checkpoint and bindings pinned.
           git diff --exit-code --quiet "$previous" "$revision" -- roam wrangler.jsonc package*.json \
             ':(exclude)roam/.dockerignore' ':(exclude)roam/Dockerfile' ':(exclude)roam/google.json' \
             ':(exclude)roam/test-plugin/server.ts'
+          previous=$revision
+          revision=e238fe314a2bfed47227e58d608d290fc8ec9125
+          test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/275" --jq 'select(.merged and .base.ref=="main") | .merge_commit_sha')" = "$revision"
+          git merge-base --is-ancestor "$previous" "$revision"
+          git merge-base --is-ancestor "$revision" HEAD
+          test "$(node --input-type=module -e 'import {previous,revision} from "./stage.mjs"; console.log(previous,revision)')" = "$previous $revision"
+          # Only the private notebook changes in the Worker. Keep the closed
+          # grants, both provider switches, container and storage inputs intact.
+          git diff --exit-code --quiet "$previous" "$revision" -- src google roam wrangler.jsonc package*.json \
+            ':(exclude)src/agentNotebook.ts'
           git diff --exit-code --quiet "$revision" HEAD -- src google roam wrangler.jsonc package*.json \
             ../src/middleware ../src/research/durableSessionControl.ts ../src/agents/piBinding.ts \
             ../src/agents/providerRefusal.ts ../evals/piProfile.ts ../evals/evidence.ts \
@@ -99,7 +107,7 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-          echo '0c005b4a2bc5ce15115109ff54c3dc0752720f2f8fa918acf5efcb87d0e73f11  .wrangler/dry/worker.js' | sha256sum --check -
+          echo '24e049c9ba1b1e9c26b8590d8e7c471e1ea161cc9906ca10434ec0081712cbee  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Test agent release gates without credentials
         if: endsWith(inputs.action, '-agents')
         run: node --test test/agent-plan.test.mjs test/agent-versions.test.mjs

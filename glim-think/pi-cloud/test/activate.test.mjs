@@ -166,6 +166,7 @@ test("upgrade checks the live release before writes, then stages privately and v
   t.mock.method(globalThis, "fetch", async () =>
     Response.redirect("https://example.cloudflareaccess.com/cdn-cgi/access/login/glim-think-v1.fixture.workers.dev",302));
   for (const scenario of ["missing permission", "unknown revision", "missing challenge", "bad upload",
+    "split traffic", "serving drift", "serving grant",
     "AGENT_NOTEBOOK", "AGENDA_EVIDENCE_GRANT", "AGENDA_EVIDENCE", "PI_GOOGLE_MODE", "PI_GOOGLE_POLICY",
     "PI_GOOGLE_WIF", "GOOGLE_API_KEY", "GEMINI_API_KEY", "federated_credential", "oidc_token", "service", "success"]) {
     const {api, args, source, writes} = fixture({active:true});
@@ -176,7 +177,17 @@ test("upgrade checks the live release before writes, then stages privately and v
     if (["service", "federated_credential", "oidc_token"].includes(scenario))
       args.existing.bindings.push({name:"unexpected", type:scenario});
     pin.text = scenario === "unknown revision" ? "unknown" : previous;
+    const version = "00000000-0000-4000-8000-000000000003";
     const pilot = async (url,opts) => {
+      if (url === path + "/deployments") return { deployments: [{ versions: [
+        { version_id: version, percentage: scenario === "split traffic" ? 90 : 100 },
+      ] }] };
+      if (url === path + "/versions/" + version) {
+        const bindings = structuredClone(args.existing.bindings);
+        if (scenario === "serving drift") bindings[0].text = revision;
+        if (scenario === "serving grant") bindings.push({ name: "AGENT_NOTEBOOK" });
+        return { id: version, resources: { script_runtime: {}, bindings } };
+      }
       if (url === "/workers/subdomain") return {subdomain:"fixture"};
       if (url.includes("glim-think-v1/settings"))
         return {bindings:["ADMIN_EMAIL","CF_ACCESS_AUD","CF_ACCESS_TEAM_DOMAIN","AI"].map(name=>({name}))};
@@ -195,7 +206,7 @@ test("upgrade checks the live release before writes, then stages privately and v
       await result;
       assert.deepEqual(writes,[false,"upload",false,"settings",true]);
     } else {
-      await assert.rejects(result, /Expected a running|hostname unconfirmed|No staged pilot/);
+      await assert.rejects(result, /Expected a running|hostname unconfirmed|No staged pilot|Expected one active version|Unexpected serving revision/);
       assert.deepEqual(writes, scenario === "bad upload" ? [false,"upload"] : []);
     }
   }

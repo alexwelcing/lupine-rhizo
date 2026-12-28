@@ -5,8 +5,8 @@ import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, client, path, target, worker } from "./account.mjs";
 
-export const previous = "34370e642845d121265c4a7cc491272600544cf7";
-export const revision = "395ee7b050ae52571404126b0c09a2c263e2e94e";
+export const previous = "395ee7b050ae52571404126b0c09a2c263e2e94e";
+export const revision = "e238fe314a2bfed47227e58d608d290fc8ec9125";
 
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
