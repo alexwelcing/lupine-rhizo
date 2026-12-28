@@ -1,5 +1,9 @@
 # The Lupine Research Program — Unified State
 
+> **Historical snapshot.** The [IMMI correction](../paper/README.md) supersedes
+> the universality claim. The [hypothesis and replication ledger](conjectures/ledger.md)
+> records the subsequent failed tests and the questions that remain open.
+
 *Single-page map of the error-geometry research program. Updated 2026-06-16.
 Paper status source of truth: `library-site/src/brand.json` → `publication.status`
 ("in preparation" — never describe any paper as submitted/accepted/published

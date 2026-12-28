@@ -1,4 +1,9 @@
 # IMMI Submission Checklist
+
+> **Historical checklist.** The [correction to the IMMI draft](README.md)
+> supersedes the universality claim. The entries below record earlier work
+> and give no current submission instruction.
+
 ## Final Steps to Submit "The Causal Geometry of Prediction Errors in Interatomic Potentials"
 
 **Last Updated:** 2026-06-06  
