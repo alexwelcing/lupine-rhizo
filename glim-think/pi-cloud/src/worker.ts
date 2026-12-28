@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { completion, deny, identity, json, PRIMARY, readBounded, reserve, type Settings } from "./common";
-import { benchmark } from "./benchmark";
+import { matchEvidence } from "./benchmark";
 import { followUp, prompt, proposal, uuid, type Critique, type Decision, type FollowUp, type Proposal } from "./decision";
 import { turn } from "./harness";
 import { consolePage } from "./page";
@@ -20,7 +20,7 @@ declare global {
   }
 }
 
-type Entry = { id: string, text: string, answer?: string, benchmark?: true, review?: { note: string, savedAt: number } };
+type Entry = { id: string, text: string, answer?: string, benchmark?: true, material?: string, review?: { note: string, savedAt: number } };
 
 export class PiChat extends DurableObject<Settings> {
   private busy = false;
@@ -62,13 +62,13 @@ export class PiChat extends DurableObject<Settings> {
     for (let thread = end; thread >= start; thread--) {
       const decision = this.decision(thread);
       if (decision) {
-        items.push({ thread, savedAt: decision.savedAt, preview: Array.from(decision.hypothesis).slice(0, 100).join("") });
+        items.push({ thread, material: decision.material, savedAt: decision.savedAt, preview: Array.from(decision.hypothesis).slice(0, 100).join("") });
         continue;
       }
       const first = this.ctx.storage.kv.get<Entry>("turn:" + thread + ":00");
       if (first?.benchmark && first.answer && first.review) {
         const { savedAt, note } = first.review;
-        items.push({ thread, savedAt, preview: Array.from(note).slice(0, 100).join("") });
+        items.push({ thread, material: first.material, savedAt, preview: Array.from(note).slice(0, 100).join("") });
       }
     }
     return json({ start, end, items });
@@ -146,14 +146,16 @@ export class PiChat extends DurableObject<Settings> {
     const prior = state.entries.find(entry => entry.id === id);
     if (prior) return prior.text === text && !!prior.benchmark === isBenchmark && prior.answer ? json(state) : deny(409);
     if (state.entries.length >= 24 || state.entries.some(entry => !entry.answer)) return deny(409);
-    if (isBenchmark && (state.entries.length || text !== benchmark)) return deny(409);
+    const selected = isBenchmark ? matchEvidence(text) : undefined;
+    if (isBenchmark && (state.entries.length || !selected)) return deny(409);
     const key = "turn:" + thread + ":" + String(state.entries.length).padStart(2, "0");
     if (!reserve(storage)) return deny(429);
     this.busy = true;
     try {
-      storage.kv.put(key, { id, text });
+      const entry: Entry = selected ? { id, text, benchmark: true, material: selected.material } : { id, text };
+      storage.kv.put(key, entry);
       const answer = await turn(storage, PRIMARY, id, text, body => completion(this.env, "pi", body), "pi_" + thread + "_");
-      storage.kv.put(key, isBenchmark ? { id, text, answer, benchmark: true } : { id, text, answer });
+      storage.kv.put(key, { ...entry, answer });
     } catch { return deny(502); }
     finally { this.busy = false; }
     return json(this.history());

@@ -16,11 +16,40 @@ The normal chat, critiques, evidence services and agent grants stay separate.
 
 ## Review a public benchmark
 
-In an empty chat at `/rhizo`, expand **Compare nickel elastic constants**.
-Inspect the [Foiles rows](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L157-L159)
-and [Mishin rows](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L177-L179).
-The brief averages the three absolute prediction errors per potential
-before rounding. This comparison only covers the tabulated Ni constants.
+In an empty chat at `/rhizo`, expand **Compare elastic constants** and choose
+a material before drafting. Both options use C11, C12 and C44 in GPa from
+the same pinned revision of `nist_benchmark.csv`.
+
+| Material | Foiles-1986 | Mishin |
+| --- | --- | --- |
+| Nickel (default) | [Rows 157–159](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L157-L159) | [1999, rows 177–179](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L177-L179) |
+| Copper | [Rows 57–59](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L57-L59) | [2001, rows 77–79](https://github.com/alexwelcing/lupine-rhizo/blob/0add92a7833e70d7b08d7fbbbdfc97d6758a1453/nist_benchmark.csv#L77-L79) |
+
+Each brief averages absolute prediction errors before rounding. This only
+compares the tabulated rows within one material. The server matches the
+entire public brief before saving or sending a benchmark. Reopening uses
+the saved snapshot. Older entries without a material label remain nickel.
+
+### Check whether the ranking holds
+
+For copper, Mishin-2001 has the lower mean absolute error on the three
+constants (1.158 versus 1.645 GPa). Remove C12 from both series and
+Foiles-1986 has the lower mean (1.091 versus 1.136 GPa). The table shows
+every paired omission. For nickel the lower mean stays with Mishin-1999.
+These are sensitivity checks on a [historical export](../../docs/ribbon-sprint/00-preregistration.md).
+They give no estimate of current ledger coverage, sampling uncertainty or
+performance on a new specimen. Keep each material and reference set separate
+from other tests, including DFT and generated support data.
+
+Use **Download public comparison (JSON)** to save just the tabulated
+evidence and derived scores. To reproduce its exact bytes offline, run
+`node tools/elastic-comparison.mjs Cu > copper.json` here with Node 26.
+Use `Ni` for nickel. The command checks the pinned CSV hash and each line
+including implementation ID, pair style and DOI. Shallow checkouts or
+archives missing the Git object must have the exact CSV bytes. Decimal
+inputs are preserved as strings. The scores use unrounded binary64 errors.
+SHA-256 of the compact UTF-8 file is the [agent notebook citation](../docs/agent-notebook.md#check-an-elastic-ranking).
+No chat, team data, hypotheses or observations are included.
 
 ### Save a decision first
 
@@ -140,6 +169,32 @@ image and exercises owner sign-in and recovery. It then uses a separate
 test image that admits one diagnostic plugin, sends a fixed prompt and
 continues the same conversation after restoring the checkpoint. The image
 build excludes the plugin. The build script performs a Wrangler dry run.
+
+### Acceptance without inference
+
+Run `node --test --test-name-pattern="zero inference" test/worker.test.mjs`
+from this directory with the dependencies above. The browser uses a local
+synthetic Access issuer and isolated SQLite. It runs once without an AI
+binding and again with a counting mock. Both runs block unexpected HTTP
+requests and require exactly one proposal and one append. The mock must
+receive zero calls.
+
+For a future real sign-in check, use an authorized, isolated test pilot with
+an empty disposable notebook and inactive Roam. Stop if the test identity
+or separation from production is uncertain. Signing in and opening the page
+alone cannot establish persistence. Saving leaves durable records.
+
+1. After normal sign-in, allow only the console GET and same-origin status,
+   propose, append and notes POSTs. Block all other pilot requests before
+   interaction. Do not capture cookies, assertions, request bodies or traces.
+2. Choose copper. Enter a clearly synthetic hypothesis and rejection rule,
+   then **Save without Pi**. Verify there is no observed result yet.
+3. Append a synthetic observed result with a synthetic run reference.
+   Reload and reopen from **Saved research notes**. Check the original
+   hypothesis, source links and separate human observation.
+4. Require zero inference attempts and no Roam starts. Record only the
+   revision, time, path counts and pass/fail. Stop on any unexpected request.
+   Skip this check if only the production notebook is available.
 
 ## Activation boundary
 

@@ -132,11 +132,12 @@ export async function prepareTask(storage: DurableObjectStorage, access: Access,
       if (!evidence) return conflict("invalid_notice");
       const root = latest.rows[0];
       if (!task) {
+        const version = root.sensitivity?.finishVersion ?? root.version;
         const finish = root.state === "reviewed" ?
-          storage.kv.get<{ action: string; actor: string }>(reviewEvent(root.work, root.version)) : null;
+          storage.kv.get<{ action: string; actor: string }>(reviewEvent(root.work, version)) : null;
         if (root.state === "reviewed" && (finish?.action !== "finish" || !finish.actor)) return conflict("missing_finish");
         task = { work, version: 0, notice: item, evidence,
-          original: finish ? { actor: finish.actor, version: root.version, outcome: root.outcome } : null };
+          original: finish ? { actor: finish.actor, version, outcome: root.outcome } : null };
       } else if ((root.state === "reviewed") !== !!task.original || evidence.archiveSha256 !== task.evidence.archiveSha256)
         return conflict("evidence_changed");
     }
