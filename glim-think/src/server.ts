@@ -35,6 +35,7 @@ import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
 import { Orchestrator as OrchestratorDO } from "./agents/orchestrator";
 import { evaluationConfig } from "./telemetry/evaluation";
+import { checkAgentTraces } from "./telemetry/agentTraces";
 import { readEvaluationWindow } from "./telemetry/evaluationWindow";
 import { Manifold as ManifoldDO } from "./agents/manifold";
 import { analyzeRunCausal } from "./research/runCausal";
@@ -219,8 +220,13 @@ const baseHandler = {
       if (isGatedRoute(url.pathname, request.method)) {
         const allowed = [env.ADMIN_EMAIL ?? ""].filter(Boolean);
         const denial = await checkAccess(request, env, allowed);
-        if (denial) return denial;
+        if (denial) {
+          if (url.pathname === "/ops/agent-trace-check") denial.headers.set("Cache-Control", "no-store");
+          return denial;
+        }
       }
+      // Reject input before generic body parsing. Only the internal service may emit a probe.
+      if (url.pathname === "/ops/agent-trace-check") return checkAgentTraces(request, env);
 
       // Recover one deterministic result without replaying paid jobs or
       // destructive fleet maintenance. Never dispatch a caller-supplied payload.

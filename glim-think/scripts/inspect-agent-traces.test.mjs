@@ -9,6 +9,7 @@ const env = {
 };
 const now = 100_000_000;
 const name = "fixture-agents-traces";
+const approved = { dataset: "agent-traces-catalog-match", accountDefaultOff: true, onlyThisWorker: true, cloudflareOnly: true, sampleRate: 0.1 };
 const local = [{ type: "cloudflare" }];
 const exported = [{ type: "destination", name: "private-destination" }];
 const row = {
@@ -20,10 +21,12 @@ const row = {
 function fixture() {
   const dataset = { name, description: "Agent traces", destination_dataset: "opentelemetry-traces" };
   const datasets = [dataset, { ...dataset, name: "workers-traces", description: "Worker traces" }];
-  const config = { dataset: name, enabled: true, send_to: local };
+  const config = { dataset: name, enabled: false, send_to: [], overrides: [
+    { match: { resources: [worker] }, enabled: true, head_sampling_rate: 0.1, send_to: local },
+  ] };
   const effective = {
     dataset: name, resource: worker, enabled: { value: true },
-    head_sampling_rate: { value: 0.25 }, send_to: { value: local },
+    head_sampling_rate: { value: 0.1 }, send_to: { value: local },
   };
   const rows = [row, row];
   const calls = [];
@@ -51,7 +54,7 @@ test("uses only scoped GETs and returns aggregate counts for a bounded Worker tr
   const { run, calls } = fixture();
   const result = await run();
   assert.deepEqual(result, {
-    status: "ready", datasetReady: true, hasData: true, hasMore: true,
+    status: "ready", datasetReady: true, ...approved, hasData: true, hasMore: true,
     traces: 2, llmCalls: 6, toolCalls: 4, errors: 2,
   });
   assert.equal(exitCode(result), 0);
@@ -73,12 +76,12 @@ test("separates an empty page from an absent or disabled dataset", async () => {
   const empty = fixture();
   empty.rows.length = 0;
   assert.deepEqual(await empty.run(), {
-    status: "ready", datasetReady: true, hasData: false, hasMore: false,
+    status: "ready", datasetReady: true, ...approved, hasData: false, hasMore: false,
     traces: 0, llmCalls: 0, toolCalls: 0, errors: 0,
   });
   for (const [status, edit] of [
     ["absent", f => f.datasets.shift()],
-    ["disabled", f => { f.config.enabled = false; f.config.send_to = []; }],
+    ["disabled", f => { f.config.overrides = []; }],
     ["disabled", f => { f.effective.enabled.value = false; }],
     ["disabled", f => { f.effective.head_sampling_rate.value = 0; }],
     ["export", f => { f.config.send_to = [...local, ...exported]; }],
@@ -149,4 +152,31 @@ test("deploy preserves an existing OTLP binding and rejects name collisions", ()
   assert.equal(wantsBinding("disable", bound), false);
   assert.throws(() => wantsBinding("enable", [{ name: "AGENT_TRACES", type: "secret_text" }]));
   assert.throws(() => wantsBinding("invalid", []));
+});
+
+test("requires account off, the named Worker alone and an effective ten percent sample", async () => {
+  for (const edit of [
+    f => { f.config.enabled = true; f.config.send_to = local; },
+    f => { f.config.overrides[0].match.resources = ["another"]; },
+    f => { f.config.overrides[0].match.resources.push("another"); },
+    f => { f.config.overrides.push({ match: { resources: ["another"] }, enabled: true }); },
+    f => { f.effective.head_sampling_rate.value = 1; },
+  ]) {
+    const f = fixture();
+    edit(f);
+    const result = await f.run();
+    assert.equal(result.datasetReady, false);
+    assert.equal(result.status, "scope_mismatch");
+    assert.equal(exitCode(result), 2);
+    assert.equal(f.calls.length, 3);
+  }
+});
+
+test("synthetic runs cannot count as production data", async () => {
+  const f = fixture();
+  f.rows.splice(0, 2, { ...row, agents: ["rhizo-trace-check"] });
+  const result = await f.run();
+  assert.equal(result.hasData, false);
+  assert.equal(result.traces, 0);
+  assert.equal(result.llmCalls, 0);
 });

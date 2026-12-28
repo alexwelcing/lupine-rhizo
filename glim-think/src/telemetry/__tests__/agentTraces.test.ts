@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
-import { agentPayload } from "../agentTraces";
+import { agentPayload, checkAgentTraces } from "../agentTraces";
 import { evaluationConfig } from "../evaluation";
 import { MANAGED_PRIMARY } from "../../../evals/evidence";
 import type { Env } from "../../types";
@@ -69,6 +69,65 @@ describe("Cloudflare Agent Tracing", () => {
       expect(warn.mock.calls).toEqual([["Agent trace submission failed"]]);
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe("synthetic trace receipt", () => {
+  const revision = "a".repeat(40);
+  const request = () => new Request("https://worker.example/ops/agent-trace-check", {
+    method: "POST", headers: { "X-Internal-Token": "private" },
+  });
+  const service = { COMMIT_SHA: revision, INTERNAL_TASK_TOKEN: "private" };
+
+  it("submits one metadata-only batch and returns only fresh IDs and the deployed revision", async () => {
+    const ingest = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
+    const env = { ...service, AGENT_TRACES: { ingest } };
+    const response = await checkAgentTraces(request(), env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const receipt = await response.json<{ traceIds: string[]; conversationId: string }>();
+    expect(receipt).toEqual({ ok: true, revision, conversationId: expect.stringMatching(/^[a-f0-9]{32}$/),
+      traceIds: expect.any(Array) });
+    expect(receipt.traceIds).toHaveLength(32);
+    expect(new Set([...receipt.traceIds, receipt.conversationId]).size).toBe(33);
+    expect(ingest).toHaveBeenCalledOnce();
+    const expected = receipt.traceIds.map(traceId => {
+      expect(traceId).toMatch(/^(?!0+$)[a-f0-9]{32}$/);
+      return {
+        traceId, spanId: expect.stringMatching(/^(?!0+$)[a-f0-9]{16}$/),
+        name: "invoke_agent rhizo-trace-check", kind: 1, status: { code: 1 },
+        startTimeUnixNano: expect.stringMatching(/^\d+$/), endTimeUnixNano: expect.stringMatching(/^\d+$/),
+        attributes: [
+          { key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } },
+          { key: "gen_ai.agent.name", value: { stringValue: "rhizo-trace-check" } },
+          { key: "gen_ai.agent.id", value: { stringValue: "rhizo-trace-check" } },
+          { key: "gen_ai.conversation.id", value: { stringValue: receipt.conversationId } },
+        ],
+      };
+    });
+    expect(ingest.mock.calls[0]).toEqual([{
+      resourceSpans: [{ resource: { attributes: [] }, scopeSpans: [{ scope: { name: "rhizo" }, spans: expected }] }],
+    }]);
+  });
+
+  it("fails closed on development, missing configuration or private capture and never retries a rejection", async () => {
+    const ingest = vi.fn().mockResolvedValueOnce(new Response("private", { status: 403 }))
+      .mockRejectedValueOnce(new Error("private"));
+    const env = { ...service, AGENT_TRACES: { ingest } };
+    for (const override of [{ DEV_MODE: "true" }, { INTERNAL_TASK_TOKEN: "" }, { INTERNAL_TASK_TOKEN: "other" }]) {
+      expect((await checkAgentTraces(request(), { ...env, ...override })).status).toBe(403);
+    }
+    for (const override of [{ RHIZO_EVAL_CAPTURE: "1" }, { COMMIT_SHA: "" }, { AGENT_TRACES: undefined }]) {
+      expect((await checkAgentTraces(request(), { ...env, ...override })).status).toBe(503);
+    }
+    expect(ingest).not.toHaveBeenCalled();
+    for (let i = 1; i <= 2; i++) {
+      const response = await checkAgentTraces(request(), env);
+      expect(response.status).toBe(502);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(await response.json()).toEqual({ ok: false, error: "Trace submission failed" });
+      expect(ingest).toHaveBeenCalledTimes(i);
     }
   });
 });

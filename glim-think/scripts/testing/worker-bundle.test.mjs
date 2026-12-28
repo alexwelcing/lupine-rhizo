@@ -329,3 +329,22 @@ test("service checks OpenAI independently from Pi without relaying prompts or re
   const ready = await worker.dispatchFetch(base + "/admin/model-console-health", { headers });
   assert.equal((await ready.json()).mode, "pi");
 });
+
+test("trace check requires a bodyless, origin-free service POST and fails closed without OTLP", async t => {
+  const { worker, calls } = await boot(t, "openai");
+  const endpoint = base + "/ops/agent-trace-check";
+  const headers = { "X-Internal-Token": token };
+  const post = { method: "POST", headers };
+  for (const [path, options, status] of [
+    [endpoint, { method: "POST" }, 403], [endpoint, { headers }, 405],
+    [endpoint, { ...post, headers: { ...headers, Origin: base } }, 403],
+    [endpoint + "?agent=synthetic", post, 400], [endpoint, { ...post, body: "{}" }, 400],
+    [endpoint, post, 503],
+  ]) {
+    const response = await worker.dispatchFetch(path, options);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.doesNotMatch(await response.text(), /conversationId|traceIds/);
+  }
+  assert.deepEqual(calls, []);
+});
