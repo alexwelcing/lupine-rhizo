@@ -6,6 +6,7 @@
  * fail the overall request — failures are reported per-source via `errors`.
  */
 
+import { sourceFailure } from "./response";
 import { searchArxiv } from "./arxiv";
 import { searchSemanticScholar } from "./semantic_scholar";
 import { searchOpenAlex } from "./openalex";
@@ -110,8 +111,8 @@ async function fetchOne(
 ): Promise<{ papers: LiteraturePaper[]; cached: boolean }> {
   if (!forceRefresh) {
     const cached = await getCachedSearch(env, source, query);
-    if (cached && cached.length > 0) {
-      return { papers: cached, cached: true };
+    if (cached) {
+      return { papers: cached.slice(0, max), cached: true };
     }
   }
   const fetched = await FETCHERS[source](env, query, { max });
@@ -132,9 +133,7 @@ export async function searchLiterature(
   options: SearchLiteratureOptions = {},
 ): Promise<LiteratureSearchResult> {
   const trimmed = query.trim();
-  const sources = (options.sources && options.sources.length > 0
-    ? options.sources
-    : ALL_SOURCES.slice()) as LiteratureSource[];
+  const sources = [...new Set(options.sources?.length ? options.sources : ALL_SOURCES)];
   const max = Math.min(Math.max(options.max ?? 10, 1), 100);
   const forceRefresh = Boolean(options.forceRefresh);
 
@@ -158,12 +157,15 @@ export async function searchLiterature(
       result.results[source] = outcome.value.papers;
       result.cached[source] = outcome.value.cached;
     } else {
-      console.error(`[literature] ${source} fetch failed:`, outcome.reason);
+      const { reason, retryMs } = sourceFailure(outcome.reason);
+      console.warn(`[literature] ${source} fetch failed: ${reason}`);
+      if (retryMs !== null) {
+        result.retryAfterSeconds ??= {};
+        result.retryAfterSeconds[source] = Math.max(1, Math.ceil(retryMs / 1000));
+      }
       result.results[source] = [];
       result.cached[source] = false;
-      result.errors[source] = outcome.reason instanceof Error
-        ? outcome.reason.message
-        : String(outcome.reason);
+      result.errors[source] = reason;
     }
   });
 

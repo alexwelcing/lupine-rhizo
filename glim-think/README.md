@@ -269,6 +269,21 @@ so these checks need no credentials or paid calls.
   comparable production scorecards within 24 hours. Exit codes are 0 for
   pass, 1 for regression and 2 for inconclusive.
 
+### Literature availability
+
+Scheduled searches use complete terms from the hypothesis title. Manual
+queries keep their syntax. A valid reply from any requested source can
+complete the job, including an empty result. Empty searches are cached
+for 15 minutes. Failed replies never populate that cache.
+
+`POST /literature/search` reports errors by source and includes
+`retryAfterSeconds` for temporary failures. On a total outage the queue
+records eligible retry times in the pending job, skips permanent failures
+and waits for the earliest available source. The final delivery waits
+for every remaining cooldown, up to the 12-hour queue delay limit.
+`GET /ops/rate-limits` shows the latest known per-source clocks.
+Cloudflare KV propagation can lag across locations.
+
 ### Recovering research jobs
 
 **Deploy Glim Think Worker** defaults to `deploy`. Its other operations

@@ -135,6 +135,7 @@ export interface LiteraturePaper {
 }
 
 export interface LiteratureSearchResult {
+  retryAfterSeconds?: Partial<Record<LiteratureSource, number>>;
   results: Partial<Record<LiteratureSource, LiteraturePaper[]>>;
   cached: Partial<Record<LiteratureSource, boolean>>;
   errors: Partial<Record<LiteratureSource, string>>;

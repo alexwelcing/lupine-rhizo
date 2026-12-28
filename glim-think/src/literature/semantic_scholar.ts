@@ -6,12 +6,11 @@
  */
 
 import type { Env, LiteraturePaper } from "../types";
-import { createRateLimiter } from "./rate_limit";
-import { claimSlot, parseRetryAfter, record429, recordSuccess } from "./rate_limit_kv";
+import { claimSlot } from "./rate_limit_kv";
+import { checkResponse } from "./response";
 
 const ENDPOINT = "https://api.semanticscholar.org/graph/v1/paper/search";
 const FIELDS = "title,abstract,authors,year,venue,externalIds";
-const localBackstop = createRateLimiter(1000);
 // Semantic Scholar public tier: ~1 req/s. Use 1.5s as global floor.
 const S2_MIN_INTERVAL_MS = 1_500;
 
@@ -85,7 +84,6 @@ export async function searchSemanticScholar(
   if (!safeQuery) return [];
 
   await claimSlot(env, "semantic_scholar", S2_MIN_INTERVAL_MS);
-  await localBackstop();
 
   const url =
     `${ENDPOINT}?query=${encodeURIComponent(safeQuery)}` +
@@ -95,24 +93,17 @@ export async function searchSemanticScholar(
   const res = await fetch(url, {
     headers: {
       Accept: "application/json",
-      "User-Agent": "glim-think/1.0 (mailto:research@glim)",
+      "User-Agent": "glim-think/1.0",
     },
-    signal: options.signal,
+    signal: options.signal ?? AbortSignal.timeout(18_000),
   });
 
-  if (res.status === 429) {
-    const retryMs = parseRetryAfter(res.headers.get("retry-after"));
-    await record429(env, "semantic_scholar", retryMs);
-    throw new Error(`Semantic Scholar HTTP 429: Too Many Requests${retryMs ? ` (retry-after ${Math.round(retryMs/1000)}s)` : ""}`);
-  }
-  if (!res.ok) {
-    throw new Error(`Semantic Scholar HTTP ${res.status}: ${res.statusText}`);
-  }
-  await recordSuccess(env, "semantic_scholar");
+  await checkResponse(env, "semantic_scholar", res);
 
   const data = (await res.json()) as S2SearchResponse;
   const fetchedAt = new Date().toISOString();
-  const items = Array.isArray(data.data) ? data.data : [];
+  if (!Array.isArray(data?.data)) throw new Error("Invalid paper list");
+  const items = data.data;
   const out: LiteraturePaper[] = [];
   for (const p of items) {
     const np = normalizePaper(p, fetchedAt);
