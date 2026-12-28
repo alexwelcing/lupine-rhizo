@@ -13,6 +13,7 @@ const state = z.enum(["proposed", "available", "blocked", "claimed", "reviewed"]
 const row = z.object({
   work: digest, version: z.int().positive(), kind: z.enum(["elastic", "activity"]), state,
   evidence: z.string(), dependsOn: digest.optional(), revisits: reference.optional(),
+  dispute: z.object({ finishVersion: z.int().positive(), count: z.int().positive() }).optional(),
   source: z.record(z.string(), z.unknown()),
 });
 const snapshot = z.object({ kind: z.literal("activity"), archiveSha256: digest,

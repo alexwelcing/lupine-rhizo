@@ -98,6 +98,8 @@ const interrupt = `
     const failure = new Error("synthetic failure");
     db.transactionSync = callback => transact(() => {
       const response = callback();
+      if (response.ok && [...db.kv.list({prefix:"disagreement:"})].length === 1 &&
+          [...db.kv.list({prefix:"event:"})].some(([, e]) => e.action === "disagree")) throw failure;
       if (response.ok && [...db.kv.list({prefix:"receipt:"})].length === 3 &&
           [...db.kv.list({prefix:"review:"})][0]?.[1].state === "reviewed" &&
           [...db.kv.list({prefix:"event:"})].at(-1)?.[1].action === "finish") throw failure;
@@ -119,7 +121,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     return new Response(null, { status: 403 });
   } };
   const fixture = () => randomBytes(32).toString("hex");
-  const replacement = fixture(), visitor = fixture();
+  const replacement = fixture(), visitor = fixture(), referee = fixture();
   let scout = fixture(), critic = fixture(), evidence = fixture();
   const pilotWorkers = liveScenario ? await Promise.all(callers.map(async c => ({
     ...base, name: c.name, script: await bundleCaller(c.agent),
@@ -148,12 +150,13 @@ async function boot(t, liveScenario = false, omitSelector = false) {
       pi + (fault ? interrupt : "");
     const active = rotate ? replacement : scout;
     const agents = [{ agent: "critic", sha256: sha(critic) }];
-    if (!liveScenario) agents.push({ agent: "visitor", sha256: sha(visitor) });
+    if (!liveScenario) agents.push({ agent: "visitor", sha256: sha(visitor) }, { agent: "referee", sha256: sha(referee) });
     if (!revoke) agents.push({ agent: "scout", sha256: sha(duplicate ? critic : active) });
     return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
       ...pilotWorkers,
       ...(liveScenario ? [{ ...caller("scout", scout, board), name: "audit" }] : []),
       caller("scout", active), caller("critic", critic), caller("unknown", critic), caller("visitor", visitor, "other"),
+      ...(!liveScenario ? [caller("referee", referee)] : []),
       { ...caller("scout", critic), name: "copy" }, { ...caller("scout", scout), name: "former" },
       ...["ledger-copy","ledger-authorized"].map(name => ({ ...base, name,
         bindings: { GRANT: name === "ledger-copy" ? critic : evidence }, script: `export default { fetch(request, env) {
@@ -199,7 +202,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
       body: JSON.stringify(cmd),
     });
     const body = await response.text();
-    for (const value of [scout, critic, replacement, evidence, visitor])
+    for (const value of [scout, critic, replacement, evidence, visitor, referee])
       assert.ok(!body.includes(value) && !body.includes(sha(value)), "response contained authorization material");
     assert.ok([expected].flat().includes(response.status), response.status + " " + agent + " " + cmd.action + " " + body.slice(0,160));
     assert.match(response.headers.get("cache-control") ?? "", /no-store/, JSON.stringify(Object.keys(extra)) + " " + body.slice(0,80));
@@ -785,6 +788,82 @@ test("an archived panel correction produces independent work and a resumable evi
     proposal: follow.work, actions: [...resume.events, ...tail.events].map(e => [e.actor,e.action]), below }));
 });
 
+function correctionPair() {
+  const first = libraryFixture();
+  return [first, { ...first, id: "fixture-162-recount", supersedes: first.id,
+    summary: "The arithmetic projects an evaluation count. Time was not measured.",
+    reviewedAt: "2026-01-03T00:00:00.000Z", correctionReason: "Synthetic scope clarification.",
+    sources: first.sources.slice(0, 2) }];
+}
+
+test("independent disagreement targets a frozen finish and fences direct dependents after restart", async t => {
+  const { post, restart, seedActivity, trail } = await boot(t);
+  const [first, latest] = correctionPair();
+  for (const row of [first, latest]) await seedActivity(row);
+  const query = { kind: "activity", id: first.id };
+  const { work: prior } = (await post("scout", { action: "discover", query })).items[0];
+  const question = { kind: "activity", hypothesis: "A count ratio may predict time.",
+    falsifier: "Unequal evaluation durations would break that conversion.", cites: [0] };
+  await post("scout", write("propose", prior, undefined, { query, plan: question }));
+  const { head: { work, source: { archiveSha256 } } } = await post("critic", { action: "updates", work: prior });
+  await post("critic", write("revisit", work, undefined, { revisits: { work: prior, version: 1 }, plan: question }));
+  const claim = write("claim", work, 1);
+  await post("scout", claim);
+  const finish = write("finish", work, 2, { claimId: claim.requestId,
+    review: { finding: "A constant cost per evaluation might be plausible.", cites: [1] } });
+  await post("scout", finish);
+  const read = () => post("critic", { action: "read", work });
+  const before = await read();
+  const { work: dependent } = (await post("critic", { action: "discover", query: source })).items[0];
+  await post("critic", write("propose", dependent, undefined, { dependsOn: work, plan, query: source }));
+  const dependentClaim = write("claim", dependent, 1);
+  await post("critic", dependentClaim);
+
+  const challenge = write("disagree", work, 3, { archiveSha256, finishVersion: 3, cites: [0, 1],
+    finding: "Evaluation counts do not bound time per evaluation. Timing remains unresolved." });
+  for (const agent of ["copy", "visitor", "unknown"]) await post(agent, challenge, 403);
+  await post("scout", challenge, 409);
+  await post("critic", { ...challenge, finishVersion: 2 }, 409);
+  await post("critic", { ...challenge, archiveSha256: "0".repeat(64) }, 409);
+  await post("critic", { ...challenge, cites: [2] }, 400);
+  await post("critic", { ...challenge, actor: "agent:referee" }, 400);
+  await post("critic", { ...challenge, finding: "https://fixture.invalid/private" }, 400);
+  await restart({ fault: true });
+  assert.deepEqual(await post("critic", challenge, 503), { interrupted: true });
+  await restart();
+  assert.deepEqual(await read(), before);
+  const lost = () => post("critic", challenge, 503, { "X-Fixture-Lost": "1" });
+  assert.deepEqual(await Promise.all([lost(), lost()]), [{ lost: true }, { lost: true }]);
+  await restart({ offline: true });
+  assert.deepEqual(await post("critic", challenge), { work, version: 4, duplicate: true });
+  assert.deepEqual(await post("scout", finish), { work, version: 3, duplicate: true });
+  await post("critic", { ...challenge, finding: "Replace prior response." }, 409);
+  const disputed = await read();
+  assert.deepEqual(disputed.outcome, before.outcome);
+  assert.deepEqual(disputed.events.slice(0, 3), before.events);
+  assert.deepEqual(disputed.dispute, { finishVersion: 3, count: 1 });
+  assert.equal(disputed.events[3].actor, "agent:critic");
+  assert.equal(disputed.events[3].outcome, undefined);
+  assert.equal(disputed.events[3].finding, challenge.finding);
+  await post("critic", write("finish", dependent, 2, { claimId: dependentClaim.requestId }), 409);
+  await post("critic", write("block", dependent, 2, { claimId: dependentClaim.requestId, text: "Check timing." }));
+  await post("scout", write("claim", dependent, 3), 409);
+  await restart({ rotate: true });
+  const second = { ...challenge, version: 4, requestId: randomUUID() };
+  await post("scout", second, 409);
+  await post("critic", second, 409);
+  await post("referee", challenge, 409);
+  await post("referee", { ...second, finishVersion: 4 }, 409);
+  await post("referee", { ...second, finding: "There are no per-case timings.", cites: [0] });
+  const links = await trail("scout", { work: dependent });
+  assert.deepEqual(links.items[1].dispute, { finishVersion: 3, count: 2 });
+  assert.doesNotMatch(JSON.stringify(links), /timing|agent:|finding|cites/);
+  const change = await post("scout", { action: "updates", work: prior });
+  assert.deepEqual(change.review.dispute, links.items[1].dispute);
+  assert.equal((await read()).events.length, 5);
+  assert.equal((await post("scout", { action: "read", work: prior })).version, 1);
+});
+
 test("a pinned evidence grant cannot enumerate, widen scope or mistake an unapproved correction for current", async t => {
   const { post, restart, seedActivity, inbox } = await boot(t);
   const [original, corrected] = await panelRecords();
@@ -813,6 +892,8 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   assert.deepEqual(change.head.source.activity, corrected);
   const follow = write("revisit", change.head.work, undefined, { revisits:prior, plan });
   await post("critic", follow);
+  const claim = write("claim", follow.work, 1);
+  await post("scout", claim);
   await seedActivity({ ...corrected, id:"fixture-later", supersedes:corrected.id,
     reviewedAt:"2026-10-07T02:00:00.000Z", correctionReason:"Synthetic scope test only.",
     summary:"Synthetic unapproved version. Never return this body." });
@@ -820,11 +901,17 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   await post("ledger-authorized", { kind:"activity", id:"fixture-later" }, 403);
   assert.equal(await post("ledger-authorized", { kind:"head", id:original.id, archiveSha256:versions[0].sha256 }, 503), null);
   await post("critic", { action:"updates", work }, 503);
+  const finish = write("finish", follow.work, 2, { claimId: claim.requestId, review: { finding: "Superseded.", cites: [0] } });
+  await post("scout", finish, 503);
   const batch = await inbox("scout");
   assert.equal(batch.notices.length, 2);
   assert.ok(batch.notices.every(row => row.reason === "unavailable"));
   assert.deepEqual(await post("critic", follow), { work:follow.work, version:1, duplicate:true });
   assert.deepEqual((await post("critic", { action:"read", work })).source.activity, original);
+  await restart();
+  assert.equal((await post("scout", finish, 409)).error, "source_changed");
+  await post("scout", write("handoff", follow.work, 2, { claimId: claim.requestId, text: "A newer correction exists." }));
+  assert.equal((await post("critic", write("claim", follow.work, 3), 409)).error, "source_changed");
 });
 
 test("static grants only, no browser or token fallback, bounded private input", async t => {
