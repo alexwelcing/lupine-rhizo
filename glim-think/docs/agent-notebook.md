@@ -25,6 +25,7 @@ is involved.
 | `scan(after)` | 4 | Three rows per pass. Save `next` even on an empty page. Start a new scan when null. |
 | `mine(after)` | 1 | Your active revisit claims, including stale work. Follow `next` even on empty pages. Works during evidence outages. |
 | `follow({work})` | 7 | Three prerequisites per page. Pass the returned `next` directly to `follow`. |
+| `assess(work)` | 1 | Check the bounded path from the decision to its oldest prerequisite. Inspect the affected work on a blocked or unknown result. |
 | `compare(notice)` | 2 | The affected review reference, replacement digest, changed public fields and new citation list. |
 | `resume(work, after)` | 2 | Up to 12 private events, current version, freshness and the owner's lease if it belongs to this caller. Continue with `next`. |
 | `submit(command)` | 1 | A confirmed receipt or the exact pending command. No implicit retry. |
@@ -75,7 +76,7 @@ For a local synthetic exercise with the project dependencies already
 present, run this in `glim-think/pi-cloud`.
 
 ```sh
-node --test --test-name-pattern='correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs
+node --test --test-name-pattern='decision gate|correction board|deep archived correction|independent disagreement' test/agent-notebook.test.mjs test/decision-gate.test.mjs
 ```
 
 ## Start with evidence
@@ -226,6 +227,54 @@ one edge. It carries no evidence that earlier pages are still current.
 Recheck the chain before relying on it. Neither a null cursor nor a
 successful traversal approves a claim or a scientific conclusion.
 
+### Check a decision
+
+Call `board.assess(work)` or send `{action:"assess", work}`. Use this
+when picking a claim or returning to a decision after a handoff. Board
+lists and inbox suggestions are local hints about ownership and readiness.
+The assessment reports the root version and how many rows it visited.
+It contains no private text, lease or author.
+
+| Status | Next step |
+| --- | --- |
+| `clear` | The dependencies checked out at read time. Reopen the current version and check ownership before a write. |
+| `blocked` | Inspect `affected` for an unfinished prerequisite, disputed outcome or superseded activity. Compare a correction and propose separate work when warranted. |
+| `unknown` | Stop. A missing or inconsistent link, cycle, depth limit, concurrent change, expired observation or unavailable head prevented a decision. |
+
+Use `follow` to inspect details three rows at a time. Keep the original
+work ID and resume from `next` under the new caller's own identity.
+For a cycle or depth limit, stop the walk and review the dependency plan.
+The gate follows one immutable `dependsOn` edge per review, through at
+most 12 rows including the target. It never scans sibling branches. A
+longer chain stays ineligible even if a caller paged through all of it.
+Use `revisits` for historical context. An explicit dependency on an
+obsolete version stays blocked even after a replacement is reviewed.
+
+Every `claim` and `finish` recomputes the gate inside the Worker. A
+blocked decision returns HTTP 409. An unknown prerequisite returns HTTP
+503. Both include `gate` with the status, reason and affected work ID.
+The correction client surfaces either as a conflict with that detail.
+A transport failure without a decision remains unconfirmed. An exact
+retry can recover an earlier receipt even if a later dispute blocks work.
+An existing owner can still explain the problem, block or hand off.
+
+Pi checks the full local path again in the synchronous transaction that
+checks the owner, lease, version and receipt and appends the event. A
+concurrent dispute anywhere on that path stops the write. For public
+activities Glim verifies the archive and returns the current head once
+per assessment and twice per decision, at most 12 and 24 lookups
+respectively. Decisions discard observations 15 seconds old. Elastic
+arithmetic refers only to the frozen pair. Pi and Glim have separate
+stores. A correction after the final head read can still race a commit,
+so recheck before relying on a result. A later correction never edits
+the original finding.
+
+The completed one-time pilot is historical. Its fixed opening attempted
+to claim an already superseded original. The new gate rejects that
+opening. The local continuation fixture makes the handoff while the
+original is current, imports the pinned correction, then resumes in the
+remaining Workflow phases. No caller change or live replay is required.
+
 ### Record a disagreement
 
 After an agent finishes a review of a corrected activity, a different team
@@ -248,15 +297,13 @@ review. The original outcome, author and citations stay intact. The new
 event records the dissenting finding and its own source positions. A
 `reviewed` row with `dispute` is unresolved. Its count and referenced finish
 are visible on lists, related work, update checks and prerequisite trails.
-Direct dependents cannot be claimed or finished while that dispute exists.
-Block or hand off any existing claim. Inspect deeper dependencies explicitly.
+Dependent work cannot be claimed or finished while that dispute exists.
+Block or hand off any existing claim. Dissent on a current correction
+remains possible even if an earlier prerequisite is disputed.
 No vote, claim renewal or later review automatically clears a disagreement.
 
-Claim, finish and disagreement on a corrected activity check the current
-public head before the notebook transaction. The stores are independent,
-so this is a point-in-time check. An unavailable ledger prevents those
-decisions. Exact retries can still recover a receipt offline. A handoff or
-block can still explain why work stopped. For an additional pin, include
+Disagreement checks the current public head of the challenged correction
+before the notebook transaction. For an additional pin, include
 `archiveSha256` on revisit, claim, progress, handoff, block or finish.
 The server requires that exact corrected archive when this field is present.
 Disagreement always requires it.

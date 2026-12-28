@@ -72,7 +72,7 @@ const [pi, glim, seeder, client] = await Promise.all([
           } };
           try {
             const { after, notice, trail, method, input } = await request.json();
-            if (["scan","mine","follow","compare","resume","submit"].includes(method)) {
+            if (["scan","mine","follow","compare","assess","resume","submit"].includes(method)) {
               const board = correctionBoard(binding, env.GRANT);
               const reply = await board[method](input, after);
               return Response.json({ ...reply, calls }, { headers });
@@ -145,7 +145,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     ...base, name: agent, script: client, bindings: { GRANT: capability },
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
   });
-  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false,
+  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false, onHead,
       fault = false, duplicate = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
     if (freshPilot) {
       scout = fixture();
@@ -160,6 +160,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     const agents = [{ agent: "critic", sha256: sha(critic) }];
     if (!liveScenario) agents.push({ agent: "visitor", sha256: sha(visitor) }, { agent: "referee", sha256: sha(referee) });
     if (!revoke) agents.push({ agent: "scout", sha256: sha(duplicate ? critic : active) });
+    const ledgerBinding = { name: "glim", entrypoint: "AgendaEvidence", props: { scope } };
     return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
       ...pilotWorkers,
       ...(liveScenario ? [{ ...caller("scout", scout, board), name: "audit" }] : []),
@@ -173,7 +174,17 @@ async function boot(t, liveScenario = false, omitSelector = false) {
       }}`, serviceBindings: { READ: { name:"glim", entrypoint:"AgendaEvidence", props:{scope:"agenda-review-v1"} } } })),
       { ...base, name: "pilot", script, durableObjects: { PI: { className: "PiChat", useSQLite: true } },
         bindings: disabled ? {} : { AGENT_NOTEBOOK: JSON.stringify({ team: liveScenario ? board : "fixture", agents }), AGENDA_EVIDENCE_GRANT: evidence },
-        serviceBindings: { AGENDA_EVIDENCE: { name: "glim", entrypoint: "AgendaEvidence", props: { scope } } } },
+        serviceBindings: { AGENDA_EVIDENCE: onHead ? "barrier" : ledgerBinding } },
+      // Hold a real, completed Glim read while another writer commits.
+      ...(onHead ? [{ ...base, name: "barrier", serviceBindings: {
+        READ: ledgerBinding, WAIT: async () => { await onHead(); return new Response(null); },
+      }, script: `export default { async fetch(req, env) {
+        const {kind} = await req.clone().json();
+        const result = await env.READ.fetch(req);
+        const body = await result.arrayBuffer();
+        if (kind === "head") await env.WAIT.fetch("https://fixture.invalid/");
+        return new Response(body, result);
+      }}` }] : []),
       { ...base, name: "seeder", script: seeder, d1Databases: { LEDGER: "fixture-ledger" } },
       { ...base, name: "glim", script: glim, d1Databases: { LEDGER: "fixture-ledger" },
         compatibilityDate: "2026-04-25", compatibilityFlags: ["nodejs_compat"],
@@ -646,6 +657,170 @@ test("a deep archived correction survives handoff without carrying claim, event 
   assert.equal((await post("critic", { action: "read", work: original })).version, 3);
 });
 
+// Resolve a real Glim head read, delay delivery and commit a competing change.
+// The competing request must run while the original decision is still pending.
+async function raceHead(restart, decide, change) {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  let calls = 0;
+  await restart({ onHead: async () => {
+    if (++calls === 1) { entered.resolve(); await release.promise; }
+  } });
+  const pending = decide();
+  const timer = setTimeout(() => { entered.reject(Error("Missing Glim read")); release.resolve(); }, 10000);
+  try {
+    await Promise.race([entered.promise, pending.then(() => assert.fail("Decision bypassed Glim"))]);
+    await change();
+  } finally {
+    release.resolve();
+    clearTimeout(timer);
+  }
+  return { response: await pending, calls };
+}
+
+async function branchFixture(api, corrected) {
+  const { post, db, seedActivity } = api;
+  const [v1, v2] = await panelRecords();
+  await seedActivity(v1);
+  if (corrected) await seedActivity(v2);
+  const query = { kind: "activity", id: corrected ? v2.id : v1.id };
+  const { work, source: frozen } = (await post("scout", { action: "discover", query })).items[0];
+  assert.equal(frozen.archiveSha256, pins.versions[Number(corrected)].sha256);
+  await post("scout", write("propose", work, undefined, { query, plan: { kind: "activity",
+    hypothesis: "The panel mean may exceed half.", falsifier: "A mean at or below half.", cites: [0] } }));
+  const claim = async id => {
+    const command = write("claim", id, 1);
+    await post("scout", command);
+    return write("finish", id, 2, { claimId: command.requestId });
+  };
+  await post("scout", { ...await claim(work), review: { finding: "Synthetic reading of the panel means.", cites: [0] } });
+  const original = await post("critic", { action: "read", work });
+  const branch = async (dependsOn, n) => {
+    await (await db()).prepare("UPDATE records SET predicted=? WHERE record_id='fixture-1'").bind(120 + n).run();
+    const { work: id } = (await post("scout", { action: "discover", query: source })).items[0];
+    await post("scout", write("propose", id, undefined, { query: source, plan, dependsOn }));
+    return id;
+  };
+  const mid = await branch(work, 1);
+  await post("scout", await claim(mid));
+  const parent = await branch(mid, 2);
+  await post("scout", await claim(parent));
+  const leaf = await branch(parent, 3);
+  const finish = await claim(leaf);
+  const sibling = await branch(parent, 4);
+  const separate = await branch(undefined, 5);
+  return { work, leaf, finish, sibling, separate, claim, original, v2 };
+}
+
+test("decision gate rechecks a deep archived head changed during finish and keeps unrelated work eligible", async t => {
+  const api = await boot(t);
+  const { post, seedActivity, boardStep, restart } = api;
+  const { work, leaf, finish, sibling, separate, claim, original, v2 } = await branchFixture(api, false);
+  const assess = id => boardStep("critic", "assess", id);
+  const read = id => post("critic", { action: "read", work: id });
+  const before = await read(leaf);
+  const page = await boardStep("critic", "follow", { work: leaf });
+  assert.equal(page.next.work, work);
+  assert.deepEqual(await assess(leaf), { status: "clear", work: leaf, version: 2, visited: 4, calls: ["assess"] });
+  await post("copy", { action: "assess", work: leaf }, 403);
+  await post("critic", { action: "assess", work: leaf, after: page.next }, 400);
+  const { response, calls } = await raceHead(restart, () => post("scout", finish, 409), () => seedActivity(v2));
+  const issue = { status: "blocked", reason: "superseded", affected: work };
+  assert.equal(calls, 2);
+  assert.deepEqual(response.gate, issue);
+  assert.deepEqual((await post("critic", write("claim", sibling, 1), 409)).gate, issue);
+  assert.deepEqual(await read(leaf), before);
+  assert.deepEqual(await read(work), original);
+  const tail = await boardStep("critic", "follow", page.next);
+  assert.equal(tail.items[0].correction.id, v2.id);
+  assert.equal(tail.next, null);
+  await restart({ offline: true });
+  const unavailable = { status: "unknown", reason: "unavailable", affected: work };
+  assert.deepEqual(await assess(leaf), { ...unavailable, work: leaf, version: 2, visited: 4, calls: ["assess"] });
+  assert.deepEqual((await post("scout", finish, 503)).gate, unavailable);
+  assert.deepEqual((await post("critic", write("claim", sibling, 1), 503)).gate, unavailable);
+  assert.deepEqual(await read(leaf), before);
+  const handoff = write("handoff", leaf, 2, { claimId: finish.claimId, text: "Wait for a new panel review." });
+  await post("scout", handoff);
+  const unrelated = await claim(separate);
+  await post("scout", unrelated);
+  await restart();
+  assert.equal((await post("scout", handoff)).duplicate, true);
+  assert.equal((await post("scout", unrelated)).duplicate, true);
+  assert.deepEqual((await post("critic", write("claim", leaf, 3), 409)).gate, issue);
+  assert.deepEqual(await read(work), original);
+  t.diagnostic(JSON.stringify({ depth: 4, calls, reason: issue.reason, offline: unavailable.status, unrelated: "reviewed" }));
+});
+
+test("decision gate fences a concurrent independent dispute beyond the first page in the write transaction", async t => {
+  const api = await boot(t);
+  const { post, restart, boardStep } = api;
+  const { work, leaf, finish, sibling, separate, original } = await branchFixture(api, true);
+  const challenge = write("disagree", work, 3, { finishVersion: 3, archiveSha256: original.source.archiveSha256,
+    finding: "A mean alone does not establish the threshold for every case.", cites: [0] });
+  await post("scout", challenge, 409);
+  const { response } = await raceHead(restart, () => post("scout", finish, 409), () => post("critic", challenge));
+  const issue = { status: "blocked", reason: "disputed", affected: work };
+  assert.deepEqual(response.gate, issue);
+  await restart({ offline: true });
+  assert.deepEqual(await boardStep("critic", "assess", sibling),
+    { work: sibling, visited: 4, version: 1, ...issue, calls: ["assess"] });
+  assert.equal((await post("critic", challenge)).duplicate, true);
+  const priorClaim = { action: "claim", requestId: finish.claimId, work: leaf, version: 1 };
+  assert.deepEqual(await post("scout", priorClaim), { work: leaf, version: 2, duplicate: true });
+  await post("scout", { ...priorClaim, version: 2 }, 409);
+  const prior = await post("critic", { action: "read", work });
+  assert.deepEqual(prior.events.slice(0,3), original.events);
+  assert.deepEqual(prior.outcome, original.outcome);
+  assert.equal(prior.events[3].actor, "agent:critic");
+  assert.equal((await post("critic", { action: "read", work: leaf })).version, 2);
+  assert.deepEqual((await post("scout", finish, 409)).gate, issue);
+  assert.deepEqual((await post("critic", write("claim", sibling, 1), 409)).gate, issue);
+  const { items } = await post("critic", { action: "list" });
+  assert.equal(items.find(row => row.work === sibling).claimable, false);
+  assert.equal(items.find(row => row.work === separate).claimable, true);
+  await restart({ revoke: true });
+  await post("scout", finish, 403);
+  await post("scout", priorClaim, 403);
+  assert.deepEqual((await post("critic", write("claim", leaf, 2), 409)).gate, issue);
+  t.diagnostic(JSON.stringify({ depth: 4, reason: issue.reason, finishVersion: prior.dispute.finishVersion,
+    outcomePreserved: true, leafVersion: 2 }));
+});
+
+test("decision gate reports a depth limit even if a caller follows every cursor", async t => {
+  const { db, boardStep, post } = await boot(t);
+  const chain = [];
+  for (let n = 0; n < 13; n++) {
+    await (await db()).prepare("UPDATE records SET predicted=? WHERE record_id='fixture-1'").bind(110+n).run();
+    const { work } = (await post("scout", { action: "discover", query: source })).items[0];
+    await post("scout", write("propose", work, undefined, { plan, query: source, dependsOn: chain.at(-1) }));
+    chain.push(work);
+    if (n === 12) break;
+    const claim = write("claim", work, 1);
+    await post("scout", claim);
+    await post("scout", write("finish", work, 2, { claimId: claim.requestId }));
+  }
+  const work = chain.at(-1);
+  let cursor = { work };
+  const seen = [];
+  for (let n = 0; n < 5; n++) {
+    const page = await boardStep(n % 2 ? "critic" : "scout", "follow", cursor);
+    assert.equal(page.status, "page");
+    assert.ok(page.items.length <= 3 && page.calls.length <= 4);
+    seen.push(...page.items.map(r => r.work));
+    cursor = page.next;
+  }
+  assert.equal(cursor, null);
+  assert.deepEqual(seen, chain.toReversed());
+  const issue = { status: "unknown", reason: "limit", affected: chain[0] };
+  assert.deepEqual(await boardStep("critic", "assess", work),
+    { work, visited: 12, version: 1, ...issue, calls: ["assess"] });
+  const claim = write("claim", work, 1);
+  await post("critic", { ...claim, checked: seen }, 400);
+  assert.deepEqual((await post("critic", claim, 503)).gate, issue);
+  const last = await post("critic", { action: "read", work });
+  assert.ok(last.waiting && !last.claimable && !last.lease && last.version === 1);
+});
+
 test("private pilot cannot write with a valid grant but absent runtime selector", async t => {
   const { post, invoke, seedActivity } = await boot(t, true, true);
   for (const row of await panelRecords()) await seedActivity(row);
@@ -654,15 +829,36 @@ test("private pilot cannot write with a valid grant but absent runtime selector"
   assert.deepEqual(await post("audit", { action: "list" }), { items: [], next: null });
 });
 
-test("private pilot uses separate real Workflow instances across restarts and proves revocation in 29 calls", async t => {
-  const { invoke, seedActivity, restart, db } = await boot(t, true);
+test("retired private pilot stops before claiming an already superseded opening", async t => {
+  const { invoke, seedActivity, post } = await boot(t, true);
+  for (const row of await panelRecords()) await seedActivity(row);
+  assert.equal((await invoke("scout", phases[0][1])).status, "errored");
+  const { items } = await post("audit", { action: "list" });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].state, "proposed");
+  assert.equal(items[0].version, 1);
+  assert.equal((await post("audit", write("claim", items[0].work, 1), 409)).gate.reason, "superseded");
+});
+
+test("private pilot resumes a pre-correction handoff in separate Workflow instances across restarts", async t => {
+  const { invoke, seedActivity, restart, db, post } = await boot(t, true);
   const records = await panelRecords();
-  for (const row of records) await seedActivity(row);
+  await seedActivity(records[0]);
   assert.equal((await invoke("critic", phases[0][1])).status, "errored");
   assert.equal((await invoke("scout", "panel-v1-fence", { action: "list" })).status, "errored");
   assert.equal((await invoke("scout", "other", { action: "list" })).status, "errored");
+  // Use the actual Scout service binding while v1 is still current. Never
+  // exempt the retired opening from the decision gate or modify its bundle.
+  const query = { kind: "activity", id: records[0].id };
+  const { work } = (await post("audit", { action: "discover", query })).items[0];
+  await post("audit", write("propose", work, undefined, { query, plan: { kind: "activity",
+    hypothesis: "All individual cases may have passed.", falsifier: "Find a case at or below half.", cites: [0] } }));
+  const first = write("claim", work, 1);
+  await post("audit", first);
+  await post("audit", write("handoff", work, 2, { claimId: first.requestId, text: "Check the denominator.", cites: [0] }));
+  await seedActivity(records[1]);
   let count = 0;
-  for (const [role, instance, calls] of phases) {
+  for (const [role, instance, calls] of phases.slice(1)) {
     if (instance === "panel-v1-compare") {
       await restart({ disabled: true, offline: true });
       await (await db()).prepare("SELECT 1").first();
@@ -673,7 +869,7 @@ test("private pilot uses separate real Workflow instances across restarts and pr
     assert.deepEqual(result.output, { role, instance, calls, passed: true });
     count += calls;
   }
-  assert.equal(count, 29);
+  assert.equal(count, 22);
   assert.deepEqual((await (await db()).prepare("SELECT payload FROM public_research_activity ORDER BY id").all())
     .results.map(r => JSON.parse(r.payload)), records);
 });
@@ -1029,6 +1225,9 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   assert.deepEqual((await boardStep("critic", "mine")).items, []);
   const finish = write("finish", follow.work, 2, { claimId: claim.requestId, review: { finding: "Superseded.", cites: [0] } });
   await post("scout", finish, 503);
+  const pinnedFinish = { ...finish, archiveSha256: versions[1].sha256 };
+  assert.deepEqual(await boardStep("scout", "submit", pinnedFinish), { status: "conflict", calls: ["finish"],
+    gate: { status: "unknown", reason: "unavailable", affected: follow.work } });
   const batch = await inbox("scout");
   assert.equal(batch.notices.length, 2);
   assert.ok(batch.notices.every(row => row.reason === "unavailable"));
@@ -1036,6 +1235,8 @@ test("a pinned evidence grant cannot enumerate, widen scope or mistake an unappr
   assert.deepEqual((await post("critic", { action:"read", work })).source.activity, original);
   await restart();
   assert.equal((await post("scout", finish, 409)).error, "source_changed");
+  assert.deepEqual(await boardStep("scout", "submit", pinnedFinish), { status: "conflict", calls: ["finish"],
+    gate: { status: "blocked", reason: "superseded", affected: follow.work } });
   const [stale] = (await boardStep("scout", "mine")).items;
   assert.equal((await boardStep("scout", "resume", stale.work)).freshness, "superseded");
   await post("scout", write("handoff", follow.work, 2, { claimId: claim.requestId, text: "A newer correction exists." }));
