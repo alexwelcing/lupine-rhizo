@@ -23,12 +23,22 @@ The workflow never creates a dataset or modifies account settings.
 
 For [Cloudflare Agent Tracing](https://developers.cloudflare.com/agents/runtime/observability/tracing/),
 review the account dataset, sampling and [shared Observability charges](https://developers.cloudflare.com/observability/pricing/).
-When the dataset is active and routes only to Cloudflare, select `enable`
-under `agent_traces` in the deployment workflow. It checks the destination
-before attaching the OTLP binding. Deployments preserve the current choice
+Keep the account default off. The only enabled override must be this
+Worker with 10% effective sampling and Cloudflare as the sole destination.
+Select `enable` under `agent_traces` in the deployment workflow. It checks
+the policy and verifies private capture is off before attaching the OTLP
+binding. Deployments preserve the current choice
 by default. To stop sending, deploy with `disable`. A direct Wrangler deploy
 from the base config omits the binding. Recheck the destination after any
 account changes. The deployment check cannot prevent later routing changes.
+
+Run `check-traces` separately to confirm delivery. It verifies the active
+version, destination and capture setting, submits a single batch of 32
+synthetic `invoke_agent` spans and polls for up to three minutes plus HTTP
+time. A match requires a fresh trace ID, the same synthetic conversation
+and zero model calls, tool calls or errors. Sampling can miss the whole
+batch. An empty result is inconclusive. The inspector excludes these runs
+from research counts. Neither operation invokes a provider or drains queues.
 
 Query the seven-day trace store from a trusted terminal. Use the deployed
 Worker's name as `WORKER` and a trace ID from the D1 lookup. The examples

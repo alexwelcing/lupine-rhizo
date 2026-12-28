@@ -7,7 +7,7 @@ on:
       operation:
         description: Deploy, inspect traces or secrets, recover or verify OpenAI (check-openai makes one billable text call)
         type: choice
-        options: [deploy, inspect-coverage, restore-coverage, recover-daily, recover-seed, check-openai, inspect-secrets, prune-secrets, inspect-traces]
+        options: [deploy, inspect-coverage, restore-coverage, recover-daily, recover-seed, check-openai, inspect-secrets, prune-secrets, inspect-traces, check-traces]
         default: deploy
       agent_traces:
         description: On deploy, preserve, enable or disable the metadata-only Agent Traces binding
@@ -57,9 +57,16 @@ jobs:
       - name: Install pinned Wrangler
         if: endsWith(inputs.operation, '-coverage') || inputs.operation == 'prune-secrets' || inputs.operation == 'inspect-traces'
         run: npm ci --prefer-offline --no-audit
-      - name: Check read-only trace projections
-        if: inputs.operation == 'inspect-traces'
-        run: node --test scripts/inspect-agent-traces.test.mjs scripts/trace-ledger.test.mjs
+      - name: Check trace policy and receipt contracts
+        if: endsWith(inputs.operation, '-traces')
+        run: node --test scripts/inspect-agent-traces.test.mjs scripts/check-agent-traces.test.mjs scripts/trace-ledger.test.mjs
+      - name: Emit one metadata-only batch and look up independently sampled trace IDs
+        if: inputs.operation == 'check-traces'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+        run: node scripts/check-agent-traces.mjs
       - name: Inspect Cloudflare agent tracing and recent D1 coverage
         if: inputs.operation == 'inspect-traces'
         env:
@@ -95,7 +102,7 @@ jobs:
           INTERNAL_TASK_TOKEN: ${{ inputs.operation == 'prune-secrets' && secrets.INTERNAL_TASK_TOKEN || '' }}
         run: node scripts/worker-secrets.mjs "$OPERATION"
       - name: Execute and verify the selected recovery
-        if: startsWith(inputs.operation, 'inspect-') == false && inputs.operation != 'prune-secrets'
+        if: startsWith(inputs.operation, 'recover-') || inputs.operation == 'restore-coverage' || inputs.operation == 'check-openai'
         env:
           INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
           OPERATION: ${{ inputs.operation }}
@@ -150,6 +157,7 @@ jobs:
         working-directory: glim-think
         env:
           AGENT_TRACE_MODE: ${{ inputs.agent_traces }}
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
