@@ -111,7 +111,7 @@ const interrupt = `
   };
 `;
 
-async function boot(t, liveScenario = false) {
+async function boot(t, liveScenario = false, omitSelector = false) {
   const resourcePersistencePath = await mkdtemp(join(tmpdir(), "agent-review-"));
   const outbound = [];
   const base = { modules: true, compatibilityDate: "2026-12-01", outboundService(req) {
@@ -123,7 +123,8 @@ async function boot(t, liveScenario = false) {
   const pilotWorkers = liveScenario ? await Promise.all(callers.map(async c => ({
     ...base, name: c.name, script: await bundleCaller(c.agent),
     bindings: { REVIEW_GRANT: c.agent === "scout" ? scout : critic },
-    serviceBindings: { REVIEWS: { name: "pilot", entrypoint: c.binding.entrypoint, props: c.binding.props } },
+    serviceBindings: { REVIEWS: { name: "pilot", entrypoint: c.binding.entrypoint,
+      ...(omitSelector ? {} : { props: c.binding.props }) } },
     workflowExports: { PanelReview: { name: c.workflow } },
   }))) : [];
   if (liveScenario) pilotWorkers.push({ ...base, name: "invoker", script: "export default {}",
@@ -143,6 +144,7 @@ async function boot(t, liveScenario = false) {
     if (!revoke) agents.push({ agent: "scout", sha256: sha(duplicate ? critic : active) });
     return new Miniflare(convertV4MiniflareOptions({ cf: false, resourcePersistencePath, workers: [
       ...pilotWorkers,
+      ...(liveScenario ? [{ ...caller("scout", scout, board), name: "audit" }] : []),
       caller("scout", active), caller("critic", critic), caller("unknown", critic), caller("visitor", visitor, "other"),
       { ...caller("scout", critic), name: "copy" }, { ...caller("scout", scout), name: "former" },
       ...["ledger-copy","ledger-authorized"].map(name => ({ ...base, name,
@@ -619,6 +621,14 @@ test("a deep archived correction survives handoff without carrying claim, event 
   assert.equal(follow.items[0].freshness, "current");
   assert.equal((await trail("critic", start.next)).items[0].correction.existing, "proposed");
   assert.equal((await post("critic", { action: "read", work: original })).version, 3);
+});
+
+test("private pilot cannot write with a valid grant but absent runtime selector", async t => {
+  const { post, invoke, seedActivity } = await boot(t, true, true);
+  for (const row of await panelRecords()) await seedActivity(row);
+  const [agent, instance] = phases[0];
+  assert.equal((await invoke(agent, instance)).status, "errored");
+  assert.deepEqual(await post("audit", { action: "list" }), { items: [], next: null });
 });
 
 test("private pilot uses separate real Workflow instances across restarts and proves revocation in 29 calls", async t => {

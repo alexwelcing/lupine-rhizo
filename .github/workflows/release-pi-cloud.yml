@@ -5,7 +5,7 @@ on:
       action:
         type: choice
         description: Inspect, stage privately, upgrade, or activate a verified Access-protected deployment
-        options: [inspect, inspect-agents, prepare-agents, audit-agents, stage, activate, upgrade]
+        options: [inspect, inspect-agents, prepare-agents, audit-agents, run-agents, receipts-agents, stage, activate, upgrade]
         default: inspect
 permissions:
   contents: read
@@ -95,9 +95,9 @@ jobs:
           echo '8d83e3043031bb3044ae51537bb61994fe84452cf0caa0d3b07fa68b80905cec  .wrangler/dry/worker.js' | sha256sum --check -
       - name: Test agent release gates without credentials
         if: endsWith(inputs.action, '-agents')
-        run: node --test test/agent-plan.test.mjs
+        run: node --test test/agent-plan.test.mjs test/agent-versions.test.mjs
       - name: Build and rehearse both private callers without credentials
-        if: inputs.action == 'prepare-agents'
+        if: inputs.action == 'prepare-agents' || inputs.action == 'run-agents'
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -120,6 +120,7 @@ jobs:
             inspect) node inspect.mjs ;;
             inspect-agents) node inspect.mjs && node pilot/plan.mjs pi ;;
             prepare-agents|audit-agents) node inspect.mjs require-active && node pilot/plan.mjs pi pinned ;;
+            run-agents|receipts-agents) node inspect.mjs require-active ;;
             stage) node stage.mjs ;;
             activate) node activate.mjs ;;
             upgrade) node upgrade.mjs ;;
@@ -138,3 +139,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           OPERATION: ${{ inputs.action }}
         run: node pilot/prepare.mjs "$OPERATION"
+      - name: Execute the fixed review once or independently verify closed receipts
+        if: inputs.action == 'run-agents' || inputs.action == 'receipts-agents'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PI_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RHIZO_PI_ADMIN: ${{ secrets.RHIZO_PI_ADMIN }}
+          OPERATION: ${{ inputs.action }}
+        run: node pilot/once.mjs "$OPERATION"
