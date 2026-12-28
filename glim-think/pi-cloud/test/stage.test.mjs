@@ -7,7 +7,7 @@ const revision = {name:"PILOT_REVISION",text:"274a33d2cbade002987ddca71ac86d997c
 const staged = {bindings: [revision, {name:"PI"},{name:"ROAM"},{name:"AI"}]};
 
 test("stage only this pilot and keep the hostname closed even when deployment fails", async t => {
-  t.mock.method(globalThis, "fetch", async () => Response.redirect("https://test.cloudflareaccess.com/cdn-cgi/access/login/app",302));
+  t.mock.method(globalThis, "fetch", async () => Response.redirect("https://test.cloudflareaccess.com/cdn-cgi/access/login/glim-think-v1.fixture.workers.dev",302));
   function fixture(before, permitted, error) {
     let settings = before, enabled = false;
     const writes = [];

@@ -1,13 +1,11 @@
 name: Private Pi Cloud release
 on:
-  push:
-    branches: [release/pi-cloud-244]
   workflow_dispatch:
     inputs:
       action:
         type: choice
-        description: Check account access or stage the approved pilot with all routes disabled
-        options: [inspect, stage]
+        description: Inspect, stage privately, or activate a verified Access-protected deployment
+        options: [inspect, stage, activate]
         default: inspect
 permissions:
   contents: read
@@ -17,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -41,7 +39,7 @@ jobs:
         with:
           node-version: '26.15.1'
       - name: Check the Worker, backup and container without cloud credentials
-        if: github.event_name == 'push' || inputs.action == 'stage'
+        if: inputs.action != 'inspect'
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: |
@@ -53,11 +51,16 @@ jobs:
           npm run test:storage
           npm run test:roam
           npm run build
-      - name: Check or stage only the dedicated private pilot
+      - name: Operate only the dedicated private pilot
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RHIZO_PI_ADMIN: ${{ secrets.RHIZO_PI_ADMIN }}
-          INSPECT: ${{ inputs.action == 'inspect' }}
+          OPERATION: ${{ inputs.action }}
         run: |
-          if [ "$INSPECT" = "true" ]; then node inspect.mjs; else node stage.mjs; fi
+          case "$OPERATION" in
+            inspect) node inspect.mjs ;;
+            stage) node stage.mjs ;;
+            activate) node activate.mjs ;;
+            *) exit 1 ;;
+          esac

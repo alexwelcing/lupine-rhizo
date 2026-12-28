@@ -112,8 +112,7 @@ for recovery. Keep the production Rhizo release process separate.
 ### Private staging
 
 The private release workflow checks the merged pilot revision and refuses
-changed deployable inputs. The release branch for PR 244 requests private
-staging. A manual run on main defaults to read-only inspection. The stage
+changed deployable inputs. Manual runs on main default to read-only inspection. The stage
 action does not enable a hostname. If the deployment identity cannot read
 the Containers API, the first stage provisions only the Worker and its two
 SQLite namespaces. The second stage requires a Containers-enabled token.
@@ -122,5 +121,15 @@ No requests can reach the pilot through a public route during this step.
 The workflow can use a dedicated `RHIZO_PI_CLOUDFLARE_TOKEN` repository
 secret. Keep it limited to the pilot account. The existing workspace token
 is otherwise used. Never log Wrangler's raw output or the access application
-inventory. A successful stage still requires private Access setup, separate
-activation and live checks.
+inventory. Activation is an explicit separate operation. It checks for a
+Containers application attached to RoamBox, creates or checks a dedicated
+self-hosted application using the named workspace policy, installs the
+four identity settings as Worker secrets and only then enables the hostname.
+Preview URLs stay off. An unexpected challenge on any checked path triggers
+a rollback to a disabled hostname.
+
+The deployment identity needs Workers Scripts Edit, Containers Edit and
+Access Apps and Policies Edit for the same account. An empty app list cannot
+establish an authorized operator. If a workspace has multiple named users,
+the private `RHIZO_PI_ADMIN` secret can select one of those addresses.
+Prefer the existing single-operator policy. Never send these values in chat.

@@ -12,7 +12,7 @@ export function client(account, token) {
     check(resource.startsWith("/") && !resource.includes(".."), "Invalid API path");
     const result = await fetch(base + resource, {
       method, redirect: "error", signal: AbortSignal.timeout(30000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json",
+      headers: { Authorization: "Bearer " + token, "Content-Type": resource.endsWith("/secrets-bulk") ? "application/merge-patch+json" : "application/json",
         ...(resource.endsWith("/subdomain") ? {"Cloudflare-Workers-Script-Api-Date": "2025-08-01"} : {}) },
       body: body && JSON.stringify(body),
     });
@@ -43,7 +43,7 @@ export async function target(api) {
   const login = new URL(challenge.headers.get("location") || "/", "https://invalid.example");
   const team = /^([a-z0-9-]+)\.cloudflareaccess\.com$/.exec(login.hostname)?.[1];
   check(challenge.status === 302 && team && login.protocol === "https:" &&
-    login.pathname.startsWith("/cdn-cgi/access/login/"), "Workspace challenge unavailable");
+    login.pathname === "/cdn-cgi/access/login/" + source, "Workspace challenge unavailable");
   return { source, host, team };
 }
 
@@ -51,6 +51,14 @@ export async function access(api, {source, host}, admin) {
   const apps = await api("/access/apps?per_page=50", { label: "Access inventory" });
   check(apps.length > 0, "No visible Access applications");
   const { app, existing } = selectAccess(apps, source, host);
+  if (existing && !admin) {
+    // Never trust an existing pilot as its own source of operator identity.
+    const baseline = apps.filter(candidate => candidate.id !== app.id);
+    const original = selectAccess(baseline, source, host).app;
+    check(/^[0-9a-f-]{36}$/.test(original.id), "Invalid workspace application");
+    const policies = await api("/access/apps/" + original.id + "/policies", { label:"Workspace policies" });
+    admin = planAccess({apps:baseline, source, host, policies}).email;
+  }
   check(/^[a-f0-9-]{36}$/.test(app.id), "Invalid Access app ID");
   const resource = "/access/apps/" + app.id;
   const full = await api(resource, { label: "Access application" });
@@ -61,7 +69,7 @@ export async function access(api, {source, host}, admin) {
     "allow policies", policies.filter(p => p.decision === "allow").length,
     "named selectors", policies.filter(p => p.decision === "allow").flatMap(p => p.include || []).filter(r => r.email).length);
   const plan = planAccess({apps: apps.map(a => a.id === full.id ? full : a), source, host, policies, admin});
-  return { ...plan, app: full, existing };
+  return { ...plan, app: full, policies, existing };
 }
 
 export async function inventory(api) {
