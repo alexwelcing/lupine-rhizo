@@ -165,20 +165,29 @@ function showBrief(text) {
   }
 }
 let editor, proposalId, updateId, pending;
+const decisionDrafts=new Map();
+const fields=["hypothesis","criterion","result","source","detail","reference","kind"];
 el("observed").onchange=()=>{el("observation").hidden=!el("observed").checked;};
 el("kind").onchange=()=>{el("citation").hidden=el("kind").value!=="observed";};
 function renderDecision(chat) {
   const {decision:d,critique:c}=chat;
   const key=chat.thread+":"+(d?.id||"");
   if(editor!==key) {
+    // Keep drafts only for this page lifetime, including retry identifiers.
+    if(editor && fields.some(id=>id!=="kind" && el(id).value)) {
+      const values=Object.fromEntries(fields.map(id=>[id,el(id).value]));
+      decisionDrafts.set(editor,{values,observed:el("observed").checked,proposalId,updateId});
+    }
     editor=key;
-    for(const field of document.querySelectorAll("fieldset textarea")) field.value="";
-    el("kind").value="proposed";
-    el("observed").checked=false;
+    const draft=decisionDrafts.get(key);
+    decisionDrafts.delete(key);
+    if(d) decisionDrafts.delete(chat.thread+":");
+    for(const id of fields) el(id).value=draft?.values[id]??(id==="kind"?"proposed":"");
+    el("observed").checked=draft?.observed??false;
     el("kind").onchange();
     el("observed").onchange();
-    proposalId=crypto.randomUUID();
-    updateId=crypto.randomUUID();
+    proposalId=draft?.proposalId??crypto.randomUUID();
+    updateId=draft?.updateId??crypto.randomUUID();
   }
   el("proposal").hidden=!!d||!!chat.entries.length;
   el("proposal").disabled=working||chat.thread!==chat.current;

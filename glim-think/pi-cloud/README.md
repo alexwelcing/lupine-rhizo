@@ -47,8 +47,7 @@ one immutable private note with that first turn. Open **Saved research notes**
 to browse private previews in groups of 12 chats, newest chat first.
 Choose a preview to reopen its full note, evidence and answer. Use
 **Return to current chat** to resume the latest conversation. Browsing
-makes no model calls and does not start Roam. Unsaved drafts do not survive
-a reload. Notes stay out of model context and public research activity.
+makes no model calls and does not start Roam. Drafts stay in page memory when you switch chats and disappear on reload. Notes stay out of model context and public research activity.
 Neither the answer nor the note establishes evidence or changes a status.
 
 For a separate critique, **Copy public brief for Roam** copies just the
