@@ -3,14 +3,24 @@ import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setTimeout as wait } from "node:timers/promises";
 import { check, client, path, target, worker } from "./account.mjs";
 
-export const previous = "e238fe314a2bfed47227e58d608d290fc8ec9125";
-export const revision = "de8470453e2ca41d5c21138ad31f22075a18a0f0";
+export const previous = "de8470453e2ca41d5c21138ad31f22075a18a0f0";
+export const revision = "a98fb253aef83460ef896f5b39b43f14eae518b9";
 
 export async function route(api, enabled) {
   await api(path + "/subdomain", { method:"POST", body:{enabled, previews_enabled:false}, label:"Pilot hostname" });
-  const current = await api(path + "/subdomain", {label:"Pilot route status"});
+  const read = () => api(path + "/subdomain", {label:"Pilot route status"});
+  let current = await read();
+  // One close can briefly read back as still enabled. Never retry the POST,
+  // an activation, an API error, or a response with unknown preview state.
+  for (const delay of [500, 1500]) {
+    if (enabled !== false || current.enabled !== true || current.previews_enabled !== false) break;
+    console.log("Waiting for private hostname closure");
+    await wait(delay);
+    current = await read();
+  }
   check(current.enabled === enabled && current.previews_enabled === false, "Unexpected hostname state");
 }
 
