@@ -2,6 +2,7 @@
 // version is inactive until a separate, explicit deployment at 100%.
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { setTimeout as wait } from "node:timers/promises";
 import { check, worker } from "../account.mjs";
 import { board, callers, current, evidence, pins } from "./plan.mjs";
 import { checkService, script } from "./prepare.mjs";
@@ -78,7 +79,13 @@ export async function publish(target, remove = false) {
     strategy: "percentage", versions: [{ version_id: id, percentage: 100 }],
     annotations: { "workers/message": remove ? "Close synthetic review" : "Private synthetic review" },
   } });
-  const after = await current(api, name);
+  let after = await current(api, name);
+  // A just-accepted deployment can still show the known predecessor.
+  // Retry only GETs. Refuse a different active version immediately.
+  for (let i = 0; i < 6 && after.id === expected; i++) {
+    await wait(1000);
+    after = await current(api, name);
+  }
   check(after.id === id, "Deployment not confirmed");
   unchanged(base.resources, after.resources, remove ? {} : extra);
   console.log("Pilot version", name, id, remove ? "closed" : "scoped");

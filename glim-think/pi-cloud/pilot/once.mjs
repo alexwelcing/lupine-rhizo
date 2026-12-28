@@ -9,7 +9,7 @@ import { phases } from "../tools/pilotSpec.ts";
 import { callers, checkPins, current, disabled, evidence, pilotVersions, workspaceRevision } from "./plan.mjs";
 import { moduleFor, script, verifyCaller, verifyModule } from "./prepare.mjs";
 import { close, grants, patch, publish, unchanged } from "./versions.mjs";
-import { empty, receipt } from "./instances.mjs";
+import { empty, handoff, receipt } from "./instances.mjs";
 
 const approved = [
   "bc1d01db-3157-46ca-aaf8-4b971f58ded8",
@@ -87,7 +87,7 @@ export async function exercise(targets, verify, invoke, progress, drain = () => 
 
 async function run(pi, cloud, admin, mode, progress) {
   const apply = mode === "run-agents";
-  check(apply || mode === "receipts-agents", "Unexpected operation");
+  check(apply || mode === "receipts-agents" || mode === "handoff-agents", "Unexpected operation");
   const dest = await target(pi);
   await protectedRoute(pi, dest, admin);
   const targets = [];
@@ -126,9 +126,15 @@ async function run(pi, cloud, admin, mode, progress) {
       const original = await item.api(script(item.name) + "/versions/" + approved[i], { label: "Prior version" });
       check(original.id === approved[i] && original.id !== item.base.id, "Missing distinct closed version");
       unchanged(original.resources, item.base.resources);
+      console.log("Pilot readback", item.name, item.base.id, "closed");
+    }
+    if (mode === "handoff-agents") {
+      progress("verify isolated handoff");
+      await handoff(cloud);
+      console.log("Pilot verified one Scout handoff, 7 calls, no Critic instance, no active grants");
+      return;
     }
     for (const phase of phases) await receipt(cloud, phase);
-    for (const item of targets) console.log("Pilot readback", item.name, item.base.id, "closed");
   }
   console.log("Pilot verified 29 calls, 6 events, 2 denied after closure, public hashes unchanged");
 }

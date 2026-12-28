@@ -12,6 +12,14 @@ export async function empty(api, caller) {
   check(Array.isArray(rows) && !rows.length, "Already invoked");
 }
 
+export async function handoff(api) {
+  const [scout, critic] = callers;
+  await receipt(api, phases[0]);
+  const rows = await api(path(scout), { label: "Scout instances" });
+  check(rows.length === 1 && rows[0].id === phases[0][1] && rows[0].status === "complete", "Unexpected instance");
+  await empty(api, critic);
+}
+
 export async function receipt(api, phase, invoke = false) {
   const [role, instance, calls] = phase;
   const caller = callers.find(c => c.agent === role);
@@ -28,12 +36,18 @@ export async function receipt(api, phase, invoke = false) {
       const steps = detail.steps?.filter(s => s.type === "step");
       const step = steps?.[0];
       const output = typeof step?.output === "string" ? JSON.parse(step.output) : step?.output;
-      console.log("Workflow receipt", "api", detail.trigger?.source === "api", "single", steps?.length === 1,
-        "success", step?.success === true, "attempts", step?.attempts?.length === 1);
-      check(detail.success === true && detail.trigger?.source === "api" && steps?.length === 1 &&
-        step.name === "verified review" && step.success === true && step.attempts?.length === 1 &&
-        step.attempts[0].success === true && isDeepStrictEqual(output, { role, instance, calls, passed: true }),
-        "Receipt mismatch");
+      // Workflow instance logs append a counter to step names (also in
+      // workerd's getCount). Exactly one execution of this step is allowed.
+      const counted = step?.name === "verified review-1";
+      const flags = {
+        completed: detail.success === true, api: detail.trigger?.source === "api",
+        single: steps?.length === 1, name: counted || step?.name === "verified review",
+        success: step?.success === true, attempts: step?.attempts?.length === 1,
+        attemptPassed: step?.attempts?.[0]?.success === true,
+        output: isDeepStrictEqual(output, { role, instance, calls, passed: true }),
+      };
+      console.log("Workflow receipt", "counted", counted, JSON.stringify(flags));
+      check(Object.values(flags).every(Boolean), "Receipt mismatch");
       console.log("Workflow verified", role, instance, calls);
       return;
     }
