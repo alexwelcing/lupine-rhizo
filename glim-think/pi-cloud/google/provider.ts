@@ -3,8 +3,8 @@ import { isPublicText } from "../../src/workspace/researchActivityContracts";
 import { benchmark } from "../src/benchmark";
 import { readBounded } from "../../src/middleware/boundedBody";
 
-export const provider = "google-vertex";
-export const model = "gemini-3.1-flash-lite";
+import { agenda, generationUrl, model, permission, provider } from "./target";
+export { model, provider };
 export const endpoint = "http://rhizo.internal/google/v1/chat/completions";
 export const meterName = "google:meter:v1";
 export const selection = { provider: z.literal(provider), model: z.literal(model) };
@@ -21,6 +21,7 @@ export const hold = price(maxInput, maxOutput);
 
 export interface GoogleSettings {
   PI_GOOGLE_MODE?: string;
+  PI_GOOGLE_PACKETS?: string;
   PI_GOOGLE_POLICY?: string;
   PI_GOOGLE_WIF?: GcpCredentialBinding;
 }
@@ -30,13 +31,26 @@ const limits = {
   budgetMicros: z.int().nonnegative(),
   attempts: z.int().min(0).max(1000),
 };
+// This first packet can only compare the already public nickel benchmark.
+// Each assignment has one stable Worker, one immutable task and one permit.
+const worker = z.string().regex(/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/);
+const packet = z.strictObject({
+  id: z.uuidv4(), account: z.string().regex(/^[a-f0-9]{32}$/), gateway: worker,
+  agenda: z.literal(agenda), digest: z.string().regex(/^[a-f0-9]{64}$/),
+  tasks: z.array(z.strictObject({ id: z.uuidv4(), worker, agent: alias })).min(1).max(32),
+}).refine(p => (["agent", "worker", "id"] as const).every(key =>
+  new Set(p.tasks.map(t => t[key])).size === p.tasks.length) &&
+  p.tasks.every(t => t.worker !== p.gateway && t.id !== p.id));
 const policy = z.strictObject({
   ...selection, ...limits, revision: z.int().positive(),
   project: z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/),
   location: z.literal("global"), data: z.literal("public-text"),
   expiresAt: z.int().positive(),
-  agents: z.array(z.strictObject({ agent: alias, ...limits })).min(1).max(32),
-}).refine(p => new Set(p.agents.map(a => a.agent)).size === p.agents.length);
+  agents: z.array(z.strictObject({ agent: alias, ...limits, expiresAt: z.int().positive().optional() })).min(1).max(32),
+  packet: packet.optional(),
+}).refine(p => new Set(p.agents.map(a => a.agent)).size === p.agents.length &&
+  (!p.packet || p.packet.tasks.every(t => p.agents.some(a =>
+    a.agent === t.agent && a.expiresAt && a.expiresAt <= p.expiresAt))));
 export type Policy = z.infer<typeof policy>;
 
 export function configured(env: GoogleSettings) {
@@ -46,6 +60,10 @@ export function configured(env: GoogleSettings) {
   try {
     const parsed = policy.safeParse(JSON.parse(env.PI_GOOGLE_POLICY));
     if (parsed.success && parsed.data.expiresAt > Date.now()) {
+      if (parsed.data.packet || env.PI_GOOGLE_PACKETS) {
+        if (!parsed.data.packet || env.PI_GOOGLE_PACKETS !== mode) return;
+        if (mode === "check" && [parsed.data, ...parsed.data.agents].some(a => a.attempts || a.budgetMicros)) return;
+      }
       return { mode, policy: parsed.data, wif: env.PI_GOOGLE_WIF };
     }
   } catch { /* An invalid private deployment setting is off. */ }
@@ -73,7 +91,6 @@ async function post(wif: GcpCredentialBinding, url: string, data: unknown, signa
 // Checks the project permission only. No model, prompt, token inspection,
 // grant, pricing or billing lookup. Never treat this as authorization.
 export async function probe({ policy, wif }: Route) {
-  const permission = "aiplatform.endpoints.predict";
   const url = "https://cloudresourcemanager.googleapis.com/v1/projects/" + policy.project + ":testIamPermissions";
   const { status, data } = await post(wif, url, { permissions: [permission] }, AbortSignal.timeout(10_000));
   if (status !== 200) return status;
@@ -100,8 +117,7 @@ const result = z.object({
 export async function generate(route: Route, value: string, signal: AbortSignal) {
   if (route.mode !== "enabled" || route.policy.expiresAt <= Date.now() || signal.aborted)
     return { status: 403 };
-  const url = "https://aiplatform.googleapis.com/v1/projects/" + route.policy.project +
-    "/locations/global/publishers/google/models/" + model + ":generateContent";
+  const url = generationUrl(route.policy.project);
   const { status, data } = await post(route.wif, url, {
     contents: [{ role: "user", parts: [{ text: prompt.parse(value) }] }],
     generationConfig: { candidateCount: 1, maxOutputTokens: 1024, responseModalities: ["TEXT"] },

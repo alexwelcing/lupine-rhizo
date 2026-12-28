@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { deny, json } from "../src/common";
+import { benchmark } from "../src/benchmark";
+import { authorizePacket } from "./packet";
 import { alias, configured, generate, hold, model, probe, prompt, provider, selection,
-  type GoogleSettings, type Policy } from "./provider";
+  type GoogleSettings, type Policy, type Route } from "./provider";
 
 export const marker = "RHIZO-GOOGLE-V1 ";
 const end = "\nEND-RHIZO-GOOGLE";
@@ -20,6 +22,7 @@ function counters() {
 type Counts = ReturnType<typeof counters>;
 type State = {
   revision: number, fingerprint: string, stopped: boolean,
+  consumed?: string[],
   permits: Permit[], active: Seat[], total: Counts, agents: (Counts & { agent: string })[],
 };
 const key = "google:spend";
@@ -108,6 +111,7 @@ export class GoogleMeter {
     if (state.fingerprint !== fingerprint) return deny();
     if (op.action === "status") {
       return json({ provider, model, mode, hold, stopped: state.stopped, expiresAt: policy.expiresAt,
+        revision: policy.revision, packet: !!policy.packet, concurrent: policy.concurrent,
         budgetMicros: policy.budgetMicros, attempts: policy.attempts, total: state.total, active: state.active.length,
         agents: policy.agents.map(limit => ({ ...limit, used: state.agents.find(a => a.agent === limit.agent) ?? counters() })) });
     }
@@ -125,10 +129,12 @@ export class GoogleMeter {
         return status === 200 ? json({ predictPermission: true }) : deny(status);
       } catch { return deny(503); }
     }
-    if (!session || mode !== "enabled" || !policy.agents.some(a => a.agent === op.agent) ||
+    const limit = policy.agents.find(a => a.agent === op.agent);
+    if (!session || policy.packet || mode !== "enabled" || !limit ||
         op.text.includes(marker) || op.text.includes(end)) return deny();
     const ticket = crypto.randomUUID();
-    const until = Math.min(policy.expiresAt, Date.now() + 300_000);
+    const until = Math.min(limit.expiresAt ?? policy.expiresAt, policy.expiresAt, Date.now() + 300_000);
+    if (until <= Date.now()) return deny();
     // At most one unconsumed approval per agent. Replacing it revokes it.
     state.permits = state.permits.filter(p => p.agent !== op.agent);
     state.permits.push({ id: ticket, session, textHash, until, agent: op.agent });
@@ -136,21 +142,45 @@ export class GoogleMeter {
     return json({ until, command: marker + ticket + "\n" + op.text + end });
   }
 
+  async packet(selector: unknown, request: Request) {
+    const current = await this.current();
+    if (!current) return deny();
+    const permit = await authorizePacket(current.route, selector, request).catch(() => undefined);
+    if (!permit) return deny();
+    const { op, agent, until } = permit;
+    const state = this.state();
+    if (state.stopped || state.fingerprint !== current.fingerprint || until <= Date.now()) return deny();
+    if (state.consumed?.includes(op.task)) return deny(409);
+    if (op.action === "check") {
+      if (state.total.attempts || state.total.micros || state.active.length) return deny();
+      return json({ ...op, agent, kind: "dry-run", attempts: 0, micros: 0 });
+    }
+    // One task ID across all policy rotations, identical retries and fresh
+    // signed assertions. Its tombstone survives even an ambiguous dispatch.
+    const result = await this.dispatch(current, state, { id: op.task, agent, until }, benchmark, true);
+    if (!result.ok) return result;
+    return json({ ...op, agent, kind: "model-advice", content: (await result.json<{content:string}>()).content });
+  }
+
   async complete(session: string, turn: NonNullable<ReturnType<typeof readTurn>>) {
     const current = await this.current();
-    if (!current || current.route.mode !== "enabled") return deny();
-    const { route, fingerprint } = current;
-    const { policy } = route;
+    if (!current || current.route.mode !== "enabled" || current.route.policy.packet) return deny();
     const textHash = await hash(turn.text);
     // All reads, one-shot consumption and both holds commit as one write,
     // without yielding to a competing request.
     const state = this.state();
     const permit = state.permits.find(p => p.id === turn.id);
-    if (!session || state.stopped || state.fingerprint !== fingerprint || !permit ||
+    if (!session || state.stopped || state.fingerprint !== current.fingerprint || !permit ||
         permit.session !== session || permit.textHash !== textHash) return deny();
-    const limit = policy.agents.find(a => a.agent === permit.agent);
-    if (!limit) return deny();
     state.permits = state.permits.filter(p => p.id !== turn.id);
+    return this.dispatch(current, state, permit, turn.text, false);
+  }
+
+  private async dispatch({route, fingerprint}: {route: Route, fingerprint: string},
+      state: State, permit: Seat, value: string, packet: boolean) {
+    const { policy } = route;
+    const limit = policy.agents.find(a => a.agent === permit.agent);
+    if (!limit || route.mode !== "enabled" || permit.until <= Date.now()) return deny();
     const used = state.agents.find(a => a.agent === permit.agent) ?? { agent: permit.agent, ...counters() };
     if (!available(state.total, policy, state.active.length) ||
         !available(used, limit, state.active.filter(s => s.agent === permit.agent).length)) {
@@ -166,7 +196,8 @@ export class GoogleMeter {
       bucket.micros += hold;
     }
     const until = Math.min(Date.now() + 45_000, permit.until);
-    state.active.push({ id: turn.id, agent: permit.agent, until });
+    if (packet) (state.consumed ??= []).push(permit.id);
+    state.active.push({ id: permit.id, agent: permit.agent, until });
     this.storage.kv.put(key, state);
     await this.storage.sync();
 
@@ -176,11 +207,11 @@ export class GoogleMeter {
     const before = this.state();
     if (before.stopped || before.fingerprint !== fingerprint || until <= Date.now()) return deny();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, until - Date.now()))]);
-    this.pending.set(turn.id, controller);
+    this.pending.set(permit.id, controller);
     try {
-      const result = await generate(route, turn.text, signal).catch(() => ({ status: 503 } as const));
+      const result = await generate(route, value, signal).catch(() => ({ status: 503 } as const));
       const latest = this.state();
-      latest.active = latest.active.filter(s => s.id !== turn.id);
+      latest.active = latest.active.filter(s => s.id !== permit.id);
       const revoked = latest.stopped || latest.fingerprint !== fingerprint || signal.aborted || until <= Date.now();
       const success = !revoked && "content" in result && result.content !== undefined ? result : undefined;
       for (const bucket of [latest.total, latest.agents.find(a => a.agent === permit.agent)!]) {
@@ -195,6 +226,6 @@ export class GoogleMeter {
       }
       this.storage.kv.put(key, latest);
       return success ? json({ content: success.content }) : deny(revoked ? 403 : result.status);
-    } finally { this.pending.delete(turn.id); }
+    } finally { this.pending.delete(permit.id); }
   }
 }

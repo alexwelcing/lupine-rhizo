@@ -161,3 +161,82 @@ substitution, credential fallback or request retries.
 Run `node --test test/google.test.mjs` from `glim-think/pi-cloud` after
 installing the two pinned npm trees. The suite uses local workerd, SQLite
 and simulated credential responses. No Google account is required.
+
+## Finite work for private agents
+
+This optional path runs without an operator session or a Roam container. It
+has no HTTP route, deployment manifest, standing grant or schedule. Each
+approved Worker can run one named task against the exact reviewed public
+[nickel brief](../src/benchmark.ts) for `agenda:verification:ni:now`. This
+is independent advice about public data. It never reads a notebook or
+changes a claim, finding, ledger, evidence or status. The agent cannot
+supply text, tools, conversations or notebook IDs.
+
+Rehearse without credentials from `glim-think/pi-cloud` using
+
+```sh
+node --test --test-name-pattern='no-inference packet' test/google-packet.test.mjs
+```
+
+This runs two real local Workflow instances, an isolated synthetic signing
+key, the named Worker service and the SQLite meter. Outbound traffic is
+intercepted. After a pinned dry build use
+`GOOGLE_BUNDLE=1 node --test test/google-packet.test.mjs` for the packaged
+suite, including simulated inference and revocation. Never put a production
+key, cookie, account ID or authorization in this fixture.
+
+### Future private release only
+
+1. Review the exact brief, SHA-256 of its UTF-8 text, billed project,
+   packet UUID, revision, end time, assignments and budgets. Start with
+   zero budget and attempts at **both** levels. Add an `expiresAt` in
+   milliseconds to every participating agent, at or before global expiry.
+   Add the following `packet` to the private policy above. Use distinct
+   UUIDv4 task IDs, immutable deployed Worker IDs and distinct aliases.
+   Each alias has only one assignment. Use lowercase hex account IDs.
+   The packet and its contents are pinned by the policy fingerprint.
+
+```text
+{
+  "id":"<PACKET_UUID>", "gateway":"<PI_WORKER_ID>", "account":"<ACCOUNT_ID>",
+  "agenda":"agenda:verification:ni:now",
+  "digest":"df1c99f69b46315fb494f3b56d3fa20fd8576b97e1463465174a27a1367a3efb",
+  "tasks":[{"id":"<TASK_UUID>", "worker":"<CALLER_WORKER_ID>", "agent":"<ALIAS>"}]
+}
+```
+
+2. For an approved check-only release set both `PI_GOOGLE_PACKETS` and
+   `PI_GOOGLE_MODE` to `check`. This requires the separate reviewed WIF
+   binding above. Keep the Roam image profile off. While packet mode is
+   configured the console can read counters, probe IAM and stop all work.
+   It cannot create interactive approvals.
+3. Bind a private one-shot [GooglePacket](../tools/googlePacket.ts)
+   Workflow to `AgentGoogle` through a service binding called `PACKET_GATE`
+   with props `{"agent":"<ALIAS>"}`. No Access cookie or notebook grant.
+   The caller's [OIDC binding](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
+   `PACKET_IDENTITY` must use ES256 and the exact audience
+   `urn:rhizo:pi-google:<PI_WORKER_ID>:<REVISION>:<PACKET_UUID>:<TASK_UUID>:check`.
+   The gateway verifies the account JWKS, exact base issuer, subject, Worker
+   ID, audience, deployed execution and five-minute validity. Only the
+   gateway's distinct **federated** issuer is trusted by GCP.
+4. Set the caller's private `ASSIGNMENT` string to the exact JSON fields
+   `action` (check), `provider`, `model`, `packet` (UUID), `task` (UUID),
+   `agenda`, `digest` and numeric `revision` from the approved plan. Start
+   the Workflow with instance ID equal to the task UUID and empty parameters.
+   Its dry-run receipt confirms the caller and zero attempts and holds in
+   Pi's meter. It makes **no Google request**. This checks neither IAM
+   nor project invoices. The operator permission check is separate.
+5. Paid execution needs new approval, a higher revision, new task IDs and
+   reviewed nonzero ceilings. Both switches must say `enabled`. Change the
+   action and final audience component to `execute`. The Workflow makes
+   one request with no retries. A single SQLite write consumes the task and
+   reserves both budgets. Rotating a token or a policy never restores it.
+   A duplicate returns 409, even after a lost acknowledgment. No advice
+   is replayed. Review counters before authorizing different work.
+   Workflow history can retain returned advice. The gateway stores counters
+   and task IDs, never the caller token, question or model response.
+
+Use **Stop Google** first to fence all assignments and suppress late results.
+Withdraw caller bindings and workflows, then remove the project role grant
+and disable the provider as above. Remove the packet switch along with
+the other Google settings. Retain the existing meter and its counters.

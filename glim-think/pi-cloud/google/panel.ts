@@ -36,7 +36,7 @@ el("google-status").onclick=()=>act("Checking limits…",async()=>{
   el("google-summary").textContent=(s.stopped?"Stopped":s.mode==="enabled"?"Enabled":"Permission check only")+
     " · "+s.total.attempts+" attempts · "+dollars(s.total.micros)+" of "+dollars(s.budgetMicros)+
     " used or held · expires "+new Date(s.expiresAt).toLocaleString();
-  if(s.stopped||s.mode!=="enabled") return;
+  if(s.stopped||s.mode!=="enabled"||s.packet) return;
   const select=el("google-agent");
   select.replaceChildren(...s.agents.map(a=>new Option(a.agent,a.agent)));
   select.onchange=()=>{
