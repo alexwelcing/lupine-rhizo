@@ -24,14 +24,53 @@ const workloads = new Map([
   ["critique-drain", "critique processing"], ["nightly-fleet", "fleet dispatch"],
 ]);
 
-function failureSummary(row) {
+function utc(value) {
+  const ms = typeof value === "string" && value.length === 24 ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value ? ms : NaN;
+}
+
+// recordCronRun logs *after* the heartbeat update. /health includes at most
+// five recent signals, without a shared run ID. A unique near-time match
+// is a lead only. Never print or persist the message, even on malformed input.
+function adjacentSignal(errors, finish) {
+  if (!Number.isFinite(finish) || !Array.isArray(errors) || errors.length > 5) return;
+  const matchingSource = errors.filter(e => e?.source === "cron:research-orchestrator");
+  if (matchingSource.some(e => !Number.isFinite(utc(e.occurred_at)))) return;
+  const matches = matchingSource.filter(e => {
+    const elapsed = utc(e.occurred_at) - finish;
+    return elapsed >= 0 && elapsed <= 2000;
+  });
+  if (matches.length !== 1) return;
+  const { message } = matches[0];
+  if (typeof message !== "string" || !message || message.length > 2000) return;
+  if (message === "Concurrent research job reservation failed") return "reservation conflict";
+  if (/^D1_ERROR: (no such (table|column|function):|table \w+ has no column named )/.test(message)) return "D1 schema";
+  if (/^D1_ERROR: (too many SQL variables|statement too long|database or disk is full)\b/i.test(message)) return "D1 limit";
+  if (/^D1_ERROR: .*\bSQLITE_CONSTRAINT\w*\b/.test(message)) return "D1 constraint";
+  if (message.startsWith("D1_TYPE_ERROR:")) return "D1 binding";
+  if (message.startsWith("D1_ERROR:")) return "D1";
+  if (/^KV PUT failed: 429\b/.test(message)) return "KV write 429";
+  if (message.startsWith("KV PUT failed:")) return "KV write";
+  if (/^Queue send failed:/i.test(message)) return "queue send";
+  if (message.startsWith("Cannot read private member ")) return "runtime receiver";
+  if (message === "Cannot read properties of null (reading 'element_idx')") return "null rotation";
+  if (/^Too many subrequests\b/.test(message)) return "subrequest limit";
+  return "unclassified";
+}
+
+function failureSummary(row, errors) {
   const workload = workloads.get(row.cron_name);
   if (!workload) return { workload: "unknown" };
   const { last_started_at: start, last_duration_ms: duration } = row;
-  const ms = typeof start === "string" && start.length === 24 ? Date.parse(start) : NaN;
-  const startedAt = Number.isFinite(ms) && new Date(ms).toISOString() === start ? start : null;
+  const ms = utc(start);
+  const startedAt = Number.isFinite(ms) ? start : null;
   const durationMs = Number.isSafeInteger(duration) && duration >= 0 && duration <= 86400000 ? duration : null;
-  return { workload, startedAt, durationMs };
+  const receipt = { workload, startedAt, durationMs };
+  if (row.cron_name === "research-orchestrator" && durationMs !== null) {
+    const signal = adjacentSignal(errors, ms + durationMs);
+    if (signal) receipt.adjacentSignal = signal;
+  }
+  return receipt;
 }
 
 // Match the two public /health degradation predicates. Keep the independent
@@ -47,7 +86,9 @@ export async function healthSignals(origin, expected, send = fetch) {
     rows.every(row => typeof row?.last_outcome === "string"), "Public health unconfirmed");
   const smoke = last?.overall_outcome === "fail" ? "failed" :
     last?.overall_outcome === "pass" ? "passed" : "unknown";
-  const failures = rows.filter(row => ["failed", "failure", "fail"].includes(row.last_outcome)).map(failureSummary);
+  const single = rows.filter(row => row.cron_name === "research-orchestrator").length === 1;
+  const failures = rows.filter(row => ["failed", "failure", "fail"].includes(row.last_outcome))
+    .map(row => failureSummary(row, single ? data.observability.recent_errors : undefined));
   const scheduled = failures.length ? "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
   const status = smoke === "failed" || scheduled === "failure_visible" ? "degraded" : "ok";
   check(status === data.status, "Public health unconfirmed");
