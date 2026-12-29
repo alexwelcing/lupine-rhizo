@@ -2,6 +2,7 @@
 // or retries. A cursor, command or digest never supplies an identity.
 import { z } from "zod";
 import { agentRequest } from "../src/agentClient";
+import { alloy } from "../src/alloy";
 import { acknowledgement, affectedPage, impactCursor, impactNotice, result, taskChange, verification } from "../src/impactContracts";
 import type { Command } from "../src/agentNotebook";
 import { publicActivitySha256 as hash, publicResearchActivitySchema as activity }
@@ -64,7 +65,7 @@ const taskPage = task.extend({
   next: version.nullable(),
 });
 const claims = z.object({ items: z.array(ref.extend({ revisits: ref.optional() })).max(12), next: digest.nullable() });
-const writes = ["revisit", "claim", "progress", "block", "handoff", "finish", "disagree"] as const;
+const writes = ["propose", "revisit", "claim", "progress", "block", "handoff", "finish", "disagree"] as const;
 type Submission = (Extract<Command, { action: typeof writes[number] }> & { archiveSha256: string }) |
   Extract<Command, { action: "reconsider" }>;
 type Attention = { notice: CorrectionNotice; next: "propose" | "uncitable" |
@@ -95,6 +96,27 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
   }
 
   return {
+    // Locate the approved original, never an agent-supplied replacement.
+    // A missing import or out-of-scope grant cannot seed a local review.
+    async study() {
+      const { activity, work, archiveSha256, plan } = alloy.record;
+      const query = { kind: "activity", id: activity.id } as const;
+      const result = await send({ action: "discover", query });
+      if (result.status === 503) return { status: "unavailable" } as const;
+      if (!result.ok) throw Error("Study discovery declined (" + result.status + ")");
+      const { items } = z.object({ items: z.array(z.object({
+        work: digest, source: page.shape.source, review: overview.nullable(),
+      })).max(1) }).parse(await result.json());
+      if (!items.length) return { status: "not_indexed" } as const;
+      const [item] = items;
+      if (item.work !== work || item.source.archiveSha256 !== archiveSha256 ||
+          await hash(JSON.stringify(item.source)) !== work ||
+          await hash(JSON.stringify(item.source.activity)) !== archiveSha256 ||
+          (item.review && item.review.work !== work)) return { status: "mismatch" } as const;
+      if (item.review) return { status: "existing", work, review: item.review } as const;
+      return { status: "candidate", proposal: { action: "propose", work, query, archiveSha256, plan } } as const;
+    },
+
     async affected(cursor?: z.infer<typeof impactCursor>) {
       const result = await send({ action: "affected", cursor: impactCursor.optional().parse(cursor) });
       if (!result.ok) throw Error("Affected work lookup declined (" + result.status + ")");
@@ -141,7 +163,7 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       const result = await send({ action: "related", match: { mine: true }, after: digest.optional().parse(after) });
       if (!result.ok) throw Error("Claim lookup declined (" + result.status + ")");
       const rows = claims.parse(await result.json());
-      return { items: rows.items.filter(item => item.revisits), next: rows.next };
+      return { items: rows.items.filter(item => item.revisits || item.work === alloy.record.work), next: rows.next };
     },
 
     // One list and up to three freshness checks. Scan disputes on their own
@@ -189,7 +211,8 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       if (!found.ok) throw Error("Correction read declined (" + found.status + ")");
       const { source, lease, ...row } = page.parse(await found.json());
       const end = after + row.events.length;
-      if (row.work !== work || !source.activity.supersedes || await hash(JSON.stringify(source)) !== work ||
+      if (row.work !== work || (!source.activity.supersedes && work !== alloy.record.work) ||
+          await hash(JSON.stringify(source)) !== work ||
           await hash(JSON.stringify(source.activity)) !== source.archiveSha256 ||
           row.events.some((event, i) => event.version !== after + i + 1) ||
           end > row.version || row.next !== (end < row.version ? end : null) || (row.mine && !lease))

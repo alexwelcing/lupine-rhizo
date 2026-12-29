@@ -1,5 +1,6 @@
 import { controls, panel } from "../google/panel";
 import { comparisons } from "./benchmark";
+import { alloy } from "./alloy";
 import { privateHeaders } from "./common";
 
 export function consolePage(google = false) {
@@ -73,10 +74,10 @@ dd{margin:5px 0 16px}
 <nav><button id="newer">Newer chats</button><button id="older">Older chats</button></nav>
 </div>
 <details id="case" hidden>
-<summary id="comparison">Compare elastic constants · Ni or Cu</summary>
+<summary id="comparison">Review evidence · Ni, Cu or FCC alloys</summary>
 <div id="chooser">
-<label for="material">Material </label><select id="material"></select>
-<span class="quiet">Choose before drafting. Clear all fields, including observations, to switch materials.</span>
+<label for="material">Study </label><select id="material"></select>
+<span class="quiet">Choose before drafting. Clear all fields, including observations, to switch studies.</span>
 </div>
 <p id="snapshot"></p>
 <div id="sensitivity" hidden>
@@ -84,11 +85,12 @@ dd{margin:5px 0 16px}
 <thead id="potentials"></thead><tbody id="scores"></tbody></table>
 <p id="effect"></p>
 <p class="quiet">Historical CSV snapshot. These rows show how the choice of constants affects the ranking. They cannot establish accuracy on a new specimen.</p>
-<a id="export">Download public comparison (JSON)</a>
 </div>
+<a id="export">Download public comparison (JSON)</a>
 <fieldset id="proposal">
 <legend>Record a private hypothesis</legend>
-<p class="quiet">Save against the rows above before asking Pi. Saved entries cannot be edited. You can add follow-ups later.</p>
+<p class="quiet">Save against the evidence above before asking Pi. Saved entries cannot be edited. You can add follow-ups later.</p>
+<button id="audit" hidden>Use the replay question and falsifier</button>
 <label for="hypothesis">What do you predict?</label>
 <textarea id="hypothesis" rows="2" maxlength="1000"></textarea>
 <label for="criterion">What specific result would falsify it?</label>
@@ -130,7 +132,7 @@ dd{margin:5px 0 16px}
 <div id="review" hidden>
 <strong id="reviewTitle">Private research note</strong>
 <p class="quiet">Pi’s first reply is advice only. Saving once attaches your note to that reply without sending it to either model or changing research status.</p>
-<div id="draft"><label for="note">Which potential would you check next, and what would change your choice?</label>
+<div id="draft"><label for="note">What would you check next, and what result would change your interpretation?</label>
 <textarea id="note" rows="3" maxlength="1000"></textarea>
 <button id="record">Save final note</button></div>
 <div id="decision" tabindex="-1"></div>
@@ -152,7 +154,7 @@ ${google ? panel : ""}
 </main>
 <script nonce="${nonce}">
 const el = id => document.getElementById(id);
-const comparisons = ${JSON.stringify(comparisons).replaceAll("<", "\\u003c")};
+const comparisons = ${JSON.stringify([...comparisons, alloy]).replaceAll("<", "\\u003c")};
 let state, notes, working = false;
 for(const {material,name} of comparisons) el("material").add(new Option(name+" ("+material+")",material));
 const selection=()=>comparisons.find(item=>item.material===el("material").value);
@@ -164,7 +166,17 @@ function proposalStarted() {
 }
 function lockSelection() {
   el("material").disabled=working||proposalStarted();
+  el("audit").hidden=!selection()?.record.plan;
+  el("audit").disabled=el("material").disabled;
 }
+el("audit").onclick=()=>{
+  const plan=selection()?.record.plan;
+  if(working||!plan||proposalStarted()) return;
+  el("hypothesis").value=plan.hypothesis;
+  el("criterion").value=plan.falsifier;
+  lockSelection();
+  el("hypothesis").focus();
+};
 el("proposal").oninput=lockSelection;
 const drafts = new Map();
 el("note").oninput=()=>drafts.set(state.chat.thread,el("note").value);
@@ -186,10 +198,11 @@ async function rpc(name, body={}) {
   if(!response.ok) throw new Error(response.status===429?"Limit reached. Wait before sending again.":response.status===409?"The session changed. Refresh to check its state.":"Request failed. Refresh to check what was saved.");
   return response.json();
 }
+const studyLabel=material=>material==="FCC-ALLOY-01"?"FCC-ALLOY-01 lattice replay":(material??"Ni")+" elasticity";
 function showBrief(text) {
   const target=el("snapshot");
   target.replaceChildren();
-  for(const [index,part] of text.split(/(https:\\/\\/github\\.com\\/alexwelcing\\/lupine-rhizo\\/blob\\/[0-9a-f]{40}\\/nist_benchmark\\.csv#L[0-9]+-L[0-9]+)/).entries()) {
+  for(const [index,part] of text.split(/(https:\\/\\/github\\.com\\/alexwelcing\\/lupine-rhizo\\/blob\\/[0-9a-f]{40}\\/(?:nist_benchmark\\.csv#L[0-9]+-L[0-9]+|replication\\/alloy-lattice\\/(?:steps\\.csv|points\\.csv|PROTOCOL\\.md|replay\\.py)))/).entries()) {
     if(index%2===0) { target.append(part); continue; }
     const link=document.createElement("a");
     link.href=link.textContent=part;
@@ -199,10 +212,18 @@ function showBrief(text) {
   }
   // Never infer a comparison from a legacy label or attach private fields.
   const record=comparisons.find(c=>c.evidence===text)?.record;
-  el("sensitivity").hidden=!record;
+  el("sensitivity").hidden=!record?.scores;
   const link=el("export");
+  link.hidden=!record;
   link.removeAttribute("href");
+  link.removeAttribute("download");
   if(!record) return;
+  link.href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(record));
+  link.textContent=record.replay?"Download public work packet (JSON)":"Download public comparison (JSON)";
+  if(record.replay) {
+    link.download=record.study+".json";
+    return;
+  }
   const row=(label,values,tag)=>{
     const tr=document.createElement("tr"), heading=document.createElement("th");
     heading.textContent=label;
@@ -222,7 +243,6 @@ function showBrief(text) {
     (flips.length?flips.map(s=>"Omitting "+s.omit+" shifts the lower mean error to "+s.lowerMAE+".").join(" "):
       "The ranking holds when any one constant is omitted.");
   link.download="rhizo-"+record.material+"-elastic-v1.json";
-  link.href="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(record));
 }
 let editor, proposalId, updateId, pending;
 const decisionDrafts=new Map();
@@ -314,7 +334,7 @@ function render() {
     el("older").disabled=working||start<=1;
     for(const item of items) {
       const button=document.createElement("button");
-      button.textContent="Chat "+item.thread+" · "+(item.material??"Ni")+" elasticity · "+new Date(item.savedAt).toLocaleString()+"\\n"+item.preview;
+      button.textContent="Chat "+item.thread+" · "+studyLabel(item.material)+" · "+new Date(item.savedAt).toLocaleString()+"\\n"+item.preview;
       button.disabled=working;
       button.onclick=async()=>{
         await load(item.thread);
@@ -330,10 +350,10 @@ function render() {
   el("compare").disabled=el("send").disabled;
   const saved=chat.decision||(reviewed?first:null);
   // Before the material selector all saved comparisons were nickel.
-  const label=(saved?.material??"Ni")+" elasticity";
+  const label=studyLabel(saved?.material);
   el("chooser").hidden=!!saved;
   lockSelection();
-  el("comparison").textContent=saved?label+" · saved evidence":"Compare elastic constants · Ni or Cu";
+  el("comparison").textContent=saved?label+" · saved evidence":"Review evidence · Ni, Cu or FCC alloys";
   el("title").textContent=label+" · private decision";
   el("reviewTitle").textContent="Private research note · "+label;
   const snapshot=chat.decision?.evidence??(reviewed?first.text:selection().evidence);

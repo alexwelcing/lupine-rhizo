@@ -16,9 +16,9 @@ The normal chat, critiques, evidence services and agent grants stay separate.
 
 ## Review a public benchmark
 
-In an empty chat at `/rhizo`, expand **Compare elastic constants** and choose
-a material before drafting. Both options use C11, C12 and C44 in GPa from
-the same pinned revision of `nist_benchmark.csv`.
+In an empty chat at `/rhizo`, expand **Review evidence** and choose a study
+before drafting. The two elastic comparisons use C11, C12 and C44 in GPa
+from the same pinned revision of `nist_benchmark.csv`.
 
 | Material | Foiles-1986 | Mishin |
 | --- | --- | --- |
@@ -50,6 +50,23 @@ archives missing the Git object must have the exact CSV bytes. Decimal
 inputs are preserved as strings. The scores use unrounded binary64 errors.
 SHA-256 of the compact UTF-8 file is the [agent notebook citation](../docs/agent-notebook.md#check-an-elastic-ranking).
 No chat, team data, hypotheses or observations are included.
+
+### Audit a negative replay
+
+Choose **FCC lattice replay** for the [published FCC-ALLOY-01 study](https://github.com/alexwelcing/lupine-rhizo/blob/7bb1684d64dd654eb5e7996e0189f956217203ab/replication/alloy-lattice/README.md).
+Read each pair from left to right, first adding Cr, then Fe. A negative
+change means the absolute lattice gap shrank. MACE-MPA-0 medium moves
+farther from VASP and closer to OpenMX on the second step. No model has
+two increases against both references at the published means. These
+calculations cannot isolate the effect of adding a species.
+
+**Use the replay question and falsifier** starts an editable private draft.
+It leaves the observation blank. This is a retrospective audit. Saving,
+reopening, downloading the public work packet or copying its brief for
+Roam makes no model call. The public packet always represents that pinned
+study. It excludes private corrections, reviewer identities and advice.
+The [agent workflow](../docs/agent-notebook.md#audit-the-fcc-alloy-replay)
+uses the same bytes. Nothing imports them into Glim automatically.
 
 ### Save a decision first
 
@@ -84,7 +101,7 @@ makes no model calls and does not start Roam. Drafts stay in page memory when yo
 Neither the answer nor the note establishes evidence or changes a status.
 
 For a separate critique, **Copy public brief for Roam** copies just the
-benchmark and question. Open Roam and paste into a new conversation.
+fixed public evidence and question. Open Roam and paste into a new conversation.
 Copying does not start the container or invoke a model. Roam history
 still needs its own save and stop.
 

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { elasticSource, evidenceEndpoint, evidenceQuery, hasReviewGrant, sourcePage, sourceQuery } from "../../src/workspace/reviewSources";
 import { isPublicText, publicActivityIdSchema, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
 import { matchRow } from "./benchmark";
+import { alloy } from "./alloy";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
 import { observe, prerequisites } from "./decisionGate";
@@ -66,7 +67,7 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("tasks"), after: digest.optional() }),
   z.strictObject({ action: z.literal("task"), work: digest, after: z.int().nonnegative().optional() }),
   z.strictObject({ action: z.literal("reconsider"), ...write, change: taskChange }),
-  z.strictObject({ action: z.literal("propose"), ...write, query: sourceQuery, plan, dependsOn: digest.optional() }),
+  z.strictObject({ action: z.literal("propose"), ...write, ...correction, query: sourceQuery, plan, dependsOn: digest.optional() }),
   z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
   z.strictObject({ action: z.literal("message"), ...update, text, cites: citations.optional() }),
@@ -146,10 +147,24 @@ function summary(storage: DurableObjectStorage, review: Review, now: number, acc
   };
 }
 
+// A title, study ID or matching link alone cannot identify the reviewed bytes.
+function replayMatch(row: Snapshot) {
+  const { work, source } = row;
+  return source.kind === "activity" && work === alloy.record.work &&
+    source.archiveSha256 === alloy.record.archiveSha256 &&
+    JSON.stringify(source.activity) === JSON.stringify(alloy.record.activity);
+}
+
 // Only reviewed public data may cross into a separate Pi/Roam context. Never
 // interpolate an agent message, identity, task payload or private ledger value.
-async function brief({ source }: Review, comparison = false) {
-  if (source.kind === "activity") return comparison ? deny(400) : json({ publicActivity: source.activity });
+async function brief(row: Review, comparison = false) {
+  const { source } = row;
+  if (source.kind === "activity") {
+    if (!comparison) return json({ publicActivity: source.activity });
+    if (!replayMatch(row)) return deny(400);
+    return json({ publicComparison: alloy.record, publicBenchmark: alloy.evidence,
+      comparisonSha256: await sha256(JSON.stringify(alloy.record)) });
+  }
   const pinned = matchRow(source);
   if (!pinned) return deny(404);
   const { evidence, record } = pinned.item;
@@ -275,7 +290,7 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const queue = affectedWork(storage, actor, access.authority, source => activityHead(env, source));
     return cmd.action === "affected" ? queue.scan(cmd.cursor) : queue.acknowledge(cmd);
   }
-  const checkHead = async ({ work, source }: Review) =>
+  const checkHead = async ({ work, source }: Snapshot) =>
     source.kind === "activity" && (await activityHead(env, source)).work === work;
   if (cmd.action === "assess") {
     const root = storage.kv.get<Review>(reviewKey(cmd.work));
@@ -339,6 +354,13 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   } else if (cmd.action === "propose") {
     if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
     snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
+    if (cmd.archiveSha256 || cmd.work === alloy.record.work || (cmd.query.kind === "activity" && cmd.query.id === alloy.record.activity.id)) {
+      // Recheck before offering an original. A historical source can still
+      // be read after replacement. Claim and finish recheck the entire path.
+      if (!snapshot || !replayMatch(snapshot) || cmd.archiveSha256 !== alloy.record.archiveSha256 ||
+          JSON.stringify(cmd.plan) !== JSON.stringify(alloy.record.plan) || !await checkHead(snapshot))
+        return conflict("source_changed");
+    }
   } else if (cmd.action === "revisit") {
     const old = storage.kv.get<Review>(reviewKey(cmd.revisits.work));
     if (!old) return deny(404);
@@ -368,8 +390,9 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     let row = storage.kv.get<Review>(key);
     const now = Date.now();
     if ("archiveSha256" in cmd && cmd.archiveSha256) {
-      const source = cmd.action === "revisit" ? snapshot?.source : row?.source;
-      if (source?.kind !== "activity" || !source.activity.supersedes || source.archiveSha256 !== cmd.archiveSha256)
+      const target = cmd.action === "revisit" || cmd.action === "propose" ? snapshot : row;
+      if (!target || target.source.kind !== "activity" || target.source.archiveSha256 !== cmd.archiveSha256 ||
+          (!target.source.activity.supersedes && !replayMatch(target)))
         return conflict("source_changed");
     }
     if (cmd.action === "propose" || cmd.action === "revisit") {

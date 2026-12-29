@@ -793,3 +793,86 @@ test("a pending critique stays on its own thread even with a reused decision ID"
   assert.equal(calls.length, 1);
   await tab.close();
 });
+
+test("FCC packet binds the exact public replay before any critique", async t => {
+  const { alloy } = await import("../src/alloy.ts");
+  const { request, calls } = await boot(t, { offline: true });
+  const input = { ...await proposed(), evidence: alloy.evidence };
+  await request("/rhizo/propose", { ...input, evidence: input.evidence.replace("0 of 4 against both", "4 of 4 against both") }, 400);
+  const saved = await request("/rhizo/propose", input);
+  assert.equal(saved.decision.material, "FCC-ALLOY-01");
+  assert.deepEqual(calls, []);
+});
+
+test("FCC public packet matches the pinned step rows, identities and reference-specific negative", async () => {
+  const { verify } = await import("../tools/alloy-packet.mjs");
+  const packet = verify();
+  assert.equal(createHash("sha256").update(JSON.stringify(packet)).digest("hex"),
+    "5d09a0774c3cf42f357d1a0fc0181af58f299b55a55f0f480f3dfe064d5b99f8");
+  assert.deepEqual(packet.replay.increasing, {
+    VASP: ["mace-mpa-0-medium"], OpenMX: ["chgnet", "mace-mp-small", "mace-mp-medium"], both: [],
+  });
+  assert.equal(packet.replay.result, "refuted_on_panel");
+  const changed = structuredClone(packet);
+  changed.replay.models[3].OpenMX.addFe = changed.replay.models[3].VASP.addFe;
+  assert.throws(() => verify(changed), /step/);
+  assert.throws(() => verify(packet, () => Buffer.from("incorrect source")), /study bytes/);
+  assert.throws(() => verify({ ...packet, work: "0".repeat(64) }), /identity/);
+});
+
+test("FCC mobile handoff copies only the public replay after a private follow-up and a mocked critique", async t => {
+  const { alloy } = await import("../src/alloy.ts");
+  const { worker, jwt, calls } = await boot(t);
+  const tab = await (await launch(t)).newPage({ viewport: { width: 375, height: 830 } });
+  tab.setDefaultTimeout(15000);
+  await tab.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async text => { window.copied = text; } },
+  }));
+  const requests = [];
+  await bridge(tab, worker, jwt, url => {
+    requests.push(url.pathname);
+    return true;
+  });
+  await tab.goto(origin + "/rhizo");
+  await tab.click("summary");
+  await tab.selectOption("#material", alloy.material);
+  assert.equal(await tab.textContent("#snapshot"), alloy.evidence);
+  assert.equal(await tab.isVisible("#sensitivity"), false);
+  assert.equal(await tab.locator("#snapshot a").count(), 4);
+  assert.deepEqual(await tab.locator("#snapshot a").evaluateAll(links => links.map(a => a.href)),
+    alloy.record.activity.sources.slice(0, 4).map(s => s.url));
+  await tab.click("#audit");
+  assert.equal(await tab.inputValue("#hypothesis"), alloy.record.plan.hypothesis);
+  assert.equal(await tab.inputValue("#criterion"), alloy.record.plan.falsifier);
+  assert.equal(await tab.isChecked("#observed"), false);
+  assert.equal(await tab.isDisabled("#material"), true);
+  assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await tab.click("#propose");
+  await tab.getByText(/You · Proposed hypothesis/).waitFor();
+  assert.doesNotMatch(await tab.textContent("#timeline"), /Observed result/);
+  await tab.selectOption("#kind", "observed");
+  await tab.fill("#detail", "PRIVATE synthetic correction");
+  await tab.fill("#reference", "PRIVATE local source");
+  await tab.click("#append");
+  await tab.locator("#timeline").getByText(/PRIVATE local source/).waitFor();
+  assert.deepEqual(calls, []);
+  await tab.click("#critique");
+  await tab.locator("#response").getByText(/reply 1/).waitFor();
+  await tab.reload();
+  await tab.click("#browse");
+  await tab.getByRole("button", { name: /FCC-ALLOY-01 lattice replay.*At least one/ }).click();
+  await tab.getByText(/PRIVATE synthetic correction/).waitFor();
+  await tab.click("summary");
+  await tab.click("#copy");
+  assert.equal(await tab.evaluate(() => window.copied), alloy.evidence);
+  const download = tab.waitForEvent("download");
+  await tab.click("#export");
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "FCC-ALLOY-01.json");
+  assert.equal(readFileSync(await file.path(), "utf8"), JSON.stringify(alloy.record));
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].input.messages.at(-1).content.includes(alloy.evidence));
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE/);
+  assert.doesNotMatch(requests.join(" "), /open|roam|ask/);
+  assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});

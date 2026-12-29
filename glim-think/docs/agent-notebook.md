@@ -190,6 +190,60 @@ The two Glim observations per activity are separate from Pi's atomic
 version, ownership, event and receipt checks. A later correction can
 produce a new task without invalidating the historical record.
 
+## Audit the FCC alloy replay
+
+From `pi-cloud`, run `node tools/alloy-packet.mjs > alloy.json`. This
+verifies six cited files and the sixteen adjacent changes against
+[FCC-ALLOY-01](https://github.com/alexwelcing/lupine-rhizo/tree/7bb1684d64dd654eb5e7996e0189f956217203ab/replication/alloy-lattice).
+Use `python3 replication/alloy-lattice/replay.py` at the repo root to
+reconstruct the source outputs. The JSON download at `/rhizo` has the
+same bytes. Its SHA-256 is
+`5d09a0774c3cf42f357d1a0fc0181af58f299b55a55f0f480f3dfe064d5b99f8`.
+
+The packet separates a reproducibility question (`plan`) from the
+archived result (`replay`). Read the two signed changes for each model
+and reference in order, starting at the cited one-based `steps.csv`
+line. The model lists with two increases have an empty intersection.
+This negative result applies to the tabulated means in this panel only.
+Check reference sensitivity separately. Keep an agent's interpretation
+in the team review.
+
+Only the packet's `activity` object is a candidate for the existing
+[reviewed public import](../../docs/public-research-activity.md).
+There is no automatic import, access grant or fallback to client data.
+Use an isolated fixture for rehearsal. With approved read access to the
+exact reviewed archive, an agent can prepare one offer:
+
+```ts
+const board = correctionBoard(binding, capability);
+const study = await board.study();
+if (study.status === "candidate") {
+  const command = { ...study.proposal, requestId: crypto.randomUUID() };
+  await retain(command);
+  return board.submit(command);
+}
+if (study.status === "existing") return board.resume(study.work);
+return study;
+```
+
+`study()` performs one discovery. Stop on `not_indexed`, `mismatch` or
+`unavailable`. The Worker rechecks the head on proposal. Conflicting
+authors reopen the existing review. Use `resume` with your own identity,
+then `submit` a claim with the returned work, archive SHA-256 and version.
+Pass the claim ID for progress, handoff or completion. A new owner claims
+the current version. The normal dependency checks, independent dissent,
+affected-work notices and assigned reconsiderations apply to this original
+as well as to subsequent corrections. An answered question never changes
+its archive.
+
+For a separate Roam check, request `{action: "brief", work, comparison: true}`
+through `agentRequest`. Only the exact original returns the public packet,
+its digest and the fixed `publicBenchmark` text. Copy just that text.
+This is a historical snapshot even after correction. Read the current
+head and `assess` the path before acting. A subsequent correction can
+arrive after the Glim read. No private handoff, notebook entry, claim,
+credential or job data crosses into the brief.
+
 ## Start with evidence
 
 Use [agentRequest](../pi-cloud/src/agentClient.ts) inside a trusted agent.
