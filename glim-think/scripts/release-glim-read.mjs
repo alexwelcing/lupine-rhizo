@@ -14,6 +14,26 @@ const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
 const message = "Private job manifests #294";
 
+// Labels for the eight recordCronRun call sites in the pinned scheduled.ts.
+// The latest visible start can predate this deployment or be a manual run.
+// Never copy an unknown name, the source row or error text into a receipt.
+const workloads = new Map([
+  ["daily-vignette", "daily illustration"], ["proof-jobs", "proof coordination"],
+  ["smoketest", "smoke check"], ["durable-lease-reconciler", "lease reconciliation"],
+  ["hourly-broadcast", "lab broadcast"], ["research-orchestrator", "research orchestration"],
+  ["critique-drain", "critique processing"], ["nightly-fleet", "fleet dispatch"],
+]);
+
+function failureSummary(row) {
+  const workload = workloads.get(row.cron_name);
+  if (!workload) return { workload: "unknown" };
+  const { last_started_at: start, last_duration_ms: duration } = row;
+  const ms = typeof start === "string" && start.length === 24 ? Date.parse(start) : NaN;
+  const startedAt = Number.isFinite(ms) && new Date(ms).toISOString() === start ? start : null;
+  const durationMs = Number.isSafeInteger(duration) && duration >= 0 && duration <= 86400000 ? duration : null;
+  return { workload, startedAt, durationMs };
+}
+
 // Match the two public /health degradation predicates. Keep the independent
 // inspection free of raw errors, job IDs, cron names and research content.
 export async function healthSignals(origin, expected, send = fetch) {
@@ -27,11 +47,11 @@ export async function healthSignals(origin, expected, send = fetch) {
     rows.every(row => typeof row?.last_outcome === "string"), "Public health unconfirmed");
   const smoke = last?.overall_outcome === "fail" ? "failed" :
     last?.overall_outcome === "pass" ? "passed" : "unknown";
-  const scheduled = rows.some(row => ["failed", "failure", "fail"].includes(row.last_outcome)) ?
-    "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
+  const failures = rows.filter(row => ["failed", "failure", "fail"].includes(row.last_outcome)).map(failureSummary);
+  const scheduled = failures.length ? "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
   const status = smoke === "failed" || scheduled === "failure_visible" ? "degraded" : "ok";
   check(status === data.status, "Public health unconfirmed");
-  return { status, smoke, scheduled };
+  return { status, smoke, scheduled, failures };
 }
 
 // A separate step uses only the existing Pi identity, with GETs throughout.
@@ -151,8 +171,9 @@ async function run(operation, env) {
     probe: async deployed => {
       await probe(origin, env.INTERNAL_TASK_TOKEN, deployed);
       if (operation === "inspect-job-manifest") {
-        const { status, smoke, scheduled } = await healthSignals(origin, deployed ? revision : previous);
+        const { status, smoke, scheduled, failures } = await healthSignals(origin, deployed ? revision : previous);
         console.log("Public health", status, "latest smoke", smoke, "scheduled sample", scheduled);
+        if (failures.length) console.log("Public failed checks", JSON.stringify(failures));
       }
     },
     upload: () => uploadVersion(message, ["COMMIT_SHA:" + revision], '\n[otlp]\nbinding = "AGENT_TRACES"\n'),

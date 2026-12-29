@@ -5,6 +5,41 @@ import { healthSignals, previous, prior, probe, revision, rollout } from "./rele
 const origin = "https://fixture.example";
 const candidate = "00000000-0000-0000-0000-000000000001";
 
+test("a public failure identifies its workload without exposing heartbeat rows", async () => {
+  const components = new Map([
+    ["daily-vignette", "daily illustration"], ["proof-jobs", "proof coordination"],
+    ["smoketest", "smoke check"], ["durable-lease-reconciler", "lease reconciliation"],
+    ["hourly-broadcast", "lab broadcast"], ["research-orchestrator", "research orchestration"],
+    ["critique-drain", "critique processing"], ["nightly-fleet", "fleet dispatch"],
+  ]);
+  const at = "2026-12-29T09:00:13.457Z";
+  const row = (name, outcome = "failed") => ({
+    cron_name: name, last_outcome: outcome, last_started_at: at, last_duration_ms: 42,
+    run_id: "private", error: "sensitive",
+  });
+  const read = rows => healthSignals(origin, revision, async () => Response.json({
+    commit_sha: revision, status: "degraded", active_hypotheses: ["sensitive"],
+    observability: { cron_runs: rows, last_smoketest: { overall_outcome: "pass" }, recent_errors: ["private"] },
+  }));
+  for (const [name, workload] of components) {
+    const receipt = await read([...components.keys()].map(k => row(k, k === name ? "failed" : "success")));
+    assert.deepEqual(receipt.failures, [{ workload, startedAt: at, durationMs: 42 }]);
+    assert.doesNotMatch(JSON.stringify(receipt), /private|sensitive|cron_name|run_id|error/);
+  }
+  const mixed = await read([
+    row("nightly-fleet", "running"), row("research-orchestrator", "fail"),
+    { ...row("hourly-broadcast", "failure"), last_started_at: "2026-02-30T00:00:00.000Z", last_duration_ms: -1 },
+    { ...row("proof-jobs"), last_started_at: at + "\nprivate", last_duration_ms: "42" },
+    row("private"), row("__proto__"), row(["nightly-fleet"]),
+  ]);
+  assert.deepEqual(mixed.failures, [
+    { workload: "research orchestration", startedAt: at, durationMs: 42 },
+    { workload: "lab broadcast", startedAt: null, durationMs: null },
+    { workload: "proof coordination", startedAt: null, durationMs: null },
+    { workload: "unknown" }, { workload: "unknown" }, { workload: "unknown" },
+  ]);
+});
+
 test("public health reasons are revision-bound, credential-free and independent of job causes", async () => {
   const read = (status, smoke, outcomes, sha = revision) => healthSignals(origin, revision, async (url, opts) => {
     assert.equal(new URL(url).origin, origin);
@@ -19,15 +54,15 @@ test("public health reasons are revision-bound, credential-free and independent 
       recent_errors: ["sensitive"],
     } });
   });
-  assert.deepEqual(await read("ok", null, []), { status: "ok", smoke: "unknown", scheduled: "unknown" });
+  assert.deepEqual(await read("ok", null, []), { status: "ok", smoke: "unknown", scheduled: "unknown", failures: [] });
   assert.deepEqual(await read("degraded", "fail", ["success"]),
-    { status: "degraded", smoke: "failed", scheduled: "no_failure_visible" });
+    { status: "degraded", smoke: "failed", scheduled: "no_failure_visible", failures: [] });
   for (const failure of ["failed", "failure", "fail"]) {
     assert.deepEqual(await read("degraded", "pass", ["success", failure]),
-      { status: "degraded", smoke: "passed", scheduled: "failure_visible" });
+      { status: "degraded", smoke: "passed", scheduled: "failure_visible", failures: [{ workload: "unknown" }] });
   }
   assert.deepEqual(await read("degraded", "fail", ["failed"]),
-    { status: "degraded", smoke: "failed", scheduled: "failure_visible" });
+    { status: "degraded", smoke: "failed", scheduled: "failure_visible", failures: [{ workload: "unknown" }] });
   await assert.rejects(read("ok", "pass", [], previous));
   await assert.rejects(read("ok", "fail", []));
   await assert.rejects(read("degraded", "pass", []));
