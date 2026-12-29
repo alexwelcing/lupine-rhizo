@@ -104,6 +104,7 @@ export interface OrchestratorTickResult {
 
 export async function runOrchestratorTick(
   env: Env,
+  recordEvaluation?: (receipt: string) => void,
 ): Promise<OrchestratorTickResult> {
   const state = await loadRotation(env);
   const enqueued: OrchestratorTickResult["enqueued"] = [];
@@ -147,8 +148,10 @@ export async function runOrchestratorTick(
     const evalResult = await enqueueTask(env, {
       kind: "evaluate", dedup_key: evalDedup, enqueued_at: stamp, hypothesis_id: candidate.id,
     });
+    recordEvaluation?.(evalResult.job_id);
     enqueued.push({ kind: "evaluate", dedup_key: evalDedup, status: evalResult.status });
   } else if (!lookupFailure) {
+    recordEvaluation?.(candidate ? "reproduced" : "no registered test");
     notes.push(candidate ? `${candidate.id}: current test reproduced, skipped evaluation` : "no registered test");
   }
 

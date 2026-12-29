@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildStubEnv, stubQueue, stubArtifacts } from "../testing/envStub";
 import { createSqliteD1 } from "../testing/sqliteD1";
 import { scheduled } from "../scheduled";
+import { FleetOrchestrator } from "../fleet/orchestrator";
+import { evaluatorProgress, withFleetExecution } from "../ops/dispatchOutcomes";
+import { runSmoketest } from "../ops/observability";
 import { evaluateHypothesis } from "../research/evaluate";
 import { consumeBatch, enqueueTask } from "../research/queue";
 import { checkAccess, isGatedRoute } from "../middleware/access";
@@ -241,6 +244,63 @@ describe("weekly critiques", () => {
   });
 });
 
+describe("scheduled evaluator progress", () => {
+  it("fails the four otherwise green smoke probes on an orchestrator failure, including while replacing it", async () => {
+    db.exec(`
+      INSERT INTO records (record_id) VALUES ('fixture');
+      INSERT INTO hypotheses (id,title,status,created_at,updated_at)
+        VALUES ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing','2026-01-01','2026-01-01');
+      DROP TABLE claims;`);
+    await expect(trigger("0 * * * *")).rejects.toThrow("Registered test lookup failed");
+    const run = await runSmoketest(env);
+    expect(run.probes.map(p => p.outcome)).toEqual(["pass", "pass", "pass", "pass", "fail"]);
+    expect(run.overall_outcome).toBe("fail");
+    expect(run.probes.at(-1)?.error).toBe("orchestrator failed or incomplete");
+    const now = Date.now() + 1000;
+    db.raw.prepare("INSERT INTO cron_runs(run_id, cron_name, started_at) VALUES('new','research-orchestrator',?)")
+      .run(new Date(now).toISOString());
+    expect((await evaluatorProgress(db.db, now)).outcome).toBe("fail");
+    expect((await evaluatorProgress(db.db, now + 16 * 60_000)).error).toBe("stale heartbeat");
+  });
+
+  it("checks the exact job, bounded times, explicit skips, terminal abstention, ambiguity and safe failure", async () => {
+    db.exec(`INSERT INTO hypotheses (id,title,status,created_at,updated_at)
+      VALUES ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing','2026-01-01','2026-01-01')`);
+    await trigger("0 * * * *");
+    const now = Date.now();
+    const probe = (offset = 0) => evaluatorProgress(db.db, now + offset * 60_000);
+    const key = row("SELECT job_id FROM research_jobs WHERE kind='evaluate'")?.job_id;
+    expect(row("SELECT notes FROM cron_runs WHERE cron_name='research-orchestrator'")?.notes).toBe(key);
+    db.resetQueryLog();
+    expect((await probe()).notes).toBe("pending within grace");
+    expect((await probe(16)).error).toBe("stalled evaluation");
+    expect((await probe(76)).error).toBe("stale heartbeat");
+    expect(db.businessWrites()).toEqual([]);
+    db.raw.prepare(`UPDATE research_jobs SET outcome='failed', finished_at=?, error='private diagnostic'
+      WHERE kind='evaluate'`).run(new Date(now).toISOString());
+    db.exec(`INSERT INTO research_jobs(job_id,dedup_key,kind,payload,enqueued_at,outcome,finished_at)
+      SELECT 'other',dedup_key,kind,payload,enqueued_at,'success',finished_at FROM research_jobs WHERE kind='evaluate'`);
+    expect(await probe()).toEqual({ name: "evaluator-progress", outcome: "fail", error: "evaluation failed" });
+    db.exec(`UPDATE research_jobs SET error='Hypothesis evaluation abstained (insufficient_data): private reason'`);
+    expect(await probe()).toEqual({ name: "evaluator-progress", outcome: "pass", notes: "abstained" });
+    db.exec("UPDATE research_jobs SET error='Hypothesis evaluation abstained (insufficient_data): '");
+    expect((await probe()).outcome).toBe("fail");
+    db.exec("UPDATE research_jobs SET outcome='success' WHERE kind='evaluate'");
+    expect((await probe()).notes).toBe("completed");
+    db.exec("DELETE FROM research_jobs WHERE job_id <> 'other'");
+    expect((await probe()).error).toBe("missing evaluation");
+    db.exec("UPDATE cron_runs SET notes=NULL");
+    expect(await probe()).toMatchObject({ outcome: "unknown", notes: "unlinked evaluation" });
+    db.exec("UPDATE cron_runs SET notes='reproduced'");
+    expect((await probe()).notes).toBe("reproduced");
+    db.exec(`INSERT INTO cron_runs(run_id,cron_name,started_at,outcome)
+      SELECT 'tie',cron_name,started_at,'failed' FROM cron_runs WHERE cron_name='research-orchestrator'`);
+    expect((await probe()).error).toBe("ambiguous heartbeat");
+    db.exec("DROP TABLE cron_runs");
+    expect((await probe()).error).toBe("unavailable");
+  });
+});
+
 describe("nightly fleet", () => {
   const elements = "Al Cu Ni Ag Au Pt Pd Pb Fe Cr Mo W V Nb Ta".split(" ");
   const results = elements.map(element => ({ element, status: "enqueued", manifold_job: "job-" + element }));
@@ -249,6 +309,43 @@ describe("nightly fleet", () => {
       idFromName: vi.fn(), get: () => ({ fetch: async () => Response.json(response) }),
     } as unknown as DurableObjectNamespace;
   }
+  it("joins a real dispatch to every job, keeps legacy and broken links unknown and never emits private IDs", async () => {
+    const state = { storage: { sql: { exec: (sql: string, ...args: string[]) => {
+      const rows = db.raw.prepare(sql).all(...args);
+      return { toArray: () => rows };
+    } } } } as unknown as DurableObjectState;
+    const dispatcher = new FleetOrchestrator(state, env);
+    await dispatcher.ensureStarted();
+    const batch = await dispatcher.runFleet({ elements });
+    fleet(batch);
+    await trigger("0 7 * * *");
+    const dispatch = row("SELECT * FROM deployments")!;
+    const read = () => withFleetExecution(db.db, [dispatch, { ...dispatch, id: 99 }]);
+    db.resetQueryLog();
+    const pending = await read();
+    expect(pending).toMatchObject([
+      { status: "dispatched", execution: { state: "pending", pending: 25, total: 25 } },
+      { execution: { state: "unknown" } },
+    ]);
+    expect(db.readQueries()).toHaveLength(2);
+    expect(db.businessWrites()).toEqual([]);
+    expect(JSON.stringify(pending)).not.toContain("job-");
+    const query = db.readQueries()[1];
+    const plan = db.raw.prepare("EXPLAIN QUERY PLAN " + query.sql).all(String(query.bindings[0]));
+    expect(plan.some(r => String(r.detail).includes("SEARCH r USING INDEX"))).toBe(true);
+    db.exec(`UPDATE research_jobs SET outcome='success',finished_at='2026-12-26T10:01:00.000Z';`);
+    expect((await read())[0]).toMatchObject({ execution: { state: "success", success: 25 } });
+    db.exec("UPDATE research_jobs SET outcome='failed',error='private' WHERE kind='data_purge'");
+    expect((await read())[0]).toMatchObject({ execution: { state: "failed", success: 24, failed: 1 } });
+    const saved = JSON.parse(String(row("SELECT notes FROM cron_runs")?.notes));
+    db.raw.prepare("UPDATE cron_runs SET notes=?").run(JSON.stringify({ ...saved, ids: saved.ids.map(() => saved.ids[0]) }));
+    expect((await read())[0]).toMatchObject({ execution: { state: "unknown" } });
+    db.raw.prepare("UPDATE cron_runs SET notes=?").run(JSON.stringify(saved));
+    db.exec("DELETE FROM research_jobs WHERE kind='data_purge'");
+    expect((await read())[0]).toMatchObject({ execution: { state: "unknown" } });
+    db.exec("DROP TABLE research_jobs");
+    expect((await read())[0]).toMatchObject({ execution: { state: "unknown" } });
+  });
   it("records dispatch separately from completion, without counting 15 failures", async () => {
     fleet({ results });
     await trigger("0 7 * * *");

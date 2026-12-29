@@ -23,6 +23,8 @@ test("hourly rotation passes the longest registered claim prefix on local D1", a
     cf: false, modules: true, scriptPath: ".wrangler/ci-build/server.js",
     compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
     d1Databases: ["LEDGER"], kvNamespaces: ["CONFIG"],
+    durableObjects: { FLEET_ORCHESTRATOR: { className: "FleetOrchestrator", useSQLite: true } },
+    r2Buckets: ["ARTIFACTS"],
     // Local producer only. No consumer, model binding or external work.
     queueProducers: { RESEARCH_QUEUE: "fixture-research" },
     outboundService() { outbound.push(1); return new Response(null, { status: 403 }); },
@@ -51,6 +53,32 @@ test("hourly rotation passes the longest registered claim prefix on local D1", a
   const response = await worker.dispatchFetch(base + "/hypotheses/" + id);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).latest_test, null);
+
+  const read = async path => (await worker.dispatchFetch(base + path)).json();
+  assert.equal((await read("/health")).observability.evaluator.notes, "pending within grace");
+  await db.prepare(`UPDATE research_jobs SET outcome='failed',finished_at=?,error='private fixture'
+                    WHERE kind='evaluate'`).bind(new Date().toISOString()).run();
+  const failed = await read("/health");
+  assert.equal(failed.status, "degraded");
+  assert.equal(failed.observability.evaluator.error, "evaluation failed");
+  assert.doesNotMatch(JSON.stringify(failed), /private fixture|job-evaluate-/);
+  await db.prepare(`UPDATE research_jobs SET error='Hypothesis evaluation abstained (insufficient_data): private fixture'
+                    WHERE kind='evaluate'`).run();
+  const terminal = await read("/health");
+  assert.equal(terminal.status, "ok");
+  assert.equal(terminal.observability.evaluator.notes, "abstained");
+
+  const sweep = await isolate.scheduled({ cron: "0 7 * * *", scheduledTime: Date.now() });
+  assert.equal(sweep.outcome, "ok");
+  const nightly = async () => (await read("/ops/deployments?service=cron-fleet")).deployments[0];
+  assert.equal((await nightly()).execution.pending, 25);
+  await db.prepare(`UPDATE research_jobs SET finished_at=?,
+    outcome=CASE WHEN kind='data_purge' THEN 'failed' ELSE 'success' END
+    WHERE outcome='pending'`).bind(new Date().toISOString()).run();
+  const deployment = await nightly();
+  assert.equal(deployment.status, "dispatched");
+  assert.deepEqual(deployment.execution, { state: "failed", total: 25, pending: 0, failed: 1, success: 24 });
+  assert.doesNotMatch(JSON.stringify([deployment, await read("/ops/cron-runs")]), /job-(manifold|evaluate)|private fixture/);
 });
 
 test("weekly CLI through the packaged Worker isolates registered sources and applies limits after eligibility", async t => {

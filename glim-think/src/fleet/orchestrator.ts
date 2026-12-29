@@ -7,11 +7,9 @@
 
 import type { Env } from "../types";
 import { enqueueTask } from "../research/queue";
+import { fleetGroupings as GROUPINGS } from "../ops/dispatchOutcomes";
 
 const ELEMENTS = ["Al", "Cu", "Ni", "Ag", "Au", "Pt", "Pd", "Pb", "Fe", "Cr", "Mo", "W", "V", "Nb", "Ta"];
-// "structure" (bcc/fcc, derived from element) added for the h2_bccfcc
-// causal-shield screen — see Causal.groupKeyExpr.
-const GROUPINGS = ["element", "pair_style", "potential_label", "structure"] as const;
 
 export class FleetOrchestrator implements DurableObject {
   private state: DurableObjectState;
@@ -200,7 +198,7 @@ export class FleetOrchestrator implements DurableObject {
       }
     }
 
-    // 2. One causal_screen task per grouping variable (only 3 — independent of element).
+    // 2. One causal_screen task per grouping variable (independent of element).
     const causalResults: Array<{ grouping: string; status: string; job_id?: string; error?: string }> = [];
     for (const grouping of GROUPINGS) {
       try {

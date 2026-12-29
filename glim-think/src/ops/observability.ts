@@ -18,6 +18,7 @@
  * proper migration.)
  */
 import type { Env } from "../types";
+import { evaluatorProgress } from "./dispatchOutcomes";
 import { createLabBroadcast } from "../scheduled";
 
 const CRON_RUNS_DDL = `
@@ -130,7 +131,7 @@ export async function recordCronRun<T>(
   env: Env,
   cronName: string,
   cronExpression: string | undefined,
-  fn: () => Promise<T>,
+  fn: (receipt: (value: string | null) => void) => Promise<T>,
 ): Promise<T> {
   await ensureSchema(env);
   const runId = newId(`cron-${cronName}`);
@@ -151,16 +152,19 @@ export async function recordCronRun<T>(
   }
 
   try {
-    const result = await fn();
+    // Only this successful invocation owns these private dispatch pointers.
+    // Never include notes in the public heartbeat or in error logs.
+    let notes: string | null = null;
+    const result = await fn(value => { notes = value; });
     const finishedAt = Date.now();
     await env.LEDGER.prepare(
       `UPDATE cron_runs
-         SET finished_at = ?1, outcome = 'success', duration_ms = ?2
-       WHERE run_id = ?3`,
+         SET finished_at = ?1, outcome = 'success', duration_ms = ?2, notes = ?3
+       WHERE run_id = ?4`,
     )
-      .bind(new Date(finishedAt).toISOString(), finishedAt - startedAt, runId)
+      .bind(new Date(finishedAt).toISOString(), finishedAt - startedAt, notes, runId)
       .run()
-      .catch((e: unknown) => console.error(`recordCronRun: success update failed:`, e));
+      .catch(() => console.error(`recordCronRun: success update failed for ${cronName}`));
     return result;
   } catch (e) {
     const finishedAt = Date.now();
@@ -185,7 +189,7 @@ export async function recordCronRun<T>(
 
 export interface ProbeResult {
   name: string;
-  outcome: "pass" | "fail";
+  outcome: "pass" | "fail" | "unknown" | "pending";
   latency_ms?: number;
   error?: string;
   notes?: string;
@@ -276,7 +280,7 @@ async function probeBroadcastEndToEnd(env: Env): Promise<ProbeResult> {
  */
 export async function runSmoketest(env: Env): Promise<{
   run_id: string;
-  overall_outcome: "pass" | "fail";
+  overall_outcome: ProbeResult["outcome"];
   probes: ProbeResult[];
 }> {
   await ensureSchema(env);
@@ -296,9 +300,12 @@ export async function runSmoketest(env: Env): Promise<{
     probeHypothesesCount(env),
     probeR2Diary(env),
     probeBroadcastEndToEnd(env),
+    evaluatorProgress(env.LEDGER),
   ]);
 
-  const overall: "pass" | "fail" = probes.every((p) => p.outcome === "pass") ? "pass" : "fail";
+  const overall = probes.some(p => p.outcome === "fail") ? "fail"
+    : probes.some(p => p.outcome === "unknown") ? "unknown"
+    : probes.some(p => p.outcome === "pending") ? "pending" : "pass";
   const finishedAt = Date.now();
 
   await env.LEDGER.prepare(
@@ -406,7 +413,7 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
   );
   const smoke = env.LEDGER.prepare(
     `SELECT run_id, started_at, overall_outcome, duration_ms
-       FROM smoketest_runs
+       FROM smoketest_runs WHERE overall_outcome <> 'running'
       ORDER BY started_at DESC
       LIMIT 1`,
   );
