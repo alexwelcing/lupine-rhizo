@@ -11,6 +11,11 @@ on:
       - '.github/workflows/deploy-glim-think.yml'
       - '.github/workflows/deploy-glim-eval.yml'
       - '.github/workflows/glim-think-evals.yml'
+      - 'tools/elastic-cohorts*.mjs'
+      - 'replication/error-geometry/data/anchors/*_results.json'
+      - 'archive/2026-07-01/mlip_immi/cross_mlip_alignment_ingest.json'
+      - 'desktop/research/error_geometry_165.csv'
+      - 'data/mlip_benchmarks/kimi_2026_06_07/cross_mlip_cloud_v7_results.json'
       - 'distill/benchmarks/nist_populated_all.csv'
       - 'distill/benchmarks/nist_populated_tier2.csv'
       - 'distill/benchmarks/kim_elastic_results_tier2.csv'
@@ -24,6 +29,11 @@ on:
       - '.github/workflows/deploy-glim-think.yml'
       - '.github/workflows/deploy-glim-eval.yml'
       - '.github/workflows/glim-think-evals.yml'
+      - 'tools/elastic-cohorts*.mjs'
+      - 'replication/error-geometry/data/anchors/*_results.json'
+      - 'archive/2026-07-01/mlip_immi/cross_mlip_alignment_ingest.json'
+      - 'desktop/research/error_geometry_165.csv'
+      - 'data/mlip_benchmarks/kimi_2026_06_07/cross_mlip_cloud_v7_results.json'
       - 'distill/benchmarks/nist_populated_all.csv'
       - 'distill/benchmarks/nist_populated_tier2.csv'
       - 'distill/benchmarks/kim_elastic_results_tier2.csv'
@@ -78,6 +88,9 @@ jobs:
 
       - name: Verify model console interactions in Chrome
         run: node --test scripts/testing/model-console-browser.test.mjs
+
+      - name: Replay pinned elastic cohorts and adversarial controls offline
+        run: node --test ../tools/elastic-cohorts.test.mjs
 
       - name: Test deployment and reporting contracts
         run: node --test scripts/*.test.mjs

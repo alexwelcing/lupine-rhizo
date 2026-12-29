@@ -1,31 +1,39 @@
-# Cross-MLIP Orthogonal Error Modes
+# Cross-MLIP orthogonal error modes
 
-**Status: Supported**
+**Self-corrected on 29 December 2026.** The [earlier article](https://github.com/alexwelcing/lupine-rhizo/blob/067609a577c7006252486d2a8ac24d178a835b8e/docs/conjectures/cross-mlip-orthogonal-errors.md)
+called the MACE and CHGNet error directions orthogonal on Ag, Nb and Pd.
+We withdraw that interpretation. A replay of the three named metals gives
+the following signed cosines.
 
-## Claim
+| Metal | Structure | MACE-MP-0 small vs CHGNet |
+| --- | --- | ---: |
+| Silver (Ag) | FCC | +0.998584 |
+| Niobium (Nb) | BCC | −0.397801 |
+| Palladium (Pd) | FCC | +0.782522 |
 
-Different foundation MLIPs do not just have *different-sized* errors — they have errors
-pointing in **orthogonal directions** for certain elements. The mistakes are
-structured and model-specific, not shared noise.
+Zero would indicate orthogonality. Silver's two error vectors point in
+almost the same direction. The niobium cosine has the opposite sign from
+the other two. No near-zero band was registered. These are descriptive
+values for one archived computation.
 
-## Evidence
+## How to reproduce the comparison
 
-- MACE-MP-0 and CHGNet have **orthogonal error directions on Ag, Nb, Pd** — where one
-  model is wrong, the other is wrong differently, not more.
-- This is what lets CHGNet "pull back" Ag while MACE lets it escape (see
-  [Au/Ag escape](au-mlip-escape.md)) — the models disagree in direction, not magnitude.
-- The cross-MLIP alignment hypothesis (`hyp_mlip_alignment_test`) — that the
-  element-intrinsic error dichotomy would *extend* to foundation MLIPs as a shared
-  axis — was **refuted** (ρ = 0.19, p = 0.51). Orthogonality is the surviving picture.
+Read the [MACE](https://github.com/alexwelcing/lupine-rhizo/blob/067609a577c7006252486d2a8ac24d178a835b8e/replication/error-geometry/data/anchors/mace_results.json)
+and [CHGNet](https://github.com/alexwelcing/lupine-rhizo/blob/067609a577c7006252486d2a8ac24d178a835b8e/replication/error-geometry/data/anchors/chgnet_results.json)
+strain-energy outputs and each file's frozen GPa table. For C11, C12 and
+C44 in that order, compute (prediction − reference) / reference.
+Divide the vectors' dot product by the product of their lengths. All six
+tensors have a complete matched reference, no recorded fit flag and pass
+the cubic mechanical stability checks. The cosines reproduce the
+[archived alignment record](https://github.com/alexwelcing/lupine-rhizo/blob/067609a577c7006252486d2a8ac24d178a835b8e/archive/2026-07-01/mlip_immi/cross_mlip_alignment_ingest.json)
+to within 10⁻¹². That agreement checks the arithmetic on shared inputs.
 
-## Why it matters
+The earlier rank correlation across 15 metals compares two alignment
+summaries. It cannot establish perpendicular errors on an individual
+metal. Neither comparison demonstrates an ensemble gain. That would
+require a fixed combination rule and an independent evaluation set.
 
-Orthogonal error modes are exactly the precondition for *ensemble* error correction:
-if two models fail independently, combining them is informative. A shared error axis
-would have made ensembling useless. This is the constructive flip-side of the
-alignment refutation.
-
-## Next
-
-Quantify the orthogonality as an ensemble-gain estimate: how much error reduction is
-available from a MACE+CHGNet+Orb ensemble on the orthogonal elements?
+The [replay and sensitivity audit](https://github.com/alexwelcing/lupine-rhizo/blob/main/docs/science/elastic-cohorts.md)
+keeps the other calculations separate. Similar model names alone cannot
+identify the source of a ledger measurement. No live hypothesis changes
+status in this replay.

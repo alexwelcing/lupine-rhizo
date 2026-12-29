@@ -1,9 +1,9 @@
 {
   "schemaVersion": "library-content.v1",
-  "generatedAt": "2026-12-29T01:55:27.319Z",
+  "generatedAt": "2026-12-29T18:37:10.323Z",
   "source": {
     "repo": "lupine-rhizo",
-    "commit": "36d11d8c8e416bc5b1db046f3404de528e8f857b",
+    "commit": "d674c96b4c94a4a8ac15c46c8a535bfe97ead740",
     "dirty": false,
     "generator": "scripts/export_library_content.mjs"
   },
@@ -407,7 +407,7 @@
         "id": "hyp-cross-mlip-orthogonal-errors",
         "source": "articles/docs/conjectures/cross-mlip-orthogonal-errors.md",
         "title": "Cross-MLIP Orthogonal Error Modes",
-        "subtitle": "MACE and CHGNet fail in orthogonal directions — the precondition for ensembling.",
+        "subtitle": "A replay of silver, niobium and palladium corrects the original orthogonality claim.",
         "category": "conjectures",
         "tags": [
           "mlip",
@@ -415,7 +415,7 @@
           "error-geometry"
         ],
         "group": "hypotheses",
-        "status": "supported",
+        "status": "self-corrected",
         "originalSource": "docs/conjectures/cross-mlip-orthogonal-errors.md"
       },
       {
@@ -1429,8 +1429,8 @@
     {
       "source": "docs/conjectures/ledger.md",
       "bundleSource": "articles/docs/conjectures/ledger.md",
-      "bytes": 13996,
-      "sha256": "7793e48c7ba29e2565917fa2f5f4f2ef281a50ec97ac19c710d495aac0f1470d"
+      "bytes": 14342,
+      "sha256": "d24ae45a646d8a97a2df06531bcc951febc53cb528037fa1d206f7d131369836"
     },
     {
       "source": "docs/conjectures/hyper-ribbon-universality.md",
@@ -1447,8 +1447,8 @@
     {
       "source": "docs/conjectures/cross-mlip-orthogonal-errors.md",
       "bundleSource": "articles/docs/conjectures/cross-mlip-orthogonal-errors.md",
-      "bytes": 1318,
-      "sha256": "bb196383f3cadbf7851f5b12caaddf268f607a8db31ee2d56574042b3d53efe8"
+      "bytes": 2388,
+      "sha256": "6f50c87db057ae1e23ddc9bb77cc9670d2b262d1ca0a4ba5816ef333789a29de"
     },
     {
       "source": "docs/conjectures/au-mlip-escape.md",

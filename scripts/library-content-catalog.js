@@ -415,7 +415,7 @@ export const CATALOG = {
       "id": "hyp-cross-mlip-orthogonal-errors",
       "source": "docs/conjectures/cross-mlip-orthogonal-errors.md",
       "title": "Cross-MLIP Orthogonal Error Modes",
-      "subtitle": "MACE and CHGNet fail in orthogonal directions — the precondition for ensembling.",
+      "subtitle": "A replay of silver, niobium and palladium corrects the original orthogonality claim.",
       "category": "conjectures",
       "tags": [
         "mlip",
@@ -423,7 +423,7 @@ export const CATALOG = {
         "error-geometry"
       ],
       "group": "hypotheses",
-      "status": "supported"
+      "status": "self-corrected"
     },
     {
       "id": "hyp-au-mlip-escape",
