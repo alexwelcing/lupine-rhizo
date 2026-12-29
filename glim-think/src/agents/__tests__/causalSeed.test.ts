@@ -4,7 +4,7 @@ import { Causal } from "../causal";
 
 vi.mock("../base", () => ({ GlimThinkAgent: class {} }));
 
-describe("lattice constant recovery from the elastic ledger", () => {
+describe("causal agent on the elastic ledger", () => {
   let ledger: ReturnType<typeof createSqliteD1>;
   let agent: Causal;
 
@@ -111,5 +111,76 @@ describe("lattice constant recovery from the elastic ledger", () => {
     ledger.exec("DROP TRIGGER blocked; DROP TABLE claims;");
     expect(await agent.runMultiPropertySeed()).toMatchObject({ ok: false, error: expect.stringContaining("claims") });
     expect(stored()).toHaveLength(2);
+  });
+
+  function panel() {
+    const insert = ledger.raw.prepare(`INSERT INTO records
+      (record_id, element, property, reference, predicted, unit, provenance, potential_id)
+      VALUES (?, ?, ?, ?, ?, 'GPa', 'private-marker', 'one')`);
+    for (const p of ["C11", "C12", "C44"]) {
+      for (const [i, el] of ["Al", "Cu", "Ag", "Mo", "V", "W"].entries()) {
+        const ref = 100 + (i % 3 - 1) * (i < 3 ? 10 : 40);
+        insert.run(el + p, el, p, ref, ref);
+      }
+    }
+  }
+
+  const screens = () => [agent.runDataIntegrityScreen(), agent.runStructureScaleFreeScreen(),
+    agent.runStructurePropertyScreen()];
+
+  it("does not infer contamination or underprediction from perfect agreement", async () => {
+    panel();
+    const [clean, scale] = await Promise.all(screens());
+    expect(clean.summary).toMatchObject({ fcc_contam_rate: 0, bcc_contam_rate: 0, fcc_clean_r: 1, bcc_clean_r: 1 });
+    expect.soft(JSON.stringify(clean.summary)).not.toMatch(/ARTIFACT|dominated|genuine/i);
+    expect(scale.summary).toMatchObject({ fcc_rel_mae: 0, fcc_pearson_r: 1, range_restricted: false });
+    expect(JSON.stringify(scale.summary)).not.toMatch(/large relative error|under-predict/i);
+    for (const call of await Promise.all(screens())) {
+      expect(call).toMatchObject({ ok: true, summary: { screen_result: "threshold_not_met", descriptive_only: true } });
+    }
+    const rows = ledger.raw.prepare("SELECT confidence, description, claim_data FROM claims").all();
+    expect(rows).toHaveLength(3);
+    expect(rows.every(row => row.confidence === null)).toBe(true);
+    expect(JSON.stringify(rows)).not.toMatch(/ARTIFACT|under-predict|private-marker/i);
+    expect(ledger.raw.prepare("SELECT count(*) AS n FROM records").get()).toEqual({ n: 18 });
+  });
+
+  it.each([
+    "UPDATE records SET element='Cu', potential_id='two' WHERE record_id='AgC12'",
+    "UPDATE records SET element='Cu', reference=100 WHERE record_id='AgC12'",
+    "DELETE FROM records WHERE property='C12'",
+    "UPDATE records SET predicted=100 WHERE property='C12'",
+    "UPDATE records SET reference=100 WHERE property='C12'",
+    "UPDATE records SET unit='Pa' WHERE record_id='AlC12'",
+    "UPDATE records SET predicted=NULL WHERE record_id='AlC12'",
+    "UPDATE records SET element='unknown' WHERE record_id='AlC12'",
+  ])("abstains on partial, degenerate or incompatible panels (%s)", async sql => {
+    panel();
+    ledger.exec(sql);
+    const results = await Promise.all(screens());
+    for (const [i, key] of ["shield_survives_cleaning", "range_restricted", "cauchy_localized"].entries()) {
+      expect(results[i]).toMatchObject({ ok: true,
+        summary: { [key]: null, screen_result: "insufficient_data", descriptive_only: true } });
+    }
+  });
+
+  it("reports each threshold only on its own evidence and retains no raw source text", async () => {
+    panel();
+    ledger.exec("UPDATE records SET predicted=CASE WHEN element='Cu' THEN 98 ELSE 101 END WHERE element IN ('Al','Cu','Ag')");
+    expect(await agent.runDataIntegrityScreen()).toMatchObject({
+      summary: { shield_survives_cleaning: true, screen_result: "threshold_met" },
+    });
+    expect(await agent.runStructureScaleFreeScreen()).toMatchObject({
+      summary: { range_restricted: true, screen_result: "threshold_met" },
+    });
+    ledger.exec("UPDATE records SET predicted=reference WHERE property='C11'");
+    expect(await agent.runStructurePropertyScreen()).toMatchObject({
+      summary: { cauchy_localized: true, screen_result: "threshold_met" },
+    });
+    ledger.exec("UPDATE records SET predicted=2000 WHERE record_id='AlC11'");
+    const clean = await agent.runDataIntegrityScreen();
+    expect(clean.summary).toMatchObject({ shield_survives_cleaning: null, screen_result: "insufficient_data" });
+    expect(JSON.stringify(clean)).not.toContain("private-marker");
+    expect(JSON.stringify(ledger.raw.prepare("SELECT claim_data FROM claims").all())).not.toContain("private-marker");
   });
 });

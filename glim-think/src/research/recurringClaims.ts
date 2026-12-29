@@ -16,7 +16,7 @@ export interface RecurringClaimInput {
   dimensions?: Readonly<Record<string, string>>;
   claimData: Readonly<Record<string, unknown>>;
   evidenceIds: readonly string[];
-  confidence: number;
+  confidence: number | null;
   description: string;
   evidenceRecordTimestamp: string | null;
   recomputedAt?: string;
