@@ -105,10 +105,9 @@ export async function retireManifoldClaim(
     `No current manifold estimate for ${dimensions.element}/${dimensions.family} (${error})`, now).first();
 }
 
-export async function upsertRecurringClaim(
-  ledger: Pick<D1Database, "prepare">,
-  input: RecurringClaimInput,
-): Promise<string> {
+// Produce the exact payload used by the upsert. Scheduled reuse checks
+// these bytes against the current claim, never a later read after writing.
+export function recurringPayload(input: RecurringClaimInput) {
   const recomputedAt = input.recomputedAt ?? new Date().toISOString();
   const dimensions = Object.fromEntries(sortedDimensions(input.dimensions));
   const claimId = canonicalRecurringClaimId(input.claimType, dimensions);
@@ -129,6 +128,18 @@ export async function upsertRecurringClaim(
     },
   };
 
+  return {
+    claim_id: claimId, agent_id: input.agentId, claim_type: input.claimType,
+    claim_data: JSON.stringify(claimData), evidence_ids: JSON.stringify(input.evidenceIds),
+    confidence: input.confidence, description: input.description, timestamp: recomputedAt,
+  };
+}
+
+export async function upsertRecurringClaim(
+  ledger: Pick<D1Database, "prepare">,
+  input: RecurringClaimInput,
+): Promise<string> {
+  const row = recurringPayload(input);
   await ledger.prepare(
     `INSERT INTO claims
        (claim_id, agent_id, claim_type, claim_data, evidence_ids, confidence, status, description, created_at, timestamp)
@@ -142,17 +153,11 @@ export async function upsertRecurringClaim(
        description = excluded.description,
        timestamp = excluded.timestamp`,
   ).bind(
-    claimId,
-    input.agentId,
-    input.claimType,
-    JSON.stringify(claimData),
-    JSON.stringify(input.evidenceIds),
-    input.confidence,
-    input.description,
-    recomputedAt,
+    row.claim_id, row.agent_id, row.claim_type, row.claim_data,
+    row.evidence_ids, row.confidence, row.description, row.timestamp,
   ).run();
 
-  return claimId;
+  return row.claim_id;
 }
 
 export async function listRecurringCurrentClaims(

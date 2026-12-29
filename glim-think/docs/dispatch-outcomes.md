@@ -31,3 +31,28 @@ It checks at most seven recent nightly invocations and 175 primary keys.
 Incomplete, ambiguous, older and pre-upgrade links stay unknown. No backfill
 or recovery runs. These are queue job outcomes, not downstream publication
 receipts. Reads across heartbeat and job tables are separate observations.
+
+## Repeated scheduled manifold calculations
+
+The hourly research rotation picks **one** element. The nightly fleet covers
+15. A separately armed fleet alarm also sweeps 15 and reschedules in one
+hour. Source alone cannot establish whether an alarm is armed.
+
+Each scheduled fleet sweep still enqueues its work. The manifold consumer
+reads the ordered clean elastic rows and the current proposed claim in one
+D1 batch. It can skip the 5,000 permutations and claim write only when a
+private digest in the same element's Durable Object matches the deployed
+revision, matrix contract, all ten fields of every row used by the selector
+(including IDs, units, timestamps, incomplete and repeated cells), and the
+exact canonical result and evidence links last written. This checks the
+calculation inputs. It does not validate a model checkpoint or reconstruct
+source history from a record ID.
+
+Cold or missing proofs, edited results, changed inputs, more than 2,048
+input records, or an unpinned runtime use normal computation. A conflict
+can still retire a result. A cache hit leaves the prior recomputation time
+intact. Manual force, recovery, hourly rounds, and other job types keep
+their existing behavior. The local proof holds one digest per object and
+older code ignores it. It is written after successful persistence. A
+concurrent change after the D1 snapshot can only be checked on a later
+read. No lock spans the two stores.
