@@ -21,7 +21,9 @@ import { cleanRecordSqlPredicate } from "../research/recordValidation";
 import {
   canonicalRecurringClaimId,
   latestEvidenceRecordTimestamp,
+  recurringPayload,
   retireManifoldClaim,
+  type RecurringClaimInput,
   upsertRecurringClaim,
 } from "../research/recurringClaims";
 
@@ -39,6 +41,24 @@ export interface ManifoldResult {
   matrix?: ManifoldSelection;
   descriptive_only?: boolean;
   error?: string;
+}
+
+type AnalysisOptions = { element: string; family?: string; force?: boolean; reuseUnchanged?: boolean };
+type Observation = ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null };
+type StoredClaim = ReturnType<typeof recurringPayload>;
+
+// The proof is private to this element's Durable Object. No row data or
+// fingerprint is added to published claims. Use explicit order for D1 objects.
+async function reuseProof(revision: string, records: Observation[], row: StoredClaim) {
+  const bytes = new TextEncoder().encode(JSON.stringify([
+    revision, MANIFOLD_MATRIX_CONTRACT,
+    records.map(r => [r.record_id, r.element, r.potential_id, r.potential_label, r.property,
+      r.reference, r.predicted, r.unit, r.pair_style, r.timestamp]),
+    row.claim_id, row.agent_id, row.claim_type, row.claim_data, row.evidence_ids,
+    row.confidence, row.description, row.timestamp,
+  ]));
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
 }
 
 export class Manifold extends GlimThinkAgent {
@@ -169,11 +189,7 @@ Be quantitative. Cite specific numbers.`;
    *
    * Called by the queue consumer for `manifold_analysis` task kind.
    */
-  async runAnalysis(opts: {
-    element: string;
-    family?: string;
-    force?: boolean;
-  }): Promise<ManifoldResult> {
+  async runAnalysis(opts: AnalysisOptions): Promise<ManifoldResult> {
     const tracer = trace.getTracer("glim-think.agent");
     return tracer.startActiveSpan("Manifold.runAnalysis", async (span) => {
       span.setAttribute("agent.class", "Manifold");
@@ -229,6 +245,10 @@ Be quantitative. Cite specific numbers.`;
     const claimId = String(cached[0].claim_id ?? "");
     const row = await this.env.LEDGER.prepare("SELECT claim_data FROM claims WHERE claim_id = ?1")
       .bind(claimId).first<{ claim_data: string }>();
+    return this.cachedResult(family, element, claimId, row);
+  }
+
+  private cachedResult(family: string, element: string, claimId: string, row: { claim_data: string } | null) {
     const invalid = { ok: false, cached: true, claim_id: claimId, error: "unverifiable_cached_analysis: explicit force required" };
     if (!row?.claim_data) return invalid;
     let data: ManifoldResult & { element: string; family: string };
@@ -258,19 +278,15 @@ Be quantitative. Cite specific numbers.`;
     };
   }
 
-  private async _runAnalysisInner(opts: {
-    element: string;
-    family?: string;
-    force?: boolean;
-  }): Promise<ManifoldResult> {
+  private async _runAnalysisInner(opts: AnalysisOptions): Promise<ManifoldResult> {
     await this.onStart(); // ensure schema
     const family = opts.family ?? "all";
 
-    // Idempotency: skip if (family, element) already screened — unless force=true,
-    // in which case we delete the cached row and recompute from current records.
-    if (opts.force) {
+    const revision = opts.force && opts.reuseUnchanged && family === "all" && opts.element !== "all" &&
+      /^[a-f0-9]{40}$/.test(this.env.COMMIT_SHA ?? "") ? this.env.COMMIT_SHA : undefined;
+    if (opts.force && !revision) {
       await this.sql`DELETE FROM manifold_runs WHERE family = ${family} AND element = ${opts.element}`;
-    } else {
+    } else if (!opts.force) {
       const cached = await this.readCachedAnalysis(family, opts.element);
       if (cached) return cached;
     }
@@ -287,12 +303,41 @@ Be quantitative. Cite specific numbers.`;
                         predicted, unit, pair_style, timestamp
                    FROM records
                   WHERE ${filters.join(" AND ")} ORDER BY rowid`;
-    const records = await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(
-      sql, ...bindings,
-    );
-
-    const observed = analyzeElasticMatrix(records);
     const dimensions = { element: opts.element, family };
+    const claimId = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
+    let records: Observation[];
+    let previous: StoredClaim | undefined;
+    let proof: unknown;
+    if (revision) {
+      // At most one proof per element DO. Reads of the observations and the
+      // proposed claim share one D1 batch. Missing or changed bytes miss.
+      this.sql`CREATE TABLE IF NOT EXISTS manifold_reuse (slot INTEGER PRIMARY KEY, digest TEXT NOT NULL)`;
+      const [marker] = this.sql`SELECT digest FROM manifold_reuse WHERE slot=1 AND EXISTS (
+        SELECT 1 FROM manifold_runs WHERE family=${family} AND element=${opts.element} AND claim_id=${claimId})`;
+      proof = marker?.digest;
+      const db = this.env.LEDGER;
+      const [inputs, current] = await db.batch([
+        db.prepare(sql).bind(...bindings),
+        db.prepare(`SELECT claim_id, agent_id, claim_type, claim_data, evidence_ids,
+                           confidence, description, timestamp FROM claims
+                    WHERE claim_id=? AND status='proposed'`).bind(claimId),
+      ]);
+      if (!inputs.success || !current.success) throw new Error("Manifold snapshot unavailable");
+      records = inputs.results as Observation[];
+      previous = current.results[0] as StoredClaim | undefined;
+    } else {
+      records = await this.queryLedger<Observation>(sql, ...bindings);
+    }
+    const reusable = records.length <= 2048 && records.every(r =>
+      Number.isFinite(r.reference) && Number.isFinite(r.predicted));
+    if (revision && reusable && previous && proof && proof === await reuseProof(revision, records, previous)) {
+      const cached = this.cachedResult(family, opts.element, claimId, previous);
+      if (cached.ok) return cached;
+    }
+    if (revision) {
+      await this.sql`DELETE FROM manifold_runs WHERE family = ${family} AND element = ${opts.element}`;
+    }
+    const observed = analyzeElasticMatrix(records);
     if (!observed.ok) {
       await retireManifoldClaim(this.env.LEDGER, dimensions, observed.error, observed.selection);
       return { ok: false, error: observed.error, matrix: observed.selection };
@@ -301,7 +346,6 @@ Be quantitative. Cite specific numbers.`;
     const includedRecords = observed.included_indices.map(index => records[index]);
 
     // Persist DO-local + emit claim to env.LEDGER.
-    const claimId = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
     const analysis = {
       pr,
       log_spacing_r2: this.logSpacingR2(eigenvalues),
@@ -328,7 +372,8 @@ Be quantitative. Cite specific numbers.`;
       `shuffled PR 5th percentile=${noiseBaseline.pr_p05.toFixed(3)}, p=${noiseBaseline.p_value.toPrecision(3)}, ` +
       `n=${analysis.potential_count} complete C11/C12/C44 rows. Descriptive only. Physical coupling is uncontrolled.`;
     // A local cache marker must never outlive a failed ledger write.
-    await upsertRecurringClaim(this.env.LEDGER, {
+    const input: RecurringClaimInput = {
+      recomputedAt: new Date().toISOString(),
       agentId: "agent_alpha_manifold",
       claimType: "ManifoldAnalysis",
       dimensions,
@@ -337,7 +382,8 @@ Be quantitative. Cite specific numbers.`;
       confidence: hyperRibbon ? 0.85 : 0.6,
       description,
       evidenceRecordTimestamp: latestEvidenceRecordTimestamp(includedRecords.map((record) => record.timestamp)),
-    });
+    };
+    await upsertRecurringClaim(this.env.LEDGER, input);
 
     await this.sql`
       INSERT INTO manifold_runs (family, element, claim_id, pr)
@@ -345,6 +391,12 @@ Be quantitative. Cite specific numbers.`;
       ON CONFLICT DO NOTHING
     `;
 
+    if (revision && reusable) {
+      // Bind the exact bytes we wrote. A concurrent overwrite cannot certify
+      // a different calculation even if it wins between D1 and local storage.
+      const digest = await reuseProof(revision, records, recurringPayload(input));
+      this.sql`INSERT OR REPLACE INTO manifold_reuse (slot,digest) VALUES (1,${digest})`;
+    }
     return { ok: true, cached: false, claim_id: claimId, ...analysis };
   }
 

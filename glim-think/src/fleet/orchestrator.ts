@@ -85,6 +85,8 @@ export class FleetOrchestrator implements DurableObject {
         }
         const result = await this.runFleet({
           elements: Array.isArray(body.elements) ? body.elements as string[] : undefined,
+          // The public POST proxy constructs a fresh request without this header.
+          scheduled: request.headers.get("X-Scheduled-Fleet") === "1",
           iterations: typeof body.iterations === "number" ? body.iterations : 1,
         });
         return Response.json(result);
@@ -114,7 +116,7 @@ export class FleetOrchestrator implements DurableObject {
     }
   }
 
-  async runFleet(opts: { elements?: string[]; iterations?: number }) {
+  async runFleet(opts: { elements?: string[]; iterations?: number; scheduled?: boolean }) {
     await this.ensureStarted();
     let elements = [...new Set(opts.elements ?? ELEMENTS)];
     if (elements.length === 1 && elements[0].toLowerCase() === "all") {
@@ -177,12 +179,13 @@ export class FleetOrchestrator implements DurableObject {
       try {
         const enq = await enqueueTask(this.env, {
           kind: "manifold_analysis",
-          // Recompute the fixed elastic basis on each sweep so fresh complete
-          // observations can clear the sample floor without using a stale cache.
+          // Keep the job and current-input check on every sweep. Only a
+          // scheduled run may reuse a verified, unchanged calculation.
           dedup_key: `auto-manifold:${el}:${new Date().toISOString()}`,
           enqueued_at: new Date().toISOString(),
           element: el,
           force: true,
+          ...(opts.scheduled ? { reuseUnchanged: true } : {}),
         });
         this.state.storage.sql.exec(
           `UPDATE fleets SET status = ?, manifold_job = ? WHERE fleet_id = ?`,
@@ -275,7 +278,7 @@ export class FleetOrchestrator implements DurableObject {
 
   async alarm() {
     console.log("FleetOrchestrator alarm fired — enqueueing fleet sweep");
-    await this.runFleet({ iterations: 1 });
+    await this.runFleet({ iterations: 1, scheduled: true });
     await this.scheduleNextRun();
   }
 

@@ -123,6 +123,7 @@ export interface ManifoldAnalysisTask extends ResearchTaskBase {
   element: string;
   family?: string;
   force?: boolean;
+  reuseUnchanged?: boolean;
 }
 
 /**
@@ -833,8 +834,11 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }, 
     // routeAgentRequest; the queue path must do it explicitly.
     const stub = await getNamedAgentStub(env.MANIFOLD_AGENT, `manifold-${task.element}`);
     const result = (await (stub as unknown as {
-      runAnalysis: (opts: { element: string; family?: string; force?: boolean }) => Promise<ManifoldResult>;
-    }).runAnalysis({ element: task.element, family: task.family, force: task.force }));
+      runAnalysis: (opts: Pick<ManifoldAnalysisTask, "element" | "family" | "force" | "reuseUnchanged">) => Promise<ManifoldResult>;
+    }).runAnalysis({
+      element: task.element, family: task.family, force: task.force,
+      ...(task.reuseUnchanged === true && task.dedup_key.startsWith("auto-manifold:") ? { reuseUnchanged: true } : {}),
+    }));
     if (!result.ok) {
       const rows = result.matrix
         ? ` (complete rows ${result.matrix.complete_row_count}, minimum ${result.matrix.minimum_complete_rows})`

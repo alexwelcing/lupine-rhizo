@@ -72,6 +72,9 @@ test("hourly rotation passes the longest registered claim prefix on local D1", a
   assert.equal(sweep.outcome, "ok");
   const nightly = async () => (await read("/ops/deployments?service=cron-fleet")).deployments[0];
   assert.equal((await nightly()).execution.pending, 25);
+  const optedIn = await db.prepare(`SELECT count(*) AS n FROM research_jobs
+    WHERE kind='manifold_analysis' AND json_extract(payload,'$.reuseUnchanged')=1`).first("n");
+  assert.equal(optedIn, 15);
   await db.prepare(`UPDATE research_jobs SET finished_at=?,
     outcome=CASE WHEN kind='data_purge' THEN 'failed' ELSE 'success' END
     WHERE outcome='pending'`).bind(new Date().toISOString()).run();

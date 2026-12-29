@@ -90,6 +90,93 @@ describe("current elastic results", () => {
     }
   });
 
+  it("only skips an exact scheduled replay, across object restarts and independent element scopes", async () => {
+    const ledger = createSqliteD1();
+    const locals = new Map<string, ReturnType<typeof createSqliteD1>>();
+    try {
+      ledger.exec(`
+        CREATE TABLE records(record_id TEXT PRIMARY KEY, element, potential_id, potential_label,
+          property, reference REAL, predicted REAL, unit, pair_style, timestamp);
+        CREATE TABLE claims(claim_id TEXT PRIMARY KEY, agent_id, claim_type, claim_data,
+          evidence_ids, confidence REAL, status, description, created_at, timestamp);
+      `);
+      const insert = ledger.raw.prepare("INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?)");
+      const elements = "Al Cu Ni Ag Au Pt Pd Pb Fe Cr Mo W V Nb Ta".split(" ");
+      for (const element of elements) {
+        locals.set(element, createSqliteD1());
+        for (let i = 0; i < 12; i++) {
+          for (const p of ["C11", "C12", "C44"]) {
+            insert.run(element + i + p, element, "m" + i, "m" + i, p, 100, 100 + i, "GPa", "eam", "2026-01-02");
+          }
+        }
+      }
+      let revision = "a".repeat(40);
+      const run = (element = "Cu", scheduled = true) => {
+        const local = locals.get(element)!;
+        const agent = Object.create(Manifold.prototype) as Manifold;
+        Object.assign(agent, {
+          env: { LEDGER: ledger.db, COMMIT_SHA: revision },
+          sql: (parts: TemplateStringsArray, ...args: string[]) => local.raw.prepare(parts.join("?")).all(...args),
+          queryLedger: (sql: string, ...args: string[]) => ledger.raw.prepare(sql).all(...args),
+        });
+        return agent.runAnalysis({ element, force: true, reuseUnchanged: scheduled });
+      };
+      const sweep = async (scheduled = true) => {
+        ledger.resetQueryLog();
+        const results = await Promise.all(elements.map(el => run(el, scheduled)));
+        expect(results.every(r => r.ok)).toBe(true);
+        return [results.filter(r => r.cached).length, ledger.businessWrites().length];
+      };
+      // The legacy force-only path writes all 15 claims again without new inputs.
+      expect(await sweep(false)).toEqual([0, 15]);
+      expect(await sweep(false)).toEqual([0, 15]);
+      expect(await sweep()).toEqual([0, 15]);
+      const before = ledger.raw.prepare("SELECT * FROM claims ORDER BY claim_id").all();
+      expect(await sweep()).toEqual([15, 0]);
+      expect(ledger.raw.prepare("SELECT * FROM claims ORDER BY claim_id").all()).toEqual(before);
+      // Same row count, IDs and timestamps. An evidence edit still invalidates.
+      ledger.exec("UPDATE records SET predicted=110 WHERE record_id='Cu0C11'");
+      expect(await sweep()).toEqual([14, 1]);
+      const hit = await run();
+      expect(hit.cached).toBe(true);
+      expect(await run("Cu", false)).toEqual({ ...hit, cached: false });
+      revision = "b".repeat(40);
+      expect((await run()).cached).toBe(false);
+      const claim = "WHERE claim_id='current:ManifoldAnalysis:element=Cu:family=all'";
+      for (const mutation of [
+        "UPDATE records SET timestamp='2026-01-03' WHERE record_id='Cu0C11'",
+        "UPDATE records SET potential_label='different' WHERE record_id='Cu0C11'",
+        "UPDATE records SET record_id='new-id' WHERE record_id='Cu0C11'",
+        "UPDATE claims SET evidence_ids='[]' " + claim,
+        "UPDATE claims SET claim_data=json_set(claim_data,'$.pr',42) " + claim,
+        "DELETE FROM claims " + claim,
+      ]) {
+        expect((await run()).cached).toBe(true);
+        ledger.exec(mutation);
+        expect((await run()).cached, mutation).toBe(false);
+      }
+      insert.run("copy", "Cu", "m0", "different", "C11", 100, 110, "GPa", "eam", "2026-01-03");
+      expect(await run()).toMatchObject({ cached: false, matrix: { duplicate_record_count: 1 } });
+      ledger.exec("UPDATE records SET predicted=115 WHERE record_id='copy'");
+      expect(await run()).toMatchObject({ ok: false, error: "insufficient_complete_observations" });
+      expect(await listRecurringCurrentClaims(ledger.db)).toHaveLength(14);
+      ledger.exec("DELETE FROM records WHERE record_id='copy'");
+      expect((await run()).cached).toBe(false);
+      ledger.exec("CREATE TRIGGER abort_write BEFORE INSERT ON claims BEGIN SELECT RAISE(ABORT,'fixture'); END");
+      ledger.exec("UPDATE records SET predicted=109 WHERE record_id='new-id'");
+      await expect(run()).rejects.toThrow("fixture");
+      ledger.exec("DROP TRIGGER abort_write");
+      expect((await run()).cached).toBe(false);
+      expect((await run()).cached).toBe(true);
+      revision = "";
+      expect((await run()).cached).toBe(false);
+      expect((await run()).cached).toBe(false);
+    } finally {
+      for (const local of locals.values()) local.close();
+      ledger.close();
+    }
+  });
+
   it("compares ISO offsets and SQLite UTC timestamps chronologically", () => {
     const source = ["2026-04-01T09:15:00+03:00", "2026-04-01 08:00:00", "unknown", null];
     expect(latestEvidenceRecordTimestamp(source)).toBe("2026-04-01T08:00:00.000Z");

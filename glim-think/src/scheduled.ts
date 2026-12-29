@@ -100,6 +100,7 @@ async function runNightlyFleet(env: Env): Promise<FleetRunResult> {
   const stub = env.FLEET_ORCHESTRATOR.get(id);
   const response = await stub.fetch(new Request("http://internal/fleet/run", {
     method: "POST",
+    headers: { "X-Scheduled-Fleet": "1" },
     body: JSON.stringify({ elements: FLEET_ELEMENTS, iterations: 1 }),
   }));
   if (!response.ok) {

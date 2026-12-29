@@ -173,6 +173,20 @@ describe("queue delivery outcomes", () => {
     return { ledger, read, deliver };
   }
 
+  it.each(["auto-manifold:Cu:fixture", "recovery:Cu"])("restricts reuse to opted-in fleet jobs (%s)", async key => {
+    const { ledger, deliver, read } = await setup({
+      kind: "manifold_analysis", element: "Cu", force: true, reuseUnchanged: true, dedup_key: key, enqueued_at: NOW,
+    });
+    try {
+      runAnalysis.mockResolvedValueOnce({ ok: true, cached: true });
+      await deliver(1);
+      expect(read()?.outcome).toBe("success");
+      expect(runAnalysis.mock.calls[0][0].reuseUnchanged === true).toBe(key.startsWith("auto-manifold:"));
+    } finally {
+      ledger.close();
+    }
+  });
+
   it("records a deterministic abstention once and ignores terminal redeliveries", async () => {
     const { ledger, read, deliver } = await setup();
     try {
