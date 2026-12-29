@@ -5,15 +5,14 @@ import { pathToFileURL } from "node:url";
 import { check, client, path, target } from "../pi-cloud/account.mjs";
 import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
-import { activate, active, api, script, soleVersion, unchanged, worker } from "./release-model-console.mjs";
+import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
-export const prior = "dff081a4-8cd2-4384-98eb-eca4be43d473";
-export const revision = "de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6";
-export const candidate = "7b1ab337-4c5e-48aa-8da0-3472ceb141b9";
+export const previous = "de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6";
+export const prior = "7b1ab337-4c5e-48aa-8da0-3472ceb141b9";
+export const revision = "db538e1b1bdab6bc8266f16afa1d3e372d8986eb";
 const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
-const message = "Bounded evaluation claim lookup #306";
+const message = "Isolate lookup failures and bound elastic screen claims #309 #310";
 
 // Labels for the eight recordCronRun call sites in the pinned scheduled.ts.
 // The latest visible start can predate this deployment or be a manual run.
@@ -156,46 +155,43 @@ export async function probe(origin, secret, deployed, send = fetch) {
   if (lagging) throw new PreviousRevision("Private route unconfirmed");
 }
 
-// The initial release rolled back. Only the exact previously validated
-// upload from that run may be used. A new rollback consumes this opportunity.
-function originalRollback(history) {
-  const [restored, switched, earlier] = history;
-  if (!earlier || soleVersion(restored) !== prior || soleVersion(switched) !== candidate ||
-      soleVersion(earlier) !== prior) return false;
-  const from = Date.parse(switched.created_on);
-  const to = Date.parse(restored.created_on);
-  // Bound to the staging and restore receipts of Actions run 52570422765.
-  return from >= Date.parse("2026-12-29T17:05:50Z") && from < to &&
-    to <= Date.parse("2026-12-29T17:06:20Z");
-}
-
 export async function rollout(operation, ops) {
-  check(["inspect-job-manifest", "activate-claim-lookup"].includes(operation), "Unknown operation");
-  const publishing = operation === "activate-claim-lookup";
+  check(["inspect-job-manifest", "release-evidence-screens"].includes(operation), "Unknown operation");
+  const publishing = operation === "release-evidence-screens";
   const live = await ops.active();
-  check(live === prior || (!publishing && live === candidate), "Baseline changed");
+  check(!publishing || live === prior, "Baseline changed");
   const base = await ops.resources(prior);
   validateBase(base, ops.origin);
   const confirm = async id => {
-    // Upload order does not change on rollback. Verify the staged version
-    // even while inspecting the prior deployment serving all traffic.
     const [top, parent] = await ops.latest();
-    check(top?.id === candidate && parent?.id === prior, "Unexpected staged version ancestry");
-    unchanged(base, await ops.resources(candidate), previous, revision);
+    if (id === prior && top?.id !== prior && !publishing) {
+      // Only a verified rollback can explain an inactive newer upload.
+      // This path is read-only. It never authorizes a second attempt.
+      const [restored, switched, earlier] = await ops.history();
+      check(parent?.id === prior && earlier && soleVersion(restored) === prior &&
+        soleVersion(switched) === top?.id && soleVersion(earlier) === prior, "Rollback history changed");
+      unchanged(base, await ops.resources(top.id), previous, revision);
+    } else {
+      check(top?.id === id && (id === prior || parent?.id === prior), "Unexpected staged version ancestry");
+      if (id !== prior) unchanged(base, await ops.resources(id), previous, revision);
+    }
     await ops.policy();
-    await ops.probe(id === candidate);
+    await ops.probe(id !== prior);
     check(await ops.active() === id, "Concurrent release");
     console.log("Glim 100%", id, id === prior ? previous : revision,
       "binding inventory preserved, capture off, grants absent, Cloudflare traces 10%, anonymous 403",
       "weekly, status and manifest HEAD 204 revision confirmed");
   };
   await confirm(live);
-  if (live === prior) {
-    const eligible = originalRollback(await ops.history());
-    console.log("Verified staged candidate", candidate, eligible ? "original rollback confirmed" : "activation ineligible");
-    if (publishing) check(eligible, "Rollback history changed");
-  }
   if (!publishing) return;
+  check((await ops.latest())[0]?.id === prior && await ops.active() === prior, "Concurrent release");
+  const candidate = await ops.upload();
+  check(candidate !== prior, "No candidate");
+  unchanged(base, await ops.resources(candidate), previous, revision);
+  await ops.policy();
+  const [top, parent] = await ops.latest();
+  check(top?.id === candidate && parent?.id === prior, "Unexpected staged version ancestry");
+  console.log("Verified inactive candidate", candidate);
   await activate({
     active: ops.active, switchTo: ops.switchTo,
     verify: async () => {
@@ -259,6 +255,7 @@ async function run(operation, env) {
       }
     },
     history: async () => (await api(script + "deployments")).deployments,
+    upload: () => uploadVersion(message, ["COMMIT_SHA:" + revision], '\n[otlp]\nbinding = "AGENT_TRACES"\n'),
     switchTo: id => api(script + "deployments", { strategy: "percentage",
       versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": message } }),
     wait: () => delay(5000),
@@ -274,7 +271,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       "Private route unconfirmed", "Private revision unconfirmed", "Baseline changed", "Concurrent release",
       "Trace policy unavailable", "Unexpected staged version ancestry", "Unexpected binding inventory or revision",
       "Binding or runtime drift. Candidate remains inactive.", "Candidate did not converge", "Rollback history changed",
-      "Rollback not confirmed", "Live version changed during verification", "Unexpected version response"];
+      "Inactive upload failed. Traffic unchanged.", "Invalid staged version", "Rollback not confirmed", "Live version changed during verification", "Unexpected version response"];
     console.error("Glim release stopped", safe.includes(reason) ||
       /^Cloudflare operation returned HTTP [0-9]{3}$/.test(reason) ? reason : "verification failed");
     process.exitCode = 1;
