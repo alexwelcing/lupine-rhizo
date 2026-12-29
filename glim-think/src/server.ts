@@ -87,6 +87,7 @@ import { DurableRunReconcilerWorkflow as DurableRunReconcilerWorkflowBase } from
 import { runOrchestratorTick } from "./research/orchestrator";
 import { handleFeedRoute } from "./feed/split";
 import { handleBeatsPost, handleBeatsOptions, handleBeatsGet } from "./feed/beats";
+import { evaluatorProgress, withFleetExecution } from "./ops/dispatchOutcomes";
 import { getHealthSnapshot, runSmoketest } from "./ops/observability";
 
 import { coordinate, loadStrategyRegistry, setStrategyRegistry } from "./agents/coordinator";
@@ -333,7 +334,9 @@ const baseHandler = {
         }
 
         const snapshot = await getHealthSnapshot(env);
+        const evaluator = await evaluatorProgress(env.LEDGER);
         const status =
+          evaluator.outcome === "fail" || evaluator.outcome === "unknown" ||
           snapshot.last_smoketest?.overall_outcome === "fail" ||
           snapshot.cron_runs.some(run => ["failed", "failure", "fail"].includes(run.last_outcome))
             ? "degraded"
@@ -357,6 +360,7 @@ const baseHandler = {
               pending_experiments: snapshot.pending_experiments,
               pending_critiques: snapshot.pending_critiques,
             },
+            evaluator,
             cron_runs: snapshot.cron_runs,
             last_smoketest: snapshot.last_smoketest,
             recent_errors: snapshot.recent_errors.slice(0, 5),
@@ -1178,7 +1182,7 @@ ${narrative}
           });
         }
 
-        const limit = Math.min(parseInt(url.searchParams.get("limit") || "20", 10), 100);
+        const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit") || "20", 10) || 20, 100));
         const service = url.searchParams.get("service");
 
         let rows;
@@ -1192,7 +1196,7 @@ ${narrative}
           ).bind(limit).all();
         }
 
-        return Response.json({ deployments: rows.results }, {
+        return Response.json({ deployments: await withFleetExecution(env.LEDGER, rows.results) }, {
           headers: {
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Methods": "GET, OPTIONS",

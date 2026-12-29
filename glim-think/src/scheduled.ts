@@ -15,6 +15,7 @@ import { tickProofJobs } from "./workspace/proofJobs";
 import type { Env } from "./types";
 import { traceEnv } from "./telemetry/storage";
 import { recordCronRun, runSmoketest } from "./ops/observability";
+import { fleetGroupings, fleetReceipt } from "./ops/dispatchOutcomes";
 import { runOrchestratorTick } from "./research/orchestrator";
 import { reconcileAllExpiredDurableRuns } from "./research/durableSessionControl";
 import { getNamedAgentStub } from "./agents/named-stub";
@@ -52,7 +53,7 @@ interface Dispatch {
 
 interface FleetRunResult {
   results: Array<Dispatch & { element: string; manifold_job?: string }>;
-  causal_screens?: Dispatch[];
+  causal_screens?: Array<Dispatch & { grouping?: string }>;
   data_purge?: Dispatch;
   corpus_audit?: Dispatch;
   multiproperty_seed?: Dispatch;
@@ -221,8 +222,8 @@ async function recordDeployment(env: Env, args: {
   completedAt: string;
   runId: string;
   logs: string;
-}): Promise<void> {
-  await env.LEDGER.prepare(
+}): Promise<number> {
+  const row = await env.LEDGER.prepare(
     `INSERT INTO deployments (repo, workflow, run_id, status, commit_sha, branch, service, run_url, started_at, completed_at, logs)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
   ).bind(
@@ -238,12 +239,13 @@ async function recordDeployment(env: Env, args: {
     args.completedAt,
     args.logs,
   ).run();
+  return row.meta.last_row_id;
 }
 
 /**
  * The actual long-running work driven by ctx.waitUntil().
  */
-async function runScheduledSweep(event: ScheduledController, env: Env): Promise<void> {
+async function runScheduledSweep(event: ScheduledController, env: Env): Promise<string | null> {
   const startedDate = new Date(event.scheduledTime);
   const startedAt = startedDate.toISOString();
   const dateKey = utcDateKey(startedDate);
@@ -278,7 +280,7 @@ async function runScheduledSweep(event: ScheduledController, env: Env): Promise<
     const logs = `fleet enqueued=${enqueued} duplicates=${duplicate} failed=${failed} auxiliary_failed=${auxiliaryFailed} records=${stats.totalRecords} claims=${stats.totalClaims} pending=${stats.pendingHypotheses} snapshot=${snapshotKey}`;
     if (failed || auxiliaryFailed) throw new Error(logs);
 
-    await recordDeployment(env, {
+    const id = await recordDeployment(env, {
       status: "dispatched",
       startedAt,
       completedAt,
@@ -287,6 +289,14 @@ async function runScheduledSweep(event: ScheduledController, env: Env): Promise<
     });
 
     console.log(`[cron-fleet] dispatched ${logs}`);
+    if (fleet.results.length !== FLEET_ELEMENTS.length || fleet.causal_screens?.length !== fleetGroupings.length)
+      return null;
+    return fleetReceipt(id, runId, [
+      ...FLEET_ELEMENTS.map(el => fleet.results.find(r => r.element === el)?.manifold_job),
+      fleet.data_purge?.job_id, fleet.corpus_audit?.job_id, fleet.multiproperty_seed?.job_id,
+      fleet.structure_property?.job_id, fleet.structure_scalefree?.job_id, fleet.data_integrity?.job_id,
+      ...fleetGroupings.map(g => fleet.causal_screens?.find(r => r.grouping === g)?.job_id),
+    ]);
   } catch (e) {
     const completedAt = new Date().toISOString();
     const logs = `Fleet sweep failed: ${String(e).slice(0, 800)}`;
@@ -365,8 +375,8 @@ export async function scheduled(
       }),
     );
     ctx.waitUntil(
-      recordCronRun(env, "research-orchestrator", event.cron, async () => {
-        const result = await runOrchestratorTick(env);
+      recordCronRun(env, "research-orchestrator", event.cron, async receipt => {
+        const result = await runOrchestratorTick(env, receipt);
         console.log(
           `[research-orchestrator] enqueued=${result.enqueued.length} notes=${result.notes.join("; ")}`,
         );
@@ -387,9 +397,9 @@ export async function scheduled(
   // Default: nightly sweep on "0 7 * * *" and any unknown cron (defensive —
   // better to run the safe sweep than silently no-op).
   ctx.waitUntil(
-    recordCronRun(env, "nightly-fleet", event.cron, () =>
-      runScheduledSweep(event, env),
-    ),
+    recordCronRun(env, "nightly-fleet", event.cron, async receipt => {
+      receipt(await runScheduledSweep(event, env));
+    }),
   );
 }
 
