@@ -24,7 +24,7 @@
  * the same hour just coalesces.
  */
 import type { Env } from "../types";
-import { latestHypothesisTest, registeredHypotheses } from "./hypothesisTests";
+import { hypothesisTest, latestHypothesisTest, registeredHypotheses } from "./hypothesisTests";
 import { enqueueTask } from "./queue";
 
 const ROTATION_ELEMENTS = [
@@ -127,14 +127,28 @@ export async function runOrchestratorTick(
   const literature = await activeAt(env, state.hypothesis_idx);
   const evaluation = await activeAt(env, state.test_idx ?? 0, true);
   const candidate = evaluation.target;
-  if (candidate && !await latestHypothesisTest(env.LEDGER, candidate)) {
+  // Only this registered item's evidence read can be deferred. An unreadable
+  // attempt is never permission to queue another one. Keep producer failures,
+  // selection and rotation writes outside this catch.
+  let lookupFailure: Error | undefined;
+  let needsTest = false;
+  if (candidate) {
+    try {
+      needsTest = !await latestHypothesisTest(env.LEDGER, candidate);
+    } catch {
+      // The heartbeat is public. Only the exact registered ID is safe here.
+      if (!hypothesisTest(candidate)) throw new Error("Unregistered test lookup failed");
+      lookupFailure = new Error("Registered test lookup failed for " + candidate.id);
+    }
+  }
+  if (candidate && needsTest) {
     const stamp = new Date().toISOString();
     const evalDedup = `auto-eval:${candidate.id}:${stamp.slice(0, 13)}`;
     const evalResult = await enqueueTask(env, {
       kind: "evaluate", dedup_key: evalDedup, enqueued_at: stamp, hypothesis_id: candidate.id,
     });
     enqueued.push({ kind: "evaluate", dedup_key: evalDedup, status: evalResult.status });
-  } else {
+  } else if (!lookupFailure) {
     notes.push(candidate ? `${candidate.id}: current test reproduced, skipped evaluation` : "no registered test");
   }
 
@@ -163,6 +177,9 @@ export async function runOrchestratorTick(
     last_tick: new Date().toISOString(),
   };
   await saveRotation(env, next);
+  // Surface the failed check to recordCronRun after independent work and
+  // cursor persistence. Revisit on normal wrap without replaying a delivery.
+  if (lookupFailure) throw lookupFailure;
   notes.push(`next element=${ROTATION_ELEMENTS[next.element_idx]}`);
 
   return { enqueued, rotation: next, notes };
