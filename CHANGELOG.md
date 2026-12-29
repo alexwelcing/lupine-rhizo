@@ -16,6 +16,23 @@ Newest first. Dates are absolute.
 
 ---
 
+## 2026-12-29 — Does adding elements make an alloy harder to predict?
+
+- **Why** — A larger number of elements might make the lattice parameter
+  harder to predict. Changing the reference can also change the answer.
+- **What** — [FCC-ALLOY-01](https://github.com/alexwelcing/lupine-rhizo/tree/main/replication/alloy-lattice)
+  compares four archived model labels along CoNi → CrCoNi → CrFeCoNi with
+  two published DFT series. A separate XRD check keeps experimental
+  conditions visible. The kit includes the protocol, data hashes and chart.
+- **Results** — Absolute lattice gaps grew at both steps for one model
+  against VASP and the other three against OpenMX. No model did so against
+  both. The models and references used different cells and the chemistry
+  changes at each step. This leaves the effect of element count open.
+- **Next** — Seek paired, source-cleared DFT forces at identical positions.
+  Test ordering at fixed composition before interpreting a species trend.
+
+---
+
 ## 2026-12-28 — Three offline checks on the public record
 
 - **Why** — Readers need to distinguish a precision test, projected evaluation counts and a held-out comparison. The attached desktop source ZIP and the original tag also identify different revisions.
