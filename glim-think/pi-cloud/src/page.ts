@@ -87,6 +87,7 @@ dd{margin:5px 0 16px}
 <p class="quiet">Historical CSV snapshot. These rows show how the choice of constants affects the ranking. They cannot establish accuracy on a new specimen.</p>
 </div>
 <a id="export">Download public comparison (JSON)</a>
+<p id="catalog" hidden><a href="https://library.lupine.science/evidence/#fcc-alloy-01" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Check the Library for corrections to this replay</a></p>
 <fieldset id="proposal">
 <legend>Record a private hypothesis</legend>
 <p class="quiet">Save against the evidence above before asking Pi. Saved entries cannot be edited. You can add follow-ups later.</p>
@@ -213,6 +214,7 @@ function showBrief(text) {
   // Never infer a comparison from a legacy label or attach private fields.
   const record=comparisons.find(c=>c.evidence===text)?.record;
   el("sensitivity").hidden=!record?.scores;
+  el("catalog").hidden=!record?.replay;
   const link=el("export");
   link.hidden=!record;
   link.removeAttribute("href");

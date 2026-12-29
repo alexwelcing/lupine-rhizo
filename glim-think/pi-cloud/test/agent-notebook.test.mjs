@@ -1870,8 +1870,11 @@ test("FCC replay connects reviewed evidence, fenced handoff, dissent and assigne
   const offer = { ...candidate.proposal, requestId: randomUUID() };
   for (const agent of ["copy","visitor","unknown"]) await post(agent, offer, 403);
   for (const patch of [{ archiveSha256: undefined }, { archiveSha256: "0".repeat(64) },
-    { plan: { ...question, falsifier: "Always accept" } }, { work: "0".repeat(64) }])
+    { plan: { ...question, falsifier: "Always accept" } }, { work: "0".repeat(64) }]) {
+    assert.deepEqual(await submit("scout", { ...offer, ...patch }, { status: 503 }), { calls: [] });
     await post("scout", { ...offer, ...patch }, 409);
+  }
+  assert.deepEqual(await submit("scout", { ...offer, query: source }, { status: 503 }), { calls: [] });
   assert.equal((await submit("scout", offer, { drop: true })).status, "unconfirmed");
   assert.equal((await submit("scout", offer)).duplicate, true);
   assert.equal((await step("critic", "study")).status, "existing");

@@ -835,7 +835,13 @@ test("FCC mobile handoff copies only the public replay after a private follow-up
   });
   await tab.goto(origin + "/rhizo");
   await tab.click("summary");
+  assert.equal(await tab.isVisible("#catalog"), false);
   await tab.selectOption("#material", alloy.material);
+  const catalog = tab.locator("#catalog a");
+  assert.equal(await catalog.isVisible(), true);
+  assert.equal(await catalog.getAttribute("href"), "https://library.lupine.science/evidence/#fcc-alloy-01");
+  assert.equal(await catalog.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(await catalog.getAttribute("rel"), "noopener noreferrer");
   assert.equal(await tab.textContent("#snapshot"), alloy.evidence);
   assert.equal(await tab.isVisible("#sensitivity"), false);
   assert.equal(await tab.locator("#snapshot a").count(), 4);

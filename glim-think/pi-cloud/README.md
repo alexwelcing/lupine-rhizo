@@ -67,6 +67,9 @@ Roam makes no model call. The public packet always represents that pinned
 study. It excludes private corrections, reviewer identities and advice.
 The [agent workflow](../docs/agent-notebook.md#audit-the-fcc-alloy-replay)
 uses the same bytes. Nothing imports them into Glim automatically.
+Before citing it, check the [Library correction history](https://library.lupine.science/evidence/#fcc-alloy-01)
+or inspect its [public catalog](https://library.lupine.science/data/evidence.v1.json).
+The workspace never fetches that catalog or replaces the archived inputs with it.
 
 ### Save a decision first
 

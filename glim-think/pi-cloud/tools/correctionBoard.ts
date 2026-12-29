@@ -226,6 +226,18 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
     // Persist this exact command before submitting. Avoid a pre-read here:
     // duplicate receipts must survive lease loss and a later ledger outage.
     async submit(command: Submission) {
+      // Only the pinned original can start a review through this client.
+      // All other offers still require the existing correction path.
+      if (command.action === "propose") {
+        const { work, archiveSha256, activity, plan } = alloy.record;
+        z.strictObject({
+          action: z.literal("propose"), requestId: z.uuidv4(), work: z.literal(work),
+          archiveSha256: z.literal(archiveSha256),
+          query: z.strictObject({ kind: z.literal("activity"), id: z.literal(activity.id) }),
+          plan: z.strictObject({ kind: z.literal(plan.kind), hypothesis: z.literal(plan.hypothesis),
+            falsifier: z.literal(plan.falsifier), cites: z.array(z.number()).refine(v => v.join() === plan.cites.join()) }),
+        }).parse(command);
+      }
       if (command.action === "reconsider") taskChange.parse(command.change);
       else {
         z.enum(writes).parse(command.action);
