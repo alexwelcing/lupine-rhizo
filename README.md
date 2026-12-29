@@ -84,6 +84,7 @@ Working drafts, not peer-reviewed. Failures and abstentions are published beside
 - [Hypothesis ledger](docs/conjectures/ledger.md): every tested claim and its status
 - [Negative-results preprint](paper/negative-results-preprint/): three locked negative results
 - [Replication kit](replication/error-geometry/): recompute the statistics yourself
+- [Alloy lattice replay](replication/alloy-lattice/) compares four models against two DFT references and shows where the trend reverses.
 
 ## More
 

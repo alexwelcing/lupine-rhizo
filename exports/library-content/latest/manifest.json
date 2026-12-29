@@ -1,9 +1,9 @@
 {
   "schemaVersion": "library-content.v1",
-  "generatedAt": "2026-12-28T22:43:34.508Z",
+  "generatedAt": "2026-12-29T01:55:27.319Z",
   "source": {
     "repo": "lupine-rhizo",
-    "commit": "d1f8e7ecfae0a84fd853ac4fe31d9897af13b112",
+    "commit": "36d11d8c8e416bc5b1db046f3404de528e8f857b",
     "dirty": false,
     "generator": "scripts/export_library_content.mjs"
   },
@@ -1651,8 +1651,8 @@
     {
       "source": "CHANGELOG.md",
       "bundleSource": "articles/CHANGELOG.md",
-      "bytes": 91612,
-      "sha256": "a147dfe0b1620532b20431864f9ffc6a8ad274929ad0d16dde6179f904ee3c99"
+      "bytes": 92614,
+      "sha256": "e195e55fa143f6d14d9e4b8c90ea327f39eed22fc798d1abd00bec43fa2ea56f"
     },
     {
       "source": "docs/releases/replay-2026-12-28.md",

@@ -1,0 +1,6 @@
+alloy,origin,species,ideal_mix_kB_per_site,motifs,unlike,bonds,fraction,shuffle_expected_fraction
+CoNi,companion,2,0.693147181,13,332,648,0.512345679,0.504672897
+CrCoNi,companion,3,1.098612289,55,435,648,0.671296296,0.672897196
+CrFeCoNi,companion,4,1.386294361,93,483,648,0.745370370,0.757009346
+FeNi,companion,2,0.693147181,13,332,648,0.512345679,0.504672897
+CoNi,L10-constructed,2,0.693147181,2,432,648,0.666666667,0.504672897

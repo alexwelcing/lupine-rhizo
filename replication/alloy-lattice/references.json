@@ -1,0 +1,31 @@
+{
+  "schema": "lupine.alloy-lattice.references.v1",
+  "shiihara": {
+    "doi": "10.3389/fmats.2022.895626",
+    "table": 2,
+    "sqs_per_alloy": 5,
+    "atoms_per_cell": 60,
+    "columns": ["VASP_A", "VASP_variance_A2", "OpenMX_A", "OpenMX_variance_A2"],
+    "rows": {
+      "CoNi": [3.514, 6.40e-7, 3.535, 9.89e-6],
+      "FeNi": [3.566, 2.24e-6, 3.582, 6.96e-6],
+      "CrCoNi": [3.521, 4.96e-6, 3.557, 1.37e-7],
+      "CrFeCoNi": [3.535, 5.84e-6, 3.571, 1.29e-7]
+    }
+  },
+  "laplanche": {
+    "doi": "10.1016/j.jallcom.2018.02.251",
+    "table": 2,
+    "xrd_nm": {"CoNi": 0.354, "CrCoNi": 0.357, "CrFeCoNi": 0.357},
+    "scatter_percent": 0.06
+  },
+  "ding": {
+    "doi": "10.3390/cryst13020199",
+    "table": 1,
+    "columns": ["CASTEP_PBE_A", "C11_GPa", "C12_GPa", "C44_GPa", "B_GPa"],
+    "rows": {
+      "Ni": [3.529, 283.78, 178.75, 110.95, 203.76],
+      "Ni3Al": [3.577, 240.14, 153.89, 124.59, 182.64]
+    }
+  }
+}

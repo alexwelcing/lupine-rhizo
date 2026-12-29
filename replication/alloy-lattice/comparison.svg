@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="922" viewBox="0 0 1080 922" role="img" aria-labelledby="title desc">
+<title id="title">Do lattice gaps grow with each added element?</title>
+<desc id="desc">Absolute gaps in milliangstroms from CoNi to CrCoNi to CrFeCoNi. Only MACE-MPA-0 medium rises twice against VASP. Only the other three models rise twice against OpenMX. Whiskers show reference sensitivity. See points.csv.</desc>
+<rect width="1080" height="922" fill="#fafaf6"/>
+<g font-family="DejaVu Sans, Arial, sans-serif">
+<text x="34" y="40" fill="#455f6b" font-size="15" font-weight="700" text-anchor="start">LUPINE SCIENCE     /     FCC ALLOYS     /     01</text>
+<text x="34" y="89" fill="#132c37" font-size="36" font-weight="700" text-anchor="start">Do lattice gaps grow with each added element?</text>
+<text x="34" y="124" fill="#132c37" font-size="19" font-weight="400" text-anchor="start">Absolute difference from the DFT lattice parameter in mÅ   ·   1 mÅ = 0.001 Å</text>
+<text x="34" y="174" fill="#455f6b" font-size="18" font-weight="700" text-anchor="start">Archived model</text>
+<text x="314" y="174" fill="#006d65" font-size="19" font-weight="700" text-anchor="start">VASP    ·    1 of 4 rises twice</text>
+<text x="314" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CoNi</text>
+<text x="453" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CrCoNi</text>
+<text x="592" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CrFeCoNi</text>
+<text x="34" y="294" fill="#132c37" font-size="18" font-weight="700" text-anchor="start">CHGNet</text>
+<text x="282" y="342" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M290 337h326" stroke="#cbd6d4"/>
+<text x="282" y="292" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M290 287h326" stroke="#cbd6d4"/>
+<text x="282" y="242" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M290 237h326" stroke="#cbd6d4"/>
+<polyline points="314,327.19 453,336.41 592,316.75" fill="none" stroke="#006d65" stroke-width="2.6"/>
+<path d="M314 324.59V329.79M308 324.59h12M308 329.79h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="314" cy="327.19" r="4" fill="#006d65"/>
+<text x="314" y="315" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">4.9</text>
+<path d="M453 330.96V337.00M447 330.96h12M447 337.00h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="453" cy="336.41" r="4" fill="#006d65"/>
+<text x="453" y="321" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">0.3</text>
+<path d="M592 310.92V322.58M586 310.92h12M586 322.58h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="592" cy="316.75" r="4" fill="#006d65"/>
+<text x="592" y="301" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">10.1</text>
+<text x="34" y="436" fill="#132c37" font-size="18" font-weight="700" text-anchor="start">MACE-MP small</text>
+<text x="282" y="484" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M290 479h326" stroke="#cbd6d4"/>
+<text x="282" y="434" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M290 429h326" stroke="#cbd6d4"/>
+<text x="282" y="384" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M290 379h326" stroke="#cbd6d4"/>
+<polyline points="314,471.49 453,469.49 592,471.83" fill="none" stroke="#006d65" stroke-width="2.6"/>
+<path d="M314 468.89V474.09M308 468.89h12M308 474.09h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="314" cy="471.49" r="4" fill="#006d65"/>
+<text x="314" y="459" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">3.8</text>
+<path d="M453 464.04V474.95M447 464.04h12M447 474.95h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="453" cy="469.49" r="4" fill="#006d65"/>
+<text x="453" y="454" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">4.8</text>
+<path d="M592 465.99V477.66M586 465.99h12M586 477.66h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="592" cy="471.83" r="4" fill="#006d65"/>
+<text x="592" y="456" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">3.6</text>
+<text x="34" y="578" fill="#132c37" font-size="18" font-weight="700" text-anchor="start">MACE-MP medium</text>
+<text x="282" y="626" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M290 621h326" stroke="#cbd6d4"/>
+<text x="282" y="576" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M290 571h326" stroke="#cbd6d4"/>
+<text x="282" y="526" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M290 521h326" stroke="#cbd6d4"/>
+<polyline points="314,612.09 453,615.59 592,616.54" fill="none" stroke="#006d65" stroke-width="2.6"/>
+<path d="M314 609.49V614.69M308 609.49h12M308 614.69h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="314" cy="612.09" r="4" fill="#006d65"/>
+<text x="314" y="599" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">4.5</text>
+<path d="M453 610.14V621.00M447 610.14h12M447 621.00h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="453" cy="615.59" r="4" fill="#006d65"/>
+<text x="453" y="600" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">2.7</text>
+<path d="M592 610.70V621.00M586 610.70h12M586 621.00h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="592" cy="616.54" r="4" fill="#006d65"/>
+<text x="592" y="601" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">2.2</text>
+<text x="34" y="720" fill="#132c37" font-size="18" font-weight="700" text-anchor="start">MACE-MPA-0 medium</text>
+<text x="282" y="768" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M290 763h326" stroke="#cbd6d4"/>
+<text x="282" y="718" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M290 713h326" stroke="#cbd6d4"/>
+<text x="282" y="668" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M290 663h326" stroke="#cbd6d4"/>
+<polyline points="314,740.26 453,737.21 592,722.98" fill="none" stroke="#006d65" stroke-width="2.6"/>
+<path d="M314 737.66V742.86M308 737.66h12M308 742.86h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="314" cy="740.26" r="4" fill="#006d65"/>
+<text x="314" y="728" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">11.4</text>
+<path d="M453 731.75V742.66M447 731.75h12M447 742.66h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="453" cy="737.21" r="4" fill="#006d65"/>
+<text x="453" y="722" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">12.9</text>
+<path d="M592 717.14V728.81M586 717.14h12M586 728.81h12" stroke="#006d65" stroke-width="2" fill="none"/>
+<circle cx="592" cy="722.98" r="4" fill="#006d65"/>
+<text x="592" y="707" fill="#006d65" font-size="16" font-weight="700" text-anchor="middle">20.0</text>
+<text x="706" y="174" fill="#994315" font-size="19" font-weight="700" text-anchor="start">OpenMX    ·    3 of 4 rise twice</text>
+<text x="706" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CoNi</text>
+<text x="845" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CrCoNi</text>
+<text x="984" y="208" fill="#455f6b" font-size="16" font-weight="600" text-anchor="middle">CrFeCoNi</text>
+<text x="674" y="342" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M682 337h326" stroke="#cbd6d4"/>
+<text x="674" y="292" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M682 287h326" stroke="#cbd6d4"/>
+<text x="674" y="242" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M682 237h326" stroke="#cbd6d4"/>
+<polyline points="706,285.19 845,264.41 984,244.75" fill="none" stroke="#994315" stroke-width="2.6"/>
+<path d="M706 277.90V292.48M700 277.90h12M700 292.48h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="706" cy="285.19" r="4" fill="#994315"/>
+<text x="706" y="268" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">25.9</text>
+<path d="M845 262.67V266.15M839 262.67h12M839 266.15h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="845" cy="264.41" r="4" fill="#994315"/>
+<text x="845" y="253" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">36.3</text>
+<path d="M984 243.03V246.47M978 243.03h12M978 246.47h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="984" cy="244.75" r="4" fill="#994315"/>
+<text x="984" y="233" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">46.1</text>
+<text x="674" y="484" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M682 479h326" stroke="#cbd6d4"/>
+<text x="674" y="434" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M682 429h326" stroke="#cbd6d4"/>
+<text x="674" y="384" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M682 379h326" stroke="#cbd6d4"/>
+<polyline points="706,429.49 845,416.51 984,414.17" fill="none" stroke="#994315" stroke-width="2.6"/>
+<path d="M706 422.20V436.77M700 422.20h12M700 436.77h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="706" cy="429.49" r="4" fill="#994315"/>
+<text x="706" y="412" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">24.8</text>
+<path d="M845 414.77V418.25M839 414.77h12M839 418.25h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="845" cy="416.51" r="4" fill="#994315"/>
+<text x="845" y="405" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">31.2</text>
+<path d="M984 412.45V415.89M978 412.45h12M978 415.89h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="984" cy="414.17" r="4" fill="#994315"/>
+<text x="984" y="402" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">32.4</text>
+<text x="674" y="626" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M682 621h326" stroke="#cbd6d4"/>
+<text x="674" y="576" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M682 571h326" stroke="#cbd6d4"/>
+<text x="674" y="526" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M682 521h326" stroke="#cbd6d4"/>
+<polyline points="706,570.09 845,554.41 984,553.46" fill="none" stroke="#994315" stroke-width="2.6"/>
+<path d="M706 562.80V577.38M700 562.80h12M700 577.38h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="706" cy="570.09" r="4" fill="#994315"/>
+<text x="706" y="553" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">25.5</text>
+<path d="M845 552.66V556.15M839 552.66h12M839 556.15h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="845" cy="554.41" r="4" fill="#994315"/>
+<text x="845" y="543" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">33.3</text>
+<path d="M984 551.75V555.18M978 551.75h12M978 555.18h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="984" cy="553.46" r="4" fill="#994315"/>
+<text x="984" y="542" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">33.8</text>
+<text x="674" y="768" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">0</text>
+<path d="M682 763h326" stroke="#cbd6d4"/>
+<text x="674" y="718" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">25</text>
+<path d="M682 713h326" stroke="#cbd6d4"/>
+<text x="674" y="668" fill="#455f6b" font-size="13" font-weight="400" text-anchor="end">50</text>
+<path d="M682 663h326" stroke="#cbd6d4"/>
+<polyline points="706,743.74 845,716.79 984,731.02" fill="none" stroke="#994315" stroke-width="2.6"/>
+<path d="M706 736.45V751.03M700 736.45h12M700 751.03h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="706" cy="743.74" r="4" fill="#994315"/>
+<text x="706" y="726" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">9.6</text>
+<path d="M845 715.05V718.53M839 715.05h12M839 718.53h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="845" cy="716.79" r="4" fill="#994315"/>
+<text x="845" y="705" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">23.1</text>
+<path d="M984 729.31V732.74M978 729.31h12M978 732.74h12" stroke="#994315" stroke-width="2" fill="none"/>
+<circle cx="984" cy="731.02" r="4" fill="#994315"/>
+<text x="984" y="719" fill="#994315" font-size="16" font-weight="700" text-anchor="middle">16.0</text>
+<text x="34" y="810" fill="#132c37" font-size="24" font-weight="700" text-anchor="start">No model rises twice against both references.</text>
+<text x="34" y="841" fill="#132c37" font-size="16" font-weight="400" text-anchor="start">One 108-site random cell per label vs five 60-site SQS per reference. Chemistry changes at each step.</text>
+<text x="34" y="867" fill="#132c37" font-size="16" font-weight="400" text-anchor="start">Whiskers vary each mean by one SQS standard deviation plus rounding. They omit model sampling.</text>
+<text x="34" y="899" fill="#455f6b" font-size="15" font-weight="400" text-anchor="start">Lupine Science  ·  Adapted from Shiihara et al. (2022), Table 2  ·  doi.org/10.3389/fmats.2022.895626  ·  CC BY 4.0</text>
+</g>
+</svg>

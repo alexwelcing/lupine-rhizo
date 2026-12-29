@@ -1,0 +1,40 @@
+{
+  "schema": "lupine.alloy-lattice.replay.v1",
+  "archive": "6a77bb8d30d7bb72013cf95526544780df4a260d",
+  "freeze": "3b2aa1495d22436215725d2b1c520ef24deae60f",
+  "input_list_sha256": "f02622623adf3c9a205d15dab158ca5f80932d65a5c534732dd0bd8759b36b1e",
+  "calculator_versions": {
+    "chgnet": "chgnet 0.4.2",
+    "mace-mp-small": "mace-torch 0.3.16",
+    "mace-mp-medium": "mace-torch 0.3.16",
+    "mace-mpa-0-medium": "mace-torch 0.3.16"
+  },
+  "OpenMX_minus_VASP_mA": {
+    "CoNi": 21.0,
+    "FeNi": 16.0,
+    "CrCoNi": 36.0,
+    "CrFeCoNi": 36.0
+  },
+  "VASP": {
+    "both_steps_increase": [
+      "mace-mpa-0-medium"
+    ],
+    "both_positive_under_stress": []
+  },
+  "OpenMX": {
+    "both_steps_increase": [
+      "chgnet",
+      "mace-mp-small",
+      "mace-mp-medium"
+    ],
+    "both_positive_under_stress": [
+      "chgnet"
+    ]
+  },
+  "XRD": {
+    "both_steps_increase": [],
+    "both_positive_under_stress": []
+  },
+  "increase_against_both_DFT": [],
+  "elastic_quarantined": true
+}
