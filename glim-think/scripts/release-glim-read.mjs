@@ -1,18 +1,19 @@
-// One version-only upgrade. No D1 queries, migrations, research publication,
-// scheduled triggers, provider probes, pilot grants or settings updates.
+// Version-only upgrade plus one authenticated deployment report after verification.
+// No migrations, research publication, trigger changes, provider probes or new grants.
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { check, client, path, target } from "../pi-cloud/account.mjs";
 import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
+import { reportOps } from "./report-ops.mjs";
 import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6";
-export const prior = "7b1ab337-4c5e-48aa-8da0-3472ceb141b9";
-export const revision = "db538e1b1bdab6bc8266f16afa1d3e372d8986eb";
+export const previous = "db538e1b1bdab6bc8266f16afa1d3e372d8986eb";
+export const prior = "8062905a-f86f-46ac-92c6-37ec1d06534f";
+export const revision = "d8900009a56a2dd465f714510c1159c10cc06756";
 const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
-const message = "Isolate lookup failures and bound elastic screen claims #309 #310";
+const message = "Verify dispatch outcomes and reuse unchanged fleet calculations #313 #314";
 
 // Labels for the eight recordCronRun call sites in the pinned scheduled.ts.
 // The latest visible start can predate this deployment or be a manual run.
@@ -73,7 +74,7 @@ function failureSummary(row, errors) {
   return receipt;
 }
 
-// Match the two public /health degradation predicates. Keep the independent
+// Match the public /health degradation predicates. Keep the independent
 // inspection free of raw errors, job IDs, cron names and research content.
 export async function healthSignals(origin, expected, send = fetch) {
   const reply = await send(origin + "/health?check=" + Date.now(), {
@@ -85,14 +86,27 @@ export async function healthSignals(origin, expected, send = fetch) {
   check(data?.commit_sha === expected && Array.isArray(rows) && rows.length <= 10 &&
     rows.every(row => typeof row?.last_outcome === "string"), "Public health unconfirmed");
   const smoke = last?.overall_outcome === "fail" ? "failed" :
-    last?.overall_outcome === "pass" ? "passed" : "unknown";
+    last?.overall_outcome === "pass" ? "passed" : last?.overall_outcome === "pending" ? "pending" : "unknown";
+  const progress = data.observability.evaluator;
+  if (expected === revision) {
+    check(progress?.name === "evaluator-progress" && ["unknown", "fail", "pass", "pending"].includes(progress.outcome),
+      "Public health unconfirmed");
+  }
   const single = rows.filter(row => row.cron_name === "research-orchestrator").length === 1;
   const failures = rows.filter(row => ["failed", "failure", "fail"].includes(row.last_outcome))
     .map(row => failureSummary(row, single ? data.observability.recent_errors : undefined));
   const scheduled = failures.length ? "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
-  const status = smoke === "failed" || scheduled === "failure_visible" ? "degraded" : "ok";
+  const status = smoke === "failed" || scheduled === "failure_visible" ||
+    ["fail", "unknown"].includes(progress?.outcome) ? "degraded" : "ok";
   check(status === data.status, "Public health unconfirmed");
   const receipt = { status, smoke, scheduled, failures };
+  if (expected === revision) {
+    const states = {
+      pass: ["completed", "abstained", "reproduced", "no registered test"],
+      pending: ["pending within grace"], unknown: ["unlinked evaluation"], fail: [],
+    };
+    receipt.evaluator = states[progress.outcome].includes(progress.notes) ? progress.notes : progress.outcome;
+  }
   // A healthy sample can hide a still-running replacement. Only report an
   // explicitly successful hourly heartbeat with a well-formed start time.
   const hourly = single && rows.find(row => row.cron_name === "research-orchestrator");
@@ -156,8 +170,8 @@ export async function probe(origin, secret, deployed, send = fetch) {
 }
 
 export async function rollout(operation, ops) {
-  check(["inspect-job-manifest", "release-evidence-screens"].includes(operation), "Unknown operation");
-  const publishing = operation === "release-evidence-screens";
+  check(["inspect-job-manifest", "release-operational-evidence"].includes(operation), "Unknown operation");
+  const publishing = operation === "release-operational-evidence";
   const live = await ops.active();
   check(!publishing || live === prior, "Baseline changed");
   const base = await ops.resources(prior);
@@ -223,6 +237,38 @@ export async function rollout(operation, ops) {
       throw new Error("Candidate did not converge");
     },
   }, prior, candidate);
+  // Reporting is outside the activation rollback handler. An ambiguous POST
+  // must never trigger a second switch, automatic retry or invented outcome.
+  await ops.report();
+  check(await ops.active() === candidate, "Concurrent release");
+}
+
+export async function deploymentReceipt(origin, env, publish, send = fetch) {
+  const error = "Verified deployment report unconfirmed";
+  const { GITHUB_REPOSITORY: repo, GITHUB_WORKFLOW: workflow, GITHUB_RUN_ID: run } = env;
+  check(repo === "alexwelcing/lupine-rhizo" && workflow === "Release reviewed Glim versions" &&
+    env.GITHUB_SERVER_URL === "https://github.com" && env.GITHUB_REF_NAME === "main" && /^[0-9]{1,20}$/.test(run), error);
+  if (publish) {
+    await reportOps("glim-think", {
+      WORKER_URL: origin, INTERNAL_TASK_TOKEN: env.INTERNAL_TASK_TOKEN,
+      GITHUB_REPOSITORY: repo, GITHUB_WORKFLOW: workflow, GITHUB_RUN_ID: run,
+      GITHUB_REF_NAME: "main", GITHUB_SERVER_URL: env.GITHUB_SERVER_URL,
+      GITHUB_SHA: revision, JOB_STATUS: "success",
+    }, send).catch(() => { throw new Error(error); });
+  }
+  const reply = await send(origin + "/ops/deployments?service=glim-think&limit=1&check=" + Date.now(), {
+    method: "GET", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(10000),
+  });
+  check(reply.status === 200 && !reply.redirected, error);
+  const { deployments } = await reply.json();
+  const row = deployments?.[0];
+  check(Array.isArray(deployments) && deployments.length === 1 && row?.repo === repo &&
+    row.workflow === workflow && row.status === "success" && row.service === "glim-think" &&
+    row.commit_sha === revision && row.branch === "main" && typeof row.run_id === "string" &&
+    /^[0-9]{1,20}$/.test(row.run_id) && (!publish || row.run_id === run) &&
+    row.run_url === `https://github.com/${repo}/actions/runs/${row.run_id}` &&
+    Number.isFinite(utc(row.completed_at)), error);
+  return { run: row.run_id, completedAt: row.completed_at, revision };
 }
 
 async function run(operation, env) {
@@ -233,7 +279,12 @@ async function run(operation, env) {
   const { subdomain } = await api("subdomain");
   check(/^[a-z0-9-]{1,63}$/.test(subdomain), "Unexpected account");
   const origin = "https://" + worker + "." + subdomain + ".workers.dev";
+  const report = async publish => {
+    const receipt = await deploymentReceipt(origin, env, publish);
+    console.log("Verified release report", JSON.stringify(receipt));
+  };
   await rollout(operation, {
+    report: () => report(true),
     origin, active,
     latest: async () => (await api(script + "versions")).items,
     resources: async id => {
@@ -248,8 +299,12 @@ async function run(operation, env) {
     probe: async deployed => {
       await probe(origin, env.INTERNAL_TASK_TOKEN, deployed);
       if (operation === "inspect-job-manifest") {
-        const { status, smoke, scheduled, failures, lastHourlySuccess } = await healthSignals(origin, deployed ? revision : previous);
+        const { status, smoke, scheduled, failures, lastHourlySuccess, evaluator } = await healthSignals(origin, deployed ? revision : previous);
         console.log("Public health", status, "latest smoke", smoke, "scheduled sample", scheduled);
+        if (deployed) {
+          console.log("Public evaluator", evaluator);
+          await report(false);
+        }
         if (lastHourlySuccess) console.log("Latest successful research heartbeat started", lastHourlySuccess);
         if (failures.length) console.log("Public failed checks", JSON.stringify(failures));
       }
@@ -266,7 +321,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   run(process.argv[2], process.env).catch(error => {
     // No raw HTTP errors, production headers, URLs, or binding diffs.
     const reason = String(error.message);
-    const safe = ["Unexpected Pi version", "Pi boundary changed", "Pi access or identity changed",
+    const safe = ["Verified deployment report unconfirmed", "Unexpected Pi version", "Pi boundary changed", "Pi access or identity changed",
       "Container isolation unconfirmed", "Unexpected production boundary", "Expected anonymous denial",
       "Private route unconfirmed", "Private revision unconfirmed", "Baseline changed", "Concurrent release",
       "Trace policy unavailable", "Unexpected staged version ancestry", "Unexpected binding inventory or revision",

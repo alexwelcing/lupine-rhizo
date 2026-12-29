@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { healthSignals, previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
+import { deploymentReceipt, healthSignals, previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
 
 const candidate = "12345678-aaaa-4abc-aaaa-123456789abc";
 const origin = "https://fixture.example";
@@ -17,8 +17,8 @@ test("a public failure identifies its workload without exposing heartbeat rows",
     cron_name: name, last_outcome: outcome, last_started_at: at, last_duration_ms: 42,
     run_id: "private", error: "sensitive",
   });
-  const read = rows => healthSignals(origin, revision, async () => Response.json({
-    commit_sha: revision, status: "degraded", active_hypotheses: ["sensitive"],
+  const read = rows => healthSignals(origin, previous, async () => Response.json({
+    commit_sha: previous, status: "degraded", active_hypotheses: ["sensitive"],
     observability: { cron_runs: rows, last_smoketest: { overall_outcome: "pass" }, recent_errors: ["private"] },
   }));
   for (const [name, workload] of components) {
@@ -47,11 +47,11 @@ test("hourly diagnostics require a single adjacent public signal and never repea
     message: "D1_ERROR: no such column: sensitive", context_json: "sensitive" };
   const read = async (errors, rows = [row]) => {
     let requests = 0;
-    const result = await healthSignals(origin, revision, async (url, options) => {
+    const result = await healthSignals(origin, previous, async (url, options) => {
       assert.equal(new URL(url).pathname, "/health");
       assert.equal(options.credentials, "omit");
       requests++;
-      return Response.json({ commit_sha: revision, status: "degraded",
+      return Response.json({ commit_sha: previous, status: "degraded",
         observability: { cron_runs: rows, recent_errors: errors } });
     });
     assert.equal(requests, 1);
@@ -80,7 +80,7 @@ test("hourly diagnostics require a single adjacent public signal and never repea
 });
 
 test("public health reasons are revision-bound, credential-free and independent of job causes", async () => {
-  const read = (status, smoke, outcomes, sha = revision) => healthSignals(origin, revision, async (url, opts) => {
+  const read = (status, smoke, outcomes, sha = previous) => healthSignals(origin, previous, async (url, opts) => {
     assert.equal(new URL(url).origin, origin);
     assert.equal(new URL(url).pathname, "/health");
     assert.equal(opts.method, "GET");
@@ -102,18 +102,18 @@ test("public health reasons are revision-bound, credential-free and independent 
   }
   assert.deepEqual(await read("degraded", "fail", ["failed"]),
     { status: "degraded", smoke: "failed", scheduled: "failure_visible", failures: [{ workload: "unknown" }] });
-  await assert.rejects(read("ok", "pass", [], previous));
+  await assert.rejects(read("ok", "pass", [], revision));
   await assert.rejects(read("ok", "fail", []));
   await assert.rejects(read("degraded", "pass", []));
   await assert.rejects(read("ok", "pass", Array(11).fill("success")));
-  await assert.rejects(healthSignals(origin, revision, async () => new Response("sensitive", { status: 500 })));
+  await assert.rejects(healthSignals(origin, previous, async () => new Response("sensitive", { status: 500 })));
 });
 
 test("only a unique completed hourly success has a public start receipt", async () => {
   const at = "2026-01-01T03:01:02.003Z";
   const row = { cron_name: "research-orchestrator", last_started_at: at, last_outcome: "success", error: "private" };
-  const read = rows => healthSignals(origin, revision, async () => Response.json({
-    commit_sha: revision, status: "ok", observability: { cron_runs: rows },
+  const read = rows => healthSignals(origin, previous, async () => Response.json({
+    commit_sha: previous, status: "ok", observability: { cron_runs: rows },
   }));
   const receipt = await read([row]);
   assert.equal(receipt.lastHourlySuccess, at);
@@ -139,9 +139,10 @@ function fixture() {
   const versions = new Map([[prior, resources(previous)], [candidate, resources(revision)]]);
   const deployment = (id, created_on) => ({ created_on, versions: [{ version_id: id, percentage: 100 }] });
   const history = [deployment(prior)];
-  const state = { current: prior, top: prior, uploads: 0, writes: [], probes: [], versions, history, waits: 0 };
+  const state = { reports: 0, current: prior, top: prior, uploads: 0, writes: [], probes: [], versions, history, waits: 0 };
   const ops = {
-    origin, active: async () => state.current, resources: async id => versions.get(id),
+    origin, active: async () => state.current,
+    report: async () => { assert.equal(state.current, candidate); state.reports++; }, resources: async id => versions.get(id),
     latest: async () => [{ id: state.top }, { id: prior }],
     history: async () => state.history,
     upload: async () => { state.uploads++; state.top = candidate; return candidate; },
@@ -157,20 +158,21 @@ function fixture() {
 
 test("inspection never uploads and a verified release cannot be repeated", async () => {
   const { state, ops } = fixture();
-  for (const old of ["release-job-manifest", "release-claim-lookup", "activate-claim-lookup"]) {
+  for (const old of ["release-evidence-screens", "release-job-manifest", "release-claim-lookup", "activate-claim-lookup"]) {
     await assert.rejects(rollout(old, ops), /Unknown operation/);
   }
   await rollout("inspect-job-manifest", ops);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.probes, [false]);
   assert.equal(state.uploads, 0);
-  await rollout("release-evidence-screens", ops);
+  await rollout("release-operational-evidence", ops);
   assert.equal(state.current, candidate);
   assert.deepEqual(state.probes, [false, false, true, true]);
   await rollout("inspect-job-manifest", ops);
   assert.equal(state.probes.at(-1), true);
-  await assert.rejects(rollout("release-evidence-screens", ops), /Baseline changed/);
+  await assert.rejects(rollout("release-operational-evidence", ops), /Baseline changed/);
   assert.deepEqual(state.writes, [candidate]);
+  assert.equal(state.reports, 1);
 });
 
 test("another upload, active version or concurrent switch prevents staging", async () => {
@@ -179,7 +181,7 @@ test("another upload, active version or concurrent switch prevents staging", asy
     if (fault === "upload") state.top = candidate;
     if (fault === "live") state.current = "other";
     if (fault === "concurrent") ops.probe = async () => { state.top = "other"; };
-    await assert.rejects(rollout("release-evidence-screens", ops), /Concurrent|ancestry|Baseline/);
+    await assert.rejects(rollout("release-operational-evidence", ops), /Concurrent|ancestry|Baseline/);
     assert.equal(state.uploads, 0);
     assert.deepEqual(state.writes, []);
   }
@@ -188,7 +190,7 @@ test("another upload, active version or concurrent switch prevents staging", asy
 test("a failed or ambiguous upload cannot be retried automatically", async () => {
   const { state, ops } = fixture();
   ops.upload = async () => { state.uploads++; throw Error("upload"); };
-  await assert.rejects(rollout("release-evidence-screens", ops), /upload/);
+  await assert.rejects(rollout("release-operational-evidence", ops), /upload/);
   assert.equal(state.uploads, 1);
   assert.deepEqual(state.writes, []);
 });
@@ -200,7 +202,7 @@ test("a verified earlier response on either sweep resets both passes without ano
     ops.probe = async deployed => {
       if (deployed) await probe(origin, "fixture", true, syntheticHead(sequence[count++]));
     };
-    await rollout("release-evidence-screens", ops);
+    await rollout("release-operational-evidence", ops);
     assert.equal(count, sequence.length);
     assert.equal(state.waits, sequence.length - 1);
     assert.equal(state.uploads, 1);
@@ -218,12 +220,12 @@ test("propagation is bounded and bad protection, wrong revision or missing marke
         await probe(origin, "fixture", true, syntheticHead(fault === "unknown" ? "other" : previous, fault));
       }
     };
-    await assert.rejects(rollout("release-evidence-screens", ops), /converge|denial|unconfirmed/);
+    await assert.rejects(rollout("release-operational-evidence", ops), /converge|denial|unconfirmed/);
     assert.equal(count, fault === "lag" ? 12 : 1);
     assert.equal(state.waits, fault === "lag" ? 11 : 0);
     assert.deepEqual(state.writes, [candidate, prior]);
     await rollout("inspect-job-manifest", ops);
-    await assert.rejects(rollout("release-evidence-screens", ops), /ancestry/);
+    await assert.rejects(rollout("release-operational-evidence", ops), /ancestry/);
     assert.equal(state.uploads, 1);
     state.history[1].versions[0].percentage = 50;
     await assert.rejects(rollout("inspect-job-manifest", ops), /history|active version/);
@@ -248,7 +250,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
   for (const name of ["RHIZO_AGENDA_EVIDENCE_SHA256", "RHIZO_EVAL_CAPTURE", "DEV_MODE"]) {
     const { ops, state } = fixture();
     state.versions.get(prior).bindings.push({ name, type: "plain_text", text: "1" });
-    await assert.rejects(rollout("release-evidence-screens", ops), /boundary/);
+    await assert.rejects(rollout("release-operational-evidence", ops), /boundary/);
     assert.deepEqual(state.writes, []);
   }
   for (const fault of ["binding", "ancestry", "concurrent", "policy"]) {
@@ -257,7 +259,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
     if (fault === "policy") ops.policy = async () => { throw Error("policy"); };
     if (fault === "ancestry") ops.latest = async () => [{ id: state.top }, { id: "other" }];
     if (fault === "concurrent") ops.upload = async () => { state.current = "other"; return state.top = candidate; };
-    await assert.rejects(rollout("release-evidence-screens", ops));
+    await assert.rejects(rollout("release-operational-evidence", ops));
     assert.deepEqual(state.writes, []);
   }
 });
@@ -271,7 +273,7 @@ test("rollback on lost protection only when the candidate still owns traffic", a
         throw Error("Expected anonymous denial");
       }
     };
-    await assert.rejects(rollout("release-evidence-screens", ops), /anonymous/);
+    await assert.rejects(rollout("release-operational-evidence", ops), /anonymous/);
     assert.deepEqual(state.writes, concurrent ? [candidate] : [candidate, prior]);
   }
 });
@@ -304,4 +306,91 @@ test("private HEAD requires the opt-in manifest marker and exact revision on bot
   await assert.rejects(probe(origin, "fixture", false, responder(revision)), /unconfirmed/);
   await assert.rejects(probe(origin, "fixture", false, responder(previous, "missing")), /unconfirmed/);
   await assert.rejects(probe(origin, "fixture", false, responder(previous, "extra")), /unconfirmed/);
+});
+
+test("evaluator failures and unknown links degrade health without copying private details", async () => {
+  const read = (status, evaluator) => healthSignals(origin, revision, async () => Response.json({
+    status, commit_sha: revision, observability: {
+      cron_runs: [], last_smoketest: { overall_outcome: "pass" },
+      evaluator: { name: "evaluator-progress", notes: "private", error: "sensitive", ...evaluator },
+    },
+  }));
+  for (const outcome of ["unknown", "fail"]) {
+    const data = await read("degraded", { outcome });
+    assert.equal(data.evaluator, outcome);
+    assert.doesNotMatch(JSON.stringify(data), /private|sensitive/);
+    await assert.rejects(read("ok", { outcome }));
+  }
+  assert.equal((await read("degraded", { outcome: "fail", notes: "completed" })).evaluator, "fail");
+  assert.equal((await read("ok", { outcome: "pass", notes: "abstained" })).evaluator, "abstained");
+  assert.equal((await read("ok", { outcome: "pending" })).evaluator, "pending");
+  await assert.rejects(read("ok", { outcome: "unexpected" }));
+  await assert.rejects(healthSignals(origin, revision, async () => Response.json({
+    status: "ok", commit_sha: revision, observability: { cron_runs: [] },
+  })));
+});
+
+test("only a confirmed switch publishes a single report and a lost reply cannot roll it back", async () => {
+  const { state, ops } = fixture();
+  ops.report = async () => {
+    assert.deepEqual(state.probes, [false, true, true]);
+    state.reports++;
+    throw new Error("lost reply");
+  };
+  await assert.rejects(rollout("release-operational-evidence", ops), /lost reply/);
+  assert.equal(state.current, candidate);
+  await rollout("inspect-job-manifest", ops);
+  await assert.rejects(rollout("release-operational-evidence", ops), /Baseline changed/);
+  assert.equal(state.reports, 1);
+  assert.deepEqual(state.writes, [candidate]);
+  const broken = fixture();
+  broken.ops.probe = async deployed => { if (deployed) throw new Error("denied"); };
+  await assert.rejects(rollout("release-operational-evidence", broken.ops), /denied/);
+  assert.equal(broken.state.reports, 0);
+  assert.equal(broken.state.current, prior);
+});
+
+test("release log uses the deployed revision and an independent credential-free read", async () => {
+  const env = {
+    GITHUB_REPOSITORY: "alexwelcing/lupine-rhizo", GITHUB_SERVER_URL: "https://github.com",
+    GITHUB_REF_NAME: "main", GITHUB_RUN_ID: "123", GITHUB_WORKFLOW: "Release reviewed Glim versions",
+    GITHUB_SHA: "control", INTERNAL_TASK_TOKEN: "fixture", WORKER_URL: "https://wrong.example",
+  };
+  let writes = 0;
+  let entry;
+  const completedAt = "2026-12-29T12:00:00.000Z";
+  const request = async (url, options) => {
+    const u = new URL(url);
+    assert.equal(u.origin, origin);
+    assert.equal(options.redirect, "error");
+    if (options.method === "POST") {
+      assert.equal(u.pathname, "/ops/report");
+      assert.equal(options.headers["X-Internal-Token"], "fixture");
+      entry = { ...JSON.parse(options.body), completed_at: completedAt, logs: "private" };
+      assert.equal(entry.commit_sha, revision);
+      assert.equal(entry.run_id, "123");
+      assert.equal(entry.service, "glim-think");
+      assert.equal(entry.status, "success");
+      writes++;
+      return Response.json({ reported: true });
+    }
+    assert.equal(options.method, "GET");
+    assert.equal(u.pathname, "/ops/deployments");
+    assert.equal(u.searchParams.get("limit"), "1");
+    assert.equal(u.searchParams.get("service"), "glim-think");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.headers, undefined);
+    return Response.json({ deployments: [entry] });
+  };
+  const receipt = { run: "123", completedAt, revision };
+  assert.deepEqual(await deploymentReceipt(origin, env, true, request), receipt);
+  const inspection = { ...env, GITHUB_RUN_ID: "456" };
+  assert.deepEqual(await deploymentReceipt(origin, inspection, false, request), receipt);
+  const good = entry;
+  for (const bad of [{ commit_sha: "control" }, { service: "other" }, { status: "failed" },
+    { run_id: "888" }, { completed_at: "private" }, { workflow: "untrusted" }]) {
+    entry = { ...good, ...bad };
+    await assert.rejects(deploymentReceipt(origin, inspection, false, request), /unconfirmed/);
+  }
+  assert.equal(writes, 1);
 });
