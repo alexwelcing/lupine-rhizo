@@ -40,6 +40,45 @@ test("a public failure identifies its workload without exposing heartbeat rows",
   ]);
 });
 
+test("hourly diagnostics require a single adjacent public signal and never repeat its text", async () => {
+  const at = "2026-01-01T03:00:17.342Z";
+  const row = { cron_name: "research-orchestrator", last_outcome: "failed", last_started_at: at, last_duration_ms: 739 };
+  const signal = { source: "cron:research-orchestrator", occurred_at: "2026-01-01T03:00:18.081Z",
+    message: "D1_ERROR: no such column: sensitive", context_json: "sensitive" };
+  const read = async (errors, rows = [row]) => {
+    let requests = 0;
+    const result = await healthSignals(origin, revision, async (url, options) => {
+      assert.equal(new URL(url).pathname, "/health");
+      assert.equal(options.credentials, "omit");
+      requests++;
+      return Response.json({ commit_sha: revision, status: "degraded",
+        observability: { cron_runs: rows, recent_errors: errors } });
+    });
+    assert.equal(requests, 1);
+    assert.doesNotMatch(JSON.stringify(result), /sensitive|cron:|context_json|message|column|occurred_at|D1_ERROR/);
+    return result.failures[0].adjacentSignal;
+  };
+  const other = { ...signal, source: "cron:hourly-broadcast" };
+  assert.equal(await read([other, signal]), "D1 schema");
+  for (const [message, label] of [
+    ["D1_TYPE_ERROR: sensitive", "D1 binding"], ["D1_ERROR: sensitive", "D1"],
+    ["D1_ERROR: too many SQL variables", "D1 limit"], ["D1_ERROR: sensitive: SQLITE_CONSTRAINT_UNIQUE", "D1 constraint"],
+    ["Cannot read private member #sensitive", "runtime receiver"],
+    ["Cannot read properties of null (reading 'element_idx')", "null rotation"],
+    ["Queue send failed: sensitive", "queue send"], ["KV PUT failed: 429 sensitive", "KV write 429"],
+    ["KV PUT failed: 500 sensitive", "KV write"], ["Concurrent research job reservation failed", "reservation conflict"],
+    ["Too many subrequests.", "subrequest limit"], ["sensitive D1_ERROR: sensitive", "unclassified"],
+  ]) assert.equal(await read([{ ...signal, message }]), label);
+  assert.equal(await read([{ ...signal, occurred_at: "2026-01-01T03:00:20.081Z" }]), "D1 schema");
+  for (const errors of [null, [], [other], [signal, signal], [signal, ...Array(5).fill(other)],
+    [{ ...signal, message: ["D1_ERROR: sensitive"] }], [{ ...signal, message: "x".repeat(2001) }],
+    [{ ...signal, occurred_at: "2026-01-01T03:00:18.080Z" }],
+    [{ ...signal, occurred_at: "2026-01-01T03:00:20.082Z" }],
+    [signal, { ...signal, occurred_at: signal.occurred_at + "sensitive" }]]) assert.equal(await read(errors), undefined);
+  for (const rows of [[row, row], [{ ...row, last_duration_ms: null }], [{ ...row, last_started_at: "bad" }],
+    [{ ...row, cron_name: "hourly-broadcast" }]]) assert.equal(await read([signal], rows), undefined);
+});
+
 test("public health reasons are revision-bound, credential-free and independent of job causes", async () => {
   const read = (status, smoke, outcomes, sha = revision) => healthSignals(origin, revision, async (url, opts) => {
     assert.equal(new URL(url).origin, origin);
