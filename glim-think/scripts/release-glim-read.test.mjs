@@ -1,9 +1,40 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
+import { healthSignals, previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
 
 const origin = "https://fixture.example";
 const candidate = "00000000-0000-0000-0000-000000000001";
+
+test("public health reasons are revision-bound, credential-free and independent of job causes", async () => {
+  const read = (status, smoke, outcomes, sha = revision) => healthSignals(origin, revision, async (url, opts) => {
+    assert.equal(new URL(url).origin, origin);
+    assert.equal(new URL(url).pathname, "/health");
+    assert.equal(opts.method, "GET");
+    assert.equal(opts.credentials, "omit");
+    assert.equal(opts.redirect, "error");
+    assert.equal(opts.headers, undefined);
+    return Response.json({ status, commit_sha: sha, observability: {
+      last_smoketest: smoke && { overall_outcome: smoke, run_id: "sensitive" },
+      cron_runs: outcomes.map(last_outcome => ({ last_outcome, cron_name: "sensitive" })),
+      recent_errors: ["sensitive"],
+    } });
+  });
+  assert.deepEqual(await read("ok", null, []), { status: "ok", smoke: "unknown", scheduled: "unknown" });
+  assert.deepEqual(await read("degraded", "fail", ["success"]),
+    { status: "degraded", smoke: "failed", scheduled: "no_failure_visible" });
+  for (const failure of ["failed", "failure", "fail"]) {
+    assert.deepEqual(await read("degraded", "pass", ["success", failure]),
+      { status: "degraded", smoke: "passed", scheduled: "failure_visible" });
+  }
+  assert.deepEqual(await read("degraded", "fail", ["failed"]),
+    { status: "degraded", smoke: "failed", scheduled: "failure_visible" });
+  await assert.rejects(read("ok", "pass", [], previous));
+  await assert.rejects(read("ok", "fail", []));
+  await assert.rejects(read("degraded", "pass", []));
+  await assert.rejects(read("ok", "pass", Array(11).fill("success")));
+  await assert.rejects(healthSignals(origin, revision, async () => new Response("sensitive", { status: 500 })));
+});
+
 function fixture() {
   const resources = sha => ({
     script_runtime: { compatibility_date: "2026-04-25" },
