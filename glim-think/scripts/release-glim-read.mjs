@@ -10,9 +10,29 @@ import { activate, active, api, script, soleVersion, unchanged, uploadVersion, w
 export const previous = "3057e5e3a1d627494debe9d69c8311354e76e078";
 export const prior = "2bf5e758-09c8-4268-8d18-d57e135ee2f5";
 export const revision = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
-const piRevision = "471def23371182cb320e1295676262cd5700b0c7";
-const piVersion = "9f5fc927-001a-45c9-a016-664e4059be13";
+const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
+const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
 const message = "Private job manifests #294";
+
+// Match the two public /health degradation predicates. Keep the independent
+// inspection free of raw errors, job IDs, cron names and research content.
+export async function healthSignals(origin, expected, send = fetch) {
+  const reply = await send(origin + "/health?check=" + Date.now(), {
+    method: "GET", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(10000),
+  });
+  check(reply.status === 200 && !reply.redirected, "Public health unavailable");
+  const data = await reply.json();
+  const { cron_runs: rows, last_smoketest: last } = data?.observability ?? {};
+  check(data?.commit_sha === expected && Array.isArray(rows) && rows.length <= 10 &&
+    rows.every(row => typeof row?.last_outcome === "string"), "Public health unconfirmed");
+  const smoke = last?.overall_outcome === "fail" ? "failed" :
+    last?.overall_outcome === "pass" ? "passed" : "unknown";
+  const scheduled = rows.some(row => ["failed", "failure", "fail"].includes(row.last_outcome)) ?
+    "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
+  const status = smoke === "failed" || scheduled === "failure_visible" ? "degraded" : "ok";
+  check(status === data.status, "Public health unconfirmed");
+  return { status, smoke, scheduled };
+}
 
 // A separate step uses only the existing Pi identity, with GETs throughout.
 async function companion(env) {
@@ -128,7 +148,13 @@ async function run(operation, env) {
       const report = await inspectAgentTraces(env, fetch, Date.now(), { policyOnly: true });
       check(report.status === "policy_verified", "Trace policy unavailable");
     },
-    probe: deployed => probe(origin, env.INTERNAL_TASK_TOKEN, deployed),
+    probe: async deployed => {
+      await probe(origin, env.INTERNAL_TASK_TOKEN, deployed);
+      if (operation === "inspect-job-manifest") {
+        const { status, smoke, scheduled } = await healthSignals(origin, deployed ? revision : previous);
+        console.log("Public health", status, "latest smoke", smoke, "scheduled sample", scheduled);
+      }
+    },
     upload: () => uploadVersion(message, ["COMMIT_SHA:" + revision], '\n[otlp]\nbinding = "AGENT_TRACES"\n'),
     switchTo: id => api(script + "deployments", { strategy: "percentage",
       versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": message } }),
