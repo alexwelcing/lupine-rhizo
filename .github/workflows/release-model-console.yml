@@ -8,7 +8,7 @@ on:
       operation:
         type: choice
         description: Pinned version operation
-        options: [gateway-242, inspect-job-manifest, release-evidence-screens]
+        options: [gateway-242, inspect-job-manifest, release-operational-evidence]
         default: gateway-242
 permissions:
   contents: read
@@ -50,22 +50,22 @@ jobs:
           else
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-evidence-screens ]]
+            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-operational-evidence ]]
             # Verify the active baseline, intervening controls and two allowed runtime diffs.
             prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
             runtime=$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')
-            test "$prior" = de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6
-            test "$runtime" = db538e1b1bdab6bc8266f16afa1d3e372d8986eb
+            test "$prior" = db538e1b1bdab6bc8266f16afa1d3e372d8986eb
+            test "$runtime" = d8900009a56a2dd465f714510c1159c10cc06756
             baseline=537e6afca0622e0916a687cfaeb1adf167e0bcca
-            recovery=557330e3712090d77c0c23a41959f8795841105e
-            isolation=067609a577c7006252486d2a8ac24d178a835b8e
+            archive=b043c50b8a2b50a7244752d7b0edcfac9b107aa5
+            outcomes=9def625ba6b3702bc9b88debc38db07e87a26dda
             for reviewed in \
               "300@$baseline" \
-              "306@$prior" \
-              307@30cd84ef9688cd80e45a49459d22371a956a16d2 \
-              "308@$recovery" \
-              "309@$isolation" \
-              "310@$runtime"; do
+              "310@$prior" \
+              311@e79930c2f2ea74b8bced0c0f1723e72ae723f5dc \
+              "312@$archive" \
+              "313@$outcomes" \
+              "314@$runtime"; do
               pr=${reviewed%@*}
               sha=${reviewed#*@}
               test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$sha"
@@ -74,12 +74,15 @@ jobs:
               baseline=$sha
             done
             git merge-base --is-ancestor "$baseline" HEAD
-            git diff --quiet "$prior" "$recovery" -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
-            git diff --quiet "$recovery" "$isolation" -- . \
-              ':!src/agents/__tests__/orchestrator.test.ts' ':!src/research/orchestrator.ts' ':!docs/hypothesis-tests.md'
-            git diff --quiet "$isolation" "$runtime" -- . \
-              ':!src/agents/__tests__/causalSeed.test.ts' ':!src/agents/causal.ts' ':!src/research/elasticScreens.ts' \
-              ':!src/research/recurringClaims.ts' ':!docs/elastic-screens.md'
+            git diff --quiet "$prior" "$archive" -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
+            git diff --quiet "$archive" "$outcomes" -- . \
+              ':!docs/dispatch-outcomes.md' ':!scripts/testing/worker-bundle.test.mjs' ':!src/__tests__/researchCron.test.ts' \
+              ':!src/fleet/orchestrator.ts' ':!src/ops/dispatchOutcomes.ts' ':!src/ops/observability.ts' \
+              ':!src/research/orchestrator.ts' ':!src/scheduled.ts' ':!src/server.ts'
+            git diff --quiet "$outcomes" "$runtime" -- . \
+              ':!docs/dispatch-outcomes.md' ':!scripts/testing/worker-bundle.test.mjs' ':!src/agents/manifold.ts' \
+              ':!src/fleet/orchestrator.ts' ':!src/research/__tests__/currentManifold.test.ts' \
+              ':!src/research/__tests__/sync.test.ts' ':!src/research/queue.ts' ':!src/research/recurringClaims.ts' ':!src/scheduled.ts'
             git diff --quiet "$runtime" HEAD -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
             echo "GLIM_READ_REVISION=$runtime" >> "$GITHUB_ENV"
           fi
@@ -109,13 +112,13 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs
       - name: Check pinned Pi metadata, container isolation and Access without reading research
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-evidence-screens'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-operational-evidence'
         env:
           RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/release-glim-read.mjs inspect-pi
       - name: Check Glim version, trace policy and private HEAD markers
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-evidence-screens'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-operational-evidence'
         env:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
