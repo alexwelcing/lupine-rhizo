@@ -268,11 +268,18 @@ export function measureHypothesis(test: HypothesisTest, rows: Row[]): Measuremen
 export async function latestHypothesisTest(db: D1Database, h: { id: string; title: string }) {
   const test = hypothesisTest(h);
   if (!test) return null;
+  // D1 caps GLOB patterns at 50 bytes. All versioned prefixes end in
+  // "_" (0x5f), so the next byte gives an exclusive binary upper bound.
+  // Within this prefix the type filter usually matches. Tell SQLite so
+  // it favors the ID range over searching both types across all tests.
+  const prefix = testClaimPrefix(h.id);
+  const upper = prefix.slice(0, -1) + "\x60";
   const row = await db.prepare(
     `SELECT claim_id, created_at, claim_type, claim_data, evidence_ids FROM claims
-      WHERE claim_id GLOB ? AND claim_type IN ('AutoHypothesisEvaluation', 'HypothesisEvaluationAbstention')
+      WHERE claim_id COLLATE BINARY >= ? AND claim_id COLLATE BINARY < ?
+        AND likely(claim_type IN ('AutoHypothesisEvaluation', 'HypothesisEvaluationAbstention'))
       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-  ).bind(testClaimPrefix(h.id) + "*").first<{
+  ).bind(prefix, upper).first<{
     claim_id: string; created_at: string; claim_type: string; claim_data: string; evidence_ids: string;
   }>();
   if (!row) return null;
