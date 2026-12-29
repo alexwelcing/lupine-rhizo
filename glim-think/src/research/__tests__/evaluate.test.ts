@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildStubEnv } from "../../testing/envStub";
 import { createSqliteD1 } from "../../testing/sqliteD1";
 import { evaluateHypothesis } from "../evaluate";
-import { hypothesisTest, latestHypothesisTest, publicHypothesis } from "../hypothesisTests";
+import { hypothesisTest, latestHypothesisTest, publicHypothesis, testClaimPrefix } from "../hypothesisTests";
 
 const synthesize = vi.hoisted(() => vi.fn());
 vi.mock("../../agents/named-stub", () => ({
@@ -46,6 +46,27 @@ describe("named hypothesis screens", () => {
     expect(publicHypothesis({ ...lam, confidence: 0.85 })).toMatchObject({ confidence: null, test_name: "elastic_spread" });
     expect(hypothesisTest({ ...lam, title: "Cu melts" })).toBeUndefined();
     expect(hypothesisTest({ ...lam, id: "other" })).toBeUndefined();
+  });
+
+  it("reads only the exact claim prefix and never skips a newer invalid attempt", async () => {
+    const id = "h_orthogonal_mlip_errors_mace_chgnet";
+    const h = ledger.raw.prepare("SELECT id, title FROM hypotheses WHERE id=?").get(id) as typeof lam;
+    const prefix = testClaimPrefix(id);
+    expect(new TextEncoder().encode(prefix + "*").length).toBe(51);
+    const original = await evaluate(id);
+    expect(synthesize).not.toHaveBeenCalled();
+    const add = ledger.raw.prepare(`INSERT INTO claims (claim_id, claim_type, claim_data, created_at)
+      SELECT ?, ?, '{}', created_at FROM claims WHERE claim_id = ?`);
+    for (const key of [prefix.slice(0, -1), prefix.slice(0, -1) + "\x60", prefix.toUpperCase() + "other"]) {
+      add.run(key, "AutoHypothesisEvaluation", original.claim_id);
+    }
+    add.run(prefix + "annotation", "Other", original.claim_id);
+    expect(await latestHypothesisTest(ledger.db, h)).toMatchObject({
+      claim_id: original.claim_id, verdict: "insufficient_data",
+    });
+    // Same timestamp, higher rowid. The malformed attempt supersedes the old one.
+    add.run(prefix + "later", "AutoHypothesisEvaluation", original.claim_id);
+    expect(await latestHypothesisTest(ledger.db, h)).toBeNull();
   });
 
   it("abstains without loading records, scoring or calling a model for unregistered hypotheses", async () => {

@@ -17,6 +17,42 @@ const base = "https://worker.example";
 const token = randomUUID();
 const revision = process.env.GITHUB_SHA || randomUUID();
 
+test("hourly rotation passes the longest registered claim prefix on local D1", async t => {
+  const outbound = [];
+  const worker = new Miniflare(convertV4MiniflareOptions({
+    cf: false, modules: true, scriptPath: ".wrangler/ci-build/server.js",
+    compatibilityDate: config.compatibility_date, compatibilityFlags: config.compatibility_flags,
+    d1Databases: ["LEDGER"], kvNamespaces: ["CONFIG"],
+    // Local producer only. No consumer, model binding or external work.
+    queueProducers: { RESEARCH_QUEUE: "fixture-research" },
+    outboundService() { outbound.push(1); return new Response(null, { status: 403 }); },
+  }));
+  t.after(async () => { await worker.dispose(); assert.deepEqual(outbound, []); });
+  const db = await worker.getD1Database("LEDGER");
+  for (const file of ["schema.sql", "migrations/0008_seed_research_hypotheses.sql"]) {
+    const sql = unstable_splitSqlQuery(readFileSync(file, "utf8"));
+    await db.batch(sql.map(s => db.prepare(s)));
+  }
+  const id = "h_orthogonal_mlip_errors_mace_chgnet";
+  await db.prepare("UPDATE hypotheses SET status='refuted' WHERE id<>?").bind(id).run();
+  // An existing attempt forces SQLite to evaluate the old 51-byte GLOB.
+  // An unreproducible attempt must still lead to a fresh evaluation.
+  const claim = "auto_eval_v1_" + id + "_fixture";
+  await db.prepare(`INSERT INTO claims (claim_id, claim_type, claim_data, created_at)
+    VALUES (?, 'HypothesisEvaluationAbstention', '{}', '2026-01-01')`).bind(claim).run();
+  const isolate = await worker.getWorker();
+  const tick = await isolate.scheduled({ cron: "0 * * * *", scheduledTime: Date.now() });
+  assert.equal(tick.outcome, "ok");
+  const rotation = await (await worker.getKVNamespace("CONFIG")).get("research:rotation", "json");
+  assert.equal(rotation.test_idx, 1);
+  const jobs = await db.prepare("SELECT kind FROM research_jobs ORDER BY kind").all();
+  assert.deepEqual(jobs.results.map(r => r.kind), ["evaluate", "literature", "round"]);
+  assert.equal(await db.prepare("SELECT claim_data FROM claims WHERE claim_id=?").bind(claim).first("claim_data"), "{}");
+  const response = await worker.dispatchFetch(base + "/hypotheses/" + id);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).latest_test, null);
+});
+
 test("weekly CLI through the packaged Worker isolates registered sources and applies limits after eligibility", async t => {
   const outbound = [];
   const worker = new Miniflare(convertV4MiniflareOptions({
