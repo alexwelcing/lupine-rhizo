@@ -8,7 +8,7 @@ on:
       operation:
         type: choice
         description: Pinned version operation
-        options: [gateway-242, inspect-job-manifest, release-job-manifest]
+        options: [gateway-242, inspect-job-manifest, release-claim-lookup]
         default: gateway-242
 permissions:
   contents: read
@@ -50,43 +50,40 @@ jobs:
           else
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-job-manifest ]]
-            runtime=$(gh api "repos/$GITHUB_REPOSITORY/pulls/294" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')
-            test "$runtime" = "$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')"
+            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-claim-lookup ]]
+            # The deployed Glim baseline, companion and inspection revisions
+            # are immutable. Only #306 may change the Worker bundle.
             prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
-            controls=1dd3cf9adf0cc4c3f3b3e7f7f9596c21b12599c1
-            git merge-base --is-ancestor "$prior" "$controls"
-            git merge-base --is-ancestor "$controls" "$runtime"
+            runtime=$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')
+            test "$prior" = 387f412afcdcfb5561d79c918ccfe1a3dc555fe8
+            baseline=$prior
+            for reviewed in \
+              "294@$prior" \
+              300@537e6afca0622e0916a687cfaeb1adf167e0bcca \
+              301@be84df4bafcd14e7741bd4966a98663a8218f946 \
+              302@a9feb210b70a80df17f8428af3b834464ceeb6d1 \
+              303@38bb4d6d5d5954ffb70c4e89e4c153ff94666f87 \
+              304@4b9d36c458a663df8fd39c851b29fdb2697297e9 \
+              305@83f0b0e3f7a62db90e9feb8a19dfbe4e3bc7a06a \
+              "306@$runtime"; do
+              pr=${reviewed%@*}
+              sha=${reviewed#*@}
+              test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$sha"
+              git merge-base --is-ancestor "$baseline" "$sha"
+              revisions+=("$sha")
+              baseline=$sha
+            done
             git merge-base --is-ancestor "$runtime" HEAD
-            git diff --quiet "$prior" "$controls" -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs' ':!scripts/release-weekly.mjs' ':!scripts/release-weekly.test.mjs'
-            git diff --quiet "$controls" "$runtime" -- . ':!README.md' ':!docs/job-status.md' ':!src/research/jobManifest.ts' ':!src/research/jobStatus.ts' \
-              ':!scripts/testing/job-status.test.mjs' ':!scripts/job-manifest.mjs'
-            baseline=$runtime
-            if [[ "$OPERATION" == inspect-job-manifest ]]; then
-              # Read-only companion checks after the reviewed Pi upgrade and
-              # offline comparison. The upload path still requires #294.
-              for reviewed in \
-                300@537e6afca0622e0916a687cfaeb1adf167e0bcca \
-                301@be84df4bafcd14e7741bd4966a98663a8218f946 \
-                302@a9feb210b70a80df17f8428af3b834464ceeb6d1; do
-                pr=${reviewed%@*}
-                sha=${reviewed#*@}
-                test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$sha"
-                git merge-base --is-ancestor "$baseline" "$sha"
-                revisions+=("$sha")
-                baseline=$sha
-              done
-              git merge-base --is-ancestor "$baseline" HEAD
-              git diff --quiet "$runtime" "$baseline" -- . \
-                ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs' \
-                ':!docs/job-status.md' ':!scripts/testing/job-status.test.mjs' ':!scripts/job-manifest.mjs' \
-                ':!docs/agent-notebook.md' ':!pi-cloud/README.md' ':!pi-cloud/stage.mjs' \
-                ':!pi-cloud/src/agentNotebook.ts' ':!pi-cloud/src/alloy.ts' ':!pi-cloud/src/decision.ts' \
-                ':!pi-cloud/src/page.ts' ':!pi-cloud/src/worker.ts' ':!pi-cloud/test/agent-notebook.test.mjs' \
-                ':!pi-cloud/test/worker.test.mjs' ':!pi-cloud/tools/alloy-packet.mjs' ':!pi-cloud/tools/correctionBoard.ts'
-            fi
-            git diff --quiet "$baseline" HEAD -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
-            revisions+=("$runtime")
+            git diff --quiet "$prior" 83f0b0e3f7a62db90e9feb8a19dfbe4e3bc7a06a -- . \
+              ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs' \
+              ':!docs/job-status.md' ':!scripts/testing/job-status.test.mjs' ':!scripts/job-manifest.mjs' \
+              ':!docs/agent-notebook.md' ':!pi-cloud/README.md' ':!pi-cloud/stage.mjs' \
+              ':!pi-cloud/src/agentNotebook.ts' ':!pi-cloud/src/alloy.ts' ':!pi-cloud/src/decision.ts' \
+              ':!pi-cloud/src/page.ts' ':!pi-cloud/src/worker.ts' ':!pi-cloud/test/agent-notebook.test.mjs' \
+              ':!pi-cloud/test/worker.test.mjs' ':!pi-cloud/tools/alloy-packet.mjs' ':!pi-cloud/tools/correctionBoard.ts'
+            git diff --quiet 83f0b0e3f7a62db90e9feb8a19dfbe4e3bc7a06a "$runtime" -- . \
+              ':!src/research/hypothesisTests.ts' ':!src/research/__tests__/evaluate.test.ts' ':!scripts/testing/worker-bundle.test.mjs'
+            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
             echo "GLIM_READ_REVISION=$runtime" >> "$GITHUB_ENV"
           fi
           for sha in "${revisions[@]}"; do
@@ -115,13 +112,13 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs
       - name: Check pinned Pi metadata, container isolation and Access without reading research
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-job-manifest'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-claim-lookup'
         env:
           RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/release-glim-read.mjs inspect-pi
       - name: Check Glim version, trace policy and private HEAD markers
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-job-manifest'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-claim-lookup'
         env:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -109,6 +109,21 @@ test("public health reasons are revision-bound, credential-free and independent 
   await assert.rejects(healthSignals(origin, revision, async () => new Response("sensitive", { status: 500 })));
 });
 
+test("only a unique completed hourly success has a public start receipt", async () => {
+  const at = "2026-01-01T03:01:02.003Z";
+  const row = { cron_name: "research-orchestrator", last_started_at: at, last_outcome: "success", error: "private" };
+  const read = rows => healthSignals(origin, revision, async () => Response.json({
+    commit_sha: revision, status: "ok", observability: { cron_runs: rows },
+  }));
+  const receipt = await read([row]);
+  assert.equal(receipt.lastHourlySuccess, at);
+  assert.doesNotMatch(JSON.stringify(receipt), /private/);
+  for (const rows of [[], [row, row], [{ ...row, last_outcome: "running" }],
+    [{ ...row, last_started_at: at + "private" }], [{ ...row, cron_name: "other" }]]) {
+    assert.equal((await read(rows)).lastHourlySuccess, undefined);
+  }
+});
+
 function fixture() {
   const resources = sha => ({
     script_runtime: { compatibility_date: "2026-04-25" },
@@ -135,14 +150,15 @@ function fixture() {
 
 test("inspection is read-only on both pins, release will only advance once", async () => {
   const { state, ops } = fixture();
+  await assert.rejects(rollout("release-job-manifest", ops), /Unknown operation/);
   await rollout("inspect-job-manifest", ops);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.probes, [false]);
-  await rollout("release-job-manifest", ops);
+  await rollout("release-claim-lookup", ops);
   assert.equal(state.current, candidate);
   await rollout("inspect-job-manifest", ops);
   assert.equal(state.probes.at(-1), true);
-  await assert.rejects(rollout("release-job-manifest", ops), /Baseline changed/);
+  await assert.rejects(rollout("release-claim-lookup", ops), /Baseline changed/);
   assert.deepEqual(state.writes, ["stage", candidate]);
 });
 
@@ -150,7 +166,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
   for (const name of ["RHIZO_AGENDA_EVIDENCE_SHA256", "RHIZO_EVAL_CAPTURE", "DEV_MODE"]) {
     const { ops, state } = fixture();
     state.versions.get(prior).bindings.push({ name, type: "plain_text", text: "1" });
-    await assert.rejects(rollout("release-job-manifest", ops), /boundary/);
+    await assert.rejects(rollout("release-claim-lookup", ops), /boundary/);
     assert.deepEqual(state.writes, []);
   }
   for (const fault of ["binding", "ancestry", "concurrent", "policy"]) {
@@ -161,7 +177,7 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
     if (fault === "concurrent") ops.upload = async () => {
       state.current = "other"; state.top = candidate; state.writes.push("stage"); return candidate;
     };
-    await assert.rejects(rollout("release-job-manifest", ops));
+    await assert.rejects(rollout("release-claim-lookup", ops));
     assert.deepEqual(state.writes, fault === "policy" ? [] : ["stage"]);
   }
 });
@@ -175,12 +191,12 @@ test("rollback on lost protection only when the candidate still owns traffic", a
         throw Error("Expected anonymous denial");
       }
     };
-    await assert.rejects(rollout("release-job-manifest", ops), /anonymous/);
+    await assert.rejects(rollout("release-claim-lookup", ops), /anonymous/);
     assert.deepEqual(state.writes, concurrent ? ["stage", candidate] : ["stage", candidate, prior]);
   }
 });
 
-test("private HEAD verifies both reads and the opt-in manifest marker only on the new version", async () => {
+test("private HEAD requires the opt-in manifest marker and exact revision on both versions", async () => {
   const weekly = origin + "/admin/evals/weekly";
   const status = origin + "/admin/research/job-status";
   const calls = [];
@@ -192,7 +208,7 @@ test("private HEAD verifies both reads and the opt-in manifest marker only on th
     if (url === status && fault === "redirect") return new Response(null, { status: 302 });
     return new Response(null, { status: 204, headers: {
       "X-Rhizo-Revision": manifest && fault === "stale" ? previous : sha,
-      ...((manifest && sha === revision && fault !== "missing") || fault === "extra" ? { "X-Rhizo-Job-Manifest": "1" } : {}),
+      ...((manifest && fault !== "missing") || fault === "extra" ? { "X-Rhizo-Job-Manifest": "1" } : {}),
       [url === weekly || fault === "wrong" ? "X-Rhizo-Weekly" : "X-Rhizo-Job-Status"]: "1",
       "Cache-Control": "private, no-store",
     } });
@@ -206,5 +222,6 @@ test("private HEAD verifies both reads and the opt-in manifest marker only on th
   for (const fault of ["open", "wrong", "stale", "redirect", "missing", "extra"])
     await assert.rejects(probe(origin, "fixture", true, responder(revision, fault)), /denial|unconfirmed/);
   await assert.rejects(probe(origin, "fixture", false, responder(revision)), /unconfirmed/);
+  await assert.rejects(probe(origin, "fixture", false, responder(previous, "missing")), /unconfirmed/);
   await assert.rejects(probe(origin, "fixture", false, responder(previous, "extra")), /unconfirmed/);
 });

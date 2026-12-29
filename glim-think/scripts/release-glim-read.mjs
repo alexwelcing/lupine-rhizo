@@ -7,12 +7,12 @@ import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
 import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "3057e5e3a1d627494debe9d69c8311354e76e078";
-export const prior = "2bf5e758-09c8-4268-8d18-d57e135ee2f5";
-export const revision = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
+export const previous = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
+export const prior = "dff081a4-8cd2-4384-98eb-eca4be43d473";
+export const revision = "de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6";
 const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
-const message = "Private job manifests #294";
+const message = "Bounded evaluation claim lookup #306";
 
 // Labels for the eight recordCronRun call sites in the pinned scheduled.ts.
 // The latest visible start can predate this deployment or be a manual run.
@@ -92,7 +92,14 @@ export async function healthSignals(origin, expected, send = fetch) {
   const scheduled = failures.length ? "failure_visible" : rows.length ? "no_failure_visible" : "unknown";
   const status = smoke === "failed" || scheduled === "failure_visible" ? "degraded" : "ok";
   check(status === data.status, "Public health unconfirmed");
-  return { status, smoke, scheduled, failures };
+  const receipt = { status, smoke, scheduled, failures };
+  // A healthy sample can hide a still-running replacement. Only report an
+  // explicitly successful hourly heartbeat with a well-formed start time.
+  const hourly = single && rows.find(row => row.cron_name === "research-orchestrator");
+  if (hourly && hourly.last_outcome === "success" && Number.isFinite(utc(hourly.last_started_at))) {
+    receipt.lastHourlySuccess = hourly.last_started_at;
+  }
+  return receipt;
 }
 
 // A separate step uses only the existing Pi identity, with GETs throughout.
@@ -133,10 +140,9 @@ export async function probe(origin, secret, deployed, send = fetch) {
       headers: manifest ? { ...headers, "X-Rhizo-Job-Manifest": "1" } : headers, signal: AbortSignal.timeout(10000) });
     check((await head({})).status === 403, "Expected anonymous denial");
     const response = await head({ "X-Internal-Token": secret });
-    // The previous handler ignores the new opt-in header. A regular status
-    // receipt alone cannot demonstrate that manifest support is active.
+    // Both revisions must preserve the opt-in manifest marker.
     check(response.status === 204 && response.headers.get(marker) === "1" &&
-      response.headers.get("X-Rhizo-Job-Manifest") === (manifest && deployed ? "1" : null) &&
+      response.headers.get("X-Rhizo-Job-Manifest") === (manifest ? "1" : null) &&
       response.headers.get("X-Rhizo-Revision") === (deployed ? revision : previous) &&
       response.headers.get("Cache-Control")?.includes("no-store"), "Private route unconfirmed");
   }
@@ -145,8 +151,8 @@ export async function probe(origin, secret, deployed, send = fetch) {
 // During read-back compare again with the archived baseline version. No
 // dependency on a previous runner's output, client cache or upload receipt.
 export async function rollout(operation, ops) {
-  check(["inspect-job-manifest", "release-job-manifest"].includes(operation), "Unknown operation");
-  const publishing = operation === "release-job-manifest";
+  check(["inspect-job-manifest", "release-claim-lookup"].includes(operation), "Unknown operation");
+  const publishing = operation === "release-claim-lookup";
   const live = await ops.active();
   check(!publishing || live === prior, "Baseline changed");
   const base = await ops.resources(prior);
@@ -160,7 +166,7 @@ export async function rollout(operation, ops) {
     check(await ops.active() === id, "Concurrent release");
     console.log("Glim 100%", id, id === prior ? previous : revision,
       "binding inventory preserved, capture off, grants absent, Cloudflare traces 10%, anonymous 403",
-      id === prior ? "baseline weekly and job status HEAD 204, manifest absent" : "weekly, status and manifest HEAD 204 revision confirmed");
+      "weekly, status and manifest HEAD 204 revision confirmed");
   };
   await confirm(live);
   if (!publishing) return;
@@ -212,8 +218,9 @@ async function run(operation, env) {
     probe: async deployed => {
       await probe(origin, env.INTERNAL_TASK_TOKEN, deployed);
       if (operation === "inspect-job-manifest") {
-        const { status, smoke, scheduled, failures } = await healthSignals(origin, deployed ? revision : previous);
+        const { status, smoke, scheduled, failures, lastHourlySuccess } = await healthSignals(origin, deployed ? revision : previous);
         console.log("Public health", status, "latest smoke", smoke, "scheduled sample", scheduled);
+        if (lastHourlySuccess) console.log("Latest successful research heartbeat started", lastHourlySuccess);
         if (failures.length) console.log("Public failed checks", JSON.stringify(failures));
       }
     },
