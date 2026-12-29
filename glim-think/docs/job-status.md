@@ -94,6 +94,20 @@ matches by job ID digest. One-sided presence within these pages proves
 neither loss nor completion. Compare scans of similar extent. An unchanged
 summary digest covers only the projected fields within that scan.
 
+Read `phases` for counts of reservations, started rows, terminal receipts
+and inconsistent records. `successScope` separates a finished handler from
+fan-out and dispatch. A successful dispatch alone cannot confirm downstream
+artifacts. A change to the recorded enqueue time counts in `changedReceipt`.
+
+In file order, `pendingAtLeft` counts every initially pending row by the
+receipt observed on the right. Ambiguous rows include unverifiable or
+changed intent, changed first start, inconsistent phases and regressed
+attempt counts. A missing match can reflect a filter or a partial scan.
+A different job with the same key never resolves a pending row. These are
+two observations, possibly overlapping in time. Both delivery and pending
+cause remain unknown. Neither counts of queue operations nor a health
+alarm identify a job, its retry history or a cause of failure.
+
 ### What is preserved
 
 * Each private file is an ordered JSON array of verified pages. Each page

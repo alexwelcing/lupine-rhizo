@@ -98,10 +98,45 @@ function summary(pages) {
   const rows = pages.flatMap(p => p.page.jobs);
   const keys = rows.map(r => r.keySha256).filter(Boolean);
   const end = pages.at(-1);
+  const phases = { reservation_only: 0, started_pending: 0, success_recorded: 0, failure_recorded: 0,
+    failure_without_start: 0, duplicate_recorded: 0, inconsistent: 0 };
+  const successScope = { handler: 0, fanout: 0, dispatch: 0, unknown: 0 };
+  for (const row of rows) {
+    phases[Object.hasOwn(phases, row.phase) ? row.phase : "inconsistent"]++;
+    if (row.phase === "success_recorded") {
+      const scope = kinds.includes(row.kind) ? row.completionScope : "unknown";
+      successScope[Object.hasOwn(successScope, scope) ? scope : "unknown"]++;
+    }
+  }
   return { pages: pages.length, rows: rows.length, scan: end.page.scan, sha256: end.sha256,
+    phases, successScope,
     repeatedKeyRows: keys.length - new Set(keys).size, unmatchedIds: rows.filter(r => !r.jobIdSha256).length,
     uncertainIntents: rows.filter(r => r.envelope !== "matches").length,
     canResume: Boolean(end.nextCursor) && pages.length < maxPages };
+}
+
+// Two bounded observations in caller-supplied order, never a queue history.
+// Keep every left pending row in the denominator, even without a usable ID.
+function pendingComparison(pages, right) {
+  const counts = { reservationOnly: 0, startedPending: 0, successRecorded: 0, failedWithoutStart: 0,
+    failedAfterStart: 0, duplicateRecorded: 0, ambiguous: 0, absentFromRight: 0 };
+  const bucket = new Map([
+    ["reservation_only", "reservationOnly"], ["started_pending", "startedPending"],
+    ["success_recorded", "successRecorded"], ["failure_without_start", "failedWithoutStart"],
+    ["failure_recorded", "failedAfterStart"], ["duplicate_recorded", "duplicateRecorded"],
+  ]);
+  for (const { page } of pages) for (const row of page.jobs) {
+    if (row.outcome !== "pending") continue;
+    const other = right.get(row.jobIdSha256);
+    if (!row.jobIdSha256 || !row.intentSha256 || !row.keySha256 || row.envelope !== "matches" ||
+        !["reservation_only", "started_pending"].includes(row.phase)) counts.ambiguous++;
+    else if (!other) counts.absentFromRight++;
+    else if (other.envelope !== "matches" || row.kind !== other.kind || row.enqueued !== other.enqueued ||
+        row.keySha256 !== other.keySha256 || row.intentSha256 !== other.intentSha256 ||
+        row.attempts > other.attempts || (row.started && row.started !== other.started)) counts.ambiguous++;
+    else counts[bucket.get(other.phase) ?? "ambiguous"]++;
+  }
+  return counts;
 }
 
 function compare(a, b) {
@@ -113,7 +148,8 @@ function compare(a, b) {
   return { before: summary(a.pages), after: summary(b.pages), sameRevision: a.source.revision === b.source.revision,
     matched: matched.length, onlyBefore: left.size - matched.length, onlyAfter: right.size - matched.length,
     changedRows: changed(j => j), changedIntent: changed(j => [j.keySha256, j.intentSha256, j.envelope]),
-    changedReceipt: changed(j => [j.kind, j.attempts, j.phase, j.outcome, j.started, j.finished]),
+    pendingAtLeft: pendingComparison(a.pages, right), pendingCause: "unknown", delivery: "unknown",
+    changedReceipt: changed(j => [j.kind, j.enqueued, j.attempts, j.phase, j.outcome, j.started, j.finished]),
     changedEvidence: changed(j => j.evidence), changedDedup: changed(j => j.dedup) };
 }
 

@@ -489,3 +489,61 @@ test("manifest verifies the file and source before resuming and never follows re
   assert.throws(() => statSync(file("out")), { code: "ENOENT" });
   assert.equal(readFileSync(a, "utf8"), raw);
 });
+
+test("offline triage separates reservations, starts, terminal and ambiguous receipts without attributing retries", async t => {
+  const { schema, db, job, dispatch } = await fixture(t);
+  await schema();
+  const file = files(t), a = file("left"), b = file("right");
+  const shared = "sensitive:shared";
+  await db.batch([
+    job("reserved", "literature", {}),
+    job("busy", "literature", { attempts: 4, key: shared }),
+    job("distinct", "literature", { attempts: 1, outcome: "success", key: shared }),
+    job("before-start", "literature", {}),
+    job("after-start", "literature", { attempts: 1 }),
+    job("dispatch", "mlip_cell_run", { attempts: 1 }),
+    job("changed-time", "evaluate", {}),
+    job("fan-out", "round", { attempts: 1 }),
+    job("legacy", "literature", {}),
+    db.prepare("UPDATE research_jobs SET payload='{}' WHERE job_id='legacy'"),
+  ]);
+  const run = (...args) => manifest(args, settings, dispatch);
+  const baseline = await run("export", a);
+  await run("export", file("pending1"), "all", "pending");
+  await db.batch([
+    db.prepare("UPDATE research_jobs SET finished_at=?, outcome='failed' WHERE job_id IN ('before-start','after-start')").bind(later),
+    db.prepare("UPDATE research_jobs SET finished_at=?, outcome='success' WHERE job_id IN ('dispatch','fan-out')").bind(later),
+    db.prepare("UPDATE research_jobs SET enqueued_at=? WHERE job_id='changed-time'").bind(later),
+  ]);
+  await run("export", b);
+  const compare = (first, second) => manifest(["compare", first, second], settings, () => assert.fail("offline only"));
+  const delta = await compare(a, b);
+  assert.equal(delta.changedReceipt, 5, "a different enqueue time is a changed receipt too");
+  assert.equal(baseline.pages, 2);
+  assert.deepEqual(delta.before.phases, { reservation_only: 4, started_pending: 4, success_recorded: 1,
+    failure_recorded: 0, failure_without_start: 0, duplicate_recorded: 0, inconsistent: 0 });
+  assert.deepEqual(delta.after.successScope, { handler: 1, fanout: 1, dispatch: 1, unknown: 0 });
+  assert.deepEqual(delta.pendingAtLeft, {
+    reservationOnly: 1, startedPending: 1, successRecorded: 2, failedWithoutStart: 1, failedAfterStart: 1,
+    duplicateRecorded: 0, ambiguous: 2, absentFromRight: 0,
+  });
+  assert.equal(delta.pendingCause, "unknown");
+  assert.equal(delta.delivery, "unknown");
+  assert.equal((await compare(b, a)).pendingAtLeft.successRecorded, 0);
+  assert.doesNotMatch(JSON.stringify(delta), /sensitive|shared|legacy|literature|changed-time|prompt/);
+  assert.deepEqual((await compare(a, b)), delta);
+  await run("export", file("pending2"), "all", "pending");
+  const filtered = await compare(file("pending1"), file("pending2"));
+  assert.equal(filtered.pendingAtLeft.absentFromRight, 4);
+  assert.equal(filtered.pendingAtLeft.successRecorded, 0);
+  assert.equal(filtered.pendingAtLeft.ambiguous, 2);
+  assert.equal(Object.values(filtered.pendingAtLeft).reduce((a, b) => a + b), 8);
+  await db.batch([
+    db.prepare("UPDATE research_jobs SET attempts=1 WHERE job_id='busy'"),
+    db.prepare("UPDATE research_jobs SET payload=json_set(payload,'$.prompt','replacement') WHERE job_id='reserved'"),
+  ]);
+  await run("export", file("replaced"));
+  const changed = await compare(a, file("replaced"));
+  assert.equal(changed.pendingAtLeft.ambiguous, 4);
+  assert.equal(changed.pendingAtLeft.startedPending, 0);
+});
