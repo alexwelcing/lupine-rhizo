@@ -69,6 +69,19 @@ describe("named hypothesis screens", () => {
     expect(await latestHypothesisTest(ledger.db, h)).toBeNull();
   });
 
+  it("bounds the claims search by both ends of the ID range on the shipped schema", async () => {
+    const scratch = createSqliteD1({ bootstrapEvaluations: false });
+    try {
+      scratch.exec(fs.readFileSync("schema.sql", "utf8"));
+      await latestHypothesisTest(scratch.db, lam);
+      const [lookup] = scratch.readQueries();
+      const plan = scratch.raw.prepare("EXPLAIN QUERY PLAN " + lookup.sql).all(...lookup.bindings as string[]);
+      expect(plan.some(r => /SEARCH claims .*claim_id>\? AND claim_id<\?/.test(String(r.detail)))).toBe(true);
+    } finally {
+      scratch.close();
+    }
+  });
+
   it("abstains without loading records, scoring or calling a model for unregistered hypotheses", async () => {
     ledger.exec("DROP TABLE records");
     expect(await evaluate("h_classical_outlier_Cu")).toMatchObject({
