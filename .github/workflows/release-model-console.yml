@@ -8,7 +8,7 @@ on:
       operation:
         type: choice
         description: Pinned version operation
-        options: [gateway-242, inspect-job-manifest, release-claim-lookup]
+        options: [gateway-242, inspect-job-manifest, activate-claim-lookup]
         default: gateway-242
 permissions:
   contents: read
@@ -50,7 +50,7 @@ jobs:
           else
             test "$GITHUB_EVENT_NAME" = workflow_dispatch
             test "$GITHUB_REF" = refs/heads/main
-            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-claim-lookup ]]
+            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == activate-claim-lookup ]]
             # The deployed Glim baseline, companion and inspection revisions
             # are immutable. Only #306 may change the Worker bundle.
             prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
@@ -65,7 +65,8 @@ jobs:
               303@38bb4d6d5d5954ffb70c4e89e4c153ff94666f87 \
               304@4b9d36c458a663df8fd39c851b29fdb2697297e9 \
               305@83f0b0e3f7a62db90e9feb8a19dfbe4e3bc7a06a \
-              "306@$runtime"; do
+              "306@$runtime" \
+              307@30cd84ef9688cd80e45a49459d22371a956a16d2; do
               pr=${reviewed%@*}
               sha=${reviewed#*@}
               test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$sha"
@@ -73,7 +74,7 @@ jobs:
               revisions+=("$sha")
               baseline=$sha
             done
-            git merge-base --is-ancestor "$runtime" HEAD
+            git merge-base --is-ancestor "$baseline" HEAD
             git diff --quiet "$prior" 83f0b0e3f7a62db90e9feb8a19dfbe4e3bc7a06a -- . \
               ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs' \
               ':!docs/job-status.md' ':!scripts/testing/job-status.test.mjs' ':!scripts/job-manifest.mjs' \
@@ -112,13 +113,13 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/release-model-console.mjs
       - name: Check pinned Pi metadata, container isolation and Access without reading research
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-claim-lookup'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'activate-claim-lookup'
         env:
           RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/release-glim-read.mjs inspect-pi
       - name: Check Glim version, trace policy and private HEAD markers
-        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-claim-lookup'
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'activate-claim-lookup'
         env:
           OPERATION: ${{ inputs.operation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

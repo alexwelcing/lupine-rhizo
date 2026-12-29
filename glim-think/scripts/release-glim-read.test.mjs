@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { healthSignals, previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
+import { candidate, healthSignals, previous, prior, probe, revision, rollout } from "./release-glim-read.mjs";
 
 const origin = "https://fixture.example";
-const candidate = "00000000-0000-0000-0000-000000000001";
 
 test("a public failure identifies its workload without exposing heartbeat rows", async () => {
   const components = new Map([
@@ -137,36 +136,108 @@ function fixture() {
     ],
   });
   const versions = new Map([[prior, resources(previous)], [candidate, resources(revision)]]);
-  const state = { current: prior, top: prior, writes: [], probes: [], versions };
+  const deployment = (id, created_on) => ({ created_on, versions: [{ version_id: id, percentage: 100 }] });
+  const history = [deployment(prior, "2026-12-29T17:06:16Z"), deployment(candidate, "2026-12-29T17:05:52Z"),
+    deployment(prior, "2026-12-28T22:00:00Z")];
+  const state = { current: prior, top: candidate, writes: [], probes: [], versions, history, waits: 0 };
   const ops = {
     origin, active: async () => state.current, resources: async id => versions.get(id),
     latest: async () => [{ id: state.top }, { id: prior }],
-    policy: async () => {}, wait: async () => {}, probe: async deployed => { state.probes.push(deployed); },
-    upload: async () => { state.writes.push("stage"); state.top = candidate; return candidate; },
-    switchTo: async id => { state.writes.push(id); state.current = id; },
+    history: async () => state.history,
+    policy: async () => {}, wait: async () => { state.waits++; }, probe: async deployed => { state.probes.push(deployed); },
+    switchTo: async id => {
+      state.writes.push(id);
+      state.current = id;
+      history.unshift(deployment(id, "2026-12-29T18:00:00Z"));
+    },
   };
   return { state, ops };
 }
 
-test("inspection is read-only on both pins, release will only advance once", async () => {
+test("inspection distinguishes a rollback from an upload, activation consumes the exact rollback", async () => {
   const { state, ops } = fixture();
-  await assert.rejects(rollout("release-job-manifest", ops), /Unknown operation/);
+  for (const old of ["release-job-manifest", "release-claim-lookup"]) {
+    await assert.rejects(rollout(old, ops), /Unknown operation/);
+  }
   await rollout("inspect-job-manifest", ops);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.probes, [false]);
-  await rollout("release-claim-lookup", ops);
+  await rollout("activate-claim-lookup", ops);
   assert.equal(state.current, candidate);
+  assert.deepEqual(state.probes, [false, false, true, true]);
   await rollout("inspect-job-manifest", ops);
   assert.equal(state.probes.at(-1), true);
-  await assert.rejects(rollout("release-claim-lookup", ops), /Baseline changed/);
-  assert.deepEqual(state.writes, ["stage", candidate]);
+  await assert.rejects(rollout("activate-claim-lookup", ops), /Baseline changed/);
+  assert.deepEqual(state.writes, [candidate]);
 });
+
+test("a different deployment, mixed traffic, unexpected upload or changed time never authorizes a switch", async () => {
+  for (const fault of ["time", "order", "version", "short", "mixed", "upload", "live"]) {
+    const { state, ops } = fixture();
+    if (fault === "time") state.history[0].created_on = "2026-12-29T17:06:21Z";
+    if (fault === "order") state.history[0].created_on = "2026-12-29T17:05:51Z";
+    if (fault === "version") state.history[1].versions[0].version_id = prior;
+    if (fault === "short") state.history.pop();
+    if (fault === "mixed") state.history[1].versions[0].percentage = 50;
+    if (fault === "upload") state.top = "other";
+    if (fault === "live") state.current = "other";
+    await assert.rejects(rollout("activate-claim-lookup", ops), /history|ancestry|active version|Baseline/);
+    assert.deepEqual(state.writes, []);
+  }
+});
+
+test("a verified earlier response on either sweep resets both passes without another upload or switch", async () => {
+  for (const sequence of [[previous, revision, revision], [revision, previous, revision, revision]]) {
+    const { state, ops } = fixture();
+    let count = 0;
+    ops.probe = async deployed => {
+      if (deployed) await probe(origin, "fixture", true, syntheticHead(sequence[count++]));
+    };
+    await rollout("activate-claim-lookup", ops);
+    assert.equal(count, sequence.length);
+    assert.equal(state.waits, sequence.length - 1);
+    assert.deepEqual(state.writes, [candidate]);
+  }
+});
+
+test("propagation is bounded and bad protection, wrong revision or missing markers force immediate rollback", async () => {
+  for (const fault of ["lag", "unknown", "open", "marker", "manifest", "cache", "status"]) {
+    const { state, ops } = fixture();
+    let count = 0;
+    ops.probe = async deployed => {
+      if (deployed) {
+        count++;
+        await probe(origin, "fixture", true, syntheticHead(fault === "unknown" ? "other" : previous, fault));
+      }
+    };
+    await assert.rejects(rollout("activate-claim-lookup", ops), /converge|denial|unconfirmed/);
+    assert.equal(count, fault === "lag" ? 12 : 1);
+    assert.equal(state.waits, fault === "lag" ? 11 : 0);
+    assert.deepEqual(state.writes, [candidate, prior]);
+    await rollout("inspect-job-manifest", ops);
+    await assert.rejects(rollout("activate-claim-lookup", ops), /history/);
+    assert.deepEqual(state.writes, [candidate, prior]);
+  }
+});
+
+function syntheticHead(sha, fault) {
+  return async (url, { headers }) => {
+    const manifest = headers["X-Rhizo-Job-Manifest"] === "1";
+    if (!headers["X-Internal-Token"]) return new Response(null, { status: fault === "open" && manifest ? 200 : 403 });
+    return new Response(null, { status: fault === "status" ? 403 : 204, headers: {
+      "Cache-Control": fault === "cache" ? "no-store-other" : "private, no-store",
+      "X-Rhizo-Revision": sha,
+      [url.endsWith("weekly") ? "X-Rhizo-Weekly" : "X-Rhizo-Job-Status"]: fault === "marker" ? "0" : "1",
+      ...(manifest && fault !== "manifest" ? { "X-Rhizo-Job-Manifest": "1" } : {}),
+    } });
+  };
+}
 
 test("scope drift, changed ancestry or an unreviewed upload never reach traffic", async () => {
   for (const name of ["RHIZO_AGENDA_EVIDENCE_SHA256", "RHIZO_EVAL_CAPTURE", "DEV_MODE"]) {
     const { ops, state } = fixture();
     state.versions.get(prior).bindings.push({ name, type: "plain_text", text: "1" });
-    await assert.rejects(rollout("release-claim-lookup", ops), /boundary/);
+    await assert.rejects(rollout("activate-claim-lookup", ops), /boundary/);
     assert.deepEqual(state.writes, []);
   }
   for (const fault of ["binding", "ancestry", "concurrent", "policy"]) {
@@ -174,11 +245,9 @@ test("scope drift, changed ancestry or an unreviewed upload never reach traffic"
     if (fault === "binding") state.versions.get(candidate).bindings.find(b => b.name === "LEDGER").id = "other";
     if (fault === "policy") ops.policy = async () => { throw Error("policy"); };
     if (fault === "ancestry") ops.latest = async () => [{ id: state.top }, { id: "other" }];
-    if (fault === "concurrent") ops.upload = async () => {
-      state.current = "other"; state.top = candidate; state.writes.push("stage"); return candidate;
-    };
-    await assert.rejects(rollout("release-claim-lookup", ops));
-    assert.deepEqual(state.writes, fault === "policy" ? [] : ["stage"]);
+    if (fault === "concurrent") ops.history = async () => { state.current = "other"; return state.history; };
+    await assert.rejects(rollout("activate-claim-lookup", ops));
+    assert.deepEqual(state.writes, []);
   }
 });
 
@@ -191,8 +260,8 @@ test("rollback on lost protection only when the candidate still owns traffic", a
         throw Error("Expected anonymous denial");
       }
     };
-    await assert.rejects(rollout("release-claim-lookup", ops), /anonymous/);
-    assert.deepEqual(state.writes, concurrent ? ["stage", candidate] : ["stage", candidate, prior]);
+    await assert.rejects(rollout("activate-claim-lookup", ops), /anonymous/);
+    assert.deepEqual(state.writes, concurrent ? [candidate] : [candidate, prior]);
   }
 });
 
