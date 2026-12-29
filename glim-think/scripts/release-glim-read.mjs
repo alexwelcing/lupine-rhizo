@@ -5,11 +5,12 @@ import { pathToFileURL } from "node:url";
 import { check, client, path, target } from "../pi-cloud/account.mjs";
 import { challenges, checkContainer, complete } from "../pi-cloud/activate.mjs";
 import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
-import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
+import { activate, active, api, script, soleVersion, unchanged, worker } from "./release-model-console.mjs";
 
 export const previous = "387f412afcdcfb5561d79c918ccfe1a3dc555fe8";
 export const prior = "dff081a4-8cd2-4384-98eb-eca4be43d473";
 export const revision = "de8f3435f3e39cc7d0d9ecbbdd5d3c5c18bffcf6";
+export const candidate = "7b1ab337-4c5e-48aa-8da0-3472ceb141b9";
 const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
 const message = "Bounded evaluation claim lookup #306";
@@ -129,12 +130,15 @@ export function validateBase(resources, origin) {
     !bindings.has("DEV_MODE"), "Unexpected production boundary");
 }
 
+class PreviousRevision extends Error {}
+
 export async function probe(origin, secret, deployed, send = fetch) {
   const routes = [
     ["/admin/evals/weekly", "X-Rhizo-Weekly"],
     ["/admin/research/job-status", "X-Rhizo-Job-Status"],
     ["/admin/research/job-status", "X-Rhizo-Job-Status", true],
   ];
+  let lagging = false;
   for (const [path, marker, manifest] of routes) {
     const head = headers => send(origin + path, { method: "HEAD", redirect: "manual",
       headers: manifest ? { ...headers, "X-Rhizo-Job-Manifest": "1" } : headers, signal: AbortSignal.timeout(10000) });
@@ -143,54 +147,84 @@ export async function probe(origin, secret, deployed, send = fetch) {
     // Both revisions must preserve the opt-in manifest marker.
     check(response.status === 204 && response.headers.get(marker) === "1" &&
       response.headers.get("X-Rhizo-Job-Manifest") === (manifest ? "1" : null) &&
-      response.headers.get("X-Rhizo-Revision") === (deployed ? revision : previous) &&
-      response.headers.get("Cache-Control")?.includes("no-store"), "Private route unconfirmed");
+      response.headers.get("Cache-Control")?.split(",").some(token => token.trim().toLowerCase() === "no-store"),
+      "Private route unconfirmed");
+    const sha = response.headers.get("X-Rhizo-Revision");
+    if (deployed && sha === previous) lagging = true;
+    else check(sha === (deployed ? revision : previous), "Private revision unconfirmed");
   }
+  if (lagging) throw new PreviousRevision("Private route unconfirmed");
 }
 
-// During read-back compare again with the archived baseline version. No
-// dependency on a previous runner's output, client cache or upload receipt.
+// The initial release rolled back. Only the exact previously validated
+// upload from that run may be used. A new rollback consumes this opportunity.
+function originalRollback(history) {
+  const [restored, switched, earlier] = history;
+  if (!earlier || soleVersion(restored) !== prior || soleVersion(switched) !== candidate ||
+      soleVersion(earlier) !== prior) return false;
+  const from = Date.parse(switched.created_on);
+  const to = Date.parse(restored.created_on);
+  // Bound to the staging and restore receipts of Actions run 52570422765.
+  return from >= Date.parse("2026-12-29T17:05:50Z") && from < to &&
+    to <= Date.parse("2026-12-29T17:06:20Z");
+}
+
 export async function rollout(operation, ops) {
-  check(["inspect-job-manifest", "release-claim-lookup"].includes(operation), "Unknown operation");
-  const publishing = operation === "release-claim-lookup";
+  check(["inspect-job-manifest", "activate-claim-lookup"].includes(operation), "Unknown operation");
+  const publishing = operation === "activate-claim-lookup";
   const live = await ops.active();
-  check(!publishing || live === prior, "Baseline changed");
+  check(live === prior || (!publishing && live === candidate), "Baseline changed");
   const base = await ops.resources(prior);
   validateBase(base, ops.origin);
   const confirm = async id => {
+    // Upload order does not change on rollback. Verify the staged version
+    // even while inspecting the prior deployment serving all traffic.
     const [top, parent] = await ops.latest();
-    check(top.id === id && (id === prior || parent?.id === prior), "Unexpected upload order");
-    if (id !== prior) unchanged(base, await ops.resources(id), previous, revision);
+    check(top?.id === candidate && parent?.id === prior, "Unexpected staged version ancestry");
+    unchanged(base, await ops.resources(candidate), previous, revision);
     await ops.policy();
-    await ops.probe(id !== prior);
+    await ops.probe(id === candidate);
     check(await ops.active() === id, "Concurrent release");
     console.log("Glim 100%", id, id === prior ? previous : revision,
       "binding inventory preserved, capture off, grants absent, Cloudflare traces 10%, anonymous 403",
       "weekly, status and manifest HEAD 204 revision confirmed");
   };
   await confirm(live);
+  if (live === prior) {
+    const eligible = originalRollback(await ops.history());
+    console.log("Verified staged candidate", candidate, eligible ? "original rollback confirmed" : "activation ineligible");
+    if (publishing) check(eligible, "Rollback history changed");
+  }
   if (!publishing) return;
-  const candidate = await ops.upload();
-  check(candidate !== prior, "No candidate");
-  unchanged(base, await ops.resources(candidate), previous, revision);
-  const [top, parent] = await ops.latest();
-  check(top.id === candidate && parent?.id === prior, "Unexpected staged version ancestry");
-  console.log("Verified inactive candidate", candidate);
   await activate({
     active: ops.active, switchTo: ops.switchTo,
     verify: async () => {
-      // Only retry propagation of the known prior deployment, never a POST.
+      let passed = false;
       for (let i = 0; i < 12; i++) {
         const id = await ops.active();
         if (id === candidate) {
-          try { await ops.probe(true); break; }
-          catch (error) {
-            if (error.message !== "Private route unconfirmed" || i === 11) throw error;
+          try {
+            // Require two consecutive complete sweeps. An otherwise valid
+            // prior response on either pass resets both. Never retry a POST,
+            // an auth or marker failure, or an unknown revision.
+            if (passed) {
+              await confirm(candidate);
+              return;
+            }
+            await ops.probe(true);
+            passed = true;
+          } catch (error) {
+            if (!(error instanceof PreviousRevision)) throw error;
+            passed = false;
+            console.log("Protected HEAD still served the verified prior revision");
           }
-        } else check(id === prior, "Concurrent release");
-        await ops.wait();
+        } else {
+          check(id === prior, "Concurrent release");
+          passed = false;
+        }
+        if (i < 11) await ops.wait();
       }
-      await confirm(candidate);
+      throw new Error("Candidate did not converge");
     },
   }, prior, candidate);
 }
@@ -224,7 +258,7 @@ async function run(operation, env) {
         if (failures.length) console.log("Public failed checks", JSON.stringify(failures));
       }
     },
-    upload: () => uploadVersion(message, ["COMMIT_SHA:" + revision], '\n[otlp]\nbinding = "AGENT_TRACES"\n'),
+    history: async () => (await api(script + "deployments")).deployments,
     switchTo: id => api(script + "deployments", { strategy: "percentage",
       versions: [{ version_id: id, percentage: 100 }], annotations: { "workers/message": message } }),
     wait: () => delay(5000),
@@ -237,9 +271,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const reason = String(error.message);
     const safe = ["Unexpected Pi version", "Pi boundary changed", "Pi access or identity changed",
       "Container isolation unconfirmed", "Unexpected production boundary", "Expected anonymous denial",
-      "Private route unconfirmed", "Baseline changed", "Unexpected upload order", "Concurrent release",
+      "Private route unconfirmed", "Private revision unconfirmed", "Baseline changed", "Concurrent release",
       "Trace policy unavailable", "Unexpected staged version ancestry", "Unexpected binding inventory or revision",
-      "Binding or runtime drift. Candidate remains inactive.", "Inactive upload failed. Traffic unchanged.",
+      "Binding or runtime drift. Candidate remains inactive.", "Candidate did not converge", "Rollback history changed",
       "Rollback not confirmed", "Live version changed during verification", "Unexpected version response"];
     console.error("Glim release stopped", safe.includes(reason) ||
       /^Cloudflare operation returned HTTP [0-9]{3}$/.test(reason) ? reason : "verification failed");
