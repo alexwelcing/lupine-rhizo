@@ -6,6 +6,14 @@ matching test. The hourly job rotates through active, registered tests separatel
 from the literature search, which still covers all active hypotheses. Each tick
 checks one registered test. It queues a new attempt if there is no reproducible
 result and skips both unchanged measurements and unchanged abstentions.
+If the registered candidate's previous attempt cannot be read, the tick
+does not enqueue an evaluation for it. It can still dispatch independent
+literature work and save the rotation. The heartbeat then fails with the
+registered ID. The next invocation advances and the item is reconsidered
+on normal wrap. Selection, enqueue and cursor-write errors still propagate.
+A successful heartbeat covers dispatch decisions only. It cannot establish
+an evaluation result or an evidence change.
+
 Manual requests to `POST /research/evaluate` accept a `hypothesis_id`. The default
 manual deduplication key lasts one UTC day. Supply a new `dedup_key` for a new
 attempt after adding evidence.

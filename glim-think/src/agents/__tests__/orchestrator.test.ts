@@ -20,6 +20,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { searchArxiv } from "../../literature/arxiv";
+import { recordCronRun } from "../../ops/observability";
 import { runOrchestratorTick } from "../../research/orchestrator";
 import { createSqliteD1 } from "../../testing/sqliteD1";
 import { evaluateHypothesis } from "../../research/evaluate";
@@ -163,6 +164,61 @@ describe("runOrchestratorTick", () => {
     } finally {
       ledger.close();
     }
+  });
+
+  it("records a registered lookup failure without retrying it ahead of an independent test", async () => {
+    const ledger = createSqliteD1();
+    const config = stubConfig();
+    const queue = stubQueue();
+    const failed = "h_orthogonal_mlip_errors_mace_chgnet";
+    const next = "h_lam_consistency_Cu";
+    try {
+      ledger.exec(`
+        CREATE TABLE hypotheses(id TEXT PRIMARY KEY, title, status, created_at);
+        INSERT INTO hypotheses VALUES
+          ('h_orthogonal_mlip_errors_mace_chgnet','MACE and CHGNet have orthogonal error directions on Ag/Nb/Pd','proposed',1),
+          ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing',2);
+        CREATE TABLE claims(claim_id TEXT PRIMARY KEY, claim_type, claim_data, evidence_ids, created_at);
+      `);
+      const prepare = ledger.db.prepare.bind(ledger.db);
+      let fault = true;
+      const lookup = vi.spyOn(ledger.db, "prepare").mockImplementation(sql => {
+        if (sql.includes("FROM claims") && fault) {
+          fault = false;
+          throw new Error("sensitive storage diagnostic");
+        }
+        return prepare(sql);
+      });
+      const invoke = () => runOrchestratorTick(buildStubEnv({ LEDGER: ledger.db, CONFIG: config, RESEARCH_QUEUE: queue }));
+      const message = "Registered test lookup failed for " + failed;
+      await expect(recordCronRun(buildStubEnv({ LEDGER: ledger.db }), "research-orchestrator",
+        "0 * * * *", invoke)).rejects.toThrow(new Error(message));
+      expect(ledger.raw.prepare("SELECT outcome, error FROM cron_runs").get()).toMatchObject({
+        outcome: "failed", error: message,
+      });
+      expect(ledger.raw.prepare("SELECT message FROM ops_errors").get()).toMatchObject({ message });
+      expect((queue.sent as { kind: string }[]).map(m => m.kind)).toEqual(["round", "literature"]);
+      expect(JSON.parse(await config.get("research:rotation") as string)).toMatchObject({
+        element_idx: 1, hypothesis_idx: 1, test_idx: 1,
+      });
+      expect((await invoke()).enqueued.find(t => t.kind === "evaluate")?.dedup_key).toContain(next);
+      // A fresh invocation wraps naturally. No synthesized retry or new schedule.
+      expect((await invoke()).enqueued.find(t => t.kind === "evaluate")?.dedup_key).toContain(failed);
+      expect((queue.sent as { kind: string }[]).filter(m => m.kind === "evaluate")).toHaveLength(2);
+      expect(lookup.mock.calls.filter(([sql]) => sql.includes("FROM claims"))).toHaveLength(3);
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("does not convert a shared selection outage into an item failure or advance the cursor", async () => {
+    const config = stubConfig(), queue = stubQueue();
+    const env = buildStubEnv({ RESEARCH_QUEUE: queue, CONFIG: config, LEDGER: stubLedger({
+      onPrepare(sql) { if (sql.includes("json_each")) throw new Error("selection unavailable"); },
+    }) });
+    await expect(runOrchestratorTick(env)).rejects.toThrow("selection unavailable");
+    expect((queue.sent as { kind: string }[]).map(m => m.kind)).toEqual(["round"]);
+    expect(await config.get("research:rotation")).toBeNull();
   });
 
   it("advances rotation state in KV so the next tick picks a different element", async () => {
