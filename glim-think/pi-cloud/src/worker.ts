@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { completion, deny, identity, json, PRIMARY, readBounded, reserve, type Settings } from "./common";
-import { matchEvidence } from "./benchmark";
-import { followUp, prompt, proposal, uuid, type Critique, type Decision, type FollowUp, type Proposal } from "./decision";
+import { followUp, matchEvidence, prompt, proposal, uuid, type Critique, type Decision, type FollowUp, type Proposal } from "./decision";
 import { turn } from "./harness";
 import { consolePage } from "./page";
 import { notebook, type Agent } from "./agentNotebook";

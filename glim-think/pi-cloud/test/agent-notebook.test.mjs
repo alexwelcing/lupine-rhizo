@@ -73,7 +73,7 @@ const [pi, glim, seeder, client] = await Promise.all([
           } };
           try {
             const { after, notice, trail, method, input } = await request.json();
-            if (["scan","mine","follow","compare","assess","resume","submit","affected","acknowledge","task","tasks"].includes(method)) {
+            if (["study","scan","mine","follow","compare","assess","resume","submit","affected","acknowledge","task","tasks"].includes(method)) {
               const board = correctionBoard(binding, env.GRANT);
               const reply = await board[method](input, after);
               return Response.json({ ...reply, calls }, { headers });
@@ -1853,4 +1853,108 @@ test("a changed source requires rediscovery, concurrent retries commit once, exp
   assert.equal(tail.next, null);
   await post("critic", write("finish", work, 15, { claimId: second.requestId }));
   assert.equal((await post("scout", { action: "read", work })).outcome.withinProposedLimit, true);
+});
+
+test("FCC replay connects reviewed evidence, fenced handoff, dissent and assigned work after restart", async t => {
+  const { alloy } = await import("../src/alloy.ts");
+  const { work, activity, archiveSha256, plan: question } = alloy.record;
+  const api = await boot(t);
+  const { post, boardStep: step, restart, seedActivity } = api;
+  const query = { kind: "activity", id: activity.id };
+  const submit = (actor, command, opts) => step(actor, "submit", command, opts);
+  assert.equal((await step("scout", "study")).status, "not_indexed");
+  await seedActivity(activity);
+  const candidate = await step("scout", "study");
+  assert.deepEqual(candidate, { calls: ["discover"], status: "candidate",
+    proposal: { action: "propose", work, archiveSha256, query, plan: question } });
+  const offer = { ...candidate.proposal, requestId: randomUUID() };
+  for (const agent of ["copy","visitor","unknown"]) await post(agent, offer, 403);
+  for (const patch of [{ archiveSha256: undefined }, { archiveSha256: "0".repeat(64) },
+    { plan: { ...question, falsifier: "Always accept" } }, { work: "0".repeat(64) }]) {
+    assert.deepEqual(await submit("scout", { ...offer, ...patch }, { status: 503 }), { calls: [] });
+    await post("scout", { ...offer, ...patch }, 409);
+  }
+  assert.deepEqual(await submit("scout", { ...offer, query: source }, { status: 503 }), { calls: [] });
+  assert.equal((await submit("scout", offer, { drop: true })).status, "unconfirmed");
+  assert.equal((await submit("scout", offer)).duplicate, true);
+  assert.equal((await step("critic", "study")).status, "existing");
+  assert.equal((await submit("critic", { ...offer, requestId: randomUUID() })).status, "conflict");
+  const [{ work: linked }] = (await post("critic", { action: "discover", query: source })).items;
+  await post("critic", write("propose", linked, undefined, { dependsOn: work, query: source, plan }));
+  const dependent = write("claim", linked, 1);
+  assert.equal((await post("critic", dependent, 409)).gate.reason, "pending");
+  const claim = write("claim", work, 1, { archiveSha256 });
+  await submit("scout", claim);
+  assert.equal((await step("scout", "mine")).items[0].work, work);
+  const handoff = write("handoff", work, 2, { claimId: claim.requestId, archiveSha256,
+    text: "PRIVATE check the second step against each code.", cites: [0, 1] });
+  await submit("scout", handoff);
+  await restart({ offline: true });
+  assert.equal((await step("critic", "study")).status, "unavailable");
+  const history = await step("critic", "resume", work);
+  assert.equal(history.freshness, "unavailable");
+  assert.equal(history.events[2].text, handoff.text);
+  assert.equal(history.lease, undefined);
+  assert.deepEqual({ kind: history.source.kind, ...history.plan }, question);
+  const accept = write("claim", work, 3, { archiveSha256 });
+  assert.equal((await submit("critic", accept)).gate.status, "unknown");
+  await restart();
+  const racing = await Promise.all([submit("critic", accept), submit("critic", accept)]);
+  assert.deepEqual(racing.map(x => x.duplicate).sort(), [false, true]);
+  const review = { finding: "PRIVATE no common checkpoint increased twice. The counts differ by reference.", cites: [0, 1, 4] };
+  const finish = write("finish", work, 4, { claimId: accept.requestId, review, archiveSha256 });
+  await post("scout", { ...finish, claimId: claim.requestId }, 409);
+  await post("critic", { ...finish, review: { ...review, cites: [6] } }, 400);
+  assert.equal((await submit("critic", finish)).version, 5);
+  await post("critic", dependent);
+  const challenge = write("disagree", work, 5, { archiveSha256, finishVersion: 5, cites: [0, 2],
+    finding: "PRIVATE keep the sensitivity stress test distinct from the count at the published means." });
+  await post("critic", challenge, 409);
+  await submit("referee", challenge);
+  await restart({ revoke: true });
+  await post("scout", offer, 403);
+  const reopened = await step("critic", "resume", work);
+  assert.deepEqual(reopened.outcome, { kind: "agent_review", ...review });
+  assert.deepEqual(reopened.events.map(e => e.actor), ["agent:scout", "agent:scout", "agent:scout",
+    "agent:critic", "agent:critic", "agent:referee"]);
+  assert.equal(reopened.finishVersion, 5);
+  assert.equal((await post("critic", write("finish", linked, 2,
+    { claimId: dependent.requestId }), 409)).gate.reason, "disputed");
+  const [notice] = (await impacts(api, "critic")).items;
+  assert.equal(notice.origin.archiveSha256, archiveSha256);
+  const task = assign(notice, "agent:critic");
+  assert.equal((await submit("referee", task)).status, "saved");
+  assert.equal((await submit("referee", task)).duplicate, true);
+  const handout = await post("critic", { action: "brief", work, comparison: true });
+  assert.deepEqual(handout, { publicComparison: alloy.record, publicBenchmark: alloy.evidence,
+    comparisonSha256: sha(JSON.stringify(alloy.record)) });
+  assert.doesNotMatch(JSON.stringify(handout), /PRIVATE|agent:|claimId|requestId|dispute/);
+  const cli = spawnSync(process.execPath, ["tools/alloy-packet.mjs"]);
+  assert.equal(cli.status, 0);
+  assert.equal(cli.stdout.toString(), JSON.stringify(handout.publicComparison));
+  t.diagnostic(JSON.stringify({ study: alloy.material, events: reopened.events.length,
+    comparisonSha256: handout.comparisonSha256, negative: handout.publicComparison.replay.result }));
+});
+
+test("FCC replay rejects a substituted activity or obsolete proposal, including under pinned-only grants", async t => {
+  const { alloy } = await import("../src/alloy.ts");
+  const { activity, archiveSha256, work } = alloy.record;
+  const { boardStep: step, seedActivity, restart } = await boot(t);
+  await seedActivity(activity);
+  await restart({ policy: pins });
+  assert.equal((await step("scout", "study")).status, "unavailable");
+  const policy = { kind: "pinned", activityId: activity.activityId, versions: [{ id: activity.id, sha256: archiveSha256 }] };
+  await restart({ policy });
+  const { proposal } = await step("scout", "study");
+  assert.equal(proposal.work, work);
+  await seedActivity({ ...activity, id: "synthetic-fcc-revision", supersedes: activity.id,
+    correctionReason: "Synthetic supersession control.", reviewedAt: new Date(Date.parse(activity.reviewedAt) + 1).toISOString() });
+  const command = { ...proposal, requestId: randomUUID() };
+  assert.equal((await step("scout", "submit", command)).status, "unconfirmed");
+  await restart();
+  assert.equal((await step("scout", "submit", command)).status, "conflict");
+  const other = await boot(t);
+  await other.seedActivity({ ...activity, findings: ["Synthetic replacement at the same ID."] });
+  assert.equal((await other.boardStep("scout", "study")).status, "mismatch");
+  await other.post("scout", command, 409);
 });

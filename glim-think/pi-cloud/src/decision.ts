@@ -1,4 +1,9 @@
-import { matchEvidence } from "./benchmark";
+import { matchEvidence as elastic } from "./benchmark";
+import { alloy } from "./alloy";
+
+export function matchEvidence(value: string) {
+  return value === alloy.evidence ? alloy : elastic(value);
+}
 
 export type Observation = { result: string, source: string };
 export type Proposal = {
