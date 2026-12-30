@@ -80,10 +80,16 @@ export function hypothesisTest(h: { id: string; title: string }): HypothesisTest
   return test?.title === h.title ? test : undefined;
 }
 
-/** Legacy confidence fields have no calibrated interpretation. Preserve
- * manual ledger entries and existing JSON shape without advertising scores. */
-export function publicHypothesis<T extends { id: string; title: string }>(h: T) {
-  return { ...h, confidence: null, test_name: hypothesisTest(h)?.name ?? null };
+// Public metadata is an allowlist. In particular, operator-entered evidence
+// strings and agent IDs are separate from the named test's public claim ID.
+export function publicHypothesis<T extends {
+  id: string; title: string; status?: string; created_at?: string; updated_at?: string;
+}>(h: T) {
+  return {
+    id: h.id, title: h.title, status: h.status, confidence: null,
+    created_at: h.created_at, updated_at: h.updated_at,
+    test_name: hypothesisTest(h)?.name ?? null,
+  };
 }
 
 export const CLAIM_CONFIDENCE_SQL = `CASE WHEN claim_type IN (

@@ -164,13 +164,14 @@ const JSON_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 } as const;
 
+type PublicHypothesisRow = Pick<HypothesisRecord, "id" | "title" | "status" | "created_at" | "updated_at">;
 const HYPOTHESIS_SELECT =
-  `SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at FROM hypotheses`;
+  `SELECT id, title, status, created_at, updated_at FROM hypotheses`;
 
-function selectHypothesisById(env: Env, id: string): Promise<HypothesisRecord | null> {
+function selectHypothesisById(env: Env, id: string): Promise<PublicHypothesisRow | null> {
   return env.LEDGER.prepare(`${HYPOTHESIS_SELECT} WHERE id = ?1`)
     .bind(id)
-    .first<HypothesisRecord>();
+    .first<PublicHypothesisRow>();
 }
 
 function jsonError(message: string, status: number): Response {
@@ -708,10 +709,10 @@ const baseHandler = {
           }
           if (!kind || kind === "hypothesis") {
             const r = await env.LEDGER.prepare(
-              `SELECT id, title, status, NULL AS confidence, agent_id, updated_at
+              `SELECT id, title, status, updated_at
                FROM hypotheses
                ORDER BY updated_at DESC LIMIT ?`,
-            ).bind(limit).all<Pick<HypothesisRecord, "id" | "title" | "status" | "confidence" | "agent_id" | "updated_at">>();
+            ).bind(limit).all<Omit<PublicHypothesisRow, "created_at">>();
             out.hypotheses = (r.results ?? []).map(publicHypothesis);
           }
           return Response.json(
@@ -724,7 +725,7 @@ const baseHandler = {
           const msg = e instanceof Error ? e.message : String(e);
           const fresh = /no such table/i.test(msg);
           return Response.json(
-            { error: fresh ? "coordination_traces table not created yet (no coordination calls have run)" : msg,
+            { error: fresh ? "coordination_traces table not created yet (no coordination calls have run)" : "Recent evidence unavailable",
               fresh_ledger: fresh },
             { status: fresh ? 404 : 500, headers: JSON_CORS_HEADERS },
           );
@@ -1386,7 +1387,7 @@ ${narrative}
         if (url.pathname === "/hypotheses" && request.method === "GET") {
           const rows = await env.LEDGER.prepare(
             `${HYPOTHESIS_SELECT} ORDER BY created_at`
-          ).all<HypothesisRecord>();
+          ).all<PublicHypothesisRow>();
           return Response.json((rows.results ?? []).map(publicHypothesis), { headers: JSON_CORS_HEADERS });
         }
 
@@ -1428,7 +1429,7 @@ ${narrative}
             const msg = String(e);
             const isConflict = msg.includes("UNIQUE") || msg.includes("PRIMARY KEY");
             return jsonError(
-              isConflict ? `Hypothesis with id '${id}' already exists` : msg,
+              isConflict ? "Hypothesis already exists" : "Hypothesis could not be saved",
               isConflict ? 409 : 500
             );
           }
@@ -3020,6 +3021,13 @@ ${narrative}
 
       return new Response("Not found", { status: 404 });
     } catch (e) {
+      // Do not reflect malformed request bodies or storage errors on these public routes.
+      const path = new URL(request.url).pathname;
+      if (path === "/hypotheses" || path.startsWith("/hypotheses/") || path === "/feed/hypotheses") {
+        if (e instanceof SyntaxError && (request.method === "POST" || request.method === "PATCH"))
+          return jsonError("Invalid hypothesis input", 400);
+        return jsonError("Hypothesis request failed", 500);
+      }
       console.error("Worker error:", e);
       return new Response(JSON.stringify({ error: String(e) }), {
         status: 500,

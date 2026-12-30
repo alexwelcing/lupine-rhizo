@@ -99,9 +99,6 @@ interface SourceHypothesisRow {
   id: string;
   title: string;
   status: string | null;
-  confidence: number | null;
-  evidence_ids: string | null;
-  agent_id: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -366,31 +363,23 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   const inputs: KnowledgeConceptInput[] = [];
 
   const hypotheses = await env.LEDGER.prepare(`
-    SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at
+    SELECT id, title, status, created_at, updated_at
     FROM hypotheses
     ORDER BY COALESCE(updated_at, created_at) DESC
     LIMIT ?1
   `).bind(capped).all<SourceHypothesisRow>().catch(() => ({ results: [] as SourceHypothesisRow[] }));
   for (const row of hypotheses.results ?? []) {
-    const evidence = parseEvidenceIds(row.evidence_ids);
     inputs.push({
       concept_id: `hypotheses/${row.id}`,
       type: "Research Hypothesis",
       title: row.title,
       description: `Status ${row.status ?? "unknown"}.`,
       resource: `/hypotheses/${encodeURIComponent(row.id)}`,
-      tags: ["hypothesis", row.status ?? "unknown", ...(row.agent_id ? [`agent:${row.agent_id}`] : [])],
+      tags: ["hypothesis", row.status ?? "unknown"],
       timestamp: row.updated_at ?? row.created_at,
       source_kind: "hypothesis",
       source_id: row.id,
-      body_md: [
-        `# ${row.title}`,
-        "",
-        `- Status: ${row.status ?? "unknown"}`,
-        `- Named test: ${hypothesisTest(row)?.name ?? "unregistered"}`,
-        ...(row.agent_id ? [`- Agent: ${row.agent_id}`] : []),
-        ...(evidence.length ? ["", "# Evidence", ...evidence.map((id) => `- [${id}](/claims/${encodeURIComponent(id)}.md)`)] : []),
-      ].join("\n"),
+      body_md: hypothesisMarkdown(row.id, row.title, row.status ?? "unknown"),
     });
   }
 
@@ -569,6 +558,27 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   return { ok: true, upserted: concepts.length, by_type: counts, generated_at: generatedAt };
 }
 
+// Old syncs copied free-form hypothesis metadata into tags, Markdown and
+// outgoing links. Project before filtering or limiting so searches cannot
+// reveal those fields. Keep the underlying documents and ledger untouched.
+const isHypothesisSql = `(COALESCE(source_kind, '') = 'hypothesis'
+  OR concept_id LIKE 'hypotheses/%' OR type = 'Research Hypothesis')`;
+const publicTagsSql = `CASE WHEN ${isHypothesisSql} THEN json_array('hypothesis',
+  CASE WHEN description IN ('Status proposed.', 'Status testing.', 'Status confirmed.', 'Status refuted.')
+    THEN substr(description, 8, length(description) - 8) ELSE 'unknown' END)
+  ELSE tags_json END`;
+const publicDocumentsSql = `(SELECT concept_id, type, title, description, resource,
+  ${publicTagsSql} AS tags_json, timestamp,
+  CASE WHEN ${isHypothesisSql} THEN '' ELSE body_md END AS body_md,
+  source_kind, source_id, okf_version, created_at, updated_at,
+  ${isHypothesisSql} AS hypothesis_summary
+  FROM knowledge_documents)`;
+
+function hypothesisMarkdown(id: string, title: string, status: string) {
+  const test = hypothesisTest({ id, title });
+  return `# ${title}\n\n- Status: ${status}\n- Named test: ${test?.name ?? "unregistered"}`;
+}
+
 export async function listKnowledgeConcepts(env: Env, url: URL): Promise<{
   concepts: KnowledgeConcept[];
   count: number;
@@ -602,7 +612,7 @@ export async function listKnowledgeConcepts(env: Env, url: URL): Promise<{
   binds.push(limit);
   const rows = await env.LEDGER.prepare(`
     SELECT *
-    FROM knowledge_documents
+    FROM ${publicDocumentsSql}
     ${whereSql}
     ORDER BY ${sortSql(sort)} ${order}, concept_id ASC
     LIMIT ?${binds.length}
@@ -623,10 +633,12 @@ export async function buildKnowledgeGraph(env: Env, limit = 250): Promise<{
 }> {
   await ensureKnowledgeLibrarySchema(env);
   const capped = Math.min(Math.max(Math.trunc(limit), 1), 500);
-  // Both windows have independent limits. Only the edge filtering needs the node IDs.
+  // Remove historical hypothesis links before the edge cap. Even a link
+  // to a missing node could otherwise displace a public citation.
   const [rows, edgesRows] = await env.LEDGER.batch([
     env.LEDGER.prepare(`
-      SELECT concept_id, type, title, timestamp, tags_json, source_kind
+      SELECT concept_id, type, title, timestamp, source_kind,
+             CASE WHEN ${isHypothesisSql} THEN '["hypothesis"]' ELSE tags_json END AS tags_json
       FROM knowledge_documents
       ORDER BY COALESCE(timestamp, updated_at, created_at) DESC, concept_id ASC
       LIMIT ?1
@@ -634,7 +646,11 @@ export async function buildKnowledgeGraph(env: Env, limit = 250): Promise<{
     env.LEDGER.prepare(`
       SELECT from_concept_id, to_concept_id, edge_kind, label
       FROM knowledge_edges
-      ORDER BY created_at DESC
+      WHERE NOT EXISTS (
+        SELECT 1 FROM knowledge_documents
+        WHERE concept_id = knowledge_edges.from_concept_id AND ${isHypothesisSql}
+      )
+      ORDER BY created_at DESC, from_concept_id, to_concept_id, edge_kind
       LIMIT ?1
     `).bind(capped * 4),
   ]) as [D1Result<GraphConceptRow>, D1Result<KnowledgeEdgeRow>];
@@ -730,7 +746,10 @@ export async function handleKnowledgeLibraryRoute(
     }
     if (url.pathname === "/knowledge/library/okf/concept" && method === "GET") {
       const conceptId = normalizeConceptId(url.searchParams.get("concept_id") ?? "");
-      const row = conceptId ? await getKnowledgeConceptRow(env, conceptId) : null;
+      await ensureKnowledgeLibrarySchema(env);
+      const row = conceptId ? await env.LEDGER.prepare(
+        `SELECT * FROM ${publicDocumentsSql} WHERE concept_id = ?1`,
+      ).bind(conceptId).first<KnowledgeConceptRow>() : null;
       if (!row) return Response.json({ error: `Knowledge concept not found: ${conceptId}` }, { status: 404, headers: CORS_HEADERS });
       return new Response(conceptToOkfMarkdown(rowToConcept(row)), {
         headers: { ...CORS_HEADERS, "Content-Type": "text/markdown; charset=utf-8" },
@@ -752,8 +771,8 @@ export async function handleKnowledgeLibraryRoute(
       });
     }
     return Response.json({ error: "Not found" }, { status: 404, headers: CORS_HEADERS });
-  } catch (e) {
-    return Response.json({ error: String(e) }, { status: 500, headers: CORS_HEADERS });
+  } catch {
+    return Response.json({ error: "Knowledge request failed" }, { status: 500, headers: CORS_HEADERS });
   }
 }
 
@@ -768,16 +787,19 @@ async function getKnowledgeConceptRow(
   ).bind(conceptId).first<KnowledgeConceptRow>();
 }
 
-function rowToConcept(row: KnowledgeConceptRow): KnowledgeConcept {
+function rowToConcept(row: KnowledgeConceptRow & { hypothesis_summary?: number }): KnowledgeConcept {
+  const tags = parseJsonArray(row.tags_json);
   return {
     concept_id: row.concept_id,
     type: row.type,
     title: row.title || titleFromConceptId(row.concept_id),
     description: row.description,
     resource: row.resource,
-    tags: parseJsonArray(row.tags_json),
+    tags,
     timestamp: row.timestamp,
-    body_md: row.body_md ?? "",
+    body_md: row.hypothesis_summary
+      ? hypothesisMarkdown(row.source_id ?? row.concept_id.slice("hypotheses/".length), row.title ?? "", tags[1] ?? "unknown")
+      : row.body_md ?? "",
     source_kind: row.source_kind,
     source_id: row.source_id,
     okf_version: row.okf_version || OKF_VERSION,

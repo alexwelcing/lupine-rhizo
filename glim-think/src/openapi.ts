@@ -296,11 +296,11 @@ export const openApiSpec = {
       },
     },
     "/hypotheses": {
-      get: { tags: ["hypotheses"], summary: "List hypotheses", description: "test_name identifies the registered screen or is null. Uncalibrated confidence is hidden.", responses: { "200": { description: "Hypotheses" } } },
+      get: { tags: ["hypotheses"], summary: "List hypotheses", description: "test_name identifies the registered screen or is null. Confidence is null. Raw hypothesis agent_id and evidence_ids are omitted.", responses: { "200": { description: "Hypotheses" } } },
       post: { tags: ["hypotheses"], summary: "Create a hypothesis", responses: { "201": { description: "Created" }, "409": { description: "ID already exists" } } },
     },
     "/hypotheses/{id}": {
-      get: { tags: ["hypotheses"], summary: "Single hypothesis", description: "latest_test contains descriptive measurements, a reason for abstention, or null if unavailable.", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Hypothesis" }, "404": { description: "Not found" } } },
+      get: { tags: ["hypotheses"], summary: "Single hypothesis", description: "latest_test contains descriptive measurements, a reason for abstention, or null if unavailable. Raw hypothesis agent_id and evidence_ids are omitted.", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Hypothesis" }, "404": { description: "Not found" } } },
       patch: { tags: ["hypotheses"], summary: "Update status/confidence/evidence_ids", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "Updated" }, "404": { description: "Not found" } } },
     },
     "/critiques": {
