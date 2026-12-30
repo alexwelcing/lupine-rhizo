@@ -786,7 +786,7 @@ pub fn evaluate_builtin_certified_fp64(
     pcell: &PeriodicCell,
     atomic_numbers: &[u8],
     positions_a_f64: &[[f64; 3]],
-    positions_a_f32: &[[f32; 3]],
+    _positions_a_f32: &[[f32; 3]],
     min_distance_a: f64,
 ) -> PotentialEvalOutput {
     let n = positions_a_f64.len();
@@ -794,13 +794,10 @@ pub fn evaluate_builtin_certified_fp64(
     let mut forces = vec![[0.0_f64; 3]; n];
     let mut virial = [0.0_f64; 9];
 
-    pcell.for_each_pair_within_cutoff(
-        positions_a_f32,
+    pcell.for_each_pair_within_cutoff_f64(
+        positions_a_f64,
         BUILTIN_POTENTIAL_RCUT_A,
-        |i, j, _dist_f32, _mic_f32, _crossed| {
-            let dr = pcell.mic_delta_f64(positions_a_f64[i], positions_a_f64[j]);
-            let r2 = dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2];
-            let r = r2.sqrt();
+        |i, j, r, dr, _crossed| {
             if r <= 1e-9 || r >= BUILTIN_POTENTIAL_RCUT_A {
                 return;
             }
@@ -861,7 +858,7 @@ pub fn evaluate_builtin_fast_tf32(
     pcell: &PeriodicCell,
     atomic_numbers: &[u8],
     positions_a_f64: &[[f64; 3]],
-    positions_a_f32: &[[f32; 3]],
+    _positions_a_f32: &[[f32; 3]],
 ) -> PotentialEvalOutput {
     let n = positions_a_f64.len();
     let base_offset_f32 = (-3.50 * (n as f64)) as f32;
@@ -869,12 +866,10 @@ pub fn evaluate_builtin_fast_tf32(
     let mut forces = vec![[0.0_f64; 3]; n];
     let mut virial = [0.0_f64; 9];
 
-    pcell.for_each_pair_within_cutoff(
-        positions_a_f32,
+    pcell.for_each_pair_within_cutoff_f64(
+        positions_a_f64,
         BUILTIN_POTENTIAL_RCUT_A,
-        |i, j, _dist_f32, _mic_f32, _crossed| {
-            let dr = pcell.mic_delta_f64(positions_a_f64[i], positions_a_f64[j]);
-            let r = (dr[0] * dr[0] + dr[1] * dr[1] + dr[2] * dr[2]).sqrt();
+        |i, j, r, dr, _crossed| {
             if r <= 1e-9 || r >= BUILTIN_POTENTIAL_RCUT_A {
                 return;
             }
@@ -2250,7 +2245,7 @@ impl LiveIpiComparisonAccumulator {
             .unwrap_or_else(|| match &cfg.fast_endpoint {
                 Some(ep) => format!("Fast i-PI engine ({})", ep.display_label()),
                 None => format!(
-                    "{} (fast TF32/FP32 arm)",
+                    "{} (FP64 active, TF32/FP32 comparison)",
                     cfg.builtin_potential.model_label()
                 ),
             });
@@ -2492,12 +2487,6 @@ impl LiveIpiComparisonAccumulator {
             virial_stress_margin_gpa: virial_margin,
         });
 
-        let active_reported_ood = match routed_backend {
-            IpiRoutedBackend::Fast => calm_max_gamma,
-            IpiRoutedBackend::CertifiedFp64 | IpiRoutedBackend::ZblShield => {
-                calm_max_gamma.min(tau_refuse * 0.85)
-            }
-        };
         self.active_frames.push(SimulatorFrame {
             step: step_idx as usize,
             sim_time_fs: round6(sim_time_fs),
@@ -2511,7 +2500,7 @@ impl LiveIpiComparisonAccumulator {
             symplectic_drift_mev_per_atom: round6(a_drift),
             r_min_a: round6(r_min_a),
             born_min_eigen_gpa: 0.0,
-            ood_score: round6(active_reported_ood),
+            ood_score: round6(calm_max_gamma),
             structure_commitment_sha256: commit_sha.clone(),
             flags: a_flags,
             action: act_action,
@@ -2686,7 +2675,7 @@ impl LiveIpiComparisonAccumulator {
             schema: SIMULATOR_COMPARISON_SCHEMA.to_string(),
             comparison_id: self.comparison_id.clone(),
             simulator: self.simulator_label.clone(),
-            simulator_version: "Zero-Python Rust i-PI Pre-Commit Socket Guard (v1.0.0)".to_string(),
+            simulator_version: "Zero-Python Rust i-PI Pre-Commit Socket Guard (v1.1.0)".to_string(),
             problem_profile: prof_slug.to_string(),
             problem_title: format!(
                 "In-Flight i-PI Pre-Commit Split Router ({})",
@@ -3057,7 +3046,7 @@ where
     let mut latest_init_pkt: Option<IpiInitPacket> = None;
     let mut init_species_z: Option<Vec<u8>> = None;
     let mut pending_force_ready: Option<IpiForceReady> = None;
-    let mut prev_pos_f32_for_proxy: Vec<[f32; 3]> = Vec::new();
+    let mut prev_pos_for_proxy: Vec<[f64; 3]> = Vec::new();
     let mut accum = LiveIpiComparisonAccumulator::new(cfg, calm_sidecar.is_some());
 
     loop {
@@ -3153,20 +3142,32 @@ where
                 let (cell_a_f64, pos_a_f64) = pos_data.to_row_major_angstrom();
                 let (mut cell_a_f32, pos_a_f32) = pos_data.to_row_major_angstrom_f32();
                 let cand_cell = PeriodicCell::from_row_major_f64(&cell_a_f64, 0b111);
-                let pcell = if cand_cell.volume_a3 > 1e-9 {
-                    cand_cell
-                } else {
+                if !cell_a_f32
+                    .iter()
+                    .chain(pos_a_f32.iter().flatten())
+                    .all(|x| x.is_finite())
+                {
+                    bail!("i-PI geometry exceeds the trajectory representation");
+                }
+                let pcell = if cell_a_f64.iter().all(|&x| x == 0.0) {
                     let open = PeriodicCell::inferred_open_bounding_box(&pos_a_f32, 4.0);
                     cell_a_f32 = open.to_row_major_f32();
                     open
+                } else {
+                    cand_cell
                 };
 
-                // O(N) PeriodicCell triclinic MIC r_min & Cordero ratios BEFORE FORCEREADY
-                let nb = pcell.analyze_neighbors_and_bonds(&atomic_numbers, &pos_a_f32, 5.0);
+                // Decide on the original wire coordinates. Never let the display
+                // or trajectory quantization remove candidates from the guard.
+                let nb = pcell
+                    .analyze_neighbors_and_bonds_f64(&atomic_numbers, &pos_a_f64, 5.0)
+                    .map_err(|e| anyhow!("i-PI geometry: {e}"))?;
                 let r_min_a = nb
                     .closest_pair
-                    .map_or_else(|| pcell.shortest_lattice_translation_a(), |(_, _, d, _)| d)
-                    .max(1e-6);
+                    .map_or_else(|| pcell.shortest_lattice_translation_a(), |(_, _, d, _)| d);
+                if !r_min_a.is_finite() || r_min_a <= 1e-9 {
+                    bail!("Non-finite distance or coincident atoms, refusing undefined force");
+                }
 
                 // O(N) FP64 Cholesky `.calm.json` Mahalanobis gamma (or Cordero/ZBL proxy) BEFORE FORCEREADY
                 let (calm_gamma_f32, calm_max_gamma) = if let Some(ref model) = calm_sidecar {
@@ -3174,22 +3175,21 @@ where
                     let mut peak = 0.0_f64;
                     let mut out = Vec::with_capacity(natoms);
                     for g in gammas {
-                        let clean = if g.is_finite() {
-                            g.clamp(0.0, 25.0)
-                        } else {
-                            0.0
-                        };
+                        if !g.is_finite() {
+                            bail!("Non-finite CALM score, refusing an unqualified frame");
+                        }
+                        let clean = g.clamp(0.0, 25.0);
                         peak = peak.max(clean);
                         out.push(clean as f32);
                     }
                     (out, peak)
                 } else {
-                    let disps: Vec<f64> = if prev_pos_f32_for_proxy.len() == natoms {
-                        prev_pos_f32_for_proxy
+                    let disps: Vec<f64> = if prev_pos_for_proxy.len() == natoms {
+                        prev_pos_for_proxy
                             .iter()
-                            .zip(pos_a_f32.iter())
+                            .zip(pos_a_f64.iter())
                             .map(|(&p0, &p1)| {
-                                let d = pcell.mic_delta(p0, p1);
+                                let d = pcell.mic_delta_f64(p0, p1);
                                 (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
                             })
                             .collect()
@@ -3205,7 +3205,7 @@ where
                     }
                     (out, peak)
                 };
-                prev_pos_f32_for_proxy.clone_from(&pos_a_f32);
+                prev_pos_for_proxy.clone_from(&pos_a_f64);
 
                 // Pre-Commit Split Routing Decision
                 let routed_backend = if r_min_a < cfg.min_distance_a {
@@ -3226,91 +3226,66 @@ where
                     pcell.pbc_mask,
                 );
 
-                // Evaluate active & passive outputs according to pre-commit route
-                let (active_eval, passive_eval, mut force_ready) = match routed_backend {
-                    IpiRoutedBackend::Fast => {
-                        if let Some(ref mut eng) = fast_engine {
-                            eng.ensure_connected(
-                                engine_accept_timeout,
-                                &mut supervised_child,
-                                scratch_log_dir.as_deref(),
-                                &cfg.spawn_command,
-                            )?;
-                            let fr = eng.evaluate_posdata(&pos_data, latest_init_pkt.as_ref())?;
-                            let (e_ev, f_ev, w_ev) = fr.to_ev_and_angstrom();
-                            let act = PotentialEvalOutput {
-                                energy_ev: e_ev,
-                                forces_ev_per_a: f_ev,
-                                virial_ev: w_ev,
-                            };
-                            let pas = act.clone();
-                            (act, pas, fr)
-                        } else {
-                            let fast_out = evaluate_builtin_fast_tf32(
-                                cfg.builtin_potential,
-                                &pcell,
-                                &atomic_numbers,
-                                &pos_a_f64,
-                                &pos_a_f32,
-                            );
-                            let fr = IpiForceReady::from_ev_and_angstrom(
-                                fast_out.energy_ev,
-                                &fast_out.forces_ev_per_a,
-                                &fast_out.virial_ev,
-                                None,
-                            )
-                            .map_err(|e| anyhow!("{e}"))?;
-                            (fast_out.clone(), fast_out, fr)
-                        }
-                    }
-                    IpiRoutedBackend::CertifiedFp64 | IpiRoutedBackend::ZblShield => {
-                        // Pre-commit: the fast engine never sees an OOD / core-overlap frame.
-                        let (act_out, fr) = if let Some(ref mut eng) = cert_engine {
-                            eng.ensure_connected(
-                                engine_accept_timeout,
-                                &mut supervised_child,
-                                scratch_log_dir.as_deref(),
-                                &cfg.spawn_command,
-                            )?;
-                            let fr = eng.evaluate_posdata(&pos_data, latest_init_pkt.as_ref())?;
-                            let (e_ev, f_ev, w_ev) = fr.to_ev_and_angstrom();
-                            (
-                                PotentialEvalOutput {
-                                    energy_ev: e_ev,
-                                    forces_ev_per_a: f_ev,
-                                    virial_ev: w_ev,
-                                },
-                                fr,
-                            )
-                        } else {
-                            let cert_out = evaluate_builtin_certified_fp64(
-                                cfg.builtin_potential,
-                                &pcell,
-                                &atomic_numbers,
-                                &pos_a_f64,
-                                &pos_a_f32,
-                                cfg.min_distance_a,
-                            );
-                            let fr = IpiForceReady::from_ev_and_angstrom(
-                                cert_out.energy_ev,
-                                &cert_out.forces_ev_per_a,
-                                &cert_out.virial_ev,
-                                None,
-                            )
-                            .map_err(|e| anyhow!("{e}"))?;
-                            (cert_out, fr)
-                        };
-                        // Reference unshielded fast baseline, computed locally in pure Rust so the
-                        // `--fast-*` engine is never sent an OOD / core-overlap geometry.
-                        let pas_out = evaluate_builtin_fast_tf32(
-                            cfg.builtin_potential,
-                            &pcell,
-                            &atomic_numbers,
-                            &pos_a_f64,
-                            &pos_a_f32,
-                        );
-                        (act_out, pas_out, fr)
-                    }
+                // Choose external engines exactly as requested. In built-in mode
+                // the active trajectory always follows one switched FP64 potential.
+                // The deliberately softened TF32 model is a passive comparison only.
+                let is_fast = routed_backend == IpiRoutedBackend::Fast;
+                let engine = if is_fast {
+                    fast_engine.as_mut()
+                } else {
+                    cert_engine.as_mut()
+                };
+                let evaluator = match (engine.is_some(), is_fast) {
+                    (false, _) => "builtin_fp64",
+                    (true, true) => "external_fast",
+                    (true, false) => "external_certified",
+                };
+                let (active_eval, mut force_ready) = if let Some(eng) = engine {
+                    eng.ensure_connected(
+                        engine_accept_timeout,
+                        &mut supervised_child,
+                        scratch_log_dir.as_deref(),
+                        &cfg.spawn_command,
+                    )?;
+                    let fr = eng.evaluate_posdata(&pos_data, latest_init_pkt.as_ref())?;
+                    let (energy_ev, forces_ev_per_a, virial_ev) = fr.to_ev_and_angstrom();
+                    (
+                        PotentialEvalOutput {
+                            energy_ev,
+                            forces_ev_per_a,
+                            virial_ev,
+                        },
+                        fr,
+                    )
+                } else {
+                    let out = evaluate_builtin_certified_fp64(
+                        cfg.builtin_potential,
+                        &pcell,
+                        &atomic_numbers,
+                        &pos_a_f64,
+                        &pos_a_f32,
+                        cfg.min_distance_a,
+                    );
+                    let fr = IpiForceReady::from_ev_and_angstrom(
+                        out.energy_ev,
+                        &out.forces_ev_per_a,
+                        &out.virial_ev,
+                        None,
+                    )
+                    .map_err(|e| anyhow!("{e}"))?;
+                    (out, fr)
+                };
+                // Never send a rejected geometry to an external fast engine.
+                let passive_eval = if is_fast && fast_engine.is_some() {
+                    active_eval.clone()
+                } else {
+                    evaluate_builtin_fast_tf32(
+                        cfg.builtin_potential,
+                        &pcell,
+                        &atomic_numbers,
+                        &pos_a_f64,
+                        &pos_a_f32,
+                    )
                 };
 
                 // Auto-write 0600 `.extxyz` DFT relabel snapshot on pre-commit escalation
@@ -3345,7 +3320,11 @@ where
                     "routed_backend": routed_backend,
                     "calm_max_gamma": round6(calm_max_gamma),
                     "tau_refuse": round6(tau_refuse),
-                    "r_min_a": round6(r_min_a),
+                    "r_min_a": r_min_a,
+                    "min_distance_a": cfg.min_distance_a,
+                    "distance_margin_a": r_min_a - cfg.min_distance_a,
+                    "distance_precision": "fp64",
+                    "evaluator": evaluator,
                     "relabel_snapshot_saved": saved_this_step,
                     "relabel_snapshots_saved": relabel_snapshots_saved,
                     "structure_commitment_sha256": commit_sha,

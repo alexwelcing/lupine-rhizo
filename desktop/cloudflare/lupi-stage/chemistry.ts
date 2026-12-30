@@ -1,6 +1,6 @@
 /**
  * Chemistry, Crystallographic MIC, Topological Defect, & Metrology Kernels for Lupi Stage:
- * - Exact 27-image triclinic Bravais minimum-image convention (MIC) & reciprocal [hkl] plane normals
+ * - Triclinic Bravais minimum-image convention (MIC) & reciprocal [hkl] plane normals
  * - Periodic supercell expansion ('1x1x1', 'ghost_shell' within 3.2 Å, '2x2x2')
  * - Molecular & periodic distance bond perception + coordination counts
  * - 8-nearest-neighbor Quilez analytic contact occlusion bake (periodic MIC aware)
@@ -101,7 +101,7 @@ function metalRadius(z: number): number {
   return HIGH_SPIN_RADII[z] ?? covalentRadius(z);
 }
 
-// ─── Exact 27-Image Triclinic Bravais Cell & Minimum-Image Convention ────
+// ─── Triclinic Bravais Cell & Minimum-Image Convention ────
 
 export interface TriclinicCell {
   h: Float64Array;          // 9 floats row-major [ax,ay,az, bx,by,bz, cx,cy,cz]
@@ -111,7 +111,59 @@ export interface TriclinicCell {
   isOrthorhombic: boolean;
   volume: number;
   perpWidths: [number, number, number];
-  searchRadius: number;
+  layers: BoxLayers | null;
+}
+
+// Match lupine-atomistic's restricted triclinic box. Periodic rows come
+// first. The original row numbers are kept for returning the image shift.
+interface BoxLayers {
+  axes: number[];
+  normal: Float64Array;
+  height: Float64Array;
+  radius: number;
+}
+
+function boxLayers(h: Float64Array, pbc: boolean[]): BoxLayers {
+  const axes = [0, 1, 2].filter(i => pbc[i]);
+  const normal = new Float64Array(9);
+  const height = new Float64Array(3);
+  for (let i = 0; i < axes.length; i++) {
+    const row = 3 * axes[i];
+    let x = h[row], y = h[row + 1], z = h[row + 2];
+    for (let j = 0; j < 3 * i; j += 3) {
+      const proj = x * normal[j] + y * normal[j + 1] + z * normal[j + 2];
+      x -= proj * normal[j]; y -= proj * normal[j + 1]; z -= proj * normal[j + 2];
+    }
+    const d = Math.sqrt(x * x + y * y + z * z);
+    if (!(d > 1e-12) || !Number.isFinite(d)) throw new RangeError('Degenerate periodic box height');
+    height[i] = d;
+    normal[3 * i] = x / d;
+    normal[3 * i + 1] = y / d;
+    normal[3 * i + 2] = z / d;
+  }
+  const radius = 0.5 * Math.sqrt(height[0] ** 2 + height[1] ** 2 + height[2] ** 2);
+  const maxRadius = Math.max(radius, height[0]);
+  let work = 1;
+  for (let i = 1; i < axes.length; i++) work *= Math.ceil(2 * maxRadius / height[i]) + 3;
+  if (!Number.isFinite(work) || work > 65536) throw new RangeError('Excessive periodic layers');
+  return { axes, normal, height, radius };
+}
+
+// Rust f64::round breaks half-period ties away from zero.
+function roundedShift(value: number): number {
+  return Math.sign(value) * Math.round(Math.abs(value)) || 0;
+}
+
+function layerCenter(layers: BoxLayers, i: number, x: number, y: number, z: number): number {
+  if (i >= layers.axes.length) return 0;
+  const n = layers.normal;
+  const j = 3 * i;
+  const center = -(x * n[j] + y * n[j + 1] + z * n[j + 2]) / layers.height[i];
+  // Incrementing an index outside JS's safe integer range can fail to progress.
+  if (!(Math.abs(center) <= Number.MAX_SAFE_INTEGER - 65536)) {
+    throw new RangeError('Unrepresentable periodic image shift');
+  }
+  return center;
 }
 
 export function pbcBitsToMask(pbcBits: number): [boolean, boolean, boolean] {
@@ -156,7 +208,7 @@ export function parseTriclinicCell(
       isOrthorhombic: false,
       volume: 0,
       perpWidths: [0, 0, 0],
-      searchRadius: 0,
+      layers: null,
     };
   }
 
@@ -181,27 +233,9 @@ export function parseTriclinicCell(
     : [true, true, true];
   const hasPbc = pbc[0] || pbc[1] || pbc[2];
   const offDiag = Math.abs(a1) + Math.abs(a2) + Math.abs(b0) + Math.abs(b2) + Math.abs(c0) + Math.abs(c1);
-  const isOrthorhombic = a0 > 1e-6 && b1 > 1e-6 && c2 > 1e-6 && offDiag <= 1e-9;
-
-  const vecs = [[a0, a1, a2], [b0, b1, b2], [c0, c1, c2]];
-  const lens2 = [
-    a0 * a0 + a1 * a1 + a2 * a2,
-    b0 * b0 + b1 * b1 + b2 * b2,
-    c0 * c0 + c1 * c1 + c2 * c2,
-  ];
-  let maxProj = 0;
-  for (let p = 0; p < 3; p++) {
-    for (let q = 0; q < 3; q++) {
-      if (p !== q && lens2[q] > 1e-12) {
-        const dot = vecs[p][0] * vecs[q][0] + vecs[p][1] * vecs[q][1] + vecs[p][2] * vecs[q][2];
-        const ratio = Math.abs(dot) / lens2[q];
-        if (ratio > maxProj) maxProj = ratio;
-      }
-    }
-  }
-  const searchRadius = isOrthorhombic ? 0 : (maxProj > 1.02 ? Math.min(3, Math.max(2, Math.ceil(maxProj))) : 1);
-
-  return { h, inv, pbc, hasPbc, isOrthorhombic, volume, perpWidths, searchRadius };
+  const isOrthorhombic = a0 > 1e-6 && b1 > 1e-6 && c2 > 1e-6 && offDiag === 0;
+  const layers = hasPbc && !isOrthorhombic ? boxLayers(h, pbc) : null;
+  return { h, inv, pbc, hasPbc, isOrthorhombic, volume, perpWidths, layers };
 }
 
 /** Infer whether cell coordinates start at [0,0,0] or are centered around [0,0,0] (origin = -0.5*(a+b+c)). */
@@ -230,7 +264,7 @@ export function inferCellOrigin(
 }
 
 /**
- * Zero-allocation exact 27-image triclinic MIC displacement `b - a`.
+ * Zero-allocation triclinic MIC displacement `b - a`.
  * Writes `[dx, dy, dz, d2, shiftA, shiftB, shiftC]` into `out` and returns `d2`.
  */
 export function micDeltaInto(
@@ -254,64 +288,49 @@ export function micDeltaInto(
   if (tc.isOrthorhombic) {
     let dx = rx, dy = ry, dz = rz;
     let s0 = 0, s1 = 0, s2 = 0;
-    if (pbc[0]) { s0 = -Math.round(dx / h[0]) || 0; dx += s0 * h[0]; }
-    if (pbc[1]) { s1 = -Math.round(dy / h[4]) || 0; dy += s1 * h[4]; }
-    if (pbc[2]) { s2 = -Math.round(dz / h[8]) || 0; dz += s2 * h[8]; }
+    if (pbc[0]) { s0 = roundedShift(-dx / h[0]); dx += s0 * h[0]; }
+    if (pbc[1]) { s1 = roundedShift(-dy / h[4]); dy += s1 * h[4]; }
+    if (pbc[2]) { s2 = roundedShift(-dz / h[8]); dz += s2 * h[8]; }
     const d2 = dx * dx + dy * dy + dz * dz;
     out[0] = dx; out[1] = dy; out[2] = dz; out[3] = d2;
     out[4] = s0; out[5] = s1; out[6] = s2;
     return d2;
   }
 
-  const inv = tc.inv;
-  const f0 = rx * inv[0] + ry * inv[3] + rz * inv[6];
-  const f1 = rx * inv[1] + ry * inv[4] + rz * inv[7];
-  const f2 = rx * inv[2] + ry * inv[5] + rz * inv[8];
-
-  const m0 = pbc[0] ? (-Math.round(f0) || 0) : 0;
-  const m1 = pbc[1] ? (-Math.round(f1) || 0) : 0;
-  const m2 = pbc[2] ? (-Math.round(f2) || 0) : 0;
-
-  const bx0 = rx + m0 * h[0] + m1 * h[3] + m2 * h[6];
-  const by0 = ry + m0 * h[1] + m1 * h[4] + m2 * h[7];
-  const bz0 = rz + m0 * h[2] + m1 * h[5] + m2 * h[8];
-
-  let bestX = bx0, bestY = by0, bestZ = bz0;
-  let bestD2 = bx0 * bx0 + by0 * by0 + bz0 * bz0;
-  let bd0 = 0, bd1 = 0, bd2 = 0;
-
-  const rad = tc.searchRadius;
-  const r0 = pbc[0] ? rad : 0;
-  const r1 = pbc[1] ? rad : 0;
-  const r2 = pbc[2] ? rad : 0;
-
-  for (let d0 = -r0; d0 <= r0; d0++) {
-    const x0 = bx0 + d0 * h[0];
-    const y0 = by0 + d0 * h[1];
-    const z0 = bz0 + d0 * h[2];
-    for (let d1 = -r1; d1 <= r1; d1++) {
-      const x1 = x0 + d1 * h[3];
-      const y1 = y0 + d1 * h[4];
-      const z1 = z0 + d1 * h[5];
-      for (let d2 = -r2; d2 <= r2; d2++) {
-        if (d0 === 0 && d1 === 0 && d2 === 0) continue;
-        const cx = x1 + d2 * h[6];
-        const cy = y1 + d2 * h[7];
-        const cz = z1 + d2 * h[8];
-        const cd2 = cx * cx + cy * cy + cz * cz;
-        if (cd2 + 1e-13 < bestD2) {
-          bestD2 = cd2;
-          bestX = cx; bestY = cy; bestZ = cz;
-          bd0 = d0; bd1 = d1; bd2 = d2;
-        }
+  const layers = tc.layers!;
+  const { axes, radius, height } = layers;
+  const a = 3 * axes[0], b = 3 * (axes[1] ?? 0), c = 3 * (axes[2] ?? 0);
+  // A z,y,x wrap places the periodic projection inside a rectangular
+  // half-diagonal. No closer image can lie beyond its z or y layer bounds.
+  let bestX = rx, bestY = ry, bestZ = rz;
+  out[4] = 0; out[5] = 0; out[6] = 0;
+  for (let i = axes.length - 1; i >= 0; i--) {
+    const m = roundedShift(layerCenter(layers, i, bestX, bestY, bestZ));
+    const row = 3 * axes[i];
+    bestX += m * h[row]; bestY += m * h[row + 1]; bestZ += m * h[row + 2];
+    out[4 + axes[i]] = m;
+  }
+  let bestD2 = bestX * bestX + bestY * bestY + bestZ * bestZ;
+  const k0 = layerCenter(layers, 2, rx, ry, rz);
+  const halfK = axes.length > 2 ? radius / height[2] : 0;
+  const halfJ = axes.length > 1 ? radius / height[1] : 0;
+  for (let k = Math.floor(k0 - halfK); k <= Math.ceil(k0 + halfK); k++) {
+    const cx = rx + k * h[c], cy = ry + k * h[c + 1], cz = rz + k * h[c + 2];
+    const j0 = layerCenter(layers, 1, cx, cy, cz);
+    for (let j = Math.floor(j0 - halfJ); j <= Math.ceil(j0 + halfJ); j++) {
+      const x = cx + j * h[b], y = cy + j * h[b + 1], z = cz + j * h[b + 2];
+      const i = roundedShift(layerCenter(layers, 0, x, y, z));
+      const dx = x + i * h[a], dy = y + i * h[a + 1], dz = z + i * h[a + 2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestD2) {
+        bestX = dx; bestY = dy; bestZ = dz; bestD2 = d2;
+        out[4 + axes[0]] = i;
+        if (axes.length > 1) out[4 + axes[1]] = j || 0;
+        if (axes.length > 2) out[4 + axes[2]] = k || 0;
       }
     }
   }
-
   out[0] = bestX; out[1] = bestY; out[2] = bestZ; out[3] = bestD2;
-  out[4] = (m0 + bd0) || 0;
-  out[5] = (m1 + bd1) || 0;
-  out[6] = (m2 + bd2) || 0;
   return bestD2;
 }
 
@@ -1377,7 +1396,9 @@ export function findMinPairDistance(
   let bestD2 = Infinity;
   let bestK = -1;
   for (let k = 0; k < near.count; k++) {
-    if (near.d2[k] > 1e-10 && near.d2[k] < bestD2) {
+    // Distinct atom indices can occupy the very same periodic position.
+    if (near.d2[k] < bestD2 || (near.d2[k] === bestD2 && bestK >= 0 &&
+        (near.i[k] < near.i[bestK] || (near.i[k] === near.i[bestK] && near.j[k] < near.j[bestK])))) {
       bestD2 = near.d2[k];
       bestK = k;
     }
@@ -1403,7 +1424,7 @@ export function findMinPairDistance(
           positions[3 * b], positions[3 * b + 1], positions[3 * b + 2],
           buf,
         );
-        if (d2 > 1e-10 && d2 < bestD2) {
+        if (d2 < bestD2) {
           bestD2 = d2;
           bi = a; bj = b;
           bx = buf[0]; by = buf[1]; bz = buf[2];
