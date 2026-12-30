@@ -53,14 +53,16 @@ pub enum SpatialLens {
     ElasticMatrix,
     PrecisionPtx,
     LedgerProofs,
+    Periodic,
 }
 
 impl SpatialLens {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Observatory,
         Self::ElasticMatrix,
         Self::PrecisionPtx,
         Self::LedgerProofs,
+        Self::Periodic,
     ];
 
     pub fn roman(self) -> &'static str {
@@ -69,6 +71,7 @@ impl SpatialLens {
             Self::ElasticMatrix => "II",
             Self::PrecisionPtx => "III",
             Self::LedgerProofs => "IV",
+            Self::Periodic => "V",
         }
     }
 
@@ -78,6 +81,7 @@ impl SpatialLens {
             Self::ElasticMatrix => "ELASTIC MATRIX",
             Self::PrecisionPtx => "PRECISION & PTX",
             Self::LedgerProofs => "LEDGER & PROOFS",
+            Self::Periodic => "PERIODIC MODES",
         }
     }
 
@@ -87,6 +91,7 @@ impl SpatialLens {
             Self::ElasticMatrix => "C_ij · 10¹–10² GPa",
             Self::PrecisionPtx => "10⁻⁷–10² meV",
             Self::LedgerProofs => "SHA-256 · LEAN 4",
+            Self::Periodic => "2³–8³ · THz",
         }
     }
 
@@ -96,6 +101,7 @@ impl SpatialLens {
             Self::ElasticMatrix => "C_ij",
             Self::PrecisionPtx => "FP64",
             Self::LedgerProofs => "LEAN",
+            Self::Periodic => "THz",
         }
     }
 
@@ -105,6 +111,7 @@ impl SpatialLens {
             Self::ElasticMatrix => Page::Geometry,
             Self::PrecisionPtx => Page::Study,
             Self::LedgerProofs => Page::Ambiguity,
+            Self::Periodic => Page::Periodic,
         }
     }
 }
@@ -118,6 +125,7 @@ pub enum Page {
     Recovery,
     Lab,
     Methods,
+    Periodic,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -150,7 +158,7 @@ fn blocking<T, F: FnOnce() -> T>(f: F) -> WasmBlocking<T> {
 }
 
 impl Page {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Simulator,
         Self::Study,
         Self::Geometry,
@@ -158,6 +166,7 @@ impl Page {
         Self::Recovery,
         Self::Lab,
         Self::Methods,
+        Self::Periodic,
     ];
     #[allow(dead_code)]
     pub fn name(self) -> &'static str {
@@ -169,6 +178,7 @@ impl Page {
             Self::Recovery => "Run recovery",
             Self::Lab => "Dynamics lab",
             Self::Methods => "Methods",
+            Self::Periodic => "Periodic Modes",
         }
     }
 
@@ -176,6 +186,7 @@ impl Page {
         match self {
             Self::Simulator | Self::Lab => SpatialLens::Observatory,
             Self::Geometry => SpatialLens::ElasticMatrix,
+            Self::Periodic => SpatialLens::Periodic,
             Self::Study => SpatialLens::PrecisionPtx,
             Self::Ambiguity | Self::Recovery | Self::Methods => SpatialLens::LedgerProofs,
         }
@@ -480,6 +491,8 @@ pub fn build_byo_lupinectl_command(mode: ByoCliMode, traj_path: &str, sim_cmd: &
 pub struct Desk {
     owner: Owner,
     pub page: Signal<Page>,
+    pub periodic: &'static crate::periodic::Panel,
+    pub mode: Signal<crate::periodic::Selection>,
     pub simulator_comparison: Signal<Arc<SimulatorComparison>>,
     pub simulator_metric: Signal<SimulatorTraceMetric>,
     pub selected_sim_step: Signal<usize>,
@@ -506,6 +519,8 @@ pub struct Desk {
     pub ipi_client_kind: Signal<IpiClientKind>,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     download_nonce: Signal<u64>,
+    #[cfg(target_arch = "wasm32")]
+    pub download_request: Signal<serde_json::Value>,
     pub analysis: Signal<Arc<Analysis>>,
     pub geometry_study: Signal<Arc<GeometryStudy>>,
     pub selected_element: Signal<usize>,
@@ -555,9 +570,12 @@ impl Desk {
         let token = cancel.clone();
         cleanup(move || token.store(true, Ordering::SeqCst));
         let baseline = validation::reference();
+        let periodic = crate::periodic::panel()?;
         let desk = Self {
             owner: Owner::current(),
             page: signal(Page::Simulator),
+            periodic,
+            mode: signal(periodic.initial()),
             simulator_comparison: signal(Arc::new(simulator_comparison)),
             simulator_metric: signal(SimulatorTraceMetric::Primary),
             selected_sim_step: signal(initial_sim_step),
@@ -583,6 +601,8 @@ impl Desk {
             byo_ws_input: signal(String::new()),
             ipi_client_kind: signal(IpiClientKind::LammpsFixIpi),
             download_nonce: signal(0),
+            #[cfg(target_arch = "wasm32")]
+            download_request: signal(serde_json::Value::Null),
             analysis: signal(Arc::new(study)),
             geometry_study: signal(Arc::new(geometry_study)),
             selected_element: signal(selected_element),
@@ -663,7 +683,7 @@ impl Desk {
 
     fn bind_shortcuts(self) {
         for (key, page) in [
-            "mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7",
+            "mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8",
         ]
         .into_iter()
         .zip(Page::ALL)
@@ -694,9 +714,15 @@ impl Desk {
                 Page::Geometry => self.step_element(shift),
                 Page::Ambiguity => self.step_ambiguity_domain(shift),
                 Page::Lab => self.move_sample(shift),
+                Page::Periodic => self.step_mode(shift),
                 Page::Recovery | Page::Methods => {}
             });
         }
+    }
+
+    pub fn step_mode(self, shift: isize) {
+        self.mode
+            .set(self.periodic.step(self.mode.get_untracked(), shift));
     }
 
     pub fn go(self, page: Page) {
@@ -1142,12 +1168,9 @@ impl Desk {
             let len = bytes.len();
             self.download_nonce.update(|n| *n = n.wrapping_add(1));
             let nonce = self.download_nonce.get_untracked();
-            self.molecule_ui.download_request.set(Some((
-                nonce,
-                default_name.clone(),
-                mime.to_owned(),
-                b64,
-            )));
+            self.download_request.set(serde_json::json!({
+                "nonce": nonce, "filename": default_name, "mime": mime, "b64": b64,
+            }));
             if let Ok(utf8) = std::str::from_utf8(&bytes) {
                 let clip = set_clipboard_text(utf8.to_owned());
                 self.owner_task(async move {
@@ -2350,6 +2373,18 @@ impl Desk {
             }
         }
 
+        if crate::periodic::recognizes(&data) {
+            match crate::periodic::replay(&data) {
+                Ok(selection) => {
+                    self.mode.set(selection);
+                    self.go(Page::Periodic);
+                    self.info("Verified the mode study against the bundled frequencies.");
+                }
+                Err(err) => self.error(err),
+            }
+            return;
+        }
+
         enum OpenedDocument {
             Byo(Box<QualifiedByoExperiment>),
             Simulator(Arc<SimulatorComparison>),
@@ -2547,6 +2582,9 @@ impl Desk {
             return;
         }
         let current_page = self.page.get_untracked();
+        #[cfg(not(target_arch = "wasm32"))]
+        let panel = self.periodic;
+        let mode = (current_page == Page::Periodic).then(|| self.mode.get_untracked());
         let is_sim = current_page == Page::Simulator;
         let is_amb = current_page == Page::Ambiguity;
         let lab = current_page == Page::Lab;
@@ -2575,7 +2613,9 @@ impl Desk {
         });
         let study = self.analysis.get_untracked();
         let frame = study.rows[self.selected.get_untracked()].pair.frame_id;
-        let name: String = if is_sim {
+        let name: String = if mode.is_some() {
+            "periodic-modes.lupine.json".to_owned()
+        } else if is_sim {
             self.active_byo_summary
                 .with_untracked(|s| {
                     s.as_ref()
@@ -2602,7 +2642,9 @@ impl Desk {
         };
         #[cfg(target_arch = "wasm32")]
         {
-            let built: Result<Vec<u8>, String> = if lab {
+            let built: Result<Vec<u8>, String> = if let Some(selection) = mode {
+                crate::periodic::document(self.periodic, selection)
+            } else if lab {
                 match run {
                     Some(valid) => {
                         let mut receipt = valid.receipt.clone();
@@ -2639,12 +2681,9 @@ impl Desk {
                     let b64 = crate::molecule::encode_base64(&bytes);
                     self.download_nonce.update(|n| *n = n.wrapping_add(1));
                     let nonce = self.download_nonce.get_untracked();
-                    self.molecule_ui.download_request.set(Some((
-                        nonce,
-                        name.clone(),
-                        "application/json".to_owned(),
-                        b64,
-                    )));
+                    self.download_request.set(serde_json::json!({
+                        "nonce": nonce, "filename": name, "mime": "application/json", "b64": b64,
+                    }));
                     let text = String::from_utf8_lossy(&bytes).into_owned();
                     self.file_busy.set(true);
                     let clip = set_clipboard_text(text);
@@ -2677,7 +2716,9 @@ impl Desk {
                     let result: Result<_, String> = async {
                         let Some(path) = chosen.await? else { return Ok(None) };
                         let hash = blocking(move || {
-                            let bytes = if lab {
+                            let bytes = if let Some(selection) = mode {
+                                crate::periodic::document(panel, selection)?
+                            } else if lab {
                                 let valid = run.ok_or("Missing run.")?;
                                 // Environment evidence stays in the receipt. Omit the machine's path.
                                 let mut receipt = valid.receipt.clone();
@@ -2716,7 +2757,9 @@ impl Desk {
                     match result {
                         Ok(Some(hash)) => self.info(format!(
                             "Saved {}. File SHA-256 {}…",
-                            if is_sim {
+                            if mode.is_some() {
+                                "periodic study"
+                            } else if is_sim {
                                 "simulator comparison"
                             } else if is_amb {
                                 "ambiguity receipt"

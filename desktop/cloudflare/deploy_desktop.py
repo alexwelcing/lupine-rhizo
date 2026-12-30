@@ -14,9 +14,16 @@ import deploy_playback as cf
 import stage_playback_release as pins
 
 VERSION = json.loads((cf.ROOT.parent / "nsh.json").read_text())["version"]
-STAGE_SHA = "3041f845d6a583e454359210684635d9d0006a83fb25d45057bc1f59ed6dd047"
-SOURCE_SHA = "42d8ee19b84367fb5ab0c2c07957eb76bc0fb9e5e61e46150de5b5d7c867dd58"
-BASELINE = {**pins.BASELINE, pins.STAGE: pins.STAGE_SHA}
+STAGE_SHA = "a64bb8c18cdc59ff9eaabf7a64897fa899fdbc55b4f83b2633367015402602d0"
+SOURCE_SHA = "bbef104e48aeb5beec35725074c6d5948f7a9c78fd95f441f04326bc19ecad30"
+# The verified desktop-v1.1.0 deployment. All other bytes match the earlier asset set.
+BASELINE_VERSION = "1.1.0"
+BASELINE = {
+    **pins.BASELINE,
+    "index.html": "c52abb112f6864cc538c5b5896af0b1a308d37cbbc0fe58964085966d6623689",
+    pins.STAGE: "3041f845d6a583e454359210684635d9d0006a83fb25d45057bc1f59ed6dd047",
+    "lupine.wasm": "4a855307a34cb394673f1ab6419a58392fc5788c71b5ccb43998ccb723ba0384",
+}
 ASSETS = sorted(BASELINE)
 
 
@@ -109,7 +116,7 @@ def run(archive, digest, publish):
             origin = f"https://{cf.WORKER}.{cf.api('subdomain')['subdomain']}.workers.dev"
             pins.checked("desktop origin", origin.encode(), pins.ORIGIN_SHA)
             original = cf.health(origin)
-            if original.get("version") != "1.0.0":
+            if original.get("version") != BASELINE_VERSION:
                 raise ValueError("Unexpected baseline version")
             prior = cf.active()
             cf.bindings(prior)

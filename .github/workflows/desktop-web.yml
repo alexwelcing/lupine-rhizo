@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   chromium:
-    name: WebGL2 stage, controls and seven pages
+    name: WebGL2 stage, controls and eight pages
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

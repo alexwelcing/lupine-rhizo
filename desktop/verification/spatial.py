@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the built desktop's seven pages in headless Chromium at three sizes.
+"""Check eight desktop pages in headless Chromium and replay the AgCu example.
 
 Run after desktop/cloudflare/build_web.py. Requires Python Playwright and
 Chromium (system install or python -m playwright install chromium).
@@ -12,6 +12,7 @@ The test never contacts the live service or starts a cloud workload.
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import threading
@@ -33,6 +34,7 @@ PAGES = [
     (5, "durable", "Verify offline replay"),
     (6, "dimer", "REDUCED-UNIT SYMPLECTIC OBSERVABLES"),
     (7, "colophon", "Methods and sources"),
+    (8, "periodic", "+1.318 THz"),
     (1, "observatory", "With Lupine"),
 ]
 
@@ -132,6 +134,82 @@ def settle(page):
     }""")
 
 
+def check_mode_file(page, report):
+    """Save without a mounted WebGL stage. Verify again after switching structures."""
+    def choose(label):
+        page.get_by_role("button", name=label, exact=True).first.click()
+
+    def open_study(content):
+        with page.expect_file_chooser() as dialog:
+            choose("Open study")
+        dialog.value.set_files({"name": "test.lupine.json", "mimeType": "application/json", "buffer": content})
+
+    choose("4³")
+    page.get_by_text("−0.316 THz", exact=True).first.wait_for(state="visible")
+    with page.expect_download() as download:
+        choose("Save mode study")
+    document = download.value.path().read_bytes()
+    data = json.loads(document)
+    if (data["case"] != "first-B1-AgCu-mode" or data["grid"] != 4
+            or data["scan"]["decision"] != "negative" or data["minimum_repeat_images"] != 4):
+        report["errors"].append("Saved mode study has the wrong selection or result")
+    choose("Later AgCu")
+    open_study(document)
+    page.get_by_text("Verified the mode study", exact=False).first.wait_for(state="visible")
+    page.get_by_text("−0.316 THz", exact=True).first.wait_for(state="visible")
+    choose("Reset example")
+    open_study(document.replace(b'"negative"', b'"positive"'))
+    page.get_by_text("Periodic study changed", exact=False).first.wait_for(state="visible")
+    page.get_by_text("+1.318 THz", exact=True).first.wait_for(state="visible")
+    page.keyboard.press("Escape")
+    report["mode_file"] = "Replayed saved 4³ result and rejected an edited decision"
+
+
+def check_periodic(page, report, screenshots):
+    """Exercise the navigation control and the grid-dependent evidence after Ctrl+8."""
+    size = f"{page.viewport_size['width']}x{page.viewport_size['height']}"
+    errors = report["errors"]
+    steps = report.setdefault("periodic", {})[size] = []
+
+    def grid(name):
+        return page.get_by_role("button", name=name, exact=True).or_(
+            page.get_by_role("tab", name=name, exact=True)
+        )
+
+    if page.viewport_size["width"] < 900:
+        lens = page.get_by_role("button", name="PERIODIC MODES", exact=True)
+    else:
+        # The compact rail adds the physical scale to the tab's accessible name.
+        lens = page.get_by_role("tab", name=re.compile(r"^V · PERIODIC MODES(?: \(.+\))?$"))
+    if not lens.evaluate(CONTROL)["passed"]:
+        errors.append(f"{size} periodic modes control is clipped")
+    lens.click()
+    for name, selected, expected in (
+        ("initial", "2³", "+1.318 THz"),
+        ("4³", "4³", "−0.316 THz"),
+        ("8³", "8³", "−0.316 THz"),
+        ("Later AgCu", "8³", "+0.157 THz"),
+        ("Reset example", "2³", "+1.318 THz"),
+    ):
+        if name == selected:
+            grid(name).click()
+        elif name != "initial":
+            page.get_by_role("button", name=name, exact=True).click()
+        page.get_by_text(expected, exact=True).first.wait_for(state="visible")
+        settle(page)
+        # The two finer grids have the same minimum. A stale 4³ view must fail.
+        active = [g for g in ("2³", "4³", "8³") if grid(g).get_attribute("aria-selected") == "true"]
+        if active != [selected]:
+            errors.append(f"{size} after {name} expected grid {selected}, found {active}")
+        result = page.evaluate(MEASURE)
+        steps.append({"step": name, "active": active, "minimum": expected, **result})
+        if not result["boxes"] or not result["texts"] or result["overflows"]:
+            errors.append(f"{size} periodic layout failed after {name}")
+        if screenshots and name in ("8³", "Later AgCu"):
+            suffix = "later" if name == "Later AgCu" else "refined"
+            page.screenshot(path=screenshots / f"{size}-periodic-{suffix}.png")
+
+
 def check_size(browser, url, width, height, screenshots):
     size = f"{width}x{height}"
     report = {"size": size, "pages": [], "errors": [], "passed": False}
@@ -188,6 +266,17 @@ def check_size(browser, url, width, height, screenshots):
                 errors.append(f"Ctrl+{key} ({name}) failed layout checks")
             if screenshots:
                 page.screenshot(path=screenshots / f"{size}-{key}-{name}.png")
+        check_periodic(page, report, screenshots)
+        if width == max(w for w, _ in VIEWPORTS):
+            check_mode_file(page, report)
+        if width == min(w for w, _ in VIEWPORTS):
+            # Also exercise the wrapped navigation under 900 px. The desktop
+            # stage's above-the-fold requirement does not apply at this width.
+            page.keyboard.press("Control+1")
+            page.locator('[data-lupi-stage="webgl2"]').first.wait_for(state="visible")
+            page.set_viewport_size({"width": 490, "height": 720})
+            settle(page)
+            check_periodic(page, report, screenshots)
         errors.extend(page.evaluate("window.__lupineErrors || []"))
         report["passed"] = not errors
     except Error as exc:

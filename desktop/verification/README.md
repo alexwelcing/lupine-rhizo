@@ -16,7 +16,7 @@ Download the HTML file, open it locally with JavaScript enabled and select **Sub
 
 Open **Precision & PTX** to see frame 1402. Choose **Inspect 1 erased gap** to reach frame 24. The browser opens directly there. Its seven limits change only the classification. Selecting a named example restores the 1.5 meV limit and round-first view. The screen recording uses two Linux sessions with the packaged app. The dimer sequence switches from an archived trace to separately checked local installations. The PyTorch run also repeats the default halide calculation and checks stored TensorLean file hashes.
 
-## Check the four views and seven shortcuts
+## Check the five views and eight shortcuts
 
 From the repository root, build the web app, then run the layout check with Python Playwright and Chromium installed. Supply `--chromium PATH` for a custom browser or `--dist PATH` for the extracted release directory containing `index.html`.
 
@@ -25,7 +25,7 @@ python3 desktop/cloudflare/build_web.py
 python3 desktop/verification/spatial.py
 ```
 
-The check serves the files on loopback. It verifies WebGL2, the visible area on startup, navigation with Ctrl+1 through Ctrl+7 and horizontal layout at three window sizes. Use `--screenshots DIRECTORY` for visual review.
+The check serves the files on loopback. It verifies WebGL2, the visible area on startup, navigation with Ctrl+1 through Ctrl+8 and horizontal layout at three window sizes. It also checks the AgCu replay down to 490 px, including the selected grid when the minimum stays the same. Use `--screenshots DIRECTORY` for visual review.
 
 ## Check a download without running the desktop
 

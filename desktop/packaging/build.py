@@ -216,7 +216,9 @@ def offline_test(binary, version):
 def docs(directory, target):
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "GUIDE.txt", directory / "GUIDE.txt")
-    shutil.copyfile(ROOT / "research/README.md", directory / "RESEARCH.md")
+    studies = [ROOT / "research/README.md", ROOT / "research/periodic/README.md"]
+    write(directory / "RESEARCH.md", "\n\n".join(
+        path.read_text(encoding="utf-8").rstrip() for path in studies) + "\n")
     shutil.copyfile(ROOT / "research/halides.csv", directory / "halides.csv")
     parts = [ROOT / "engines/README.md", ROOT / "engines/data/LICENSE-TensorLean",
              HERE / "THIRD-PARTY.txt"]

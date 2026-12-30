@@ -2,9 +2,22 @@
 
 **Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens on the Observatory. Select **Precision & PTX** for the 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
 
-**[Download 1.1.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
+**[Download the latest release](https://github.com/alexwelcing/lupine-rhizo/releases/latest)** · [Try the offline precision demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
 
-Use **Elastic Matrix** to compare model residuals against the selected reference. **Ledger & Proofs** collects the falsification study, durable runs and sources. The [release notes](packaging/RELEASE.md) cover changes to the i-PI driver.
+Use **Elastic Matrix** to compare model residuals against the selected reference. **Ledger & Proofs** collects the falsification study, durable runs and sources. The [1.2.0 release notes](packaging/RELEASE.md) walk through the AgCu example in **Periodic Modes**.
+
+## Inspect a hidden periodic instability
+
+Select **Periodic Modes** or use Ctrl+8 (Command+8 on macOS). Increase the grid from **2³** to **4³** to expose the negative AgCu mode, then select **8³**. Each map point shows the lowest signed frequency along the third reciprocal axis. Choose a point or use the column buttons to inspect its wavevector, phase and smallest compatible repeat. **Weakest wave** returns to the minimum. The left and right arrow keys change structures. Choose the numbered counter to browse all 102 examples.
+
+**Save mode study** records the structure, grid, selected point, evidence fingerprints and calculated results. **Open study** checks the document by replaying the selections against the bundled frequencies. The same offline check works from the command line.
+
+```sh
+lupine --save-modes agcu.lupine.json
+lupine --verify agcu.lupine.json
+```
+
+The [study notes](research/periodic/README.md) describe the inputs and numerical thresholds. These controls replay a finite sample. A negative mode is a reason to investigate a structure on this model. The sign alone cannot predict a real material's phase.
 
 ## Find the gap the tolerance missed
 
@@ -48,14 +61,14 @@ The [independent replay](verification/README.md) generates a Lean check of both 
 
 ## Install
 
-Download the [1.1.0 release](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0) and compare the file against [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/SHA256SUMS). Studies saved in 0.1.x, 0.2.x, 0.3.x, 0.8.x, 0.9.x and 1.0.x remain readable.
+Download a package and its [SHA256SUMS](https://github.com/alexwelcing/lupine-rhizo/releases/latest/download/SHA256SUMS) from the [latest release](https://github.com/alexwelcing/lupine-rhizo/releases/latest). Check that both files are from the same version. Studies saved in 0.1.x, 0.2.x, 0.3.x, 0.8.x, 0.9.x, 1.0.x and 1.1.x remain readable.
 
 | Platform | Local & cloud packages and requirements |
 | --- | --- |
 | Cloudflare WebAssembly | Build with `python3 cloudflare/build_web.py`. For the production update use the [published archive workflow](../.github/workflows/deploy-desktop.yml) with the archive SHA-256 from the release. |
-| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz`. |
+| Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-1.2.0-durable-tools-linux-x86_64-musl.tar.gz`. |
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
-| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-1.1.0-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
+| macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-1.2.0-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |
 
 The [published packages and both live CPU engines](verification/README.md#platform-status-for-020) passed on Ubuntu x64, Windows Server x64, Apple silicon and Intel Mac. Windows is unsigned. The experimental universal Mac ZIP is ad hoc signed and lacks notarization. Keep system protections enabled. See the [packaging guide](packaging/README.md) for checksums, platform tools, installation, updates and removal.
 

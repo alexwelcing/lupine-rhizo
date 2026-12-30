@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Lupine Desktop 1.1.0 for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2 + LPT2 BYOE)."""
+"""Build Lupine Desktop for Cloudflare Workers Static Assets (nsh-platform-web WASM + lupi-stage WebGL2 + LPT2 BYOE)."""
 from __future__ import annotations
 
 import argparse
@@ -15,13 +15,14 @@ import sys
 HERE = Path(__file__).resolve().parent
 DESKTOP_ROOT = HERE.parent
 DEFAULT_OUT = HERE / "dist"
+VERSION = json.loads((DESKTOP_ROOT / "nsh.json").read_text(encoding="utf-8"))["version"]
 
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Lupine Desktop 1.1.0 · Spatial Atomistic Observatory, 4-Tier Paired-DFT &amp; PTX Proof Loop</title>
+<title>Lupine Desktop %%VERSION%% · Periodic Modes and the Atomistic Observatory</title>
 <link rel="icon" type="image/svg+xml" href="./lupine.svg">
 <style>
   html, body {
@@ -52,7 +53,7 @@ INDEX_HTML = """<!doctype html>
 <body>
 <div id="app"></div>
 <div id="boot-banner">
-  <strong>Lupine Desktop 1.1.0</strong>
+  <strong>Lupine Desktop %%VERSION%%</strong>
   <span id="boot-detail">Initializing Native Shell WebAssembly &amp; Lupi 3D Impostor engine…</span>
 </div>
 <script type="module">
@@ -96,7 +97,7 @@ INDEX_HTML = """<!doctype html>
 </script>
 </body>
 </html>
-"""
+""".replace("%%VERSION%%", VERSION)
 
 
 def sha256(path: Path) -> str:
