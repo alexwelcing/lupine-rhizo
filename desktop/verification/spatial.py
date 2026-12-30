@@ -91,6 +91,19 @@ STAGE = """() => {
             passed: webgl && r.height >= 460 && r.width > 0 && r.top >= 0 && r.bottom <= innerHeight};
 }"""
 
+# A clipped control can have a full bounding box inside the viewport. Measure
+# intersection through all clipping ancestors before any click or scroll.
+CONTROL = """button => new Promise(resolve => {
+    const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        const {height, width} = entry.boundingClientRect;
+        const ratio = entry.intersectionRatio;
+        resolve({height, visible_height: entry.intersectionRect.height, ratio,
+                 passed: height > 0 && width > 0 && ratio === 1});
+    });
+    observer.observe(button);
+})"""
+
 
 class StaticFiles(SimpleHTTPRequestHandler):
     def log_message(self, _format, *_args):
@@ -147,6 +160,16 @@ def check_size(browser, url, width, height, screenshots):
         report["boot"] = page.evaluate(STAGE)
         if not report["boot"]["passed"]:
             errors.append("Boot stage failed WebGL2 or viewport requirements")
+        controls = report["boot"]["controls"] = {}
+        for label in ("Ghost Diff", "Camera view FIT", "Optics & Slice ▾"):
+            button = page.get_by_role("button", name=label, exact=True)
+            if button.count() != 1:
+                controls[label] = {"passed": False, "reason": "missing or duplicate button"}
+            else:
+                controls[label] = button.evaluate(CONTROL)
+            if not controls[label]["passed"]:
+                errors.append(f"Boot control missing or clipped: {label}")
+                report["boot"]["passed"] = False
         if screenshots:
             page.screenshot(path=screenshots / f"{size}-boot.png")
         for key, name, label in PAGES:

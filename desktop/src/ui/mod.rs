@@ -988,6 +988,17 @@ fn title(name: impl IntoReactive<SharedString>, note: impl IntoReactive<SharedSt
 
 pub fn root(desk: Desk) -> View {
     let viewport_locked = computed(|| window().width.0 >= 900.0 && window().height.0 >= 620.0);
+    // A narrow stage wraps the camera and comparison tools onto separate
+    // lines. Let the whole column scroll if the fixed stage and tools no
+    // longer fit. Drawers must also stay reachable at every window height.
+    let scroll_stage = computed(move || {
+        window().height.0 < 880.0
+            || window().width.0 < 1024.0
+            || desk.optics_drawer_open.get()
+            || desk.simulator_presets_open.get()
+            || desk.byo_drawer_open.get()
+            || desk.notice.get().is_some()
+    });
     let compact_rail = computed(|| window().width.0 < 1150.0);
     let show_ws_stamp = computed(|| window().width.0 >= 1120.0);
     let right_col_wide = computed(|| window().width.0 >= 1260.0);
@@ -1090,7 +1101,16 @@ pub fn root(desk: Desk) -> View {
 
             let workspace = match page {
                 Page::Simulator | Page::Lab => {
-                    let center = if page == Page::Simulator {
+                    let center = if page == Page::Simulator && scroll_stage.get() {
+                        view().flex_1().w_full().min_h(px(0.0)).child(
+                            scroll()
+                                .key("stage-tools")
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .w_full()
+                                .child(simulator::atrium_center_bay(desk, false)),
+                        )
+                    } else if page == Page::Simulator {
                         simulator::atrium_center_bay(desk, true)
                     } else {
                         lab::atrium_center_bay(desk, true)

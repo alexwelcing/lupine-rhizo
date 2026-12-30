@@ -4699,13 +4699,14 @@ fn sub_lens_pill(
 /// Full-viewport Atrium **Zone 3** 4D Atomistic Observatory Stage (`Lupine v1.1.0`):
 /// expands `<lupi-stage>` via `.flex_1().min_h(px(460.0))` so the 3D crystal is 100%
 /// visible above the fold immediately on boot.
-pub fn observatory_atrium_stage(desk: Desk, mol: MoleculeUiState) -> View {
+pub fn observatory_atrium_stage(desk: Desk, mol: MoleculeUiState, viewport_locked: bool) -> View {
     view()
-        .flex_1()
-        .min_h(px(0.0))
+        .when(viewport_locked, |v| {
+            v.flex_1().min_h(px(0.0)).overflow_hidden()
+        })
+        .when(!viewport_locked, |v| v.flex_none())
         .w_full()
         .min_w(px(0.0))
-        .overflow_hidden()
         .gap(px(5.0))
         .child(
             row()
@@ -4781,7 +4782,8 @@ pub fn observatory_atrium_stage(desk: Desk, mol: MoleculeUiState) -> View {
         .child(transport_control_bar(desk))
         .child(
             view()
-                .flex_1()
+                .when(viewport_locked, |v| v.flex_1())
+                .when(!viewport_locked, |v| v.flex_none().h(px(468.0)))
                 .min_h(px(468.0))
                 .w_full()
                 .min_w(px(0.0))

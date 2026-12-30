@@ -2571,14 +2571,15 @@ fn atrium_spark_trace(desk: Desk) -> CanvasView {
             p
         })
     })
-    .h(px(104.0))
+    // Keep the wrapped controls clear of the plot on short laptops.
+    .h(move || px((window().height.0 - 748.0).clamp(52.0, 104.0)))
     .w_full()
     .min_w(px(0.0))
     .flex_none()
     .cursor(Cursor::Crosshair)
     .focus_visible(|s| s.outline(px(2.0)).outline_color(LIME))
     .role(AccessibilityRole::Adjustable)
-    .label("Synchronized 104px dual-arm simulation spark-trace")
+    .label("Synchronized dual-arm simulation spark-trace")
     .on_layout(move |b: &Bounds<Points>| size_sig.set((b.size.width.0, b.size.height.0)))
     .on_press_down(move |e: &PressEvent| {
         scrubbing.set(true);
@@ -2600,7 +2601,7 @@ fn atrium_spark_trace(desk: Desk) -> CanvasView {
 }
 
 /// Full-viewport Atrium **Zone 3** Center Hero Specimen Aperture (`I · OBSERVATORY`):
-/// mounts `<lupi-stage>` 100% above the fold on boot with the `115px` spark-trace flush below.
+/// mounts `<lupi-stage>` 100% above the fold on boot with the responsive spark-trace flush below.
 pub fn atrium_center_bay(desk: Desk, viewport_locked: bool) -> View {
     obsidian_surface()
         .w_full()
@@ -2610,7 +2611,11 @@ pub fn atrium_center_bay(desk: Desk, viewport_locked: bool) -> View {
         .when(viewport_locked, |v| {
             v.flex_1().h_full().min_h(px(0.0)).overflow_hidden()
         })
-        .child(molecule::observatory_atrium_stage(desk, desk.molecule_ui))
+        .child(molecule::observatory_atrium_stage(
+            desk,
+            desk.molecule_ui,
+            viewport_locked,
+        ))
         .child(view().h(px(1.0)).bg(NIGHT_MULLION).flex_none())
         .child(
             row()
