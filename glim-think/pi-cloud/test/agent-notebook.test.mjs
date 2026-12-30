@@ -50,11 +50,22 @@ async function bundle(contents) {
 // After both dry runs, NOTEBOOK_BUNDLES=1 also checks the actual named
 // exports, bundled dependencies and compatibility settings on both sides.
 const packaged = process.env.NOTEBOOK_BUNDLES === "1";
+// Optional cross-language acceptance uses Glim's full public GET handler
+// and the named private entrypoint against the same synthetic D1.
+const panelCli = process.env.PANEL_CLI === "1";
+async function publicWorker() {
+  const result = await build({ entryPoints: [join(import.meta.dirname, "../../src/server.ts")],
+    bundle: true, write: false, minify: true, format: "esm", platform: "browser", target: "es2022",
+    alias: { path: "node:path" }, conditions: ["workerd", "worker", "browser"],
+    external: ["node:*", "cloudflare:*", "workerd:*"],
+    banner: { js: 'import {createRequire} from "node:module"; const require=createRequire("/fixture.mjs");' } });
+  return result.outputFiles[0].text;
+}
 const [pi, glim, seeder, client] = await Promise.all([
     packaged ? readFile(join(import.meta.dirname, "../.wrangler/dry/worker.js"), "utf8") :
       bundle('export * from "./worker"; export { default } from "./worker";'),
     packaged ? readFile(join(import.meta.dirname, "../../.wrangler/ci-build/server.js"), "utf8") :
-      bundle('export { AgendaEvidence } from "../../src/workspace/agendaEvidence";'),
+      panelCli ? publicWorker() : bundle('export { AgendaEvidence } from "../../src/workspace/agendaEvidence";'),
     bundle(seed),
     bundle(`import { agentRequest } from "./agentClient";
       import { reviewInbox } from "../tools/reviewInbox";
@@ -73,7 +84,7 @@ const [pi, glim, seeder, client] = await Promise.all([
           } };
           try {
             const { after, notice, trail, method, input } = await request.json();
-            if (["study","scan","mine","follow","compare","assess","resume","submit","affected","acknowledge","task","tasks"].includes(method)) {
+            if (["study","reviewHandoff","scan","mine","follow","compare","assess","resume","submit","affected","acknowledge","task","tasks"].includes(method)) {
               const board = correctionBoard(binding, env.GRANT);
               const reply = await board[method](input, after);
               return Response.json({ ...reply, calls }, { headers });
@@ -125,7 +136,7 @@ const interrupt = `
   };
 `;
 
-async function boot(t, liveScenario = false, omitSelector = false) {
+async function boot(t, liveScenario = false, omitSelector = false, migrations = []) {
   const resourcePersistencePath = await mkdtemp(join(tmpdir(), "agent-review-"));
   const outbound = [];
   const base = { modules: true, compatibilityDate: "2026-12-01", outboundService(req) {
@@ -149,7 +160,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
     ...base, name: agent, script: client, bindings: { GRANT: capability },
     serviceBindings: { NOTEBOOK: { name: "pilot", entrypoint: "AgentNotebook", props: { team, agent } } },
   });
-  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false, onHead,
+  function start({ elapsed = 0, offline = false, disabled = false, revoke = false, rotate = false, freshPilot = false, onHead, legacy,
       fault = false, duplicate = false, swap = false, scope = "agenda-review-v1", policy = { kind: "indexed" } } = {}) {
     if (swap) [scout, critic] = [critic, scout];
     if (freshPilot) {
@@ -160,7 +171,20 @@ async function boot(t, liveScenario = false, omitSelector = false) {
         pilotWorkers.find(w => w.name === name).bindings.REVIEW_GRANT = agent === "scout" ? scout : critic;
     }
     const script = (elapsed ? "const realNow = Date.now; Date.now = () => realNow() + " + elapsed + ";\n" : "") +
-      pi + (fault ? interrupt : "");
+      pi + (fault ? interrupt : "") + (legacy ? `
+        // Fixture for a stored archive-only review written before the bridge.
+        const perform = PiChat.prototype.agentWork;
+        PiChat.prototype.agentWork = async function (...args) {
+          const row = ${JSON.stringify(legacy)}, db = this.ctx.storage.kv;
+          if (!db.get("review:" + row.work)) {
+            db.put("review:" + row.work, row);
+            db.put("event:" + row.work + ":0000000000000001", {
+              actor: row.proposedBy, action: "propose", version: 1, at: Date.now()
+            });
+          }
+          return perform.apply(this, args);
+        };
+      ` : "");
     const active = rotate ? replacement : scout;
     const agents = [{ agent: "critic", sha256: sha(critic) }];
     if (!liveScenario) agents.push({ agent: "visitor", sha256: sha(visitor) }, { agent: "referee", sha256: sha(referee) });
@@ -187,7 +211,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
         const {kind} = await req.clone().json();
         const result = await env.READ.fetch(req);
         const body = await result.arrayBuffer();
-        if (kind === "head") await env.WAIT.fetch("https://fixture.invalid/");
+        if (kind === "head" || kind === "panel") await env.WAIT.fetch("https://fixture.invalid/");
         return new Response(body, result);
       }}` }] : []),
       { ...base, name: "seeder", script: seeder, d1Databases: { LEDGER: "fixture-ledger" } },
@@ -207,7 +231,7 @@ async function boot(t, liveScenario = false, omitSelector = false) {
   const ledger = await db();
   // Ask SQLite to split the checked-in DDL, including multi-statement triggers.
   const schema = new DatabaseSync(":memory:");
-  for (const file of ["schema.bootstrap.sql", "migrations/0021_public_research_activity.sql"]) {
+  for (const file of ["schema.bootstrap.sql", ...migrations, "migrations/0021_public_research_activity.sql"]) {
     const sql = await readFile(join(import.meta.dirname, "../..", file), "utf8");
     schema.exec(sql);
   }
@@ -261,6 +285,11 @@ async function boot(t, liveScenario = false, omitSelector = false) {
       return chat.agentWork({ team: "fixture", agent: "scout" }, new Request(url, {
         method: "POST", headers: { ...headers, Authorization: "Bearer " + scout }, body: JSON.stringify(command),
       }));
+    },
+    async detail(id) {
+      const r = await (await runtime.getWorker("glim")).fetch("https://fixture.invalid/hypotheses/" + id);
+      assert.equal(r.status, 200);
+      return r.json();
     },
     async seedActivity(activity) {
       const response = await (await runtime.getWorker("seeder")).fetch("https://fixture.invalid/", {
@@ -1853,6 +1882,315 @@ test("a changed source requires rediscovery, concurrent retries commit once, exp
   assert.equal(tail.next, null);
   await post("critic", write("finish", work, 15, { claimId: second.requestId }));
   assert.equal((await post("scout", { action: "read", work })).outcome.withinProposedLimit, true);
+});
+
+// The timestamped reviewed import and the evaluator rows below exist only
+// in this synthetic D1. No public record or research execution is implied.
+async function panelFixture(t, change = {}) {
+  const api = await boot(t, false, false, ["migrations/0001_hypotheses.sql", "migrations/0004_claims.sql"]);
+  let packet = JSON.parse(await readFile(new URL("./fixtures/panel-handoff.json", import.meta.url), "utf8"));
+  const activity = {
+    schema: "lupine.public_research_activity.v1", id: "elastic-cohort-01-v1", activityId: "elastic-cohort-01",
+    evidenceKind: "archived_analysis", state: "completed", verification: "source_checked",
+    title: "Synthetic archive fixture", summary: "Source comparison fixture only.",
+    observedAt: "2026-01-01T00:00:00.000Z", reviewedAt: "2026-01-02T00:00:00.000Z",
+    datasets: [], findings: [], limitations: ["No identity or ledger link established."],
+    nextStep: "Check source compatibility.",
+    sources: [{ label: "Archive", url: packet.proposed_review.archive }, { label: "Replay", url: packet.proposed_review.replay }],
+    hashes: [{ label: "Archive", sha256: "421dc04b089addfae01c1d0a79327b102e2b189b764499bf10199130d8333ac5" },
+      { label: "Replay", sha256: "7f9ddfa6b4a33d90422d1cdfb2d7155a52a2b95da08959fbfd9a595042d6d463" }],
+    repositoryLinks: [], releaseLinks: [], supersedes: null, correctionReason: null, ...change,
+  };
+  const pin = row => ({ id: row.id, sha256: sha(JSON.stringify(row)) });
+  const policy = { kind: "pinned", activityId: activity.activityId, versions: [pin(activity)], panelReview: "ag-c11-v1" };
+  const db = await api.db();
+  const { hypothesis_id: id, test_name: name, claim_id, created_at } = packet;
+  const title = "MACE and CHGNet have orthogonal error directions on Ag/Nb/Pd";
+  const elements = ["Ag", "Nb", "Pd"], models = ["mace-mp-0", "chgnet"], properties = ["C11", "C12", "C44"];
+  await db.prepare("INSERT INTO hypotheses (id,title,status,created_at,updated_at,agent_id) VALUES (?,?,'proposed',?,?,'private-marker')")
+    .bind(id, title, created_at, created_at).run();
+  const inputs = [100, 101].map((n, i) => ["DO-NOT-PROJECT-" + i, "Ag", "chgnet", null, null, "C11", 110, n, "GPa"]);
+  for (const row of inputs) await db.prepare(`INSERT INTO records
+    (record_id,element,potential_id,potential_label,pair_style,property,reference,predicted,unit)
+    VALUES (?,?,?,?,?,?,?,?,?)`).bind(...row).run();
+  const receipt = () => ({ hypothesis_id: id, test_name: name, confidence: null, descriptive_only: true,
+    tested_hypotheses: [], elements, models, properties, n_records: 0, verdict: "insufficient_data",
+    reason: "conflicting measurements: Ag/C11/chgnet",
+    inputs_sha256: sha(JSON.stringify(["elastic-complete-cases-v2", properties, { title, name, elements, models }, inputs])) });
+  const attempt = async key => (await api.db()).prepare(`INSERT INTO claims
+    (claim_id, agent_id, claim_type, claim_data, evidence_ids, created_at, description, status)
+    VALUES (?, 'glim-think:auto-evaluator', 'HypothesisEvaluationAbstention', ?, '[]', ?, 'DO-NOT-PROJECT', 'proposed')`)
+    .bind(key, JSON.stringify(receipt()), created_at).run();
+  await attempt(claim_id);
+  if (panelCli) {
+    const cli = spawnSync("python3", ["-B", "-c", `
+from test_glim_preview import GlimReview, H
+import json, sys
+packet, http = GlimReview().invoke(["hypothesis","review",H], json.load(sys.stdin))
+http.assert_called_once_with("GET", "https://fixture.invalid/hypotheses/" + H)
+print(json.dumps(packet))
+`], { cwd: join(import.meta.dirname, "../../../tools"), encoding: "utf8",
+      env: { PATH: process.env.PATH }, input: JSON.stringify(await api.detail(id)) });
+    assert.equal(cli.status, 0, cli.stderr);
+    const actual = JSON.parse(cli.stdout);
+    assert.deepEqual(actual, packet);
+    packet = actual;
+  }
+  const prepare = (input = packet) => api.boardStep("scout", "reviewHandoff", input);
+  const submit = (actor, command, opts) => api.boardStep(actor, "submit", command, opts);
+  return { ...api, activity, policy, pin, packet, prepare, submit, attempt, receipt, inputs, title };
+}
+
+test("CLI panel handoff fences two agents, recovered commands, private authorship and independent dissent", async t => {
+  const { activity, policy, packet, prepare, submit, post, seedActivity, restart, boardStep: step, receipt, inbox, detail } = await panelFixture(t);
+  const revision = "b043c50b8a2b50a7244752d7b0edcfac9b107aa5";
+  for (const [i, path] of ["docs/science/elastic-cohorts.md", "tools/elastic-cohorts.mjs"].entries()) {
+    const pinned = spawnSync("git", ["--no-lazy-fetch", "cat-file", "blob", revision + ":" + path]);
+    if (pinned.status !== 0)
+      assert.equal(spawnSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).stdout.trim(), "true");
+    const bytes = pinned.status === 0 ? pinned.stdout : await readFile(join(import.meta.dirname, "../../..", path));
+    assert.equal(sha(bytes), activity.hashes[i].sha256);
+    assert.ok(activity.sources[i].url.endsWith(revision + "/" + path));
+  }
+  for (const input of [{ ...packet, actor: "agent:critic" }, { ...packet, state: "descriptive_measurement" },
+    { ...packet, claim_id: "DO-NOT-PROJECT" }, { ...packet, created_at: "2099-01-01T00:00:00.000Z" },
+    { ...packet, first_gap: { ...packet.first_gap, element: "Pd" } },
+    { ...packet, proposed_review: { ...packet.proposed_review, replay: "https://fixture.invalid/" } },
+    { ...packet, proposed_review: { ...packet.proposed_review, status: "completed" } }])
+    assert.deepEqual(await prepare(input), { status: "ineligible", calls: [] });
+  await seedActivity(activity);
+  assert.equal((await prepare()).status, "unavailable"); // indexed alone lacks this scope
+  await restart({ policy: { ...policy, panelReview: undefined } });
+  assert.equal((await prepare()).status, "unavailable"); // existing archive-only pin
+  assert.equal((await post("scout", { action: "discover", query: { kind: "activity", id: activity.id } })).items.length, 1);
+  await restart({ policy });
+  // Same isolate, no restart in between. A public handler must not leave
+  // request-bound storage proxies behind for the private service binding.
+  if (panelCli) assert.equal((await detail(packet.hypothesis_id)).latest_test.claim_id, packet.claim_id);
+  const candidate = await prepare();
+  assert.equal(candidate.status, "candidate");
+  assert.deepEqual(candidate.calls, ["discover"]);
+  const { work, archiveSha256, query } = candidate.proposal;
+  const offer = { ...candidate.proposal, requestId: randomUUID() };
+  assert.doesNotMatch(JSON.stringify(offer), /auto_eval|not_run|created_at/);
+  await post("copy", offer, 403);
+  await post("unknown", offer, 403);
+  await post("visitor", offer, 403);
+  await post("scout", { ...offer, actor: "agent:critic" }, 400);
+  await post("scout", { ...offer, plan: { ...offer.plan, hypothesis: "Choose one." } }, 409);
+  await post("scout", { ...offer, query: { ...query, attemptSha256: "0".repeat(64) } }, 409);
+  const plain = { kind: "activity", id: activity.id };
+  const [ordinary] = (await post("scout", { action: "discover", query: plain })).items;
+  await post("scout", { ...offer, work: ordinary.work, query: plain, archiveSha256: undefined }, 409);
+  assert.equal((await submit("scout", offer, { drop: true })).status, "unconfirmed");
+  await restart({ policy, offline: true });
+  assert.equal((await submit("scout", offer)).duplicate, true);
+  await restart({ policy });
+  assert.equal((await prepare()).status, "existing");
+  await post("critic", offer, 409);
+  await post("scout", write("claim", work, 1), 409);
+  const claim = write("claim", work, 1, { archiveSha256 });
+  assert.equal((await submit("scout", claim)).version, 2);
+  assert.equal((await submit("critic", write("claim", work, 2, { archiveSha256 }))).status, "conflict");
+  const review = { finding: "PRIVATE fixture. Missing checkpoint receipts leave provenance unresolved.", cites: [0, 1] };
+  const finish = (claimId, version) => write("finish", work, version, { claimId, archiveSha256, review });
+  assert.equal((await post("scout", finish(claim.requestId, 2), 409)).error, "independent_review_required");
+  const pass = write("handoff", work, 2, { archiveSha256, claimId: claim.requestId, text: "PRIVATE inspect the units.", cites: [0] });
+  await submit("scout", pass);
+  await restart({ policy, offline: true });
+  const history = await step("critic", "resume", work);
+  assert.equal(history.freshness, "unavailable");
+  assert.equal(history.events[2].text, pass.text);
+  const accept = write("claim", work, 3, { archiveSha256 });
+  assert.equal((await submit("critic", accept)).gate.status, "unknown");
+  await restart({ policy });
+  const [notice] = (await inbox("critic")).notices;
+  assert.equal(notice.reason, "handoff");
+  assert.equal(notice.work, work);
+  assert.equal((await step("critic", "resume", notice.work)).freshness, "current");
+  const pair = await Promise.all([submit("critic", accept), submit("critic", accept)]);
+  assert.deepEqual(pair.map(r => r.duplicate).sort(), [false, true]);
+  await restart({ policy });
+  assert.equal((await step("critic", "mine")).items[0].work, work);
+  assert.equal((await step("critic", "resume", work)).lease.claimId, accept.requestId);
+  assert.equal((await step("scout", "resume", work)).lease, undefined);
+  const raw = await post("scout", { action: "read", work });
+  assert.equal(raw.lease, undefined);
+  assert.ok(!JSON.stringify(raw).includes(accept.requestId));
+  await post("scout", finish(claim.requestId, 4), 409);
+  await post("critic", { ...finish(accept.requestId, 4), review: { ...review, cites: [1] } }, 400);
+  const done = finish(accept.requestId, 4);
+  assert.equal((await submit("critic", done, { drop: true })).status, "unconfirmed");
+  await restart({ policy, offline: true });
+  assert.deepEqual(await submit("critic", done), { calls: ["finish"], status: "saved", work, version: 5, duplicate: true });
+  await restart({ policy, swap: true });
+  const dispute = write("disagree", work, 5, { archiveSha256, finishVersion: 5, cites: [0, 1],
+    finding: "PRIVATE first blocker does not identify the ledger cohort." });
+  await post("scout", dispute, 409); // finisher's capability under a different alias
+  await restart({ policy, swap: true });
+  await post("critic", dispute, 409);
+  assert.equal((await submit("referee", dispute)).version, 6);
+  await restart({ policy, revoke: true });
+  await post("scout", offer, 403);
+  const page = await step("critic", "resume", work);
+  assert.deepEqual(page.events.map(e => e.actor), ["agent:scout","agent:scout","agent:scout","agent:critic","agent:critic","agent:referee"]);
+  assert.deepEqual(page.outcome, { kind: "agent_review", ...review });
+  assert.equal((await step("critic", "assess", work)).reason, "disputed");
+  assert.ok(!JSON.stringify(page).includes(receipt().inputs_sha256));
+  assert.doesNotMatch(JSON.stringify(page), /auto_eval|private-marker/);
+  assert.deepEqual(await post("critic", { action: "brief", work }), { publicActivity: activity });
+  await post("critic", { action: "brief", work, comparison: true }, 400);
+});
+
+test("CLI panel decisions recheck the active attempt, input identity and approved archive across restarts", async t => {
+  const { activity, policy, packet, prepare, submit, post, seedActivity, restart, boardStep: step,
+    receipt, db, inputs, title, attempt, pin, inbox, trail } = await panelFixture(t);
+  await restart({ policy });
+  assert.equal((await prepare()).status, "unavailable"); // no reviewed import
+  await seedActivity(activity);
+  const { proposal } = await prepare();
+  const { work, archiveSha256 } = proposal;
+  const offer = { ...proposal, requestId: randomUUID() };
+  const update = async (sql, ...values) => (await db()).prepare(sql).bind(...values).run();
+  const rewrite = (extra, refs = "[]") => update("UPDATE claims SET claim_data=?, evidence_ids=? WHERE claim_id=?",
+    JSON.stringify({ ...receipt(), ...extra }), refs, packet.claim_id);
+  const status = (state, label = title) => update("UPDATE hypotheses SET status=?, title=? WHERE id=?",
+    state, label, packet.hypothesis_id);
+  await status("refuted");
+  assert.equal((await prepare()).status, "stale_attempt");
+  await post("scout", offer, 409);
+  await status("testing", title + " changed");
+  assert.equal((await prepare()).status, "stale_attempt");
+  await status("testing");
+  assert.equal((await submit("scout", offer)).version, 1);
+  const lease = write("claim", work, 1, { archiveSha256 });
+  await update("UPDATE claims SET agent_id=? WHERE claim_id=?", "DO-NOT-PROJECT", packet.claim_id);
+  assert.equal((await submit("critic", lease)).gate.reason, "stale_attempt");
+  await update("UPDATE claims SET agent_id='glim-think:auto-evaluator' WHERE claim_id=?", packet.claim_id);
+  for (const [fields, refs] of [[{}, '["DO-NOT-PROJECT"]'], [{ n_records: 1 }], [{ metrics: {} }],
+    [{ models: ["chgnet"] }], [{ verdict: "measured" }], [{ reason: "missing: Ag/chgnet/C11" }]]) {
+    await rewrite(fields, refs);
+    assert.equal((await submit("critic", lease)).gate.reason, "stale_attempt");
+  }
+  await rewrite({});
+  await restart({ policy, swap: true }); // same proposer capability under the other alias
+  assert.equal((await submit("critic", lease)).version, 2);
+  const finish = claimId => write("finish", work, 2, { claimId, archiveSha256,
+    review: { finding: "PRIVATE unresolved source identity.", cites: [0, 1] } });
+  assert.equal((await post("critic", finish(lease.requestId), 409)).error, "independent_review_required");
+  await restart({ policy, swap: true });
+  const claim = write("claim", work, 2, { archiveSha256 });
+  assert.equal((await submit("critic", claim)).version, 3);
+  const done = { ...finish(claim.requestId), version: 3 };
+  const { response, calls } = await raceHead(options => restart({ policy, ...options }),
+    () => submit("critic", done), () => update("UPDATE records SET predicted=? WHERE record_id=?", 102, inputs[1][0]));
+  assert.equal(calls, 2);
+  assert.equal(response.gate.reason, "stale_attempt");
+  inputs[1][7] = 102;
+  await rewrite({}); // even a reproduced replacement under the same key cannot revive that work
+  const replacement = await prepare();
+  assert.equal(replacement.status, "candidate");
+  assert.notEqual(replacement.proposal.work, work);
+  assert.equal((await submit("critic", done)).gate.reason, "stale_attempt");
+  assert.equal((await step("scout", "resume", work)).freshness, "stale_attempt");
+  assert.equal((await step("critic", "assess", work)).reason, "stale_attempt");
+  assert.equal((await step("scout", "scan")).items[0].next, "stale_attempt");
+  assert.equal((await inbox("scout")).notices[0].reason, "stale_attempt");
+  assert.equal((await trail("scout", { work })).items[0].freshness, "stale_attempt");
+  assert.equal((await post("critic", { action: "read", work })).version, 3);
+  assert.equal((await submit("critic", claim)).duplicate, true);
+  const later = packet.claim_id.slice(0, -1) + "2";
+  await attempt(later); // same UTC timestamp, ordered by rowid
+  assert.equal((await prepare()).status, "stale_attempt");
+  await post("critic", { ...replacement.proposal, requestId: randomUUID() }, 409);
+  const fresh = await prepare({ ...packet, claim_id: later });
+  assert.notEqual(fresh.proposal.work, replacement.proposal.work);
+  await submit("scout", { ...fresh.proposal, requestId: randomUUID() });
+  const correction = { ...activity, id: "elastic-cohort-01-v2", supersedes: activity.id,
+    correctionReason: "Synthetic amendment", reviewedAt: "2026-01-03T00:00:00.000Z" };
+  await seedActivity(correction);
+  assert.equal((await step("scout", "resume", fresh.proposal.work)).freshness, "unavailable");
+  await restart({ policy: { ...policy, versions: [...policy.versions, pin(correction)] } });
+  assert.equal((await prepare({ ...packet, claim_id: later })).status, "superseded");
+  assert.equal((await step("critic", "resume", fresh.proposal.work)).freshness, "superseded");
+  assert.equal((await submit("critic", write("claim", fresh.proposal.work, 1, { archiveSha256 }))).gate.reason, "superseded");
+  const notices = (await step("scout", "scan")).items.map(item => item.notice);
+  assert.deepEqual(notices.map(n => n.affected).sort(), [work, fresh.proposal.work].sort());
+  const [first, second] = await Promise.all(notices.map(n => step("critic", "compare", n)));
+  assert.equal(first.status, "compared");
+  assert.equal(first.to.work, second.to.work);
+  assert.notEqual(first.from.work, second.from.work);
+  assert.doesNotMatch(JSON.stringify(first), /attemptSha256|panelSnapshot|auto_eval|DO-NOT-PROJECT/);
+  assert.equal((await step("critic", "compare", { ...notices[0], replacement: work })).status, "refresh");
+  const revisit = delta => write("revisit", delta.to.work, undefined, { archiveSha256: delta.to.archiveSha256,
+    revisits: delta.revisits, plan: { kind: "activity", hypothesis: "Does the correction identify the missing units?",
+      falsifier: "Keep unresolved without a source receipt.", cites: [0] } });
+  assert.equal((await submit("critic", revisit(first))).version, 1);
+  assert.equal((await submit("scout", revisit(second))).status, "conflict");
+  const next = await step("scout", "resume", first.to.work);
+  assert.equal(next.freshness, "current");
+  assert.equal(next.source.attemptSha256, undefined);
+  assert.deepEqual(next.revisits, first.revisits);
+  assert.equal((await submit("scout", offer)).duplicate, true);
+});
+
+test("CLI panel preserves legacy history and fences dependents without blocking unrelated work", async t => {
+  const { activity, policy, packet, prepare, submit, post, seedActivity, restart, boardStep: step, attempt } = await panelFixture(t);
+  await seedActivity(activity);
+  const [old] = (await post("scout", { action: "discover", query: { kind: "activity", id: activity.id } })).items;
+  await restart({ policy, legacy: { work: old.work, source: old.source, proposedBy: "agent:scout", version: 1,
+    state: "proposed", plan: { kind: "activity", hypothesis: "Archive comparison.", falsifier: "Check units.", cites: [0] } } });
+  const historical = await step("critic", "resume", old.work);
+  assert.equal(historical.freshness, "stale_attempt");
+  assert.equal(historical.claimable, false);
+  assert.deepEqual(await post("critic", { action: "brief", work: old.work }), { publicActivity: activity });
+  assert.equal((await post("critic", write("claim", old.work, 1), 409)).gate.reason, "stale_attempt");
+  const { proposal } = await prepare();
+  const { work, archiveSha256 } = proposal;
+  assert.notEqual(old.work, work);
+  await submit("scout", { ...proposal, requestId: randomUUID() });
+  const claim = write("claim", work, 1, { archiveSha256 });
+  await submit("critic", claim);
+  const finish = write("finish", work, 2, { archiveSha256, claimId: claim.requestId,
+    review: { finding: "No ledger provenance available.", cites: [0, 1] } });
+  assert.equal((await submit("critic", finish)).version, 3);
+  // Prepare linked and unrelated synthetic records under the existing
+  // indexed fixture. It cannot authorize the panel itself.
+  await restart();
+  const create = async (query, dependsOn) => {
+    const [record] = (await post("critic", { action: "discover", query })).items;
+    await post("critic", write("propose", record.work, undefined, { query, plan, dependsOn }));
+    return record.work;
+  };
+  const linked = await create(source, work);
+  const other = await create({ kind: "elastic", element: "Cu", recordId: "fixture-cu" });
+  await restart({ policy });
+  assert.equal((await step("critic", "assess", linked)).status, "clear");
+  await attempt(packet.claim_id.slice(0, -1) + "3");
+  assert.deepEqual((await post("critic", write("claim", linked, 1), 409)).gate,
+    { status: "blocked", reason: "stale_attempt", affected: work });
+  const page = await step("critic", "affected");
+  assert.deepEqual(page.unknown, [{ work: linked, affected: work, reason: "stale_attempt" }]);
+  assert.deepEqual(page.items, []);
+  assert.equal((await post("critic", write("claim", other, 1))).version, 2);
+  assert.equal((await submit("critic", finish)).duplicate, true);
+  assert.equal((await step("critic", "resume", work)).outcome.finding, finish.review.finding);
+});
+
+test("CLI panel rejects a pinned lookalike and refuses to truncate an over-budget cohort", async t => {
+  const { activity, policy, seedActivity, restart, prepare, db } = await panelFixture(t);
+  await seedActivity(activity);
+  await restart({ policy });
+  const ledger = await db();
+  await ledger.batch(Array.from({ length: 63 }, (_, i) => ledger.prepare(
+    "INSERT INTO records(record_id,element,potential_id,property,reference,predicted,unit) VALUES (?, 'Ag','chgnet','C11',110,101,'GPa')"
+  ).bind("duplicate-" + i)));
+  assert.equal((await prepare()).status, "unavailable");
+  const fake = await panelFixture(t, { hashes: [{ label: "Archive", sha256: "1".repeat(64) },
+    { label: "Replay", sha256: activity.hashes[1].sha256 }] });
+  await fake.seedActivity(fake.activity);
+  await fake.restart({ policy: fake.policy });
+  assert.equal((await fake.prepare()).status, "unavailable");
 });
 
 test("FCC replay connects reviewed evidence, fenced handoff, dissent and assigned work after restart", async t => {

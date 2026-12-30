@@ -11,13 +11,14 @@ const item = z.object({
 });
 const page = z.object({ items: z.array(item).max(12), next: digest.nullable() });
 const update = z.discriminatedUnion("status", [
+  z.object({ work: digest, status: z.literal("stale_attempt") }),
   z.object({ work: digest, status: z.literal("current") }),
   z.object({ work: digest, status: z.literal("superseded"), citable: z.boolean(),
     head: z.object({ work: digest, source: z.object({ activity: z.object({ id: z.string() }) }) }),
     review: item.nullable() }),
 ]);
 type Item = z.infer<typeof item>;
-type Alert = { reason: "unavailable"; affected: string } |
+type Alert = { reason: "unavailable" | "stale_attempt"; affected: string } |
   { reason: "superseded"; affected: string; affectedVersion: number; replacement: string; id: string;
     citable: boolean; existing: Item["state"] | null };
 type Notice = Pick<Item, "work" | "version" | "evidence"> & (Alert |
@@ -55,7 +56,8 @@ export async function reviewInbox(binding: Pick<Fetcher, "fetch">, capability: s
     if (!result.ok) throw Error("Freshness check failed (" + result.status + ")");
     const status = update.parse(await result.json());
     if (status.work !== work) throw Error("Mismatched activity");
-    const alert: Alert | null = status.status === "current" ? null : {
+    const alert: Alert | null = status.status === "current" ? null : status.status === "stale_attempt" ?
+      { reason: "stale_attempt", affected: work } : {
       reason: "superseded", affected: work, affectedVersion: row.version, replacement: status.head.work,
       id: status.head.source.activity.id, citable: status.citable, existing: status.review?.state ?? null,
     };

@@ -11,7 +11,8 @@ Usage:
     glim critique queue archive/swarm_preprint_review/critique11.md
     glim critique pending
     glim hypothesis list
-    glim run --element Al --analysis manifold,causal
+    glim hypothesis review h_orthogonal_mlip_errors_mace_chgnet
+    glim run --preview --element Al --analysis manifold,causal
     glim fleet run --elements Al,Cu,Ni
     glim watch --interval 30
     glim dispatch-critique11
@@ -21,11 +22,13 @@ Run `glim --help` for the full subcommand list.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
@@ -317,6 +320,107 @@ def hypothesis_list(ctx: click.Context) -> None:
     click.echo(_table(table_rows, headers))
 
 
+def _first_gap(reason: str) -> dict[str, str]:
+    """Use only public registered coordinates. Never echo arbitrary reason text."""
+    axis = r"(Al|Cu|Ni|Ag|Au|Pt|Pd|Pb|Fe|Cr|Mo|W|V|Nb|Ta)"
+    prop = r"(C11|C12|C44)"
+    model = r"(mace-mp-0|chgnet|orb-v3)"
+    conflict = re.fullmatch(rf"conflicting measurements: {axis}/{prop}/{model}", reason)
+    if conflict:
+        element, component, potential = conflict.groups()
+        return dict(kind="conflicting_measurements", element=element, component=component, model=potential)
+    missing = re.fullmatch(rf"(missing|invalid observation): {axis}/{model}/{prop}", reason)
+    if missing:
+        kind, element, potential, component = missing.groups()
+        return dict(kind=kind.replace(" ", "_"), element=element, component=component, model=potential)
+    references = re.fullmatch(rf"inconsistent references: {axis}/{prop}", reason)
+    if references:
+        return dict(kind="inconsistent_references", element=references[1], component=references[2])
+    group = re.fullmatch(r"(?:(classical|augmented): )?(inconsistent_references|insufficient_complete_observations|no_observed_variation)", reason)
+    if group:
+        return dict(kind=group[2], cohort=group[1] or "classical")
+    if reason == "undefined error direction":
+        return {"kind": "undefined_error_direction"}
+    return {"kind": "other"}
+
+
+def _review_packet(hypothesis_id: str, body: Any) -> dict[str, Any]:
+    """Project the public detail reply into an advisory local handoff."""
+    invalid = click.ClickException("Unrecognized hypothesis response. No review prepared.")
+    if not isinstance(body, dict) or body.get("id") != hypothesis_id or "latest_test" not in body or "test_name" not in body:
+        raise invalid
+    name, attempt = body["test_name"], body["latest_test"]
+    packet: dict[str, Any] = {"hypothesis_id": hypothesis_id, "test_name": name}
+    if name is None and attempt is None:
+        return {**packet, "state": "unregistered"}
+    if name not in ("elastic_spread", "element_pair_alignment", "error_orthogonality", "error_coherence",
+                    "ribbon_persistence", "mlip_escape", "axis_sensitivity"):
+        raise invalid
+    registered_panel = hypothesis_id == "h_orthogonal_mlip_errors_mace_chgnet"
+    if registered_panel and name != "error_orthogonality":
+        raise invalid
+    if attempt is None:
+        return {**packet, "state": "no_reproducible_attempt"}
+    if not isinstance(attempt, dict):
+        raise invalid
+    claim, created = attempt.get("claim_id"), attempt.get("created_at")
+    prefix = "auto_eval_v1_" + hypothesis_id + "_"
+    if not isinstance(claim, str) or not re.fullmatch(re.escape(prefix) + r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", claim):
+        raise invalid
+    if not isinstance(created, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", created):
+        raise invalid
+    try:
+        datetime.strptime(created, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        raise invalid from None
+    packet.update(claim_id=claim, created_at=created)
+    if attempt.get("verdict") == "measured" and attempt.get("descriptive_only") is True:
+        count, metrics = attempt.get("n_records"), attempt.get("metrics")
+        if ("reason" in attempt or type(count) is not int or count <= 0 or not isinstance(metrics, dict)
+                or not metrics or any(type(v) not in (int, bool) and not (isinstance(v, float) and math.isfinite(v))
+                                      for v in metrics.values())):
+            raise invalid
+        if registered_panel and (count != 18 or set(metrics) != {"Ag_cosine", "Nb_cosine", "Pd_cosine"}
+                                 or any(isinstance(v, bool) or abs(v) > 1 + 1e-12 for v in metrics.values())):
+            raise invalid
+        return {**packet, "state": "descriptive_measurement", "n_records": count}
+    if (attempt.get("verdict") != "insufficient_data" or not isinstance(attempt.get("reason"), str)
+            or not attempt["reason"] or "metrics" in attempt or "n_records" in attempt):
+        raise invalid
+    packet.update(state="abstained", first_gap=_first_gap(attempt["reason"]),
+                  scope="First reported blocker only. Other observations can still be missing or incompatible.")
+    if registered_panel:
+        gap = packet["first_gap"]
+        if ("cohort" in gap or gap.get("element") not in (None, "Ag", "Nb", "Pd")
+                or gap.get("model") not in (None, "mace-mp-0", "chgnet")):
+            raise invalid
+        revision = "b043c50b8a2b50a7244752d7b0edcfac9b107aa5"
+        base = f"https://github.com/alexwelcing/lupine-rhizo/blob/{revision}"
+        packet["proposed_review"] = {
+            "status": "not_run", "archive": base + "/docs/science/elastic-cohorts.md",
+            "replay": base + "/tools/elastic-cohorts.mjs",
+            "check": "Compare all 18 Ag/Nb/Pd components against source receipts for MACE-MP-0 and CHGNet.",
+            "stop": "Keep the attempt unresolved if identities, units, references, checkpoints, cells or strain protocols cannot be reconciled.",
+            "limit": "A public archive match cannot establish ledger provenance or resolve the hypothesis.",
+        }
+    return packet
+
+
+@hypothesis.command("review")
+@click.argument("hypothesis_id")
+@click.pass_context
+def hypothesis_review(ctx: click.Context, hypothesis_id: str) -> None:
+    """Read one public test as a local handoff. No evaluation, model call or submission."""
+    if not re.fullmatch(r"h_[a-zA-Z0-9_]{1,96}", hypothesis_id):
+        raise click.BadParameter("Expected a registered hypothesis ID.")
+    client: GlimClient = ctx.obj["client"]
+    reply = client.get(f"/hypotheses/{hypothesis_id}")
+    if reply.status_code != 200:
+        raise click.ClickException(f"Review unavailable (HTTP {reply.status_code}).")
+    packet = _review_packet(hypothesis_id, _decode(reply))
+    click.echo(json.dumps(packet, indent=2))
+
+
 @hypothesis.command("update")
 @click.argument("hypothesis_id")
 @click.option("--status", "new_status", default=None)
@@ -347,9 +451,56 @@ def hypothesis_update(
 
 # ---------- run / fleet ----------
 
+def _preview_summary(body: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Keep only validated aggregate results. Never print an unexpected response."""
+    invalid = click.ClickException("Worker did not confirm a preview. No retry.")
+    skipped = {"status": "skipped", "reason": "preview", "narrative": None}
+    expected = None if request.get("element") == "all" else request.get("element")
+    if not isinstance(body, dict) or body.get("diary") != skipped or body.get("element") != expected:
+        raise invalid
+    scope = {key: request[key] for key in ("element", "only_styles", "exclude_styles") if key in request}
+    summary: dict[str, Any] = {"diary": skipped, "scope": scope, "descriptive_only": True}
+    for name in request["preview_analysis_types"]:
+        data = body.get(name)
+        count, metric = ("vectorCount", "participationRatio") if name == "manifold" else ("pooledN", "pooledCorrelation")
+        if not isinstance(data, dict) or data.get("descriptiveOnly") is not True or type(data.get(count)) is not int or data[count] < 0:
+            raise invalid
+        result = summary[name] = {count: data[count]}
+        value = data.get(metric)
+        if name == "causal":
+            reversal = data.get("paradoxDetected")
+            if reversal is not None and (type(reversal) is not bool or "error" in data or expected is not None):
+                raise invalid
+            result["paradoxDetected"] = reversal
+        if "error" in data:
+            if value is not None or data["error"] not in (
+                "insufficient_complete_observations", "inconsistent_references", "missing_observation_identity",
+                "no_observed_variation", "invalid_observed_covariance", "invalid_noise_baseline",
+                "conflicting_measurements", "insufficient_observations", "undefined_correlation",
+            ):
+                raise invalid
+            result["error"] = data["error"]
+        else:
+            if type(value) not in (int, float):
+                raise invalid
+            if name == "manifold" and (data[count] < 12 or not 1 - 1e-12 <= value <= 3 + 1e-12):
+                raise invalid
+            if name == "causal" and (data[count] < 3 or not -1 <= value <= 1):
+                raise invalid
+            result[metric] = value
+        coverage = data.get("matrix" if name == "manifold" else "selection")
+        if isinstance(coverage, dict):
+            result["coverage"] = {key: coverage[key] for key in (
+                "inputRecords", "invalidRecords", "duplicates", "input_row_count", "excluded_row_count",
+                "invalid_unit_cell_count", "conflicting_reference_count", "missing_cell_count",
+            ) if type(coverage.get(key)) is int and coverage[key] >= 0}
+    return summary
+
+
 @cli.command()
 @click.option("--element", default=None)
 @click.option("--analysis", default="manifold,causal", help="Comma-separated analysis types.")
+@click.option("--preview", is_flag=True, help="Compute only. Skip model calls and diary writes.")
 @click.option("--exclude-styles", default=None, help="Comma-separated pair_style values to exclude.")
 @click.option("--only-styles", default=None, help="Comma-separated pair_style values to include.")
 @click.pass_context
@@ -357,20 +508,34 @@ def run(
     ctx: click.Context,
     element: Optional[str],
     analysis: str,
+    preview: bool,
     exclude_styles: Optional[str],
     only_styles: Optional[str],
 ) -> None:
-    """Trigger /run — synchronous manifold + causal analysis."""
-    payload: dict[str, Any] = {"analysis_types": [s.strip() for s in analysis.split(",") if s.strip()]}
-    if element:
-        payload["element"] = element
-    if exclude_styles:
-        payload["exclude_styles"] = [s.strip() for s in exclude_styles.split(",") if s.strip()]
-    if only_styles:
-        payload["only_styles"] = [s.strip() for s in only_styles.split(",") if s.strip()]
+    """Analyze elastic records. Without --preview an estimate can trigger a model and diary writes."""
+    analyses = [s.strip() for s in analysis.split(",")]
+    if any(name not in ("manifold", "causal") for name in analyses):
+        raise click.BadParameter("Expected manifold or causal.", param_hint="--analysis")
+    payload: dict[str, Any] = {"analysis_types": analyses}
+    if preview:
+        # Before preview support, [] returns counts without invoking the diary.
+        payload = {"analysis_types": [], "preview_analysis_types": analyses}
+    if element is not None:
+        if not element.strip():
+            raise click.BadParameter("Expected an element.", param_hint="--element")
+        payload["element"] = element.strip()
+    for key, styles in (("exclude_styles", exclude_styles), ("only_styles", only_styles)):
+        if styles is not None:
+            values = [s.strip() for s in styles.split(",")]
+            if not all(values):
+                raise click.BadParameter("Expected nonempty style names.", param_hint="--" + key.replace("_", "-"))
+            payload[key] = values
     client: GlimClient = ctx.obj["client"]
-    body = _decode(client.post("/run", json=payload))
-    click.echo(json.dumps(body, indent=2))
+    reply = client.post("/run", json=payload)
+    if preview and reply.status_code != 200:
+        raise click.ClickException(f"Preview failed (HTTP {reply.status_code}). No retry.")
+    body = _decode(reply)
+    click.echo(json.dumps(_preview_summary(body, payload) if preview else body, indent=2))
 
 
 @cli.group()

@@ -272,20 +272,16 @@ interface HypothesisRow {
   id: string;
   title: string;
   status: string;
-  confidence: number | null;
-  evidence_ids: string | null;
-  agent_id: string | null;
   created_at: string;
   updated_at: string;
 }
 
-async function buildHypotheses(env: Env): Promise<HypothesisRow[]> {
+async function buildHypotheses(env: Env) {
   // Include refuted so the dashboard can show the full lifecycle
   // (testing → confirmed/refuted). Display logic separates them.
   const rows = await env.LEDGER
     .prepare(
-      `SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id,
-              created_at, updated_at
+      `SELECT id, title, status, created_at, updated_at
          FROM hypotheses
          WHERE status IN ('proposed', 'testing', 'confirmed', 'refuted')
          ORDER BY updated_at DESC
@@ -348,7 +344,9 @@ export async function handleFeedRoute(
   }
 
   if (path === "/feed/hypotheses") {
-    return cachedSection(request, { ttlSeconds: 30 }, () => buildHypotheses(env));
+    // Never reuse the old URL-keyed entry containing unprojected metadata.
+    const key = new Request(new URL("/__glim-cache/hypotheses-v2", request.url));
+    return cachedSection(key, { ttlSeconds: 30 }, () => buildHypotheses(env));
   }
 
   if (path === "/feed/recent-claims") {

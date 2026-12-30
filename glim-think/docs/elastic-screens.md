@@ -28,3 +28,32 @@ are redacted and confidence is uncalibrated and null.
 
 Historical payloads without these fields use the earlier rules. This change
 does not run the screens, edit existing records or request a backfill.
+
+## Synchronous correlation preview
+
+The [CLI preview](../../tools/README.md#inspect-before-requesting-a-diary)
+uses the gated `POST /run` endpoint. Its `causal` field describes correlations
+between stiffness predictions and references across C11, C12 and C44. The
+sample unit is one element, potential ID and component. Several components
+can share a tensor. Counts cannot establish independent replication.
+
+The selector applies the requested element and style filters first. It
+excludes missing identities, blank styles, incompatible units and outliers
+under the existing range rules. Only explicit GPa values qualify. Identical
+eligible repeats count once. Conflicting predictions or style assignments
+for a cell, or different references for one element and component, withhold
+the pooled result. Check `selection` and `error` alongside `pooledN`.
+
+Pearson r needs at least three observations and variation in each column.
+The legacy `paradoxDetected` field tests for a strictly opposite sign between
+the pooled r and any element's r at four displayed decimals. It is null
+unless the pool and every element have defined correlations and there are at
+least two elements. Zero has no opposing sign. This is a descriptive screen
+and cannot establish causation or a mechanism.
+
+To preview over HTTP, send `{"analysis_types":[],"preview_analysis_types":["manifold","causal"]}`.
+Require the diary status `skipped` and reason `preview`. A normal run skips
+generation with `no_estimate` if every requested estimate is unavailable.
+A partial diary response includes the stored article ID and names the index
+write that failed. Check existing storage before considering another request.
+The three writes are separate operations.

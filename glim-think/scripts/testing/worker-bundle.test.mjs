@@ -11,6 +11,7 @@ import { reportOps } from "../report-ops.mjs";
 import { recover } from "../recover-research.mjs";
 import { weeklyReview } from "../../evals/weekly-review.mjs";
 import "./job-status.test.mjs";
+import "./hypothesis-privacy.test.mjs";
 
 const config = unstable_readConfig({});
 const base = "https://worker.example";
@@ -164,6 +165,7 @@ test("weekly CLI through the packaged Worker isolates registered sources and app
 
 async function boot(t, provider, openaiProbe = false) {
   const calls = [];
+  const mockBodies = [];
   const unexpected = [];
   const reply = openaiProbe ? "OK" : "The measurements do not establish this claim.";
   const worker = new Miniflare(convertV4MiniflareOptions({
@@ -199,6 +201,7 @@ async function boot(t, provider, openaiProbe = false) {
         return Response.json({ results: [{ title: "Test paper", doi: "https://doi.org/10.0000/sample" }] });
       }
       const body = await request.json().catch(() => ({}));
+      mockBodies.push(body);
       const model = body.model;
       if (openaiProbe) {
         assert.equal(url.protocol, "https:");
@@ -263,7 +266,7 @@ async function boot(t, provider, openaiProbe = false) {
     assert.equal(status.outcome, "success", status.error);
     return JSON.parse(status.payload);
   }
-  return { worker, db, api, calls, reply, completedJob };
+  return { worker, db, api, calls, mockBodies, reply, completedJob };
 }
 
 for (const [provider, endpoint] of [["pi", "pi.example/v1/chat/completions"], ["anthropic", "api.anthropic.com/v1/messages"], ["openai", "api.openai.com/v1/responses"]]) {
@@ -438,6 +441,49 @@ test("the Worker withholds an incompatible elastic result, preserves the prior e
   assert.deepEqual(await recompute(), first);
   assert.equal((await current()).length, 1);
   assert.deepEqual(calls, []);
+});
+
+test("CLI preview and abstention skip both generation and diary writes through gated /run", async t => {
+  const { api, calls, db, worker, mockBodies } = await boot(t, "openai");
+  const bucket = await worker.getR2Bucket("ARTIFACTS");
+  const preview = { element: "Cu", analysis_types: [], preview_analysis_types: ["manifold", "causal"] };
+  const denied = await worker.dispatchFetch(base + "/run", { method: "POST", body: JSON.stringify(preview) });
+  assert.equal(denied.status, 403);
+  await api("/run", { analysis_types: ["typo"] }, 400);
+  await api("/run", { preview_analysis_types: ["causal"] }, 400);
+  await api("/run", { ...preview, analysis_types: ["causal"] }, 400);
+  for (const invalid of [{ element: "" }, { only_styles: [] }, { only_styles: "eam" }, { exclude_styles: [null] }]) {
+    await api("/run", invalid, 400);
+  }
+  const records = ["C11", "C12", "C44"].map((property, j) => ({
+    recordId: property, potentialId: "p", pairStyle: "eam", element: "Cu", property,
+    reference: [180, 120, 80][j], predicted: [180, 120, 80][j], unit: "GPa",
+  }));
+  await api("/ingest/batch", { records: [records[0]] });
+  const sparse = await api("/run", { element: "Cu" });
+  assert.equal(sparse.diary.reason, "no_estimate");
+  assert.equal(sparse.causal.pooledCorrelation, null);
+  assert.equal(sparse.causal.paradoxDetected, null);
+  await api("/ingest/batch", { records: [...records.slice(1),
+    { ...records[0], recordId: "kelvin", potentialId: "k", reference: 350, predicted: 10, unit: "K" }] });
+  const checked = await api("/run", preview);
+  assert.deepEqual(checked.diary, { status: "skipped", reason: "preview", narrative: null });
+  assert.equal(checked.causal.pooledCorrelation, 1);
+  assert.equal(checked.causal.pooledN, 3);
+  assert.equal(checked.manifold.error, "insufficient_complete_observations");
+  await db.prepare("UPDATE records SET unit='GPa' WHERE record_id='kelvin'").run();
+  const disputed = await api("/run", { element: "Cu" });
+  assert.equal(disputed.causal.error, "inconsistent_references");
+  assert.equal(disputed.diary.reason, "no_estimate");
+  assert.deepEqual(calls, []);
+  assert.equal((await bucket.list()).objects.length, 0);
+  await db.prepare("UPDATE records SET unit='K' WHERE record_id='kelvin'").run();
+  const normal = await api("/run", { element: "Cu" });
+  assert.equal(normal.diary.status, "stored");
+  assert.deepEqual(calls, ["api.openai.com/v1/responses"]);
+  assert.match(JSON.stringify(mockBodies), /Within-element sign reversal: unavailable/);
+  assert.doesNotMatch(JSON.stringify(mockBodies), /NaN|Infinity|-0\.5683/);
+  assert.ok(await bucket.get(normal.diary.articleId));
 });
 
 test("private console never calls a model on read, checks only its primary and stores a redacted result", async t => {

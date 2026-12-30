@@ -9,7 +9,7 @@ evidence ledger.
 
 | Category | Files |
 | --- | --- |
-| **Control-plane CLI** | `glim.py`, `test_glim.py` — dispatch work to the `glim-think` worker. |
+| **Control-plane CLI** | `glim.py` dispatches work to the `glim-think` Worker. `test_glim_preview.py` exercises the read and preview paths offline. |
 | **Campaign helpers** | `mlip_evidence_campaign.py`, `mlip_evidence_launch.py`, `mlip_evidence_collect.py`, `mlip_evidence_report.py`, `mlip_local_lab.py`, `mlip_benchmark_sources.py` |
 | **Promotion / filtering** | `mlip_local_promotion.py`, `mlip_regime_filter.py`, `regime_gate_flywheel.py`, `evaluate_ni_fixture_reference.py`, `build_ni_publication_fixture.py` |
 | **Telemetry / traces** | `mlip_phoenix_trace.py`, `mlip_subspace_diagnostics.py` |
@@ -45,6 +45,22 @@ pip install -r tools/requirements-telemetry.txt
 
 ## Usage highlights
 
+### Inspect before requesting a diary
+
+From `tools`, run `python glim.py hypothesis review h_orthogonal_mlip_errors_mace_chgnet`
+to read one public attempt. The handoff names only the first recognized blocker.
+An archive review is a proposed check. It cannot identify the provenance of
+live observations. A missing reproducible attempt can mean changed inputs,
+a legacy result or no attempt yet. Read again before acting on a saved packet.
+
+For an authorized Worker, `python glim.py run --preview --element Cu` computes
+[descriptive screens](../glim-think/docs/elastic-screens.md) with no diary or
+model request. It uses the same protected route as a normal run. The CLI
+sends an empty legacy analysis list with a separate preview list so an older
+Worker returns counts only. The CLI refuses an unconfirmed preview and never
+retries a normal run. **Omitting `--preview` can request a model and store an
+article.** These commands do not import anything into Pi or resolve a claim.
+
 ```bash
 # Lab notebook: ask a free-text research question
 python glim.py ask "Why does Cu LJ overestimate C44?" --asked-by alex
@@ -73,7 +89,8 @@ cd tools
 python -m pytest -q
 ```
 
-All `test_glim.py` HTTP calls are mocked; no network access is required.
+Run `python -B -m unittest test_glim_preview.py` for the synthetic CLI checks.
+They intercept all HTTP calls.
 
 ## How it connects to the rest of the repo
 

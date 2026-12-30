@@ -48,6 +48,27 @@ describe("named hypothesis screens", () => {
     expect(hypothesisTest({ ...lam, id: "other" })).toBeUndefined();
   });
 
+  it("accepts the evaluator's unscored panel receipt privately without adding evidence to public detail", async () => {
+    const id = "h_orthogonal_mlip_errors_mace_chgnet";
+    const h = ledger.raw.prepare("SELECT id, title FROM hypotheses WHERE id=?").get(id) as typeof lam;
+    insert("Ag", "chgnet", [100]);
+    ledger.exec("INSERT INTO records SELECT 'other', element, potential_id, potential_label, pair_style, property, reference, 101, unit FROM records");
+    const result = await evaluate(id);
+    expect(synthesize).not.toHaveBeenCalled();
+    const detail = { claim_id: result.claim_id, created_at: expect.any(String),
+      verdict: "insufficient_data", reason: "conflicting measurements: Ag/C11/chgnet" };
+    expect(await latestHypothesisTest(ledger.db, h)).toEqual(detail);
+    expect(await latestHypothesisTest(ledger.db, h, "boundedReview")).toEqual({
+      ...detail, inputProof: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    for (const field of ["agent_id='another-writer'", "confidence=0.5", "status='withdrawn'"]) {
+      ledger.exec("UPDATE claims SET agent_id='glim-think:auto-evaluator', confidence=NULL, status='proposed'");
+      ledger.exec("UPDATE claims SET " + field);
+      expect(await latestHypothesisTest(ledger.db, h, "boundedReview")).toBeNull();
+      expect(await latestHypothesisTest(ledger.db, h)).toEqual(detail);
+    }
+  });
+
   it("reads only the exact claim prefix and never skips a newer invalid attempt", async () => {
     const id = "h_orthogonal_mlip_errors_mace_chgnet";
     const h = ledger.raw.prepare("SELECT id, title FROM hypotheses WHERE id=?").get(id) as typeof lam;

@@ -3,7 +3,7 @@
 import type { z } from "zod";
 import { publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
 import type { Review } from "./agentNotebook";
-import { lineage } from "./decisionGate";
+import { lineage, StaleAttempt } from "./decisionGate";
 import { deny, json } from "./common";
 import { targets, steps, maxDepth, type acknowledgement, type affectedPage, type impactCursor } from "./impactContracts";
 
@@ -77,7 +77,7 @@ export function affectedWork(storage: DurableObjectStorage, actor: string, autho
       const change = Date.now() >= deadline ? null : await notice(link, "superseded", source => {
         if (!heads.has(row.work)) heads.set(row.work, head(source));
         return heads.get(row.work)!;
-      }).catch(() => null);
+      }).catch(err => err instanceof StaleAttempt ? "stale_attempt" as const : null);
       observations.push({ ...link, dispute, change });
     }
     // No more awaits. Recheck every local endpoint and receipt after the
@@ -91,6 +91,7 @@ export function affectedWork(storage: DurableObjectStorage, actor: string, autho
       }
       if (dispute && !storage.kv.get(key(dispute))) page.items.push(dispute);
       if (expired || change === null) page.unknown.push({ ...gap, reason: expired ? "timeout" : "unavailable" });
+      else if (change === "stale_attempt") page.unknown.push({ ...gap, reason: change });
       else if (change && !storage.kv.get(key(change))) page.items.push(change);
     }
     return json(page);

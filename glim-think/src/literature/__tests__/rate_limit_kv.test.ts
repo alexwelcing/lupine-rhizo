@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../../types";
+import { requestLedger } from "../../requestLedger";
+import { traceEnv } from "../../telemetry/storage";
 import {
   claimSlot, getRateLimitSnapshot, LiteratureCooldown, parseRetryAfter, record429, recordSuccess,
 } from "../rate_limit_kv";
@@ -30,6 +32,25 @@ function setup() {
 describe("literature cooldowns", () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(start); });
   afterEach(() => { vi.useRealTimers(); });
+
+  it("keeps local backoff across request-scoped ledger wrappers when KV lags", async () => {
+    const { rows, isolate, env } = setup();
+    const raw = {} as D1Database;
+    env.LEDGER = raw;
+    const invoke = (bindings: Env) => {
+      const local = requestLedger(bindings);
+      traceEnv(local);
+      return local;
+    };
+    const first = invoke(env);
+    await record429(first, source, 120_000);
+    rows.clear(); // next read observes a stale replica
+    const second = invoke(env);
+    expect(env.LEDGER).toBe(raw);
+    expect(second.LEDGER).not.toBe(first.LEDGER);
+    await expect(claimSlot(second, source, 3000)).rejects.toBeInstanceOf(LiteratureCooldown);
+    await expect(claimSlot(invoke(isolate()), source, 3000)).resolves.toBeUndefined();
+  });
 
   it("honors long explicit seconds and dates up to the queue delay limit", () => {
     expect(parseRetryAfter("7200")).toBe(7_200_000);

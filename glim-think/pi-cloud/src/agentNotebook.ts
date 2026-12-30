@@ -6,9 +6,11 @@ import { elasticSource, evidenceEndpoint, evidenceQuery, hasReviewGrant, sourceP
 import { isPublicText, publicActivityIdSchema, publicActivitySha256 as sha256 } from "../../src/workspace/researchActivityContracts";
 import { matchRow } from "./benchmark";
 import { alloy } from "./alloy";
+import { panelArchive, panelId, panelQuery } from "../../src/workspace/panelReview";
+import { panelPlan } from "./panelPlan";
 import { deny, json, readBounded, type Settings } from "./common";
 import { notebookEndpoint } from "./agentClient";
-import { observe, prerequisites } from "./decisionGate";
+import { observe, prerequisites, StaleAttempt } from "./decisionGate";
 import { affectedWork } from "./affectedWork";
 import { acknowledgement, citations, impactCursor, leaseMs, taskChange, text } from "./impactContracts";
 import { readTasks, prepareTask } from "./reconsideration";
@@ -53,8 +55,9 @@ const write = { requestId: z.uuidv4(), work: digest };
 const update = { ...write, version: z.int().positive() };
 const correction = { archiveSha256: digest.optional() };
 const owned = { ...update, ...correction, claimId: z.uuidv4() };
+const lookup = z.union([sourceQuery, panelQuery]);
 const commands = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("discover"), query: sourceQuery }),
+  z.strictObject({ action: z.literal("discover"), query: lookup }),
   z.strictObject({ action: z.literal("list"), after: digest.optional() }),
   z.strictObject({ action: z.literal("related"), match, after: digest.optional() }),
   z.strictObject({ action: z.literal("read"), work: digest, after: z.int().nonnegative().optional() }),
@@ -67,7 +70,7 @@ const commands = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("tasks"), after: digest.optional() }),
   z.strictObject({ action: z.literal("task"), work: digest, after: z.int().nonnegative().optional() }),
   z.strictObject({ action: z.literal("reconsider"), ...write, change: taskChange }),
-  z.strictObject({ action: z.literal("propose"), ...write, ...correction, query: sourceQuery, plan, dependsOn: digest.optional() }),
+  z.strictObject({ action: z.literal("propose"), ...write, ...correction, query: lookup, plan, dependsOn: digest.optional() }),
   z.strictObject({ action: z.literal("revisit"), ...write, ...correction, revisits: reference, plan: activityPlan }),
   z.strictObject({ action: z.literal("claim"), ...update, ...correction }),
   z.strictObject({ action: z.literal("message"), ...update, text, cites: citations.optional() }),
@@ -89,13 +92,20 @@ async function discover(env: Settings, query: Query) {
   });
   if (!response.ok) throw Error();
   const page = sourcePage.parse(await response.json());
+  if (query.kind === "panel" && (page.kind !== "activity" || page.items.length > 1)) throw Error();
   const items = page.kind === "elastic" ? page.items.map(elasticSource) :
-    await Promise.all(page.items.filter(a => query.kind === "head" || a.sources.length > 0).map(async activity => ({
+    await Promise.all(page.items.filter(a => query.kind === "head" || query.kind === "panel" || a.sources.length > 0).map(async activity => ({
       kind: "activity" as const, activity, archiveSha256: await sha256(JSON.stringify(activity)),
+      // Scope private work to one attempt. A reviewed correction keeps its
+      // own ordinary source identity and never inherits this trigger.
+      ...(query.kind === "panel" && panelArchive(activity) && page.panelSnapshot &&
+        { attemptSha256: query.attemptSha256, panelSnapshot: page.panelSnapshot }),
     })));
   return Promise.all(items.map(async source => {
     if (source.kind === "elastic" ?
         query.kind !== "elastic" || source.element !== query.element || (query.recordId && source.recordId !== query.recordId) :
+        query.kind === "panel" ? !source.attemptSha256 &&
+          (!source.activity.supersedes || source.activity.activityId !== "elastic-cohort-01") :
         query.kind !== "head" && (query.kind !== "activity" || (query.id && source.activity.id !== query.id))) throw Error();
     return { work: await sha256(JSON.stringify(source)), source };
   }));
@@ -118,6 +128,8 @@ export type Review = Snapshot & {
 type Receipt = { fingerprint: string; work: string; version: number };
 const reviewKey = (id: string) => "review:" + id;
 const eventKey = (id: string, version: number) => "event:" + id + ":" + String(version).padStart(16, "0");
+// Private like lease.authority. Keep it out of source, event and read projections.
+const authorKey = (work: string, role: "propose" | "finish") => "panel-author:" + work + ":" + role;
 const conflict = (error: string) => json({ error }, 409);
 const pageSize = 12;
 
@@ -155,6 +167,10 @@ function replayMatch(row: Snapshot) {
     JSON.stringify(source.activity) === JSON.stringify(alloy.record.activity);
 }
 
+function panelMatch({ source }: Snapshot) {
+  return source.kind === "activity" && !!source.attemptSha256 && !!source.panelSnapshot && panelArchive(source.activity);
+}
+
 // Only reviewed public data may cross into a separate Pi/Roam context. Never
 // interpolate an agent message, identity, task payload or private ledger value.
 async function brief(row: Review, comparison = false) {
@@ -185,7 +201,7 @@ function related(storage: DurableObjectStorage, row: Review, query: z.infer<type
   const { waiting, claimable, mine } = summary(storage, row, now, access);
   if ("mine" in query && !mine) return [];
   const links = source.kind === "elastic" ? { concept: source.concept, agendaConcept: source.agendaConcept } :
-    { activityId: source.activity.activityId };
+    { activityId: source.activity.activityId, ...(source.attemptSha256 && { panel: true }) };
   return [{ work, version, evidence, kind: source.kind, state, dependsOn, revisits, waiting, claimable,
     dispute: row.dispute, ...links }];
 }
@@ -205,10 +221,18 @@ function read(storage: DurableObjectStorage, cmd: Extract<Command, { action: "li
   if (cmd.action === "brief") return brief(row, cmd.comparison);
   const after = cmd.after ?? 0;
   if (after > row.version) return deny(400);
-  const events = [...storage.kv.list({ prefix: "event:" + cmd.work + ":",
-    startAfter: eventKey(cmd.work, after), limit: pageSize })].map(([, event]) => event);
+  const panel = panelMatch(row);
+  const events = [...storage.kv.list<Record<string, unknown>>({ prefix: "event:" + cmd.work + ":",
+    startAfter: eventKey(cmd.work, after), limit: pageSize })].map(([, event]) => {
+      if (!panel) return event;
+      // A claim's request ID doubles as its private lease ID. Teammates
+      // need the event and its author, never another caller's retry keys.
+      const { requestId, claimId, ...history } = event;
+      return history;
+    });
   const last = after + events.length;
-  return json({ ...row, lease: validLease(row, access), ...summary(storage, row, now, access),
+  const state = summary(storage, row, now, access);
+  return json({ ...row, lease: !panel || state.mine ? validLease(row, access) : undefined, ...state,
     events, next: last < row.version ? last : null });
 }
 
@@ -223,7 +247,7 @@ function disagree(storage: DurableObjectStorage, row: Review,
     cmd: Extract<Mutation, { action: "disagree" }>, actor: string) {
   if (row.version !== cmd.version || row.state !== "reviewed" || row.outcome?.kind !== "agent_review" ||
       cmd.finishVersion !== (row.dispute?.finishVersion ?? row.version)) return conflict("stale_review");
-  if (!cited(row, cmd.cites)) return deny(400);
+  if (!cited(row, cmd.cites) || (panelMatch(row) && cmd.cites.length !== 2)) return deny(400);
   const original = storage.kv.get<{ action: string; actor: string }>(eventKey(row.work, cmd.finishVersion));
   if (original?.action !== "finish" || !original.actor || original.actor === actor) return conflict("independent_review_required");
   const marker = "disagreement:" + row.work + ":" + actor;
@@ -247,6 +271,10 @@ function transition(row: Review, cmd: Exclude<Mutation, { action: "propose" | "r
     return conflict("claim_required");
   if (cmd.action === "progress") return;
   if (cmd.action === "finish") {
+    if (panelMatch(row)) {
+      if (row.proposedBy === access.actor) return conflict("independent_review_required");
+      if (cmd.review?.cites.length !== 2) return deny(400);
+    }
     if (row.source.kind === "elastic" && row.plan.kind === "elastic") {
       if (cmd.review) return deny(400);
       const absoluteErrorGPa = Math.abs(row.source.predicted - row.source.reference);
@@ -269,10 +297,18 @@ function replay(prior: Receipt, fingerprint: string) {
 }
 
 async function activityHead(env: Settings, source: Extract<Snapshot["source"], { kind: "activity" }>) {
-  const heads = await discover(env, { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
+  const heads = await discover(env, source.attemptSha256 ?
+    { kind: "panel", id: panelId, attemptSha256: source.attemptSha256 } :
+    { kind: "head", id: source.activity.id, archiveSha256: source.archiveSha256 });
+  if (source.attemptSha256 && !heads.length) throw new StaleAttempt();
   const [head] = heads;
   if (heads.length !== 1 || head?.source.kind !== "activity" || head.source.activity.activityId !== source.activity.activityId ||
       head.source.activity.evidenceKind !== source.activity.evidenceKind) throw Error();
+  // Historical archive-only work stays readable. It cannot authorize a
+  // decision in place of an attempt or acquire an attempt retroactively.
+  if (source.activity.id === panelId && head.source.activity.id === panelId &&
+      (!source.attemptSha256 || !source.panelSnapshot || source.panelSnapshot !== head.source.panelSnapshot))
+    throw new StaleAttempt();
   return { work: head.work, source: head.source };
 }
 
@@ -306,10 +342,17 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const source = storage.kv.get<Review>(reviewKey(cmd.work))?.source;
     if (!source) return deny(404);
     if (source.kind !== "activity") return deny(400);
-    const head = await activityHead(env, source);
+    const head = await activityHead(env, source).catch(err => {
+      if (err instanceof StaleAttempt) return null;
+      throw err;
+    });
+    if (!head) return json({ work: cmd.work, status: "stale_attempt" });
     if (head.work === cmd.work) return json({ work: cmd.work, status: "current" });
     const existing = storage.kv.get<Review>(reviewKey(head.work));
     return json({ work: cmd.work, status: "superseded", head,
+      ...(source.attemptSha256 && { panelBinding: {
+        attemptSha256: source.attemptSha256, panelSnapshot: source.panelSnapshot,
+      } }),
       citable: head.source.activity.sources.length > 0,
       review: existing ? summary(storage, existing, Date.now(), access) : null });
   }
@@ -354,7 +397,13 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
   } else if (cmd.action === "propose") {
     if (cmd.query.kind === "elastic" ? !cmd.query.recordId : !cmd.query.id) return deny(400);
     snapshot = (await discover(env, cmd.query)).find(item => item.work === cmd.work);
-    if (cmd.archiveSha256 || cmd.work === alloy.record.work || (cmd.query.kind === "activity" && cmd.query.id === alloy.record.activity.id)) {
+    if (cmd.query.kind === "panel") {
+      if (!snapshot || snapshot.source.kind !== "activity" || !panelMatch(snapshot) ||
+          cmd.dependsOn || cmd.archiveSha256 !== snapshot.source.archiveSha256 ||
+          JSON.stringify(cmd.plan) !== JSON.stringify(panelPlan)) return conflict("source_changed");
+    } else if (cmd.query.kind === "activity" && cmd.query.id === panelId) {
+      return conflict("panel_attempt_required");
+    } else if (cmd.archiveSha256 || cmd.work === alloy.record.work || (cmd.query.kind === "activity" && cmd.query.id === alloy.record.activity.id)) {
       // Recheck before offering an original. A historical source can still
       // be read after replacement. Claim and finish recheck the entire path.
       if (!snapshot || !replayMatch(snapshot) || cmd.archiveSha256 !== alloy.record.archiveSha256 ||
@@ -365,7 +414,11 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const old = storage.kv.get<Review>(reviewKey(cmd.revisits.work));
     if (!old) return deny(404);
     if (old.source.kind !== "activity") return deny(400);
-    const head = await activityHead(env, old.source);
+    const head = await activityHead(env, old.source).catch(err => {
+      if (err instanceof StaleAttempt) return null;
+      throw err;
+    });
+    if (!head) return conflict("stale_attempt");
     if (head.work === cmd.work && head.work !== old.work && head.source.activity.supersedes &&
         head.source.activity.reviewedAt > old.source.activity.reviewedAt) snapshot = head;
   } else if (cmd.action === "claim" || cmd.action === "finish") {
@@ -381,7 +434,12 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     // even if an earlier prerequisite is itself disputed.
     const row = storage.kv.get<Review>(reviewKey(cmd.work));
     if (!row) return deny(404);
-    if (!await checkHead(row)) return conflict("source_changed");
+    try {
+      if (!await checkHead(row)) return conflict("source_changed");
+    } catch (err) {
+      if (err instanceof StaleAttempt) return conflict("stale_attempt");
+      throw err;
+    }
   }
   // Re-read after every await. Ownership, revision, dependencies, expiry and
   // duplicate detection guard the same transaction as the immutable event.
@@ -389,10 +447,12 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
     const key = reviewKey(cmd.work);
     let row = storage.kv.get<Review>(key);
     const now = Date.now();
+    if (row && panelMatch(row) && cmd.action !== "message" &&
+        (!("archiveSha256" in cmd) || !cmd.archiveSha256)) return conflict("source_changed");
     if ("archiveSha256" in cmd && cmd.archiveSha256) {
       const target = cmd.action === "revisit" || cmd.action === "propose" ? snapshot : row;
       if (!target || target.source.kind !== "activity" || target.source.archiveSha256 !== cmd.archiveSha256 ||
-          (!target.source.activity.supersedes && !replayMatch(target)))
+          (!target.source.activity.supersedes && !replayMatch(target) && !panelMatch(target)))
         return conflict("source_changed");
     }
     if (cmd.action === "propose" || cmd.action === "revisit") {
@@ -424,17 +484,23 @@ export async function notebook(ctx: DurableObjectState, env: Settings, caller: A
       row.sensitivity = { actor, finishVersion: cmd.version, line: cmd.line, comparisonSha256: cmd.comparisonSha256 };
     } else {
       if (!row) return deny(404);
+      if (panelMatch(row) && (cmd.action === "finish" || cmd.action === "disagree")) {
+        const prior = storage.kv.get<string>(authorKey(row.work, cmd.action === "finish" ? "propose" : "finish"));
+        if (!prior || prior === access.authority) return conflict("independent_review_required");
+      }
       const failure = cmd.action === "disagree" ? disagree(storage, row, cmd, actor) : transition(row, cmd, access, now);
       if (failure) return failure;
       if (verify) {
         const issue = verify(path(storage, row));
         if (issue) {
           const unknown = issue.status === "unknown";
-          return json({ error: unknown ? "dependency_unknown" : issue.reason === "superseded" ?
+          return json({ error: unknown ? "dependency_unknown" : issue.reason === "superseded" || issue.reason === "stale_attempt" ?
             "source_changed" : "waiting_for_review", gate: issue }, unknown ? 503 : 409);
         }
       }
     }
+    if (panelMatch(row) && (cmd.action === "propose" || cmd.action === "finish"))
+      storage.kv.put(authorKey(row.work, cmd.action), access.authority);
     const version = ++row.version;
     storage.kv.put(eventKey(cmd.work, version), { ...cmd, version, actor, at: now, versionBefore: version - 1,
       publicComparison: comparison?.item.record,

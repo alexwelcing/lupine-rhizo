@@ -33,6 +33,35 @@ critique, literature prompts and operator review checklist.
 Public `confidence` is null for hypotheses and their automatic and literature
 assessments, including old scores.
 
+## Public and workspace fields
+
+List, detail, feed, recent evidence and hypothesis write responses use the
+same public fields. They include the statement ID, title, status, timestamps
+when selected, null confidence and the registered test name. Detail adds
+the reproduced `latest_test` described above. Authentication on a public
+path never expands its response. Keep titles and IDs suitable for publication.
+
+The ledger retains `agent_id` and `evidence_ids`. Both can contain arbitrary
+operator input. Public summaries omit them, including older generated
+knowledge tags, Markdown, links and search matches. The Access-protected
+workspace evidence tool still selects up to 800 characters of evidence IDs.
+Its output can enter model context under the existing workspace policy.
+Keep secrets and private notebook text out of these fields.
+
+In the knowledge library, the `hypotheses/` namespace, `hypothesis`
+source kind and `Research Hypothesis` type reserve public summary formatting.
+Search matches the title and status description. The reconstructed named
+test appears when reading the summary. Graph nodes carry the hypothesis
+tag. The graph excludes outgoing links from these documents before
+limiting edges. Other concepts and incoming public citations remain eligible.
+
+The public claim endpoint still documents observation IDs. The separate
+research graph can connect a hypothesis to a matching public claim.
+A public claim link alone cannot establish a private observation's origin.
+Neither projection changes authority to modify a hypothesis. In particular,
+the Worker route table does not require operator Access for hypothesis
+POST or PATCH. Check upstream enforcement separately before relying on it.
+
 ## Descriptive measurements
 
 The [registry](../src/research/hypothesisTests.ts) binds each test to its exact

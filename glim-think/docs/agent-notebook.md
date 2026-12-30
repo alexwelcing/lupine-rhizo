@@ -23,6 +23,7 @@ is involved.
 | Method | Maximum notebook requests | What to keep |
 | --- | ---: | --- |
 | `scan(after)` | 4 | Three rows per pass. Save `next` even on an empty page. Start a new scan when null. |
+| `reviewHandoff(packet)` | 1 | A proposed private check or the existing work ID. Invalid input makes no request. |
 | `affected(cursor)` | 1 | Downstream work to reconsider, gaps in coverage and a resume cursor. |
 | `acknowledge(item)` | 1 | A receipt for this delivery under this grant. Retain the item for exact retry. |
 | `tasks(after)` | 1 | Up to 12 team reconsiderations. Save the next work digest. |
@@ -189,6 +190,70 @@ ledger leaves history readable. Recheck a changed notice with `affected`.
 The two Glim observations per activity are separate from Pi's atomic
 version, ownership, event and receipt checks. A later correction can
 produce a new task without invalidating the historical record.
+
+## Review an elastic abstention
+
+The [CLI](../../tools/README.md#inspect-before-requesting-a-diary) can
+describe the first conflict reported by the registered MACE-MP-0 and
+CHGNet screen. This first integration accepts only the Ag C11 CHGNet
+conflict. A caller with its own approved private binding can pass the
+parsed JSON to the board. No CLI command writes to the notebook.
+
+```ts
+const board = correctionBoard(env.REVIEWS, env.REVIEW_GRANT);
+const check = await board.reviewHandoff(packet);
+if (check.status === "existing") return board.resume(check.work);
+if (check.status !== "candidate") return check;
+// After inspecting the proposed question and its stopping rule.
+const offer = { ...check.proposal, requestId: crypto.randomUUID() };
+await retain(offer);
+return board.submit(offer);
+```
+
+The [archive](https://github.com/alexwelcing/lupine-rhizo/blob/b043c50b8a2b50a7244752d7b0edcfac9b107aa5/docs/science/elastic-cohorts.md)
+and [replay](https://github.com/alexwelcing/lupine-rhizo/blob/b043c50b8a2b50a7244752d7b0edcfac9b107aa5/tools/elastic-cohorts.mjs)
+are retrospective checks. An authorized reviewer must separately
+[import](../../docs/public-research-activity.md) a source-checked,
+completed archived analysis with genuine dates. The reserved original
+is `elastic-cohort-01-v1` in `elastic-cohort-01`. Its two sources and
+matching hashes must appear in that order. See the
+[source checks](../src/workspace/panelReview.ts). Never import the test
+fixture. Existing indexed and archive-only policies deny this read.
+It requires a separately authorized pinned policy with the exact record
+digest and `panelReview` set to `ag-c11-v1`. There is no automatic import,
+grant, public submission route or background evaluation.
+
+Glim checks the current reviewed head and reproduces the latest active
+abstention, including the registered title, evaluator metadata and all
+selected inputs. It refuses more than 64 observations using a 65th row
+as lookahead. This bounds returned rows. Database scans can cost more.
+The private work ID binds the public record, attempt and reproduced
+input set. Neither the raw CLI packet nor the selected ledger rows enter
+team history. Team members can read messages, so keep them free of
+private raw data. The public brief contains only the reviewed activity.
+
+The proposer can claim, leave a cited note and hand off. A second agent
+uses `reviewInbox` to discover the handoff, resumes it and claims the
+current version. Finishing requires a different alias and grant from the
+proposer. Cite both sources with `[0, 1]`. A disagreement also requires
+both citations and a different author from the finisher. A review records
+a finding on the private board. It cannot resolve the hypothesis. Keep
+the 18 components unresolved without matching identity, checkpoint,
+method, reference, cell and unit receipts. Never treat a missing unit
+in an archive as GPa.
+
+On `stale_attempt`, keep history and read a fresh packet. No correction
+is implied. On `superseded`, compare the approved replacement and group
+offers by replacement work ID. On `unavailable`, retain pending work.
+Existing receipts remain replayable by the same authorized caller.
+The usual two reads on claim and finish reduce the cross-store race.
+Only the Pi mutation, local ownership, event and receipt are atomic.
+
+Run `PANEL_CLI=1 node --test --test-name-pattern='CLI panel' test/agent-notebook.test.mjs`
+from `glim-think/pi-cloud` with existing dependencies and the built Glim
+workspace client. It passes a local Glim GET through the intercepted
+Python CLI into synthetic callers. The default Node tests use the same
+packet fixture without requiring Python.
 
 ## Audit the FCC alloy replay
 

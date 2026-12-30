@@ -30,6 +30,7 @@ import { piResponse } from "./workspace/piSessions";
 import { instrument } from "@microlabs/otel-cf-workers";
 import { routeAgentRequest } from "agents";
 import { traceEnv } from "./telemetry/storage";
+import { requestLedger } from "./requestLedger";
 import { CLAIM_CONFIDENCE_SQL, latestHypothesisTest, publicHypothesis } from "./research/hypothesisTests";
 import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
@@ -163,13 +164,14 @@ const JSON_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 } as const;
 
+type PublicHypothesisRow = Pick<HypothesisRecord, "id" | "title" | "status" | "created_at" | "updated_at">;
 const HYPOTHESIS_SELECT =
-  `SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at FROM hypotheses`;
+  `SELECT id, title, status, created_at, updated_at FROM hypotheses`;
 
-function selectHypothesisById(env: Env, id: string): Promise<HypothesisRecord | null> {
+function selectHypothesisById(env: Env, id: string): Promise<PublicHypothesisRow | null> {
   return env.LEDGER.prepare(`${HYPOTHESIS_SELECT} WHERE id = ?1`)
     .bind(id)
-    .first<HypothesisRecord>();
+    .first<PublicHypothesisRow>();
 }
 
 function jsonError(message: string, status: number): Response {
@@ -203,8 +205,9 @@ export class DurableRunReconcilerWorkflow extends DurableRunReconcilerWorkflowBa
 // Capture only approved hourly evaluation samples, when enabled.
 const baseHandler = {
 
-  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, bindings: Env, ctx?: ExecutionContext): Promise<Response> {
     try {
+      const env = requestLedger(bindings);
       traceEnv(env);
       const url = new URL(request.url);
 
@@ -706,10 +709,10 @@ const baseHandler = {
           }
           if (!kind || kind === "hypothesis") {
             const r = await env.LEDGER.prepare(
-              `SELECT id, title, status, NULL AS confidence, agent_id, updated_at
+              `SELECT id, title, status, updated_at
                FROM hypotheses
                ORDER BY updated_at DESC LIMIT ?`,
-            ).bind(limit).all<Pick<HypothesisRecord, "id" | "title" | "status" | "confidence" | "agent_id" | "updated_at">>();
+            ).bind(limit).all<Omit<PublicHypothesisRow, "created_at">>();
             out.hypotheses = (r.results ?? []).map(publicHypothesis);
           }
           return Response.json(
@@ -722,7 +725,7 @@ const baseHandler = {
           const msg = e instanceof Error ? e.message : String(e);
           const fresh = /no such table/i.test(msg);
           return Response.json(
-            { error: fresh ? "coordination_traces table not created yet (no coordination calls have run)" : msg,
+            { error: fresh ? "coordination_traces table not created yet (no coordination calls have run)" : "Recent evidence unavailable",
               fresh_ledger: fresh },
             { status: fresh ? 404 : 500, headers: JSON_CORS_HEADERS },
           );
@@ -733,9 +736,32 @@ const baseHandler = {
       // (Can't route through stub.fetch() because Think intercepts it)
       if (url.pathname === "/run" && request.method === "POST") {
         return await withPipelineSpan("research.pipeline.run", { "http.route": "/run", "pipeline.trigger": "http" }, async () => {
-        const body = JSON.parse(bodyText || "{}") as Record<string, unknown>;
+        let body: Record<string, unknown>;
+        try { body = JSON.parse(bodyText || "{}"); } catch { return jsonError("Invalid analysis request", 400); }
+        if (!body || Array.isArray(body) || typeof body !== "object") return jsonError("Invalid analysis request", 400);
+        // A client requesting a preview must also disable the old Worker's
+        // analysis loop. An ignored opt-out field alone could still cost tokens.
+        const preview = "preview_analysis_types" in body;
+        if (preview && (!Array.isArray(body.analysis_types) || body.analysis_types.length)) {
+          return jsonError("Preview requires an empty analysis_types array", 400);
+        }
+        const analysisTypes = preview ? body.preview_analysis_types
+          : "analysis_types" in body ? body.analysis_types : ["manifold", "causal"];
+        if (!Array.isArray(analysisTypes) || (preview && !analysisTypes.length) ||
+            analysisTypes.some(t => t !== "manifold" && t !== "causal")) {
+          return jsonError("Expected manifold or causal analyses", 400);
+        }
+        if ("element" in body && (typeof body.element !== "string" || !body.element.trim())) {
+          return jsonError("Expected a nonempty element", 400);
+        }
+        for (const key of ["only_styles", "exclude_styles"]) {
+          const styles = body[key];
+          if (key in body && (!Array.isArray(styles) || !styles.length ||
+              styles.some(style => typeof style !== "string" || !style.trim()))) {
+            return jsonError("Expected a nonempty list of styles", 400);
+          }
+        }
         const element = typeof body.element === "string" && body.element !== "all" ? body.element : null;
-        const analysisTypes = Array.isArray(body.analysis_types) ? body.analysis_types as string[] : ["manifold", "causal"];
         const excludeStyles = Array.isArray(body.exclude_styles) ? body.exclude_styles as string[] : [];
         const onlyStyles = Array.isArray(body.only_styles) ? body.only_styles as string[] : [];
 
@@ -750,17 +776,25 @@ const baseHandler = {
         results.recordCounts = counts.results;
 
         // Manifold analysis: compute error vectors and eigenvalue spectra
+        let measured = false;
         if (analysisTypes.includes("manifold")) {
-          results.manifold = await analyzeRunManifold(env.LEDGER, { element, excludeStyles, onlyStyles });
+          const manifold = await analyzeRunManifold(env.LEDGER, { element, excludeStyles, onlyStyles });
+          results.manifold = manifold;
+          measured = Number.isFinite(manifold.participationRatio);
         }
 
-        // Causal analysis: screen for Simpson's Paradox
+        // Descriptive component correlations and a sign-reversal screen.
         if (analysisTypes.includes("causal")) {
-          results.causal = await analyzeRunCausal(env.LEDGER, { element, excludeStyles, onlyStyles });
+          const causal = await analyzeRunCausal(env.LEDGER, { element, excludeStyles, onlyStyles });
+          results.causal = causal;
+          measured ||= Number.isFinite(causal.pooledCorrelation);
         }
 
-        // === AUTO-DIARY: Every analysis produces a research article ===
-        if (analysisTypes.length > 0) {
+        if (preview || !measured) {
+          results.diary = { status: "skipped", reason: preview ? "preview" : "no_estimate", narrative: null };
+        } else {
+          let stage = "generation";
+          let savedArticleId: string | undefined;
           try {
             const articlePrompt = buildAnalysisArticlePrompt(results);
             const aiResult = await generateResearchText(env, {
@@ -801,31 +835,40 @@ ${Object.entries(articleMeta).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join
 
 ${narrative}
 `;
+              stage = "article";
               await env.ARTIFACTS.put(articleId, fullArticle, {
                 httpMetadata: { contentType: "text/markdown" },
                 customMetadata: { element: element || "global", type: "diary" },
               });
 
+              savedArticleId = articleId;
               results.diary = {
                 narrative,
                 articleId,
                 provider: aiResult.provider,
                 model: aiResult.model,
+                status: "stored",
               };
 
               // Cache latest for the real-time feed
+              stage = "diary_index";
               await env.ARTIFACTS.put('diary/latest.json', JSON.stringify(results.diary), {
                 httpMetadata: { contentType: "application/json" }
               });
+              stage = "metrics_index";
               await env.ARTIFACTS.put('metrics/latest.json', JSON.stringify({
                 manifold: results.manifold,
                 causal: results.causal,
                 timestamp: results.timestamp
               }), { httpMetadata: { contentType: "application/json" } });
+            } else {
+              results.diary = { status: "failed", error: "empty_narrative", narrative: null };
             }
-          } catch (e) {
-            console.error("Auto-diary error:", e);
-            results.diary = { error: String(e), narrative: null };
+          } catch {
+            // Never return raw provider or storage errors. The three writes are
+            // separate. Failure of a later index does not undo the article.
+            results.diary = { status: savedArticleId ? "partial" : "failed",
+              articleId: savedArticleId, error: stage, narrative: null };
           }
         }
 
@@ -1344,7 +1387,7 @@ ${narrative}
         if (url.pathname === "/hypotheses" && request.method === "GET") {
           const rows = await env.LEDGER.prepare(
             `${HYPOTHESIS_SELECT} ORDER BY created_at`
-          ).all<HypothesisRecord>();
+          ).all<PublicHypothesisRow>();
           return Response.json((rows.results ?? []).map(publicHypothesis), { headers: JSON_CORS_HEADERS });
         }
 
@@ -1386,7 +1429,7 @@ ${narrative}
             const msg = String(e);
             const isConflict = msg.includes("UNIQUE") || msg.includes("PRIMARY KEY");
             return jsonError(
-              isConflict ? `Hypothesis with id '${id}' already exists` : msg,
+              isConflict ? "Hypothesis already exists" : "Hypothesis could not be saved",
               isConflict ? 409 : 500
             );
           }
@@ -2978,6 +3021,13 @@ ${narrative}
 
       return new Response("Not found", { status: 404 });
     } catch (e) {
+      // Do not reflect malformed request bodies or storage errors on these public routes.
+      const path = new URL(request.url).pathname;
+      if (path === "/hypotheses" || path.startsWith("/hypotheses/") || path === "/feed/hypotheses") {
+        if (e instanceof SyntaxError && (request.method === "POST" || request.method === "PATCH"))
+          return jsonError("Invalid hypothesis input", 400);
+        return jsonError("Hypothesis request failed", 500);
+      }
       console.error("Worker error:", e);
       return new Response(JSON.stringify({ error: String(e) }), {
         status: 500,
@@ -2985,11 +3035,13 @@ ${narrative}
       });
     }
   },
-  scheduled: scheduledHandler,
+  scheduled(event, env, ctx) {
+    return scheduledHandler(event, requestLedger(env), ctx);
+  },
   async queue(batch, env) {
     await consumeBatch(
       batch as MessageBatch<ResearchTask & { job_id: string }>,
-      env,
+      requestLedger(env),
     );
   },
 } satisfies ExportedHandler<Env>;
@@ -3079,7 +3131,7 @@ function buildAnalysisArticlePrompt(results: Record<string, any>): string {
 
   if (results.recordCounts) {
     const counts = results.recordCounts as Array<{ element: string; n: number }>;
-    lines += `Dataset Coverage:\n`;
+    lines += `Ledger counts before analysis filters (not sample sizes):\n`;
     for (const c of counts.slice(0, 5)) {
       lines += `- ${c.element}: ${c.n} records\n`;
     }
@@ -3105,21 +3157,14 @@ function buildAnalysisArticlePrompt(results: Record<string, any>): string {
 
   }
 
+  if (results.causal?.error) lines += `Correlation unavailable: ${results.causal.error}\n`;
   if (results.causal && !results.causal.error) {
-    const c = results.causal as any;
-    lines += `=== Causal Correlation & Paradox Screening ===\n`;
-    lines += `- Global Pooled Correlation (r): ${c.pooledCorrelation} (n=${c.pooledN})\n`;
-    lines += `- Simpson's Paradox Detected? ${c.paradoxDetected ? "Yes" : "No"}\n\n`;
-    
-    if (c.withinElement && c.withinElement.length > 0) {
-      lines += `Top 3 Most Correlated Elements:\n`;
-      const sortedEl = [...c.withinElement].sort((a: any, b: any) => b.r - a.r);
-      for (const el of sortedEl.slice(0, 3)) lines += `- ${el.element}: r=${el.r} (n=${el.n})\n`;
-      
-      lines += `\nBottom 3 Least Correlated Elements:\n`;
-      const bottomEl = sortedEl.slice().reverse();
-      for (const el of bottomEl.slice(0, 3)) lines += `- ${el.element}: r=${el.r} (n=${el.n})\n`;
-      lines += `\n`;
+    const c = results.causal as Awaited<ReturnType<typeof analyzeRunCausal>>;
+    lines += `Pooled reference vs prediction r=${c.pooledCorrelation} (n=${c.pooledN} GPa components).\n`;
+    lines += `Within-element sign reversal: ${c.paradoxDetected === null ? "unavailable" : c.paradoxDetected ? "observed" : "none observed"}.\n`;
+    lines += "Components share potentials. No causal or independence conclusion follows.\n";
+    for (const group of c.withinElement.filter(g => g.r !== null).slice(0, 15)) {
+      lines += `- ${group.element}: r=${group.r} (n=${group.n})\n`;
     }
   }
 
