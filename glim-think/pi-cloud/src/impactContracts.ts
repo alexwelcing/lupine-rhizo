@@ -21,7 +21,7 @@ export const impactNotice = z.discriminatedUnion("reason", [
 export const affectedPage = z.strictObject({
   items: z.array(impactNotice).max(2 * steps),
   unknown: z.array(z.strictObject({ work: digest, affected: digest,
-    reason: z.enum(["limit", "cycle", "missing", "invalid", "unavailable", "changed", "timeout"]) })).max(steps + targets),
+    reason: z.enum(["limit", "cycle", "missing", "invalid", "unavailable", "changed", "timeout", "stale_attempt"]) })).max(steps + targets),
   next: impactCursor.nullable(),
 });
 

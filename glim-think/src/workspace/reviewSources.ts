@@ -2,6 +2,7 @@ import { z } from "zod";
 import { agendaTaskId } from "../agenda";
 import { recordEvidenceId } from "../research/evidenceIds";
 import { isContaminatedRecord } from "../research/recordValidation";
+import { panelQuery } from "./panelReview";
 import { isPublicText, publicActivityIdSchema, publicActivitySha256, publicResearchActivitySchema } from "./researchActivityContracts";
 
 export const evidenceEndpoint = "https://rhizo.internal/agenda/evidence";
@@ -25,7 +26,7 @@ export const sourceQuery = z.discriminatedUnion("kind", [
 ]);
 
 // Only Pi can request this lookup, using an already frozen activity ID.
-export const evidenceQuery = z.union([sourceQuery, z.strictObject({
+export const evidenceQuery = z.union([sourceQuery, panelQuery, z.strictObject({
   kind: z.literal("head"), id: publicActivityIdSchema, archiveSha256: z.string().regex(/^[0-9a-f]{64}$/),
 })]);
 
@@ -45,5 +46,6 @@ export function elasticSource(row: z.infer<typeof record>) {
 
 export const sourcePage = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("elastic"), items: z.array(record).max(12) }),
-  z.strictObject({ kind: z.literal("activity"), items: z.array(publicResearchActivitySchema).max(6) }),
+  z.strictObject({ kind: z.literal("activity"), items: z.array(publicResearchActivitySchema).max(6),
+    panelSnapshot: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
 ]);

@@ -1,0 +1,22 @@
+{
+  "hypothesis_id": "h_orthogonal_mlip_errors_mace_chgnet",
+  "test_name": "error_orthogonality",
+  "claim_id": "auto_eval_v1_h_orthogonal_mlip_errors_mace_chgnet_00000000-0000-4000-8000-000000000001",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "state": "abstained",
+  "first_gap": {
+    "kind": "conflicting_measurements",
+    "element": "Ag",
+    "component": "C11",
+    "model": "chgnet"
+  },
+  "scope": "First reported blocker only. Other observations can still be missing or incompatible.",
+  "proposed_review": {
+    "status": "not_run",
+    "archive": "https://github.com/alexwelcing/lupine-rhizo/blob/b043c50b8a2b50a7244752d7b0edcfac9b107aa5/docs/science/elastic-cohorts.md",
+    "replay": "https://github.com/alexwelcing/lupine-rhizo/blob/b043c50b8a2b50a7244752d7b0edcfac9b107aa5/tools/elastic-cohorts.mjs",
+    "check": "Compare all 18 Ag/Nb/Pd components against source receipts for MACE-MP-0 and CHGNet.",
+    "stop": "Keep the attempt unresolved if identities, units, references, checkpoints, cells or strain protocols cannot be reconciled.",
+    "limit": "A public archive match cannot establish ledger provenance or resolve the hypothesis."
+  }
+}

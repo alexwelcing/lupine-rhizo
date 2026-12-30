@@ -165,7 +165,7 @@ function cosine(a: number[], b: number[]): number {
   return dot / (Math.hypot(...a) * Math.hypot(...b));
 }
 
-export async function hypothesisInputs(db: D1Database, test: HypothesisTest) {
+export async function hypothesisInputs(db: D1Database, test: HypothesisTest, mode?: "boundedReview") {
   const ribbon = test.name === "ribbon_persistence" || test.name === "mlip_escape";
   const cohorts: string[] = [];
   if (test.models.length) cohorts.push(`potential_id IN (${test.models.map(() => "?").join(",")})`);
@@ -177,8 +177,12 @@ export async function hypothesisInputs(db: D1Database, test: HypothesisTest) {
      FROM records WHERE element IN (${test.elements.map(() => "?").join(",")})
        AND ${ELASTIC_PROPERTY_FILTER}
        AND (${cohorts.join(" OR ")})
-     ORDER BY element, potential_id, property, record_id`,
+     ORDER BY element, potential_id, property, record_id${mode === "boundedReview" ? " LIMIT 65" : ""}`,
   ).bind(...test.elements, ...test.models).all<Row>();
+  // A private review may reproduce up to 64 observations. Never adjudicate a
+  // truncated cohort. The evaluator and public detail reader keep their scope.
+  if (mode === "boundedReview" && (!rows.success || rows.results.length > 64))
+    throw Error("Panel review unavailable");
 
   // Bind to the entire cohort, including incomplete rows and duplicates.
   // Selecting columns explicitly keeps this stable across D1 column ordering.
@@ -270,7 +274,7 @@ export function measureHypothesis(test: HypothesisTest, rows: Row[]): Measuremen
 /** Validate only the latest attempt. Never fall back past an abstention,
  * an obsolete test or an altered observation. Reproduce the measurement
  * instead of trusting arbitrary numbers or a purported digest in a claim. */
-export async function latestHypothesisTest(db: D1Database, h: { id: string; title: string }) {
+export async function latestHypothesisTest(db: D1Database, h: { id: string; title: string }, mode?: "boundedReview") {
   const test = hypothesisTest(h);
   if (!test) return null;
   // D1 caps GLOB patterns at 50 bytes. All versioned prefixes end in
@@ -279,26 +283,40 @@ export async function latestHypothesisTest(db: D1Database, h: { id: string; titl
   // it favors the ID range over searching both types across all tests.
   const prefix = testClaimPrefix(h.id);
   const upper = prefix.slice(0, -1) + "\x60";
+  // Check the latest row after selection. Filtering by author/status in
+  // WHERE could silently resurrect an older, now ineligible abstention.
+  const receiptFields = mode === "boundedReview" ? ", agent_id, status, confidence" : "";
   const row = await db.prepare(
-    `SELECT claim_id, created_at, claim_type, claim_data, evidence_ids FROM claims
+    `SELECT claim_id, created_at, claim_type, claim_data, evidence_ids${receiptFields} FROM claims
       WHERE claim_id COLLATE BINARY >= ? AND claim_id COLLATE BINARY < ?
         AND likely(claim_type IN ('AutoHypothesisEvaluation', 'HypothesisEvaluationAbstention'))
       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).bind(prefix, upper).first<{
     claim_id: string; created_at: string; claim_type: string; claim_data: string; evidence_ids: string;
+    agent_id?: string; status?: string; confidence?: number | null;
   }>();
   if (!row) return null;
   let data: Record<string, unknown>;
   try { data = JSON.parse(row.claim_data); } catch { return null; }
   if (data?.hypothesis_id !== h.id || data.test_name !== test.name || data.descriptive_only !== true
       || typeof data.inputs_sha256 !== "string") return null;
-  const current = await hypothesisInputs(db, test);
+  const current = await hypothesisInputs(db, test, mode);
   if (data.inputs_sha256 !== current.inputs_sha256) return null;
   const result = measureHypothesis(test, current.rows);
   if (result.verdict !== data.verdict) return null;
   const attempt = { claim_id: row.claim_id, created_at: row.created_at };
   if (result.verdict !== "measured") {
     if (row.claim_type !== "HypothesisEvaluationAbstention" || result.reason !== data.reason) return null;
+    // A board offer requires the complete evaluator receipt. Older public
+    // attempts keep the existing descriptive reader and expose no input hash.
+    if (mode === "boundedReview") {
+      if (row.agent_id !== "glim-think:auto-evaluator" || row.status !== "proposed" || row.confidence !== null ||
+          row.evidence_ids !== "[]" || data.n_records !== 0 || "metrics" in data || data.confidence !== null ||
+          JSON.stringify(data.tested_hypotheses) !== "[]" || JSON.stringify(data.elements) !== JSON.stringify(test.elements) ||
+          JSON.stringify(data.models) !== JSON.stringify(test.models) ||
+          JSON.stringify(data.properties) !== JSON.stringify(MANIFOLD_PROPERTIES)) return null;
+      return { ...attempt, ...result, inputProof: current.inputs_sha256 };
+    }
     return { ...attempt, ...result };
   }
   if (row.claim_type !== "AutoHypothesisEvaluation" || data.n_records !== result.evidence.length

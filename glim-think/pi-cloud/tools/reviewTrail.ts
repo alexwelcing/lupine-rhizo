@@ -19,12 +19,13 @@ const row = z.object({
 const snapshot = z.object({ kind: z.literal("activity"), archiveSha256: digest,
   activity: z.object({ id: z.string(), activityId: z.string(), reviewedAt: z.string() }).passthrough() });
 const update = z.discriminatedUnion("status", [
+  z.object({ work: digest, status: z.literal("stale_attempt") }),
   z.object({ work: digest, status: z.literal("current") }),
   z.object({ work: digest, status: z.literal("superseded"), citable: z.boolean(),
     head: z.object({ work: digest, source: snapshot }), review: z.object({ work: digest, state }).nullable() }),
 ]);
 type Link = Omit<z.infer<typeof row>, "source"> & {
-  freshness: "snapshot" | "current" | "superseded";
+  freshness: "snapshot" | "current" | "superseded" | "stale_attempt";
   archiveSha256?: string;
   correction?: CorrectionNotice;
 };

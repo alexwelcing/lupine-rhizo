@@ -4,9 +4,12 @@ import type { Review } from "./agentNotebook";
 // its evidence, never outward across all dependents or through a revisits link.
 export const limit = 12;
 const windowMs = 15_000;
+// A newer or unreproducible evaluator attempt need not correspond to a
+// replacement public archive. Never manufacture a supersession edge for it.
+export class StaleAttempt extends Error {}
 type Issue = {
   status: "blocked";
-  reason: "pending" | "disputed" | "superseded";
+  reason: "pending" | "disputed" | "superseded" | "stale_attempt";
   affected: string;
 } | {
   status: "unknown";
@@ -68,8 +71,9 @@ export async function observe(path: Path, current: (row: Review) => Promise<bool
       try {
         if (await current(row)) continue;
         issue = { status: "blocked", reason: "superseded", affected: row.work };
-      } catch {
-        issue = { status: "unknown", reason: "unavailable", affected: row.work };
+      } catch (err) {
+        issue = err instanceof StaleAttempt ? { status: "blocked", reason: "stale_attempt", affected: row.work } :
+          { status: "unknown", reason: "unavailable", affected: row.work };
       }
       break;
     }

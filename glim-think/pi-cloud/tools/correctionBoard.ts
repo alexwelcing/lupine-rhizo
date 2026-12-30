@@ -3,6 +3,9 @@
 import { z } from "zod";
 import { agentRequest } from "../src/agentClient";
 import { alloy } from "../src/alloy";
+import { panelArchive, panelId } from "../../src/workspace/panelReview";
+import { panelPlan } from "../src/panelPlan";
+import { panelLookup, panelOffer } from "./panelHandoff";
 import { acknowledgement, affectedPage, impactCursor, impactNotice, result, taskChange, verification } from "../src/impactContracts";
 import type { Command } from "../src/agentNotebook";
 import { publicActivitySha256 as hash, publicResearchActivitySchema as activity }
@@ -15,7 +18,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const version = z.int().positive();
 const ref = z.object({ work: digest, version });
 const gate = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("blocked"), reason: z.enum(["pending", "disputed", "superseded"]), affected: digest }),
+  z.object({ status: z.literal("blocked"), reason: z.enum(["pending", "disputed", "superseded", "stale_attempt"]), affected: digest }),
   z.object({ status: z.literal("unknown"), reason: z.enum([
     "cycle", "limit", "missing", "invalid", "unavailable", "changed", "timeout",
   ]), affected: digest }),
@@ -32,6 +35,7 @@ const listing = z.object({
   next: digest.nullable(),
 });
 const update = z.discriminatedUnion("status", [
+  z.object({ work: digest, status: z.literal("stale_attempt") }),
   z.object({ work: digest, status: z.literal("current") }),
   z.object({ work: digest, status: z.literal("superseded"), citable: z.boolean(),
     head: z.object({ work: digest, source: z.object({ activity: z.object({ id: z.string() }) }) }),
@@ -39,7 +43,8 @@ const update = z.discriminatedUnion("status", [
 ]);
 const citations = z.array(z.int().nonnegative());
 const page = overview.extend({
-  source: z.object({ kind: z.literal("activity"), activity, archiveSha256: digest }),
+  source: z.object({ kind: z.literal("activity"), activity, archiveSha256: digest,
+    attemptSha256: digest.optional(), panelSnapshot: digest.optional() }),
   revisits: ref.optional(), dependsOn: digest.optional(),
   plan: z.object({ hypothesis: z.string(), falsifier: z.string(), cites: citations }),
   lease: z.object({ claimId: z.uuidv4(), until: version }).optional(),
@@ -64,13 +69,13 @@ const taskPage = task.extend({
     impact: result.shape.impact.optional(), verdict: verification.shape.verdict.optional() })).max(12),
   next: version.nullable(),
 });
-const claims = z.object({ items: z.array(ref.extend({ revisits: ref.optional() })).max(12), next: digest.nullable() });
+const claims = z.object({ items: z.array(ref.extend({ revisits: ref.optional(), panel: z.literal(true).optional() })).max(12), next: digest.nullable() });
 const writes = ["propose", "revisit", "claim", "progress", "block", "handoff", "finish", "disagree"] as const;
 type Submission = (Extract<Command, { action: typeof writes[number] }> & { archiveSha256: string }) |
   Extract<Command, { action: "reconsider" }>;
 type Attention = { notice: CorrectionNotice; next: "propose" | "uncitable" |
   "resume" | "claim" | "blocked" | "waiting" | "busy" };
-type Unavailable = { next: "unavailable"; affected: string };
+type Unavailable = { next: "unavailable" | "stale_attempt"; affected: string };
 type Disputed = { next: "disputed"; work: string; version: number; dispute: z.infer<typeof dispute> };
 
 function nextAction(row: z.infer<typeof overview>): Attention["next"] | null {
@@ -96,6 +101,29 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
   }
 
   return {
+    // One read. Writing requires a separate, explicitly retained command.
+    async reviewHandoff(packet: unknown) {
+      const query = await panelLookup(packet);
+      if (!query) return { status: "ineligible" } as const;
+      const result = await send({ action: "discover", query });
+      if (result.status === 503) return { status: "unavailable" } as const;
+      if (!result.ok) throw Error("Handoff declined (" + result.status + ")");
+      const { items } = z.object({ items: z.array(z.object({
+        work: digest, source: page.shape.source, review: overview.nullable(),
+      })).max(1) }).parse(await result.json());
+      if (!items.length) return { status: "stale_attempt" } as const;
+      const [{ work, source, review }] = items;
+      if (await hash(JSON.stringify(source)) !== work ||
+          await hash(JSON.stringify(source.activity)) !== source.archiveSha256 ||
+          (review && review.work !== work)) return { status: "mismatch" } as const;
+      if (source.activity.supersedes) return { status: "superseded" } as const;
+      if (source.attemptSha256 !== query.attemptSha256 || !source.panelSnapshot || !panelArchive(source.activity))
+        return { status: "mismatch" } as const;
+      if (review) return { status: "existing", work, review } as const;
+      return { status: "candidate", proposal: { action: "propose", work, query,
+        archiveSha256: source.archiveSha256, plan: panelPlan } } as const;
+    },
+
     // Locate the approved original, never an agent-supplied replacement.
     // A missing import or out-of-scope grant cannot seed a local review.
     async study() {
@@ -163,7 +191,7 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       const result = await send({ action: "related", match: { mine: true }, after: digest.optional().parse(after) });
       if (!result.ok) throw Error("Claim lookup declined (" + result.status + ")");
       const rows = claims.parse(await result.json());
-      return { items: rows.items.filter(item => item.revisits || item.work === alloy.record.work), next: rows.next };
+      return { items: rows.items.filter(item => item.revisits || item.panel || item.work === alloy.record.work), next: rows.next };
     },
 
     // One list and up to three freshness checks. Scan disputes on their own
@@ -178,6 +206,7 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
         if (dispute) items.push({ next: "disputed", work, version, dispute });
         const entry = await freshness(work);
         if (!entry) items.push({ next: "unavailable", affected: work });
+        if (entry?.status === "stale_attempt") items.push({ next: "stale_attempt", affected: work });
         if (entry?.status !== "superseded") continue;
         const { head, citable, review } = entry;
         const next = review ? nextAction(review) : citable ? "propose" : "uncitable";
@@ -211,7 +240,9 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
       if (!found.ok) throw Error("Correction read declined (" + found.status + ")");
       const { source, lease, ...row } = page.parse(await found.json());
       const end = after + row.events.length;
-      if (row.work !== work || (!source.activity.supersedes && work !== alloy.record.work) ||
+      const panel = source.attemptSha256 && source.panelSnapshot && panelArchive(source.activity);
+      const legacy = source.activity.id === panelId && !source.attemptSha256 && !source.panelSnapshot;
+      if (row.work !== work || (!source.activity.supersedes && work !== alloy.record.work && !panel && !legacy) ||
           await hash(JSON.stringify(source)) !== work ||
           await hash(JSON.stringify(source.activity)) !== source.archiveSha256 ||
           row.events.some((event, i) => event.version !== after + i + 1) ||
@@ -219,6 +250,7 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
         throw Error("Inconsistent correction history");
       const current = await freshness(work);
       return { status: "page", ...row, source, freshness: current?.status ?? "unavailable",
+        claimable: row.claimable && !legacy && (!panel || current?.status === "current"),
         lease: row.mine ? lease : undefined,
         finishVersion: row.outcome ? row.dispute?.finishVersion ?? row.version : undefined } as const;
     },
@@ -226,9 +258,10 @@ export function correctionBoard(binding: Pick<Fetcher, "fetch">, capability: str
     // Persist this exact command before submitting. Avoid a pre-read here:
     // duplicate receipts must survive lease loss and a later ledger outage.
     async submit(command: Submission) {
-      // Only the pinned original can start a review through this client.
-      // All other offers still require the existing correction path.
-      if (command.action === "propose") {
+      // Each supported original has its own pin and fixed question.
+      if (command.action === "propose" && command.query.kind === "panel") {
+        if (!panelOffer.safeParse(command).success) throw Error("Invalid panel offer");
+      } else if (command.action === "propose") {
         const { work, archiveSha256, activity, plan } = alloy.record;
         z.strictObject({
           action: z.literal("propose"), requestId: z.uuidv4(), work: z.literal(work),

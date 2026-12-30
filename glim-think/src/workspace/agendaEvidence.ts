@@ -8,6 +8,8 @@ import type { Env } from "../types";
 import { listPublicResearchActivity } from "./researchActivity";
 import { agendaAccess, scopedActivity } from "./agendaAccess";
 import { publicActivitySha256 } from "./researchActivityContracts";
+import { latestHypothesisTest } from "../research/hypothesisTests";
+import { panelArchive, panelAttempt, panelHypothesis, panelReason } from "./panelReview";
 import { evidenceEndpoint, evidenceQuery, hasReviewGrant, record } from "./reviewSources";
 
 const reply = (body: unknown, status = 200) => Response.json(body, { status, headers: WORKSPACE_PRIVATE_HEADERS });
@@ -30,11 +32,12 @@ export class AgendaEvidence extends WorkerEntrypoint<EvidenceEnv, { scope: strin
       const scope = agendaAccess(this.env.RHIZO_AGENDA_EVIDENCE_POLICY, query.data);
       if (!scope) return reply(null, 403);
       const { kind } = query.data;
-      if (query.data.kind === "head") {
+      if (query.data.kind === "head" || query.data.kind === "panel") {
         // Only look up the lineage of this exact reviewed record. A missing
         // source or invalid chain must never be reported as "current".
         const pinned = await scopedActivity(this.env, scope, query.data.id);
-        if (!pinned || await publicActivitySha256(JSON.stringify(pinned)) !== query.data.archiveSha256)
+        if (!pinned || (query.data.kind === "panel" ? !panelArchive(pinned) :
+            await publicActivitySha256(JSON.stringify(pinned)) !== query.data.archiveSha256))
           return reply(null, 503);
         const heads = await this.env.LEDGER.prepare(`
           SELECT a.id FROM public_research_activity a WHERE a.activity_id = ?
@@ -44,6 +47,23 @@ export class AgendaEvidence extends WorkerEntrypoint<EvidenceEnv, { scope: strin
         const head = await scopedActivity(this.env, scope, heads.results[0].id);
         if (!head || head.activityId !== pinned.activityId || head.evidenceKind !== pinned.evidenceKind ||
             (head.id !== pinned.id && head.reviewedAt <= pinned.reviewedAt)) return reply(null, 503);
+        if (query.data.kind === "panel" && head.id === pinned.id) {
+          // Reproduce the exact active attempt, including the complete input
+          // digest. A newer approved archive head takes precedence above.
+          const h = await this.env.LEDGER.prepare(
+            "SELECT id, title FROM hypotheses WHERE id = ? AND status IN ('proposed','testing')"
+          ).bind(panelHypothesis).first<{ id: string; title: string }>();
+          const test = h && await latestHypothesisTest(this.env.LEDGER, h, "boundedReview");
+          if (test?.verdict !== "insufficient_data" || test.reason !== panelReason || !("inputProof" in test) ||
+              await panelAttempt(test.claim_id, test.created_at) !== query.data.attemptSha256)
+            return reply({ kind: "activity", items: [] });
+          // Bind private work to the reproduced cohort, even if someone
+          // reuses a claim key and timestamp. Never return the input digest.
+          const panelSnapshot = await publicActivitySha256(JSON.stringify([
+            "panel-snapshot-v1", query.data.attemptSha256, test.inputProof,
+          ]));
+          return reply({ kind: "activity", items: [head], panelSnapshot });
+        }
         return reply({ kind: "activity", items: [head] });
       }
       if (query.data.kind === "activity") {

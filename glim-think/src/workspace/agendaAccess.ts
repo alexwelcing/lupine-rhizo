@@ -10,6 +10,8 @@ const policy = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("indexed") }),
   z.strictObject({
     kind: z.literal("pinned"), activityId: publicActivityIdSchema,
+    // An archive-only pin never authorizes an evaluator input check.
+    panelReview: z.literal("ag-c11-v1").optional(),
     versions: z.array(z.strictObject({
       id: publicActivityIdSchema, sha256: z.string().regex(/^[0-9a-f]{64}$/),
     })).min(1).max(12),
@@ -23,7 +25,9 @@ export function agendaAccess(raw: string | undefined, query: z.infer<typeof evid
   const parsed = policy.safeParse(value);
   if (!parsed.success) return;
   const scope = parsed.data;
-  if (scope.kind === "indexed") return scope;
+  if (scope.kind === "indexed") return query.kind === "panel" ? undefined : scope;
+  if (query.kind === "panel" &&
+      (scope.panelReview !== "ag-c11-v1" || scope.activityId !== "elastic-cohort-01")) return;
   if (query.kind === "elastic" || !query.id) return;
   const pins = new Map(scope.versions.map(v => [v.id, v.sha256]));
   if (pins.size !== scope.versions.length || !pins.has(query.id)) return;
