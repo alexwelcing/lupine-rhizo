@@ -63,7 +63,7 @@ export const openApiSpec = {
         tags: ["analysis"],
         summary: "Synchronous manifold + causal analysis with auto-diary",
         description:
-          "Reads the D1 records ledger, computes error vectors and PCA eigenvalues, screens for Simpson's paradox, then asks the AI router for a diary narrative which is also stored in R2. Returns full results inline.",
+          "Compute descriptive elastic screens. Use analysis_types=[] and preview_analysis_types for a preview without generation or diary writes. Ordinary runs with a usable estimate request a model narrative and store it in R2.",
         requestBody: {
           required: true,
           content: { "application/json": { schema: { $ref: "#/components/schemas/RunRequest" } } },
@@ -502,8 +502,10 @@ export const openApiSpec = {
         properties: {
           element: { type: "string", description: "Filter to a single element (Al, Cu, ...). Omit for global." },
           analysis_types: { type: "array", items: { type: "string", enum: ["manifold", "causal"] }, default: ["manifold", "causal"] },
-          exclude_styles: { type: "array", items: { type: "string" } },
-          only_styles: { type: "array", items: { type: "string" } },
+          preview_analysis_types: { type: "array", minItems: 1, items: { type: "string", enum: ["manifold", "causal"] },
+            description: "Requires analysis_types=[]. A preview returns diary.status=skipped and diary.reason=preview." },
+          exclude_styles: { type: "array", minItems: 1, items: { type: "string", pattern: "\\S" } },
+          only_styles: { type: "array", minItems: 1, items: { type: "string", pattern: "\\S" } },
         },
       },
       RunResponse: {
@@ -534,17 +536,22 @@ export const openApiSpec = {
       CausalResult: {
         type: "object",
         properties: {
-          pooledCorrelation: { type: "number" },
+          pooledCorrelation: { type: ["number", "null"] },
+          descriptiveOnly: { type: "boolean" },
+          error: { type: "string" },
+          selection: { type: "object" },
           pooledN: { type: "integer" },
           withinElement: { type: "array", items: { type: "object" } },
           withinPairStyle: { type: "array", items: { type: "object" } },
           simpsonsParadoxes: { type: "array", items: { type: "object" } },
-          paradoxDetected: { type: "boolean" },
+          paradoxDetected: { type: ["boolean", "null"], description: "Descriptive sign reversal between a within-element and pooled r. Null when not comparable." },
         },
       },
       DiaryResult: {
         type: "object",
         properties: {
+          status: { type: "string", enum: ["skipped", "stored", "partial", "failed"] },
+          reason: { type: "string", enum: ["preview", "no_estimate"] },
           narrative: { type: ["string", "null"] },
           articleId: { type: "string" },
           provider: { type: "string" },
