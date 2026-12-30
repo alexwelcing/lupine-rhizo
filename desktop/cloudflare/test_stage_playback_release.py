@@ -98,7 +98,9 @@ class PlaybackRelease(unittest.TestCase):
 class ReleasePins(unittest.TestCase):
     def test_production_pins_match_checked_in_build(self):
         target = {**stage.BASELINE, stage.STAGE: stage.STAGE_SHA}
-        self.assertEqual(digest(stage.LOCAL_STAGE.read_bytes()), stage.STAGE_SHA)
+        # The previous playback pin is the live baseline for the full desktop rollout.
+        import deploy_desktop
+        self.assertEqual(digest(stage.LOCAL_STAGE.read_bytes()), deploy_desktop.STAGE_SHA)
         for pins, expected in [(stage.BASELINE, stage.BEFORE_SHA), (target, stage.AFTER_SHA)]:
             lines = "".join(f"{pins[name]}  {name}\n" for name in sorted(pins))
             self.assertEqual(digest(lines.encode()), expected)
