@@ -10,6 +10,7 @@ use std::{ffi::OsString, path::Path};
 const HELP: &str = "Lupine — materials precision and molecular dynamics
   lupine                      Start the desktop application
   lupine --self-test          Check bundled data and arithmetic offline
+  lupine --save-modes PATH    Save the AgCu 4³ periodic study for offline replay
   lupine --save-study PATH    Save the reference study to a new JSON file
   lupine --save-example PATH  Save five example energy pairs as CSV
   lupine --save-geometry-template PATH
@@ -24,7 +25,7 @@ const HELP: &str = "Lupine — materials precision and molecular dynamics
                               Qualify any .extxyz, .xyz, .lammpstrj, OUTCAR, POSCAR or .lptraj in pure Rust (0 Python, 0 exported coordinates)
   lupine --check-csv PATH     Compare local energy gaps or cubic elastic predictions
   lupine --import-csv IN OUT  Save a replayable JSON study from an energy or elastic CSV
-  lupine --verify PATH        Recalculate a saved precision, error-geometry, or simulator comparison offline
+  lupine --verify PATH        Recalculate a periodic, precision, error-geometry, or simulator study offline
   lupine --save-durable-run PATH
                               Save the bundled recovered durable run offline
   lupine --verify-durable-run PATH [A_BIN B_BIN]
@@ -42,6 +43,11 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         ("--version" | "-V", 1) => Ok(format!("Lupine {}", env!("CARGO_PKG_VERSION"))),
         ("--help" | "-h", 1) => Ok(HELP.to_owned()),
         ("--self-test", 1) => {
+            let panel = crate::periodic::panel()?;
+            crate::periodic::replay(&crate::periodic::document(
+                panel,
+                panel.select(panel.example, 4),
+            )?)?;
             let analysis = Analysis::evaluate(Settings::default())?;
             analysis.reference_check()?;
             crate::exact::verify(&analysis)?;
@@ -217,6 +223,15 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
             }
             Ok(result)
         }
+        ("--save-modes", 2) => {
+            let panel = crate::periodic::panel()?;
+            let bytes = crate::periodic::document(panel, panel.select(panel.example, 4))?;
+            record::write(Path::new(&args[1]), &bytes, false)?;
+            Ok(format!(
+                "Saved AgCu periodic study. SHA-256 {}",
+                record::digest(&bytes)
+            ))
+        }
         ("--save-study", 2) => {
             let study = Analysis::evaluate(Settings::default())?;
             study.reference_check()?;
@@ -230,6 +245,19 @@ pub fn execute(args: &[OsString]) -> Result<String, String> {
         }
         ("--verify", 2) => {
             let bytes = record::read(Path::new(&args[1]))?;
+            if crate::periodic::recognizes(&bytes) {
+                let s = crate::periodic::replay(&bytes)?;
+                let p = crate::periodic::panel()?;
+                let scan = p.scan(s);
+                return Ok(format!(
+                    "PASS  {} on {}³, sampled minimum {} at {}. SHA-256 {}",
+                    p.cases[s.row].id,
+                    s.grid,
+                    crate::periodic::signed(scan.minimum_thz[1]),
+                    crate::periodic::fractions(scan.weakest_eighths),
+                    record::digest(&bytes)
+                ));
+            }
             if crate::simulator::is_simulator_comparison_json(&bytes) {
                 let comp = crate::simulator::SimulatorComparison::from_json_bytes(
                     &bytes,

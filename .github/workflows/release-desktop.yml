@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: "Optional release tag to create/upload (e.g. desktop-v1.1.0). Leave empty for dry-run build & verify only."
+        description: "Optional release tag to create/upload (e.g. desktop-v1.2.0). Leave empty for dry-run build & verify only."
         required: false
         default: ""
         type: string
@@ -61,6 +61,8 @@ jobs:
 
           "${BIN}" --save-study dist/release/reference.lupine.json
           "${BIN}" --verify dist/release/reference.lupine.json
+          "${BIN}" --save-modes dist/release/periodic-modes.lupine.json
+          "${BIN}" --verify dist/release/periodic-modes.lupine.json
           cp desktop/research/try.csv dist/release/try.csv
           "${BIN}" --import-csv dist/release/try.csv dist/release/five.lupine.json
           "${BIN}" --verify dist/release/five.lupine.json
@@ -74,7 +76,7 @@ jobs:
 
           git archive --format=zip --prefix="Lupine-${VERSION}/" \
             -o "dist/release/Lupine-${VERSION}-desktop-source.zip" \
-            HEAD desktop distill/crates exports/ptx-kernel-certificates.v1.json
+            HEAD desktop distill/crates exports/ptx-kernel-certificates.v1.json LICENSE LICENSE-CONTENT.md LICENSE-DATA.md
 
       - name: Build static x86_64-unknown-linux-musl durable worker & operator tools
         env:
@@ -254,5 +256,5 @@ jobs:
           fi
           gh release create "${TAG}" dist/collected/* \
             --target "${GITHUB_SHA}" --latest \
-            --title "Lupine ${VERSION} · Spatial desktop" \
+            --title "Lupine ${VERSION} · Periodic Modes" \
             --notes-file desktop/packaging/RELEASE.md

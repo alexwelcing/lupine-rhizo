@@ -36,7 +36,9 @@ def document(reference, example):
     icon = (HERE.parent / "packaging" / "icons" / "lupine-256.png").read_bytes()
     template = (HERE / "panel.html.in").read_text(encoding="utf-8")
     require(template.count("%%PAIRS%%") == 1 and template.count("%%ICON%%") == 1, "Template changed")
-    return (template.replace("%%ICON%%", base64.b64encode(icon).decode("ascii"))
+    version = json.loads((HERE.parent / "nsh.json").read_text(encoding="utf-8"))["version"]
+    return (template.replace("%%VERSION%%", version)
+            .replace("%%ICON%%", base64.b64encode(icon).decode("ascii"))
             .replace("%%PAIRS%%", data).encode("utf-8"))
 
 

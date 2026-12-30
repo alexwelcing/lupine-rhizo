@@ -1,4 +1,4 @@
-//! Native Shell views — `GOHOME` 4-Zone Spatial Atrium & Bluebonnet Edition (`Lupine v1.1.0`).
+//! Native Shell views — `GOHOME` 4-Zone Spatial Atrium & Bluebonnet Edition (`Lupine v1.2.0`).
 //! Shared controls give keyboard focus, selected state, and accessible names to the same
 //! elements that handle pointer input, governed by continuous `1px` structural mullions,
 //! above-the-fold 4D specimen visibility, and zero-overflow Taffy flex invariants.
@@ -9,6 +9,7 @@ mod geometry;
 mod lab;
 mod methods;
 pub mod molecule;
+mod periodic;
 mod precision;
 mod recovery;
 mod simulator;
@@ -323,6 +324,7 @@ fn switch(
 fn save_label_for_page(page: Page) -> &'static str {
     match page {
         Page::Simulator => "Save comparison",
+        Page::Periodic => "Save mode study",
         Page::Ambiguity => "Save receipt",
         Page::Lab | Page::Recovery => "Save run",
         Page::Study | Page::Geometry | Page::Methods => "Save study",
@@ -331,6 +333,11 @@ fn save_label_for_page(page: Page) -> &'static str {
 
 fn active_specimen_datum_text(desk: Desk) -> String {
     match desk.page.get() {
+        Page::Periodic => {
+            let s = desk.mode.get();
+            let item = &desk.periodic.cases[s.row];
+            format!("{} · {} atoms · {}³", item.id, item.atoms, s.grid)
+        }
         Page::Simulator => {
             let comp = desk.simulator_comparison.get();
             let step = desk.selected_sim_step.get();
@@ -463,7 +470,7 @@ fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
             .border_b_color(BORDER)
             .child(brand_sized(26.0))
             .child(
-                strong("v1.1", 9.6, MUTED)
+                strong("v1.2", 9.6, MUTED)
                     .font_family("monospace")
                     .tabular_nums(),
             )
@@ -483,7 +490,7 @@ fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
                     .gap(px(0.5))
                     .child(strong("LUPINE", 15.5, INK).letter_spacing(px(0.6)))
                     .child(
-                        strong("EDITION 1.1 · B17", 9.4, MUTED)
+                        strong("EDITION 1.2 · B18", 9.4, MUTED)
                             .font_family("monospace")
                             .letter_spacing(px(0.5)),
                     ),
@@ -610,7 +617,9 @@ fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
                                 .child(sub_spine_link(desk, Page::Recovery, "02", "Durable Runs"))
                                 .child(sub_spine_link(desk, Page::Methods, "03", "Colophon")),
                         ),
-                        SpatialLens::ElasticMatrix | SpatialLens::PrecisionPtx => None,
+                        SpatialLens::ElasticMatrix
+                        | SpatialLens::PrecisionPtx
+                        | SpatialLens::Periodic => None,
                     }
                 }));
         }
@@ -1014,12 +1023,15 @@ pub fn root(desk: Desk) -> View {
         (w - spine) < 1140.0
     });
 
-    view()
-        .flex_1()
-        .size_full()
-        .bg(PAPER)
-        .overflow_hidden()
-        .on_file_drop(move |ev: &FileDropEvent| desk.handle_native_file_drop(ev))
+    // Saving a study must work even when the WebGL stage is unmounted.
+    let root = view().flex_1().size_full().bg(PAPER).overflow_hidden();
+    #[cfg(target_arch = "wasm32")]
+    let root = root.child(
+        nsh_core::element::native("lupine-download")
+            .size(px(0.0))
+            .prop("request", move || desk.download_request.get()),
+    );
+    root.on_file_drop(move |ev: &FileDropEvent| desk.handle_native_file_drop(ev))
         .child(dynamic(move || {
             let locked = viewport_locked.get();
             let rail = compact_rail.get();
@@ -1094,6 +1106,7 @@ pub fn root(desk: Desk) -> View {
                                         Page::Ambiguity => ambiguity::page(desk, true),
                                         Page::Recovery => recovery::page(desk, true),
                                         Page::Methods => methods::page(desk, true),
+                                        Page::Periodic => periodic::page(desk),
                                     }),
                             ),
                     );
@@ -1165,13 +1178,19 @@ pub fn root(desk: Desk) -> View {
                                 ),
                         )
                 }
-                Page::Geometry | Page::Study | Page::Ambiguity | Page::Recovery | Page::Methods => {
+                Page::Geometry
+                | Page::Study
+                | Page::Ambiguity
+                | Page::Recovery
+                | Page::Methods
+                | Page::Periodic => {
                     let content = match page {
                         Page::Geometry => geometry::page(desk, narrow),
                         Page::Study => precision::page(desk, narrow),
                         Page::Ambiguity => ambiguity::page(desk, narrow),
                         Page::Recovery => recovery::page(desk, narrow),
                         Page::Methods => methods::page(desk, narrow),
+                        Page::Periodic => periodic::page(desk),
                         Page::Simulator | Page::Lab => unreachable!(),
                     };
                     view()

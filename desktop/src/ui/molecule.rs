@@ -127,7 +127,6 @@ pub struct MoleculeUiState {
     pub on_site_lptraj: Signal<Option<OnSiteLptrajSlot>>,
     pub on_site_status: Signal<Option<String>>,
     pub on_site_ws_target: Signal<String>,
-    pub download_request: Signal<Option<(u64, String, String, String)>>,
     scene_cache: Stored<RefCell<Option<CachedSimulatorScene>>>,
 }
 
@@ -169,7 +168,6 @@ impl MoleculeUiState {
             on_site_lptraj: signal(None),
             on_site_status: signal(None),
             on_site_ws_target: signal(String::new()),
-            download_request: signal(None),
             scene_cache: stored(RefCell::new(None)),
         }
     }
@@ -395,7 +393,6 @@ pub struct StageStateInput {
     pub isosurface_level: f64,
     pub show_rdf: bool,
     pub measured_atoms: Vec<usize>,
-    pub download_request: Option<(u64, String, String, String)>,
 }
 
 impl Default for StageStateInput {
@@ -421,7 +418,6 @@ impl Default for StageStateInput {
             isosurface_level: 1.2,
             show_rdf: false,
             measured_atoms: Vec::new(),
-            download_request: None,
         }
     }
 }
@@ -470,17 +466,6 @@ pub fn build_stage_state_json_from_input(
     obj.insert("show_rdf".into(), json!(input.show_rdf));
     obj.insert("measured_atoms".into(), json!(input.measured_atoms));
 
-    if let Some((nonce, filename, mime, b64)) = input.download_request {
-        obj.insert(
-            "download_request".into(),
-            json!({
-                "nonce": nonce,
-                "filename": filename,
-                "mime": mime,
-                "b64": b64,
-            }),
-        );
-    }
     Value::Object(obj)
 }
 
@@ -516,7 +501,6 @@ pub fn build_stage_state_json(
             isosurface_level: mol.isosurface_level.get(),
             show_rdf: mol.show_rdf.get(),
             measured_atoms: mol.measured_atoms.get(),
-            download_request: mol.download_request.get(),
         },
     )
 }

@@ -1,5 +1,5 @@
 /**
- * Entry point for the self-hosted Lupi.live × Lupine Desktop v1.1.0 4D Atomistic Observatory Stage:
+ * Entry point for the self-hosted Lupi.live × Lupine Desktop 4D Atomistic Observatory Stage:
  *   export function registerLupiStage(player)
  *
  * Registers native component "lupi-stage" on nsh-platform-web's player with:
@@ -244,10 +244,8 @@ const DROP_CAP_ERROR_MSG =
 const GLOBAL_DROP_OVERLAY_ID = 'lupine-global-drop-overlay';
 let lastHandledDownloadNonce = 0;
 
-function maybeTriggerBrowserDownload(raw: unknown): void {
-  if (typeof document === 'undefined' || typeof URL === 'undefined' || !raw || typeof raw !== 'object') return;
-  const req = (raw as Record<string, unknown>).download_request;
-  if (!req || typeof req !== 'object') return;
+function maybeTriggerBrowserDownload(req: unknown): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || !req || typeof req !== 'object') return;
   const r = req as Record<string, unknown>;
   const nonce = typeof r.nonce === 'number' && Number.isFinite(r.nonce) ? Math.trunc(r.nonce) : 0;
   const filename = typeof r.filename === 'string' ? r.filename.trim() : '';
@@ -2156,7 +2154,6 @@ export function createLupiStageInstance(
   };
 
   const applyStateProp = (raw: unknown) => {
-    maybeTriggerBrowserDownload(raw);
     const defaultMode = currentScene && 'default_mode' in currentScene ? currentScene.default_mode : undefined;
     const prevProp = propState;
     const prevEffective = currentState;
@@ -2323,6 +2320,13 @@ export function registerLupiStage(player: NshPlayer): void {
     throw new Error('registerLupiStage requires an nsh player supporting registerComponent');
   }
   installLupineGlobalFileDrop(player);
+  // The shell owns downloads. Studies can be saved on pages with no 3D stage.
+  player.registerComponent('lupine-download', () => ({
+    element: document.createElement('span'),
+    setProp(name: string, value: unknown) {
+      if (name === 'request') maybeTriggerBrowserDownload(value);
+    },
+  }));
   player.registerComponent('lupi-stage', (ctx) => createLupiStageInstance(ctx, player));
 }
 

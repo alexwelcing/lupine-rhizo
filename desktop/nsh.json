@@ -1,8 +1,8 @@
 {
   "name": "Lupine",
   "id": "dev.lupine.Lupine",
-  "version": "1.1.0",
-  "build": 17,
+  "version": "1.2.0",
+  "build": 18,
   "icon": "packaging/icons/lupine.png",
   "appearance": "light",
   "rust": ".",

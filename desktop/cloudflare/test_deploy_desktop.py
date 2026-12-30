@@ -34,7 +34,15 @@ class ReleaseBundle(unittest.TestCase):
 
     def test_bundle(self):
         self.assertEqual(sorted(self.check()), rollout.ASSETS)
-        self.assertEqual(sha256(rollout.manifest(rollout.BASELINE)).hexdigest(), pins.AFTER_SHA)
+        self.assertEqual(rollout.BASELINE_VERSION, "1.1.0")
+        self.assertEqual(sha256(rollout.manifest(rollout.BASELINE)).hexdigest(),
+                         "5949d930041bbf62a14e182d8ca970626823f73852076c38dc298bf3d411a043")
+
+    def test_web_version(self):
+        import build_web
+
+        self.assertIn(f"Lupine Desktop {rollout.VERSION}", build_web.INDEX_HTML)
+        self.assertIn(f'version: "{rollout.VERSION}"', self.files["src/worker.mjs"].decode())
 
     def test_stale_file(self):
         self.files["dist/lupine.wasm"] = b"another binary"
@@ -62,11 +70,11 @@ class ReleaseSwitch(unittest.TestCase):
         self.confirm = self.enterContext(patch.object(rollout, "confirm"))
 
     def activate(self):
-        rollout.activate("origin", "prior", "new", {"a": "digest"}, {"version": "1.0.0"})
+        rollout.activate("origin", "prior", "new", {"a": "digest"}, {"version": "1.1.0"})
 
     def test_health_version(self):
         self.activate()
-        self.confirm.assert_called_once_with("origin", "new", {"a": "digest"}, {"version": "1.1.0"})
+        self.confirm.assert_called_once_with("origin", "new", {"a": "digest"}, {"version": "1.2.0"})
 
     def test_reject_changed_bindings(self):
         self.bindings.side_effect = ["a", "b"]
@@ -80,7 +88,7 @@ class ReleaseSwitch(unittest.TestCase):
             self.activate()
         self.assertEqual([c.args[:2] for c in self.switch.call_args_list],
                          [("prior", "new"), ("new", "prior")])
-        self.confirm.assert_called_with("origin", "prior", rollout.BASELINE, {"version": "1.0.0"})
+        self.confirm.assert_called_with("origin", "prior", rollout.BASELINE, {"version": "1.1.0"})
 
     def test_concurrent_change_not_overwritten(self):
         self.confirm.side_effect = cf.ChangedDeployment("changed")

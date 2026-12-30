@@ -152,6 +152,7 @@ fn shortcuts(desk: Desk) -> View {
                 Page::Recovery => "Durable runs",
                 Page::Lab => "Ar₂ engine",
                 Page::Methods => "Colophon",
+                Page::Periodic => "Periodic Modes",
             };
             press(format!("Open {title}"), move || desk.go(page))
                 .min_w(px(0.0))

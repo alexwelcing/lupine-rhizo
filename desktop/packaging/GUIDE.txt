@@ -1,6 +1,16 @@
 Lupine
 
-Start with the halide study. It runs without a network connection, Python
+Periodic Modes
+
+Open Periodic Modes to compare a relaxed AgCu structure on three grids.
+Choose 4³ to find a negative frequency missed on 2³. Choose 8³, then
+Later AgCu to compare a subsequent structure at the same resolution.
+These are subsets of recorded simulated spectra. RESEARCH.md describes
+the data and explains what the measured signs establish.
+
+Precision study
+
+Open Precision & PTX. It runs without a network connection, Python
 or LAMMPS. Compare rounding the stored energies first with subtracting
 first. At the reference settings, 174 of 1,238 pairs exceed 1.5 meV in
 the first calculation and none in the second.

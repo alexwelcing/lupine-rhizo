@@ -9,6 +9,7 @@ pub mod durable;
 mod exact;
 pub mod geometry;
 pub mod molecule;
+mod periodic;
 mod record;
 pub mod response;
 pub mod simulator;

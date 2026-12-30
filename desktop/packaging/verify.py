@@ -49,7 +49,10 @@ def extract(archive, directory):
     manifest = bundle / "SHA256SUMS"
     require(set(verify_sums(manifest)) | {manifest} == set(bundle.iterdir()), "Unlisted archive file")
     require("TensorLean" in (bundle / "NOTICES.txt").read_text(encoding="utf-8"), "Missing engine credits")
-    require("CC BY 4.0" in (bundle / "RESEARCH.md").read_text(encoding="utf-8"), "Missing research credit")
+    studies = (bundle / "RESEARCH.md").read_text(encoding="utf-8")
+    for path in ("research/README.md", "research/periodic/README.md"):
+        require((Path(__file__).resolve().parent.parent / path).read_text(encoding="utf-8").strip()
+                in studies, f"Missing bundled research credit for {path}")
     return bundle
 
 
