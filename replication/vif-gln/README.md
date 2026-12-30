@@ -10,6 +10,18 @@ Sinan Gökmen’s [VIF research](https://github.com/SinanGokmen/vif-lean/tree/7e
 | [2 · What to reuse in a framework](framework/) | On an IRMOF-1 graph, a 294-coordinate interior and a 24-coordinate interface reproduced all 256 counts from the full 318-coordinate problem. | Realistic force constants may introduce winding or unstable elimination. The current springs are dimensionless. |
 | [3 · When an energy bound fails](energy/) | Our proposed change of ordering in the finite three-electron model lies between 0.808240087239 and 0.808240087240. Exact comparisons and a dense 56-state check agree on the sampled inputs. | Review the [analytical extension](energy/transition.md) and connect it to the upstream Lean definitions. The continuum Coulomb argument is outside this check. |
 
+## Get just this directory
+
+If you already have the extracted folder, skip to [Run the evidence](#run-the-evidence). For a sparse checkout of the review branch, use the commands below. Record the commit printed by the last command with any results. If the branch has been merged and removed, use the commit from the review or the merged main branch.
+
+```sh
+git clone --filter=blob:none --sparse --depth 1 --branch research/vif-gln-handoff https://github.com/alexwelcing/lupine-rhizo.git
+cd lupine-rhizo
+git sparse-checkout set replication/vif-gln
+cd replication/vif-gln
+git rev-parse HEAD
+```
+
 ## Run the evidence
 
 From this directory use Python 3.12. A virtual environment is recommended. The installation needs a package index or a local wheelhouse. After installation the default verification runs offline on a CPU, reads the retained data and leaves the checkout unchanged. No GitHub credentials, external data, LAMMPS, Lean, GPU or cloud service is required for this path.
