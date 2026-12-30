@@ -823,8 +823,8 @@ mod tests {
             for (i, &a) in positions.iter().enumerate() {
                 for (j, &b) in positions.iter().enumerate().skip(i + 1) {
                     let (r, shift) = cell.mic_delta_and_shift(a, b);
-                    for axis in 0..3 {
-                        assert!(cell.pbc[axis] || shift[axis] == 0);
+                    for (periodic, m) in cell.pbc.into_iter().zip(shift) {
+                        assert!(periodic || m == 0);
                     }
                     assert_eq!(seen[i][j], dot3(r, r) <= 4.);
                 }

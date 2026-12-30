@@ -1,5 +1,7 @@
 # Lupine Desktop v1.1.0 (`build: 17`) — Spatial Architecture & Multi-Agent Slice Specification
 
+> **Implementation status** — The three slices are integrated. Sections 1–5 preserve the original design and assignment plan. Use the [release notes](../packaging/RELEASE.md) for current behavior and section 6 for verification.
+
 ## 1. Architectural Thesis
 
 `Lupine Desktop v1.1.0` (`build: 17`) replaces the `v1.0.0` 7-tab scrolling web-dashboard layout—where onboarding prose and multi-column intake forms pushed the 3D crystal below the fold on launch—with a **full-viewport (`100vw × 100vh`) Native Shell (`nsh` `0.9.0`) 4-Zone Architectural Atrium Instrument**.

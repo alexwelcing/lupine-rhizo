@@ -1,8 +1,10 @@
 # Lupine
 
-**Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens directly on 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
+**Lupine is a native desktop lab for investigating precision loss in materials calculations.** It opens on the Observatory. Select **Precision & PTX** for the 1,238 pairs of lithium halide energies. The study, its source information and a recorded molecular dynamics experiment work offline. No account, GPU or simulation package is required to explore them.
 
 **[Download 1.1.0](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0)** · [Try the offline demo (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-replay.html) · [Watch the app (MP4)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4) · [Reproduce the checks](verification/README.md)
+
+Use **Elastic Matrix** to compare model residuals against the selected reference. **Ledger & Proofs** collects the falsification study, durable runs and sources. The [release notes](packaging/RELEASE.md) cover changes to the i-PI driver.
 
 ## Find the gap the tolerance missed
 
@@ -50,7 +52,7 @@ Download the [1.1.0 release](https://github.com/alexwelcing/lupine-rhizo/release
 
 | Platform | Local & cloud packages and requirements |
 | --- | --- |
-| Cloudflare WebAssembly | Build with `python3 cloudflare/build_web.py` and deploy via `wrangler deploy` in `desktop/cloudflare` (`nsh-platform-web` Rust-to-WASM with live Cloud GPU dispatch and streaming IEEE-754 replay). |
+| Cloudflare WebAssembly | Build with `python3 cloudflare/build_web.py`. For the production update use the [published archive workflow](../.github/workflows/deploy-desktop.yml) with the archive SHA-256 from the release. |
 | Linux | Use the matching Debian package or extract the tarball and run `./lupine`. For a per-user launcher, run `python3 install.py` from the extracted folder. Requires GTK 4.14+ and compatible system libraries. Static `x86_64-unknown-linux-musl` durable worker & operator binaries ship alongside in `Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz`. |
 | Windows x64 | Use the per-user installer or extract the portable ZIP and open `Lupine.exe`. Requires Windows 10 version 1809 or newer. |
 | macOS 14+ | Open the Universal (`arm64` + `x86_64`) `Lupine-1.1.0-macos-universal.dmg` disk image (or build locally via `packaging/Build Lupine.command`) and drag Lupine to Applications. |

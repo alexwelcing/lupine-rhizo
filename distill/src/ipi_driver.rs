@@ -3687,18 +3687,17 @@ Atoms # atomic
 
     struct SpecForceReply {
         energy_ev: f64,
+        forces_ev_per_a: Vec<[f64; 3]>,
         natoms: usize,
         extra_json: Value,
     }
 
-    /// Drive one integrator-side `STATUS (+INIT) -> POSDATA -> STATUS -> GETFORCE -> FORCEREADY`
-    /// exchange over an accepted stream using raw wire bytes from the i-PI specification.
-    fn spec_integrator_step<S: Read + Write>(
+    fn spec_send_positions<S: Read + Write>(
         conn: &mut S,
         cubic_box_a: f64,
         coords_a: &[[f64; 3]],
         init_json: &str,
-    ) -> SpecForceReply {
+    ) {
         spec_send_hdr(conn, "STATUS").unwrap();
         let mut st = spec_recv_hdr(conn).unwrap().expect("EOF on STATUS");
         if st == "NEEDINIT" {
@@ -3744,7 +3743,17 @@ Atoms # atomic
             }
         }
         conn.flush().unwrap();
+    }
 
+    /// Drive one integrator-side `STATUS (+INIT) -> POSDATA -> STATUS -> GETFORCE -> FORCEREADY`
+    /// exchange over an accepted stream using raw wire bytes from the i-PI specification.
+    fn spec_integrator_step<S: Read + Write>(
+        conn: &mut S,
+        cubic_box_a: f64,
+        coords_a: &[[f64; 3]],
+        init_json: &str,
+    ) -> SpecForceReply {
+        spec_send_positions(conn, cubic_box_a, coords_a, init_json);
         spec_send_hdr(conn, "STATUS").unwrap();
         assert_eq!(
             spec_recv_hdr(conn).unwrap().as_deref(),
@@ -3762,9 +3771,10 @@ Atoms # atomic
         let energy_ha = spec_read_f64(conn);
         let nat = spec_read_i32(conn);
         assert_eq!(nat as usize, coords_a.len());
-        for _ in 0..(3 * (nat as usize)) {
-            let f = spec_read_f64(conn);
-            assert!(f.is_finite());
+        let mut forces_ev_per_a = vec![[0.; 3]; nat as usize];
+        for component in forces_ev_per_a.iter_mut().flatten() {
+            *component = spec_read_f64(conn) * SPEC_HA_EV / SPEC_BOHR_A;
+            assert!(component.is_finite());
         }
         for _ in 0..9 {
             let w = spec_read_f64(conn);
@@ -3783,9 +3793,71 @@ Atoms # atomic
         };
         SpecForceReply {
             energy_ev: energy_ha * SPEC_HA_EV,
+            forces_ev_per_a,
             natoms: nat as usize,
             extra_json,
         }
+    }
+
+    #[test]
+    fn builtin_driver_preserves_fp64_margins_and_refuses_periodic_coincidence() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = ServeIpiConfig {
+            integrator: Some(IpiEndpointSpec::Tcp(
+                listener.local_addr().unwrap().to_string(),
+            )),
+            species_spec: Some("C".to_string()),
+            min_distance_a: 1.45,
+            ..ServeIpiConfig::default()
+        };
+        let integrator = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            conn.set_nodelay(true).unwrap();
+            // Both separations quantize to the same FP32 number. They must
+            // take different routes and return the same physical potential.
+            let low = 1.45_f64 - 1e-8;
+            let high = 1.45_f64 + 1e-8;
+            assert_eq!(low as f32, high as f32);
+            for (r, route) in [(low, "zbl_shield"), (high, "fast")] {
+                let reply = spec_integrator_step(&mut conn, 16., &[[0.; 3], [r, 0., 0.]], "{}");
+                let audit = &reply.extra_json;
+                assert_eq!(audit["routed_backend"], route);
+                assert_eq!(audit["evaluator"], "builtin_fp64");
+                assert_eq!(audit["distance_precision"], "fp64");
+                assert_eq!(audit["min_distance_a"], 1.45);
+                assert!((audit["r_min_a"].as_f64().unwrap() - r).abs() < 1e-14);
+                let margin = audit["distance_margin_a"].as_f64().unwrap();
+                assert!((margin - (r - 1.45)).abs() < 1e-14);
+                assert_eq!(margin < 0., route == "zbl_shield");
+
+                // This C-C pair lies outside the blend. Compare both wire
+                // replies to the shifted Morse potential and its derivative.
+                let (value, slope, equilibrium) = shifted_outer_energy_and_deriv(
+                    BuiltinIpiPotential::MorseZbl,
+                    r,
+                    BUILTIN_POTENTIAL_RCUT_A,
+                    6,
+                    6,
+                );
+                assert!(r > 0.88 * equilibrium.max(1.6));
+                assert!((reply.energy_ev - (value - 7.)).abs() < 1e-11);
+                assert!((reply.forces_ev_per_a[0][0] - slope).abs() < 1e-11);
+                assert!((reply.forces_ev_per_a[1][0] + slope).abs() < 1e-11);
+            }
+            // The second atom now coincides with an image of the first.
+            spec_send_positions(&mut conn, 16., &[[0.; 3], [16., 0., 0.]], "{}");
+            assert!(spec_recv_hdr(&mut conn).unwrap().is_none());
+        });
+
+        let mut steps = 0;
+        let result = run_serve_ipi_session(&cfg, None, None, false, |step, _, _| {
+            steps = step;
+            Ok(())
+        });
+        integrator.join().unwrap();
+        assert_eq!(steps, 2);
+        assert!(result.unwrap_err().to_string().contains("coincident atoms"));
     }
 
     /// Stock force-engine client loop (the role LAMMPS `fix ipi`, CP2K `&DRIVER`, QE `--ipi`, and
