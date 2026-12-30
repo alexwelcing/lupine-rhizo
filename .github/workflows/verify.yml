@@ -251,7 +251,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install numerical dependencies
-        run: python -m pip install --only-binary=:all: -r replication/vif-gln/requirements.txt
+        run: python -m pip install --only-binary=":all:" -r replication/vif-gln/requirements.txt
       - name: Install the standalone Lean compiler
         run: |
           set -euo pipefail
