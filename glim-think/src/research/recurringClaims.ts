@@ -1,5 +1,5 @@
 import type { ClaimRecord } from "../types";
-import type { ManifoldSelection } from "./observedManifoldMatrix";
+import { MANIFOLD_MATRIX_CONTRACT, type ManifoldSelection } from "./observedManifoldMatrix";
 
 export type RecurringClaimType =
   | "ManifoldAnalysis"
@@ -167,8 +167,10 @@ export async function listRecurringCurrentClaims(
   const where = [
     `claim_id LIKE 'current:%'`,
     `CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.current_state.canonical') END = 1`,
+    `(claim_type <> 'ManifoldAnalysis' OR
+       CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.matrix.contract') END = ?1)`,
   ];
-  const bindings: unknown[] = [];
+  const bindings: unknown[] = [MANIFOLD_MATRIX_CONTRACT];
   if (filters.status) {
     bindings.push(filters.status);
     where.push(`status = ?${bindings.length}`);

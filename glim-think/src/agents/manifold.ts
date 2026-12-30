@@ -69,7 +69,7 @@ Your specialty: Principal Component Analysis of interatomic potential prediction
 
 Core mission:
 1. Query the D1 ledger for benchmark records by element and potential family
-2. Require at least ${MIN_COMPLETE_ROWS} complete C11/C12/C44 rows before computing spectra and PR
+2. Require at least ${MIN_COMPLETE_ROWS} complete C11/C12/C44 rows in GPa with matching references per element and axis
 3. Report PR against the matched independent-column permutation baseline. Hyper-ribbon flags
    require PR < 2 and a lower-tail result below the noise threshold. This screen does
    not account for physical coupling or establish universality.
@@ -122,7 +122,7 @@ Be quantitative. Cite specific numbers.`;
             potential_id: z.string().nullable().optional(),
             potential_label: z.string().min(1),
             property: z.string().min(1),
-            unit: z.string().optional(),
+            unit: z.string().optional().describe("Original unit. Only explicit GPa observations qualify."),
             reference: z.number(),
             predicted: z.number(),
           })).describe("Benchmark records to analyze"),
@@ -262,6 +262,7 @@ Be quantitative. Cite specific numbers.`;
       return { ...invalid, error: "legacy_matrix_contract: explicit force required" };
     }
     if (data.element !== element || data.family !== family ||
+        matrix.conflicting_reference_count !== 0 ||
         !Array.isArray(matrix.properties) || matrix.properties.join() !== MANIFOLD_PROPERTIES.join() ||
         !Number.isSafeInteger(matrix.complete_row_count) || matrix.complete_row_count < MIN_COMPLETE_ROWS ||
         data.potential_count !== matrix.complete_row_count || data.property_count !== MANIFOLD_PROPERTIES.length ||

@@ -56,6 +56,33 @@ below the matched permutation baseline. Augmented cohorts share the classical
 rows. These comparisons measure sensitivity to added observations. They cannot
 establish a mechanism, a calibrated probability or independent replication.
 
+## Comparing elastic records
+
+The Manifold tool, `POST /run`, scheduled analysis and the classical and
+augmented screens use `elastic-complete-cases-v3`. Each included potential
+needs three explicit GPa observations (case-insensitive). Missing or
+incompatible units invalidate the cell, including a mixed-unit duplicate.
+The selection's `invalid_unit_cell_count` is part of `invalid_cell_count`.
+Counts start after the existing property and range filters.
+
+Among complete rows, all potentials for the same element and component
+must report exactly the same numerical reference. A discrepancy with at
+least 12 complete rows yields `inconsistent_references` and no estimate.
+`conflicting_reference_count` counts affected element/component pairs.
+Different elements can use different references. An excluded partial row
+cannot veto the pool. No record gets converted, rescaled or chosen by age.
+Check the [source receipts](../../docs/science/elastic-cohorts.md) before
+combining archives. Equal numbers alone cannot establish the same reference
+method, conditions, checkpoint or independent replication.
+
+Cached Manifold results, current claim listings and scheduled summaries
+require v3. Previous records remain readable by claim ID until ordinary
+recomputation updates the canonical slot. A scientific abstention can retire
+a current result. Its prior evidence is retained in `previous_success` on the
+retired slot. Queue delivery and a successful scientific estimate are separate.
+The input fingerprint format for named tests stays unchanged. Readers repeat
+the current calculation and withhold results that no longer reproduce.
+
 Only a measured test adds a graph test link and can advance a proposed hypothesis
 to testing. No screen confirms or refutes a hypothesis automatically. Model
 interpretations are optional recommendations. The literature review checklist

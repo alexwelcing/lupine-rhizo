@@ -1,9 +1,14 @@
 /** Observed rows for the existing manifold consumer; no missing-value imputation. */
-export const MANIFOLD_MATRIX_CONTRACT = "elastic-complete-cases-v2" as const;
+export const MANIFOLD_MATRIX_CONTRACT = "elastic-complete-cases-v3" as const;
 export const MANIFOLD_PROPERTIES = ["C11", "C12", "C44"] as const;
 export const MIN_COMPLETE_ROWS = 12;
 // Static property names only. Both ledger paths should avoid transferring unrelated properties.
 export const ELASTIC_PROPERTY_FILTER = `property IN ('${MANIFOLD_PROPERTIES.join("','")}')`;
+
+/** Use the named screens' existing unit convention. Never infer or convert. */
+export function isElasticUnit(unit: unknown): boolean {
+  return typeof unit === "string" && unit.toLowerCase() === "gpa";
+}
 
 export interface ManifoldRecord {
   element: string;
@@ -26,6 +31,8 @@ export interface ManifoldSelection {
   excluded_row_count: number;
   missing_cell_count: number;
   invalid_cell_count: number;
+  invalid_unit_cell_count: number;
+  conflicting_reference_count: number;
   conflicting_cell_count: number;
   duplicate_record_count: number;
   label_identity_row_count: number;
@@ -76,6 +83,8 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
     excluded_row_count: 0,
     missing_cell_count: 0,
     invalid_cell_count: 0,
+    invalid_unit_cell_count: 0,
+    conflicting_reference_count: 0,
     conflicting_cell_count: 0,
     duplicate_record_count: 0,
     label_identity_row_count: 0,
@@ -97,6 +106,12 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
       }
       selection.duplicate_record_count += cell.length - 1;
       const first = records[cell[0]];
+      if (cell.some(i => !isElasticUnit(records[i].unit))) {
+        selection.invalid_unit_cell_count++;
+        selection.invalid_cell_count++;
+        eligible = false;
+        continue;
+      }
       const valid = cell.every(i => {
         const r = records[i];
         return Number.isFinite(r.reference) && r.reference !== 0
@@ -109,7 +124,7 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
         continue;
       }
       if (cell.some(i => records[i].reference !== first.reference
-        || records[i].predicted !== first.predicted || records[i].unit !== first.unit)) {
+        || records[i].predicted !== first.predicted)) {
         selection.conflicting_cell_count++;
         eligible = false;
         continue;
@@ -126,9 +141,22 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
   selection.complete_row_count = errors.length;
   selection.excluded_row_count = selection.input_row_count - errors.length;
   selection.centered_rank_ceiling = Math.min(properties.length, Math.max(0, errors.length - 1));
+  // A denominator belongs to an element and axis, not to a potential.
+  // Only complete rows participate. Count each contested axis once and
+  // abstain on the pool rather than choosing a preferred reference.
+  const references = new Map<string, number>();
+  const conflicts = new Set<string>();
+  for (const index of included_indices) {
+    const { element, property, reference } = records[index];
+    const key = JSON.stringify([element, property]);
+    if (references.has(key) && references.get(key) !== reference) conflicts.add(key);
+    references.set(key, reference);
+  }
+  selection.conflicting_reference_count = conflicts.size;
   if (errors.length < MIN_COMPLETE_ROWS) {
     return { ok: false, error: "insufficient_complete_observations", selection };
   }
+  if (conflicts.size) return { ok: false, error: "inconsistent_references", selection };
   if (!properties.some((_, j) => errors.some(row => row[j] !== errors[0][j]))) {
     return { ok: false, error: "no_observed_variation", selection };
   }

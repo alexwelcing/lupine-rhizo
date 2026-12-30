@@ -24,6 +24,29 @@ function insert(rows: Row[]) {
   for (const r of rows) statement.run(r.element, r.potential_id, r.potential_label, r.property, r.reference, r.predicted, r.unit, r.pair_style);
 }
 describe("POST /run manifold calculation with actual SQLite queries", () => {
+  it("a temperature cannot complete a stiffness tensor, even alongside a valid duplicate", async () => {
+    insert([...common, { ...common[1], unit: "K" }]);
+    const result = await analyzeRunManifold(ledger);
+    expect(result).toMatchObject({
+      error: "insufficient_complete_observations", vectorCount: 11,
+      matrix: { invalid_cell_count: 1, invalid_unit_cell_count: 1, duplicate_record_count: 1 },
+    });
+    expect(result).not.toHaveProperty("participationRatio");
+  });
+  it("counts discordant element-axis references once and only among included potentials", async () => {
+    insert([...common, { ...common[0], potential_id: "partial", reference: 99 }]);
+    const other = common.map(r => ({ ...r, element: "Al", reference: 130 }));
+    insert(other);
+    expect(await analyzeRunManifold(ledger)).toMatchObject({
+      vectorCount: 24, matrix: { conflicting_reference_count: 0, excluded_row_count: 1 },
+    });
+    sqlite.exec("UPDATE records SET reference=reference+1 WHERE property='C11' AND potential_id IN ('p0','p1')");
+    const mixed = await analyzeRunManifold(ledger);
+    expect(mixed).toMatchObject({
+      error: "inconsistent_references", vectorCount: 24, matrix: { conflicting_reference_count: 2 },
+    });
+    expect(mixed).not.toHaveProperty("covarianceMatrix");
+  });
   it("reports one mode for perfectly correlated observations", async () => {
     insert(common);
     expect(await analyzeRunManifold(ledger)).toMatchObject({
