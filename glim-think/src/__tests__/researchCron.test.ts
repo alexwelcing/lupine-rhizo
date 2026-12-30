@@ -225,14 +225,18 @@ describe("weekly critiques", () => {
   it.each([true, false])("checks for superseding manifold failures when a queue exists (%s)", async queued => {
     db.exec(`INSERT INTO claims (claim_id, claim_type, claim_data, timestamp, description) VALUES
       ('current:test','ManifoldAnalysis',
-       '{"element":"Al","family":"all","matrix":{"contract":"elastic-complete-cases-v2"},"current_state":{"canonical":true}}',
-       strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour'),'Al measurement')`);
+       '{"element":"Al","family":"all","matrix":{"contract":"elastic-complete-cases-v3"},"current_state":{"canonical":true}}',
+       strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour'),'Al measurement'),
+      ('current:legacy','ManifoldAnalysis',
+       '{"element":"Cu","family":"all","matrix":{"contract":"elastic-complete-cases-v2"},"current_state":{"canonical":true}}',
+       strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour'),'stale legacy measurement')`);
     if (queued) db.exec(`
       CREATE TABLE research_jobs (payload, kind, outcome, enqueued_at, finished_at);
       INSERT INTO research_jobs VALUES ('{"element":"Al"}','manifold_analysis','failed',
         strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))`);
     await trigger(monday);
     expect(synthesize.mock.calls[0][0].prompt.includes("Al measurement")).toBe(!queued);
+    expect(synthesize.mock.calls[0][0].prompt).not.toContain("stale legacy measurement");
   });
 
   it("does not expose raw provider errors", async () => {

@@ -24,7 +24,7 @@ describe("current elastic results", () => {
       const expected = trace ** 2 / gram.reduce((sum, row) => sum + dot(row, row), 0);
       const rows = errors.flatMap((row, i) => row.map((v, j) => ({
         element: "Cu", potential_label: String(i), property: ["C11", "C12", "C44"][j],
-        reference: 200, predicted: 200 * (1 + v),
+        reference: 200, predicted: 200 * (1 + v), unit: "GPa",
       })));
       const result = analyzeElasticMatrix(rows);
       if (!result.ok) throw new Error(result.error);
@@ -134,6 +134,23 @@ describe("current elastic results", () => {
       const before = ledger.raw.prepare("SELECT * FROM claims ORDER BY claim_id").all();
       expect(await sweep()).toEqual([15, 0]);
       expect(ledger.raw.prepare("SELECT * FROM claims ORDER BY claim_id").all()).toEqual(before);
+      for (const [mutation, error] of [
+        ["unit='K'", "insufficient_complete_observations"],
+        ["reference=120", "inconsistent_references"],
+      ]) {
+        ledger.exec("UPDATE records SET " + mutation + " WHERE record_id='Cu0C12'");
+        expect(await run()).toMatchObject({ ok: false, error });
+        expect(await listRecurringCurrentClaims(ledger.db)).toHaveLength(14);
+        expect((await run("Ag")).cached).toBe(true);
+        ledger.exec("UPDATE records SET unit='GPa', reference=100 WHERE record_id='Cu0C12'");
+        expect((await run()).cached).toBe(false);
+        expect((await run()).cached).toBe(true);
+      }
+      ledger.exec(`UPDATE claims SET claim_data=json_set(claim_data,'$.matrix.contract','elastic-complete-cases-v2')
+        WHERE claim_id='current:ManifoldAnalysis:element=Cu:family=all'`);
+      expect(await listRecurringCurrentClaims(ledger.db, { claimType: "ManifoldAnalysis" })).toHaveLength(14);
+      expect(ledger.raw.prepare("SELECT count(*) AS n FROM claims").get()).toMatchObject({ n: 15 });
+      expect(await sweep()).toEqual([14, 1]);
       // Same row count, IDs and timestamps. An evidence edit still invalidates.
       ledger.exec("UPDATE records SET predicted=110 WHERE record_id='Cu0C11'");
       expect(await sweep()).toEqual([14, 1]);

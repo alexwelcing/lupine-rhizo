@@ -214,6 +214,48 @@ describe("named hypothesis screens", () => {
     });
   });
 
+  it.each([
+    ["h_ribbon_persistence_Cu", "85c4060bf8da7617006c4fcf40344491152badf142d1c371f12453b7153e2dbd"],
+    ["h_mlip_escape_Cu", "add626b1aa839e053be9b98196c07479dd98d22a554ba3eeda7a1636430d296a"],
+  ])("keeps the input digest but refuses mismatched classical and MLIP references for %s", async (id, digest) => {
+    for (let i = 0; i < 12; i++) insert("Cu", `e${i}`, [90+i, 90+i, 90+i], "eam");
+    for (const model of models) insert("Cu", model, [100, 100, 100]);
+    ledger.exec("UPDATE records SET reference=120 WHERE pair_style='mlip'");
+    const h = ledger.raw.prepare("SELECT id, title FROM hypotheses WHERE id=?").get(id) as typeof lam;
+    // Fingerprints from 703ef0a. All three MLIPs agree internally.
+    const result = await evaluate(id);
+    expect(result).toMatchObject({
+      inputs_sha256: digest, verdict: "insufficient_data", n_records: 0,
+      tested_hypotheses: [], reason: "augmented: inconsistent_references",
+    });
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(ledger.raw.prepare("SELECT claim_type, evidence_ids FROM claims").get())
+      .toMatchObject({ claim_type: "HypothesisEvaluationAbstention", evidence_ids: "[]" });
+    expect(await latestHypothesisTest(ledger.db, h)).toMatchObject({ verdict: "insufficient_data" });
+    ledger.exec(`UPDATE claims SET claim_type='AutoHypothesisEvaluation',
+      claim_data=json_set(claim_data,'$.verdict','measured')`);
+    expect(await latestHypothesisTest(ledger.db, h)).toBeNull();
+    ledger.exec("UPDATE records SET reference=100 WHERE pair_style='mlip'");
+    insert("Cu", "partial", [90], "eam");
+    ledger.exec("UPDATE records SET reference=120 WHERE potential_id='partial'");
+    expect(await evaluate(id)).toMatchObject({ verdict: "measured", n_records: 45 });
+  });
+
+  it("rejects discordant classical axes and invalid-unit duplicates without a model", async () => {
+    for (let i = 0; i < 12; i++) insert("Cu", `e${i}`, [90+i, 90+i, i % 2 ? 95 : 105], "eam");
+    ledger.exec("UPDATE records SET reference=105 WHERE record_id='Cu-e1-C12'");
+    expect(await evaluate("h_property_split_Cu")).toMatchObject({
+      verdict: "insufficient_data", reason: "inconsistent_references",
+    });
+    ledger.exec("UPDATE records SET reference=100");
+    ledger.exec(`INSERT INTO records SELECT 'repeat', element, potential_id, potential_label, pair_style,
+      property, reference, predicted, 'K' FROM records WHERE record_id='Cu-e1-C12'`);
+    expect(await evaluate("h_property_split_Cu")).toMatchObject({
+      verdict: "insufficient_data", reason: "insufficient_complete_observations",
+    });
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+
   it("requires a classical baseline above the sample floor and compares MLIP additions separately", async () => {
     for (const model of models) insert("Cu", model, [100, 100, 100]);
     for (let i = 0; i < 11; i++) insert("Cu", `e${i}`, [90+i, 90+i, 90+i], "eam");

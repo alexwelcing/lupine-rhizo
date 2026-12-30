@@ -1,6 +1,6 @@
 import { analyzeElasticMatrix } from "./elasticManifold";
 import { recordEvidenceId } from "./evidenceIds";
-import { covarianceParticipationRatio, ELASTIC_PROPERTY_FILTER, MANIFOLD_MATRIX_CONTRACT, MANIFOLD_PROPERTIES, type ManifoldRecord } from "./observedManifoldMatrix";
+import { covarianceParticipationRatio, ELASTIC_PROPERTY_FILTER, isElasticUnit, MANIFOLD_PROPERTIES, type ManifoldRecord } from "./observedManifoldMatrix";
 import { isContaminatedRecord } from "./recordValidation";
 
 /**
@@ -184,7 +184,9 @@ export async function hypothesisInputs(db: D1Database, test: HypothesisTest) {
   // Selecting columns explicitly keeps this stable across D1 column ordering.
   const values = rows.results.map(r => [r.record_id, r.element, r.potential_id, r.potential_label,
     r.pair_style, r.property, r.reference, r.predicted, r.unit]);
-  const snapshot = JSON.stringify([MANIFOLD_MATRIX_CONTRACT, MANIFOLD_PROPERTIES, test, values]);
+  // Preserve the input encoding independently of the matrix result version.
+  // latestHypothesisTest re-runs the current screen on matching inputs.
+  const snapshot = JSON.stringify(["elastic-complete-cases-v2", MANIFOLD_PROPERTIES, test, values]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshot));
   const inputs_sha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
   return { inputs_sha256, rows: rows.results };
@@ -199,14 +201,17 @@ export function measureHypothesis(test: HypothesisTest, rows: Row[]): Measuremen
   const classical: Row[] = [];
   for (const row of rows) {
     const mlip = test.models.some(m => m === row.potential_id);
-    if (!row.record_id || !row.potential_id || row.unit?.toLowerCase() !== "gpa" || isContaminatedRecord(row)) {
+    if (!row.record_id || !row.potential_id || isContaminatedRecord(row)) {
       if (mlip) return insufficient(`invalid observation: ${row.element}/${row.potential_id}/${row.property}`);
       continue;
     }
     if (!mlip) {
+      // Leave unit validation to the entire classical cell. Dropping the
+      // incompatible duplicate here would make an ambiguous cell eligible.
       classical.push(row);
       continue;
     }
+    if (!isElasticUnit(row.unit)) return insufficient(`invalid observation: ${row.element}/${row.potential_id}/${row.property}`);
     const property = `${row.element}/${row.property}`;
     const key = `${property}/${row.potential_id}`;
     if (references.has(property) && references.get(property) !== row.reference) {

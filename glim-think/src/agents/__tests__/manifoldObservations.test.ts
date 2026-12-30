@@ -52,6 +52,28 @@ async function runTool(agent: Manifold, records: ManifoldRecord[]) {
 beforeEach(() => persist.mockClear());
 
 describe("observed manifold matrix in the actual consumer", () => {
+  it.each(["K", "MPa", "", undefined])("excludes a C12 cell with unit %s before measuring", async unit => {
+    const rows = complete.map((r, i) => i === 1 ? { ...r, unit } : r);
+    const agent = agentFor(rows);
+    for (const result of [await runTool(agent, rows), await agent.runAnalysis({ element: "Cu" })]) {
+      expect(result).toMatchObject({
+        error: "insufficient_complete_observations",
+        matrix: { complete_row_count: 11, invalid_cell_count: 1, invalid_unit_cell_count: 1 },
+      });
+    }
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it("withholds a pooled estimate for even one discordant complete reference, regardless of order", async () => {
+    const records = complete.map((r, i) => i === 0 ? { ...r, reference: 200.001 } : r);
+    const agent = agentFor(records);
+    for (const result of [await runTool(agent, [...records].reverse()), await agent.runAnalysis({ element: "Cu" })]) {
+      expect(result).toMatchObject({
+        error: "inconsistent_references", matrix: { complete_row_count: 12, conflicting_reference_count: 1 },
+      });
+    }
+    expect(persist).not.toHaveBeenCalled();
+  });
   it("abstains in both entry points when only one row is fully observed", async () => {
     const agent = agentFor(incomplete);
     await expect(runTool(agent, incomplete)).resolves.toMatchObject({
@@ -199,11 +221,13 @@ describe("observed manifold matrix in the actual consumer", () => {
   });
 
   it("preserves identical repetitions without creating samples and excludes conflicting cells", () => {
-    const duplicate = buildObservedManifoldMatrix([...complete, complete[0]]);
+    const same = { ...complete[0], unit: "gpa" };
+    const duplicate = buildObservedManifoldMatrix([...complete, same]);
     expect(duplicate).toMatchObject({
       ok: true, selection: { complete_row_count: 12, duplicate_record_count: 1 },
     });
-    const conflict = buildObservedManifoldMatrix([...complete, { ...complete[0], predicted: 210 }]);
+    if (duplicate.ok) expect(duplicate.included_indices).toHaveLength(37);
+    const conflict = buildObservedManifoldMatrix([...complete, { ...same, predicted: 210 }]);
     expect(conflict).toMatchObject({
       ok: false, error: "insufficient_complete_observations",
       selection: { complete_row_count: 11, excluded_row_count: 1, conflicting_cell_count: 1 },
@@ -283,6 +307,12 @@ describe("observed manifold matrix in the actual consumer", () => {
     const firstAgent = agentFor(complete);
     await firstAgent.runAnalysis({ element: "Cu", force: true });
     const saved = persist.mock.calls[0][1] as { claimData: Record<string, unknown> };
+    const previous = agentFor([], { ...saved.claimData, matrix: {
+      ...saved.claimData.matrix as object, contract: "elastic-complete-cases-v2",
+    } });
+    await expect(previous.runAnalysis({ element: "Cu" })).resolves.toMatchObject({
+      ok: false, cached: true, error: "legacy_matrix_contract: explicit force required",
+    });
     const cachedAgent = agentFor([], saved.claimData);
     persist.mockClear();
     await expect(cachedAgent.runAnalysis({ element: "Cu" })).resolves.toMatchObject({

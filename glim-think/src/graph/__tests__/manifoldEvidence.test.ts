@@ -105,7 +105,7 @@ describe("Manifold evidence through the knowledge graph", () => {
       type: "claim", status: "proposed", confidence: saved.confidence,
       description: saved.description, analysis_scope: "descriptive only",
       confidence_basis: "legacy heuristic, not a calibrated probability",
-      matrix_contract: "elastic-complete-cases-v2",
+      matrix_contract: "elastic-complete-cases-v3",
       row_unit: "element-and-potential-identity", scaling: "relative-error-by-reference",
       matrix_properties: "C11, C12, C44", complete_row_count: 12, excluded_row_count: 1,
       missing_cell_count: 2, invalid_cell_count: 0, conflicting_cell_count: 0,

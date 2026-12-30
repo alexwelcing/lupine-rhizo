@@ -405,6 +405,41 @@ test("partial writes are retryable and a new conflict withdraws the current meas
   assert.equal((await current()).length, 0);
 });
 
+test("the Worker withholds an incompatible elastic result, preserves the prior evidence and recovers", async t => {
+  const { api, calls, db } = await boot(t, "openai");
+  const records = Array.from({ length: 12 }, (_, i) =>
+    ["C11", "C12", "C44"].map((property, j) => ({
+      recordId: i + property, potentialId: "p" + i, element: "Cu", pairStyle: "eam",
+      property, reference: 100, predicted: 100 + i * (j + 1) % 7, unit: "GPa",
+    }))).flat();
+  records[1].unit = "K";
+  assert.equal((await api("/ingest/batch", { records })).ingested, 36);
+  const recompute = async () => (await api("/admin/manifold-recompute", { elements: ["Cu"] })).results[0];
+  const current = async () => (await api("/claims/current?claim_type=ManifoldAnalysis&status=proposed")).claims;
+  const incompatible = await recompute();
+  assert.equal(incompatible.error, "insufficient_complete_observations");
+  assert.equal(incompatible.matrix.complete_row_count, 11);
+  assert.equal(incompatible.matrix.invalid_unit_cell_count, 1);
+  assert.deepEqual(await current(), []);
+  await db.prepare("UPDATE records SET unit='GPa' WHERE record_id='0C12'").run();
+  const first = await recompute();
+  assert.equal(first.matrix.contract, "elastic-complete-cases-v3");
+  assert.equal(first.potential_count, 12);
+  assert.equal((await current()).length, 1);
+  await db.prepare("UPDATE records SET reference=120 WHERE record_id='0C12'").run();
+  const conflict = await recompute();
+  assert.equal(conflict.error, "inconsistent_references");
+  assert.equal(conflict.matrix.conflicting_reference_count, 1);
+  assert.equal(conflict.pr, undefined);
+  assert.deepEqual(await current(), []);
+  const retired = await db.prepare("SELECT claim_data FROM claims WHERE claim_id=?").bind(first.claim_id).first("claim_data");
+  assert.equal(JSON.parse(retired).previous_success.evidence_ids.length, 36);
+  await db.prepare("UPDATE records SET reference=100 WHERE record_id='0C12'").run();
+  assert.deepEqual(await recompute(), first);
+  assert.equal((await current()).length, 1);
+  assert.deepEqual(calls, []);
+});
+
 test("private console never calls a model on read, checks only its primary and stores a redacted result", async t => {
   const { worker, calls } = await boot(t, "pi");
   const headers = { "X-Internal-Token": token };
