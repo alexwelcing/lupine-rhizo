@@ -8,12 +8,12 @@ import { inspectAgentTraces, wantsBinding } from "./inspect-agent-traces.mjs";
 import { reportOps } from "./report-ops.mjs";
 import { activate, active, api, script, soleVersion, unchanged, uploadVersion, worker } from "./release-model-console.mjs";
 
-export const previous = "db538e1b1bdab6bc8266f16afa1d3e372d8986eb";
-export const prior = "8062905a-f86f-46ac-92c6-37ec1d06534f";
-export const revision = "d8900009a56a2dd465f714510c1159c10cc06756";
+export const previous = "d8900009a56a2dd465f714510c1159c10cc06756";
+export const prior = "b35e4efb-5811-4f80-8032-a3c56614dbed";
+export const revision = "da3e907251db76ef5e2596bfaa3542adb41b2573";
 const piRevision = "537e6afca0622e0916a687cfaeb1adf167e0bcca";
 const piVersion = "5136ca5f-dd2e-45a8-b446-b0827d3249d7";
-const message = "Verify dispatch outcomes and reuse unchanged fleet calculations #313 #314";
+const message = "Check elastic references and project public hypotheses with private panel review #316 #317";
 
 // Labels for the eight recordCronRun call sites in the pinned scheduled.ts.
 // The latest visible start can predate this deployment or be a manual run.
@@ -170,7 +170,7 @@ export async function probe(origin, secret, deployed, send = fetch) {
 }
 
 export async function rollout(operation, ops) {
-  check(["inspect-job-manifest", "release-operational-evidence"].includes(operation), "Unknown operation");
+  check(["inspect-version", "inspect-job-manifest", "release-operational-evidence"].includes(operation), "Unknown operation");
   const publishing = operation === "release-operational-evidence";
   const live = await ops.active();
   check(!publishing || live === prior, "Baseline changed");
@@ -298,6 +298,7 @@ async function run(operation, env) {
     },
     probe: async deployed => {
       await probe(origin, env.INTERNAL_TASK_TOKEN, deployed);
+      // inspect-version uses only control-plane metadata and protected HEADs.
       if (operation === "inspect-job-manifest") {
         const { status, smoke, scheduled, failures, lastHourlySuccess, evaluator } = await healthSignals(origin, deployed ? revision : previous);
         console.log("Public health", status, "latest smoke", smoke, "scheduled sample", scheduled);
