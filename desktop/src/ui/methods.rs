@@ -98,6 +98,101 @@ fn arithmetic() -> View {
         ))
 }
 
+/// A single fixed case from the command-line audit. Cache the numbers only,
+/// so opening this page again or resizing the window never repeats the sums.
+fn gaussian_control() -> View {
+    use lupine_atomistic::{verify_periodic_gaussian, GaussianCheck};
+    use std::sync::OnceLock;
+
+    static CHECK: OnceLock<std::result::Result<GaussianCheck, &'static str>> = OnceLock::new();
+    let result = CHECK.get_or_init(|| {
+        verify_periodic_gaussian(
+            [6., 0., 0., 1.5, 5.5, 0., -0.8, 1., 6.5],
+            [5.8, 0.7, 0.2],
+            1.2,
+            9,
+        )
+    });
+    let panel = surface()
+        .p(px(14.0))
+        .gap(px(8.0))
+        .selectable(true)
+        .child(caption("OFFLINE CHECK   /   SKEW CELL", TEAL).whitespace_normal().min_w(px(0.0)))
+        .child(strong("Periodic Gaussian pair", 17.5, INK)
+            .role(AccessibilityRole::Header)
+            .whitespace_normal().min_w(px(0.0)))
+        .child(body(
+            "For the unrotated skew-2 test pair, Lupine computes energy and force in real and reciprocal space. Both sums use a Gaussian width of 1.2 Å and indices from −9 to 9 on each axis.",
+            13.5, MUTED,
+        ).whitespace_normal().min_w(px(0.0)));
+    let panel = match result {
+        Ok(check) => {
+            let rows = [
+                ("Energy difference", check.energy_abs_error_ev, 1e-11, "eV"),
+                (
+                    "Largest force component difference",
+                    check.force_max_abs_error_ev_per_a,
+                    1e-11,
+                    "eV/Å",
+                ),
+                (
+                    "Force check by finite differences",
+                    check.finite_difference_max_abs_error_ev_per_a,
+                    1e-8,
+                    "eV/Å",
+                ),
+            ];
+            let passed = rows.iter().all(|(_, error, limit, _)| error <= limit);
+            let (status, color) = if passed {
+                ("All three differences are within tolerance", SAGE)
+            } else {
+                ("One or more differences exceed tolerance", RUST)
+            };
+            panel
+                .child(
+                    strong(status, 13.5, color)
+                        .whitespace_normal()
+                        .min_w(px(0.0)),
+                )
+                .children(rows.into_iter().map(|(name, error, limit, units)| {
+                    view()
+                        .min_w(px(0.0))
+                        .border_t_1()
+                        .border_t_color(LINE)
+                        .pt(px(6.0))
+                        .child(body(name, 13.0, MUTED).whitespace_normal().min_w(px(0.0)))
+                        .child(
+                            strong(
+                                format!("{error:.3e} {units}   ·   limit {limit:.0e} {units}"),
+                                13.0,
+                                if error <= limit { INK } else { RUST },
+                            )
+                            .tabular_nums()
+                            .whitespace_normal()
+                            .min_w(px(0.0)),
+                        )
+                }))
+        }
+        Err(reason) => panel.child(
+            strong(format!("Check unavailable. {reason}"), 13.5, RUST)
+                .whitespace_normal()
+                .min_w(px(0.0)),
+        ),
+    };
+    panel
+        .child(line())
+        .child(body(
+            "This checks numerical agreement for one synthetic pair. It cannot establish the physical accuracy of a potential or validate a loaded trajectory.",
+            13.2, MUTED,
+        ).whitespace_normal().min_w(px(0.0)))
+        .child(body(
+            "For all six cases, including rotations and cutoff changes, run this command in a terminal.",
+            13.2, MUTED,
+        ).whitespace_normal().min_w(px(0.0)))
+        .child(strong("lupinectl gln-check", 13.0, TEAL)
+            .font_family("monospace").whitespace_normal().min_w(px(0.0)))
+}
+
 fn sources(desk: Desk) -> View {
     surface()
         .p(px(14.0))
@@ -204,6 +299,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         .gap(px(12.0))
         .min_w(px(0.0))
         .child(arithmetic())
+        .child(gaussian_control())
         .child(
             surface()
                 .p(px(14.0))
