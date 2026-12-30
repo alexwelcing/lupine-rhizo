@@ -1,0 +1,8 @@
+# IRMOF-1 transfer check
+
+These are the choices for a numerical experiment. The positions come from a porous framework model. The forces are a diagnostic surrogate.
+
+* Expand the seven distinct sites of the RASPA2 cubic IRMOF-1 model using signed coordinate permutations and F-centering. Convert to a primitive cell with rows (0,1,1), (1,0,1), (1,1,0) times 25.832 Å / 2. Use the unstrained cubic geometry. Contact cutoffs in Å are 1.25 for C–H, 1.65 for C–C, 1.55 for C–O and 2.2 for O–Zn.
+* Keep three Cartesian directions per site. Use mass numbers 12.011, 1.008, 15.999, 65.38 for C, H, O, Zn and a common spring block 0.2 I + 0.8 e eᵀ where e is the unit contact direction. These constants are dimensionless. All springs are positive. The transverse term regularizes a sparse central-force graph. It can penalize a rigid rotation.
+* Keep Zn coordinates as the interface. Retain every edge in the graph. For each of 0.005, 0.02, 0.1 and 0.5, count the eigenvalues strictly below the threshold at every point of a 4³ reciprocal grid in this primitive basis. Compare with full Hermitian eigensolves. Reject mismatches, distinguish fallbacks and report unresolved cases. Use 10⁻⁹ in dimensionless spectral units as the numerical guard. Count all wavevectors, including symmetry copies.
+* Test interior winding, a shift at an interior eigenvalue, the three acoustic translations at Γ, and invariance to lattice-image relabeling. Check against a doubled real-space calculation independent of the complex phase implementation. CPU timings are optional diagnostics, with no acceptance criterion based on speed.

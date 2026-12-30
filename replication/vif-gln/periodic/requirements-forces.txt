@@ -1,0 +1,3 @@
+-r ../requirements.txt
+ase==3.30.0
+lammps==2025.7.22.4.0
