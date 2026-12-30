@@ -93,6 +93,25 @@ jobs:
       - name: Cargo check workspace
         run: cargo check --workspace --manifest-path distill/Cargo.toml
 
+      - name: Check periodic pairs through the compiled operator CLI
+        run: |
+          python3 tools/check_gln_sources.py
+          cargo build --locked --manifest-path distill/Cargo.toml --bin lupinectl
+          distill/target/debug/lupinectl gln-check --input distill/tests/fixtures/gln-skew.extxyz --frame 1 --output "$RUNNER_TEMP/gaussian.json"
+          python3 tools/check_gln_ipi.py --binary distill/target/debug/lupinectl | tee "$RUNNER_TEMP/ipi.json"
+        shell: bash
+
+      - name: Keep scalar diagnostics from synthetic pairs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: periodic-pair-checks
+          path: |
+            ${{ runner.temp }}/gaussian.json
+            ${{ runner.temp }}/ipi.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Cargo test workspace
         run: cargo test --workspace --manifest-path distill/Cargo.toml
 

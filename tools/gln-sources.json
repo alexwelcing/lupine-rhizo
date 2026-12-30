@@ -1,0 +1,38 @@
+{
+  "repository": "constantterm/gln",
+  "commit": "2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474",
+  "license": "Apache-2.0",
+  "files": {
+    "LICENSE": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "use": "Upstream terms for the referenced material. Rhizo imports no GLN source."
+    },
+    "comparator.json": {
+      "sha256": "ed38cb3f4b485b1110c11b77529d609d00f75b31283bc1e75ced2452e8e7b18e",
+      "local": "lean-spec/scripts/check_periodic_pair.sh",
+      "anchor": "Lean.collectAxioms",
+      "use": "Separate the periodic pair statement from its proof and check the allowed axioms. The local test does not run GLN's comparator."
+    },
+    "GaussianModel/Foundations/LinearAlgebra/Basic.lean": {
+      "sha256": "142f9168b9eec5e31011e1f05f830d6cd19f8fd343011f6eaf4b3e1b175c5ff3",
+      "lemmas": ["GaussianFoundations.Mat.app_natural"],
+      "local": "lean-spec/OpenDistillationFactory/Materials/Computation/PeriodicPair/Solution.lean",
+      "anchor": "theorem edge_solution",
+      "use": "Apply an additive rotation to the fixed image displacement, then check common translation cancellation and preservation of squared distance separately."
+    },
+    "ForMathlib/Analysis/Fourier/LatticePoissonSummation.lean": {
+      "sha256": "fc87be474fc46712e2ee30acc6e56c5d6b89ff6d53fbc7dfd5fba260c94a526b",
+      "lemmas": ["AnalyticNumberTheory.tsum_lattice_eq_tsum_fourier"],
+      "local": "distill/crates/lupine-atomistic/src/fourier.rs",
+      "anchor": "pub fn verify_periodic_gaussian",
+      "use": "Compare finite periodic Gaussian sums using dual cell rows, the displacement phase and inverse cell volume. The infinite identity gives no finite cutoff guarantee."
+    },
+    "ForMathlib/Analysis/Fourier/Poisson.lean": {
+      "sha256": "d2ea627c94d7d34197e23d75b1595b62988fb8d8d2d44df06f92567d60694615",
+      "lemmas": ["Real.integral_fourierChar_mul_standardGaussian"],
+      "local": "distill/crates/lupine-atomistic/src/fourier.rs",
+      "anchor": "fn reciprocal(",
+      "use": "Rescale the Gaussian transform for a width in angstroms and reciprocal angular frequencies. Differentiate and test the force locally."
+    }
+  }
+}

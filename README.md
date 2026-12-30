@@ -12,6 +12,10 @@
 
 Read the [1.1.0 release notes](desktop/packaging/RELEASE.md) for the four desktop views and the changes to periodic distances, force routing and installation.
 
+## Periodic geometry and force checks
+
+Build the current source to run [the GLN integration](docs/gln-periodic-pairs.md). The operator command `lupinectl gln-check` compares real and reciprocal Gaussian forces offline. The companion i-PI tests exercise the actual force replies, and Lean checks the exact reference cases. The published 1.1.0 driver includes the contact and routing fixes. The new diagnostic command follows that release.
+
 ## Zero-Python Lab Quickstart (`lupinectl`)
 
 Extract `lupinectl` from [`Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-durable-tools-linux-x86_64-musl.tar.gz) (or build from `distill/`) to qualify trajectories, tail live runs, or interpose a pre-commit `i-PI` proxy between an integrator and a force engine:
