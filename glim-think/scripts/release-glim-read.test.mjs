@@ -156,6 +156,28 @@ function fixture() {
   return { state, ops };
 }
 
+test("version inspection verifies the pinned baseline, upgrade and rollback without reporting or staging", async () => {
+  assert.equal(previous, "d8900009a56a2dd465f714510c1159c10cc06756");
+  assert.equal(prior, "b35e4efb-5811-4f80-8032-a3c56614dbed");
+  assert.equal(revision, "da3e907251db76ef5e2596bfaa3542adb41b2573");
+  for (const fail of [false, true]) {
+    const { state, ops } = fixture();
+    ops.probe = async deployed => {
+      const sha = deployed ? revision : previous;
+      await probe(origin, "fixture", deployed, syntheticHead(sha, deployed && fail ? "manifest" : undefined));
+    };
+    await rollout("inspect-version", ops);
+    const release = rollout("release-operational-evidence", ops);
+    if (fail) await assert.rejects(release, /Private route unconfirmed/);
+    else await release;
+    await rollout("inspect-version", ops);
+    assert.equal(state.current, fail ? prior : candidate);
+    assert.deepEqual(state.writes, fail ? [candidate, prior] : [candidate]);
+    assert.equal(state.uploads, 1);
+    assert.equal(state.reports, fail ? 0 : 1);
+  }
+});
+
 test("inspection never uploads and a verified release cannot be repeated", async () => {
   const { state, ops } = fixture();
   for (const old of ["release-evidence-screens", "release-job-manifest", "release-claim-lookup", "activate-claim-lookup"]) {
