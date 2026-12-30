@@ -30,6 +30,7 @@ import { piResponse } from "./workspace/piSessions";
 import { instrument } from "@microlabs/otel-cf-workers";
 import { routeAgentRequest } from "agents";
 import { traceEnv } from "./telemetry/storage";
+import { requestLedger } from "./requestLedger";
 import { CLAIM_CONFIDENCE_SQL, latestHypothesisTest, publicHypothesis } from "./research/hypothesisTests";
 import { traceHypothesisStage } from "./telemetry/hypothesisTrace";
 import { withPipelineSpan } from "./telemetry/pipeline";
@@ -203,8 +204,9 @@ export class DurableRunReconcilerWorkflow extends DurableRunReconcilerWorkflowBa
 // Capture only approved hourly evaluation samples, when enabled.
 const baseHandler = {
 
-  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, bindings: Env, ctx?: ExecutionContext): Promise<Response> {
     try {
+      const env = requestLedger(bindings);
       traceEnv(env);
       const url = new URL(request.url);
 
@@ -3025,11 +3027,13 @@ ${narrative}
       });
     }
   },
-  scheduled: scheduledHandler,
+  scheduled(event, env, ctx) {
+    return scheduledHandler(event, requestLedger(env), ctx);
+  },
   async queue(batch, env) {
     await consumeBatch(
       batch as MessageBatch<ResearchTask & { job_id: string }>,
-      env,
+      requestLedger(env),
     );
   },
 } satisfies ExportedHandler<Env>;
