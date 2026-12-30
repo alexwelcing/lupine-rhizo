@@ -98,6 +98,8 @@ jobs:
 
   desktop-rust:
     name: Lupine Desktop Rust test + offline replay
+    needs: diff-hygiene
+    if: needs.diff-hygiene.outputs.glim_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -134,6 +136,8 @@ jobs:
 
   candidate-order:
     name: Candidate-order CLI and report reader
+    needs: diff-hygiene
+    if: needs.diff-hygiene.outputs.skip_candidate != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -193,16 +197,20 @@ jobs:
   diff-hygiene:
     name: Diff whitespace hygiene
     runs-on: ubuntu-latest
+    outputs:
+      glim_only: ${{ steps.diff.outputs.glim_only }}
+      skip_candidate: ${{ steps.diff.outputs.skip_candidate }}
     steps:
       - name: Checkout with full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Check diff for whitespace errors
+      - name: Check whitespace and scope optional jobs
+        id: diff
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="origin/${{ github.base_ref }}"
+            base="${{ github.event.pull_request.base.sha }}"
           elif [ -n "${{ github.event.before }}" ]; then
             base="${{ github.event.before }}"
           else
@@ -210,6 +218,21 @@ jobs:
           fi
           echo "Checking diff: ${base}...HEAD"
           git diff --check "${base}"...HEAD
+
+          # Keep manual and mixed changes on the full path. Count both sides of a rename.
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet --no-renames "$base" HEAD -- . \
+            ':(exclude)glim-think/**' ':(exclude)tools/glim.py' ':(exclude)tools/test_glim_preview.py' \
+            ':(exclude)tools/README.md'; then
+            echo 'glim_only=true' >> "$GITHUB_OUTPUT"
+            # The CLI acceptance tests bundle the client and its shared contracts.
+            if git diff --quiet --no-renames "$base" HEAD -- glim-think/src/workspace/client \
+              'glim-think/src/workspace/*[Cc]ontracts.ts' 'glim-think/scripts/testing/candidate-order*' \
+              'glim-think/package*.json' 'glim-think/tsconfig*' glim-think/.npmrc \
+              glim-think/npm-shrinkwrap.json glim-think/src/{package,tsconfig}.json \
+              glim-think/src/workspace/{package,tsconfig}.json; then
+              echo 'skip_candidate=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
   tools-smoke:
     # Preserve the existing Linux gate on pushes and PRs. Only a manual
@@ -332,6 +355,8 @@ jobs:
 
   z2-runner-contract:
     name: Z2 runner and packaging contracts
+    needs: diff-hygiene
+    if: needs.diff-hygiene.outputs.glim_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
