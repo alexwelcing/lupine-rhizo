@@ -175,6 +175,11 @@ def check_size(browser, url, width, height, screenshots):
         for key, name, label in PAGES:
             page.keyboard.press(f"Control+{key}")
             page.get_by_text(label, exact=True).first.wait_for(state="visible")
+            if name == "colophon":
+                page.get_by_text("Periodic Gaussian pair", exact=True).first.wait_for(state="visible")
+                page.get_by_text("All three differences are within tolerance", exact=True).first.wait_for(
+                    state="visible"
+                )
             settle(page)
             # A distinct label must be present for only the requested page.
             visible = [

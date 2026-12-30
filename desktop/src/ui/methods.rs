@@ -101,7 +101,7 @@ fn arithmetic() -> View {
 /// A single fixed case from the command-line audit. Cache the numbers only,
 /// so opening this page again or resizing the window never repeats the sums.
 fn gaussian_control() -> View {
-    use lupine_atomistic::{verify_periodic_gaussian, GaussianCheck};
+    use lupine_atomistic::{GaussianCheck, verify_periodic_gaussian};
     use std::sync::OnceLock;
 
     static CHECK: OnceLock<std::result::Result<GaussianCheck, &'static str>> = OnceLock::new();
