@@ -23,14 +23,6 @@ fn fmt_signed(v: f64, decimals: usize) -> String {
     format!("{v:+.decimals$}").replace('-', "−")
 }
 
-fn short_sha(s: &str) -> String {
-    if s.len() > 20 {
-        format!("{}…{}", &s[..12], &s[s.len() - 8..])
-    } else {
-        s.to_owned()
-    }
-}
-
 fn selected_domain(desk: Desk) -> AmbiguityDomainView {
     desk.ambiguity_campaign.with(|c| {
         let idx = desk
@@ -42,135 +34,73 @@ fn selected_domain(desk: Desk) -> AmbiguityDomainView {
 }
 
 fn campaign_header_card(desk: Desk, camp: &AmbiguityCampaign) -> View {
-    let lean_busy = desk.ambiguity_lean_busy.get();
     let promoted = camp.promoted_domains_count;
     let total_doms = camp.domains.len();
-    let all_negative = promoted == 0;
-
     surface()
-        .p(px(18.0))
-        .gap(px(10.0))
+        .p(px(12.0))
+        .gap(px(9.0))
         .selectable(true)
         .child(
-            caption(
-                format!("BAY A · VERIFIED CAMPAIGN RECEIPT · {}", camp.schema),
-                TEAL,
-            )
-            .whitespace_normal()
-            .min_w(px(0.0)),
-        )
-        .child(
             row()
-                .justify_between()
-                .flex_wrap()
-                .gap(px(10.0))
+                .w_full()
                 .min_w(px(0.0))
-                .child(
-                    row()
-                        .gap(px(8.0))
-                        .flex_wrap()
-                        .min_w(px(0.0))
-                        .child(arch_stamp("0 RAW COORDINATES", true))
-                        .child(arch_stamp(
-                            if all_negative {
-                                format!("0/{total_doms} PROMOTED · HONEST ARCHIVE_NEGATIVE")
-                            } else {
-                                format!("{promoted}/{total_doms} DOMAINS PROMOTED")
-                            },
-                            !all_negative,
-                        )),
-                )
-                .child(
-                    body(
-                        format!(
-                            "{} held-out cases · SHA-256 {}",
-                            camp.total_held_out_cases,
-                            short_sha(&camp.file_sha256)
-                        ),
-                        12.2,
-                        MUTED,
-                    )
-                    .font_family("monospace")
-                    .tabular_nums()
-                    .min_w(px(0.0)),
-                ),
-        )
-        .child(line())
-        .child(
-            row()
-                .justify_between()
                 .flex_wrap()
-                .gap(px(10.0))
-                .child(row().gap(px(6.0)).flex_wrap().min_w(px(0.0)).children(
-                    camp.domains.iter().enumerate().map(|(idx, d)| {
-                        let label_txt = d.short_tab_label.clone();
-                        let active = move || desk.selected_ambiguity_domain.get() == idx;
-                        press(label_txt.clone(), move || desk.select_ambiguity_domain(idx))
-                            .accessibility_state(move || AccessibilityState {
-                                selected: active(),
-                                ..Default::default()
-                            })
-                            .bg(move || if active() { TEAL } else { PAPER_WASH })
-                            .border_1()
-                            .border_color(move || if active() { TEAL } else { BORDER })
-                            .hover(move |s| {
-                                s.bg(move || if active() { COBALT_HOVER } else { WASH })
-                            })
-                            .min_h(px(34.0))
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded(px(1.5))
-                            .child(
-                                strong(label_txt, 13.0, INK)
-                                    .text_color(move || if active() { PANEL } else { INK }),
-                            )
-                    }),
+                .justify_between()
+                .gap(px(9.0))
+                .child(methods::folio(
+                    "IV · 01",
+                    format!("{} held-out cases", camp.total_held_out_cases),
                 ))
                 .child(
                     row()
-                        .gap(px(8.0))
-                        .flex_wrap()
                         .min_w(px(0.0))
-                        .child((!camp.is_bundled_3domain).then(|| {
-                            action(
-                                "Load bundled 3-domain campaign",
-                                false,
-                                Some(Glyph::Reset),
-                                move || desk.load_bundled_ambiguity_campaign(),
-                            )
-                        }))
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(arch_stamp(
+                            format!("{promoted} / {total_doms} PROMOTED"),
+                            promoted > 0,
+                        ))
                         .child(action(
                             "Verify ledgers offline",
                             false,
                             Some(Glyph::Check),
                             move || desk.verify_active_ambiguity_offline(),
                         ))
-                        .child((!cfg!(target_arch = "wasm32")).then(|| {
-                            press("Verify with Lean 4 kernel & negative controls", move || {
-                                desk.run_ambiguity_lean_verification()
+                        .child((!camp.is_bundled_3domain).then(|| {
+                            action("Bundled campaign", false, Some(Glyph::Reset), move || {
+                                desk.load_bundled_ambiguity_campaign()
                             })
-                            .disabled(move || desk.ambiguity_lean_busy.get())
-                            .bg(TEAL)
-                            .rounded(px(1.5))
-                            .border_1()
-                            .border_color(TEAL)
-                            .min_h(px(36.0))
-                            .px(px(13.0))
-                            .py(px(6.5))
-                            .hover(|s| s.bg(COBALT_HOVER))
-                            .when(lean_busy, |v| v.opacity(0.58))
-                            .child(glyph(Glyph::Play, PANEL, 15.0))
-                            .child(strong(
-                                if lean_busy {
-                                    "Running Lean 4 kernel…"
-                                } else {
-                                    "Verify with Lean 4 kernel & negative controls"
-                                },
-                                13.0,
-                                PANEL,
-                            ))
                         })),
                 ),
+        )
+        .child(line())
+        .child(
+            row()
+                .w_full()
+                .gap(px(6.0))
+                .flex_wrap()
+                .min_w(px(0.0))
+                .children(camp.domains.iter().enumerate().map(|(idx, d)| {
+                    let label_txt = d.short_tab_label.clone();
+                    let active = move || desk.selected_ambiguity_domain.get() == idx;
+                    press(label_txt.clone(), move || desk.select_ambiguity_domain(idx))
+                        .accessibility_state(move || AccessibilityState {
+                            selected: active(),
+                            ..Default::default()
+                        })
+                        .bg(move || if active() { TEAL } else { PAPER_WASH })
+                        .border_1()
+                        .border_color(move || if active() { TEAL } else { BORDER })
+                        .hover(move |s| s.bg(move || if active() { COBALT_HOVER } else { WASH }))
+                        .min_h(px(34.0))
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(1.5))
+                        .child(
+                            strong(label_txt, 13.0, INK)
+                                .text_color(move || if active() { PANEL } else { INK }),
+                        )
+                })),
         )
         .child(dynamic(move || {
             desk.ambiguity_lean_status.get().map(|(is_err, msg)| {
@@ -233,61 +163,61 @@ fn domain_verdict_and_gates_card(dom: &AmbiguityDomainView) -> View {
     let g_loo = l.leave_one_out_min_gain_ppm > 0;
 
     surface()
-        .p(px(18.0))
+        .p(px(14.0))
         .gap(px(12.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
                 .items_start()
-                .flex_wrap()
+                .flex_wrap().min_w(px(0.0))
                 .gap(px(10.0))
                 .child(
                     view()
                         .gap(px(3.0))
                         .flex_1()
                         .min_w(px(220.0))
-                        .child(caption("BAY B · PRE-REGISTERED FALSIFICATION VERDICT", TEAL))
+                        .child(caption("01   /   REGISTERED DECISION", TEAL))
                         .child(strong(dom.display_title.clone(), 20.0, INK))
                         .child(body(dom.subtitle.clone(), 13.2, MUTED)),
                 )
                 .child(arch_stamp(
-                    format!("VERDICT: {}", dom.verdict),
+                    dom.verdict.clone(),
                     dom.promoted,
                 )),
         )
         .child(
             row()
-                .flex_wrap()
+                .flex_wrap().min_w(px(0.0))
                 .gap(px(7.0))
                 .child(gate_check_chip(
-                    format!("Accounting (B={}/{})", l.purchased_cases, l.budget_cap),
+                    format!("Budget {}/{}", l.purchased_cases, l.budget_cap),
                     g_acct,
                 ))
                 .child(gate_check_chip(
                     format!(
-                        "CI95_low vs Scale ({})",
+                        "Scale · lower 95% ({})",
                         fmt_signed(l.ci_low_vs_scale_ppm as f64 / 1_000_000.0, 3)
                     ),
                     g_scale,
                 ))
                 .child(gate_check_chip(
                     format!(
-                        "CI95_low vs Nearest ({})",
+                        "Nearest · lower 95% ({})",
                         fmt_signed(l.ci_low_vs_nearest_ppm as f64 / 1_000_000.0, 3)
                     ),
                     g_nearest,
                 ))
                 .child(gate_check_chip(
                     format!(
-                        "CI95_low vs Uniform ({})",
+                        "Uniform · lower 95% ({})",
                         fmt_signed(l.ci_low_vs_uniform_ppm as f64 / 1_000_000.0, 3)
                     ),
                     g_uniform,
                 ))
                 .child(gate_check_chip(
                     format!(
-                        "Harm ≤ ctrl+1 ({} ≤ {})",
+                        "Harm {} · maximum {}",
                         l.harmful_interventions,
                         l.min_control_harm + 1
                     ),
@@ -295,7 +225,7 @@ fn domain_verdict_and_gates_card(dom: &AmbiguityDomainView) -> View {
                 ))
                 .child(gate_check_chip(
                     format!(
-                        "LOO family min ({})",
+                        "Family minimum ({})",
                         fmt_signed(l.leave_one_out_min_gain_ppm as f64 / 1_000_000.0, 3)
                     ),
                     g_loo,
@@ -313,7 +243,7 @@ fn domain_verdict_and_gates_card(dom: &AmbiguityDomainView) -> View {
                 .border_l_color(SAGE)
                 .p(px(12.0))
                 .child(strong(
-                    "All 6 pre-registered Lean DomainLedger.qualifiesForPromotion gates passed strictly (> 0 across all 3 cluster-bootstrap comparators, leave-one-family-out min > 0, and bounded harm).",
+                    "All checks passed. Each confidence interval and family minimum was positive, and harm stayed within budget.",
                     12.8,
                     SAGE,
                 ))
@@ -330,7 +260,7 @@ fn domain_verdict_and_gates_card(dom: &AmbiguityDomainView) -> View {
                 .p(px(12.0))
                 .gap(px(5.0))
                 .child(caption(
-                    "FALSIFICATION GATES TRIGGERED · HONEST ARCHIVE_NEGATIVE",
+                    "FAILED CHECKS",
                     RUST,
                 ))
                 .children(dom.failed_promotion_gates.iter().map(|g| {
@@ -475,18 +405,16 @@ fn arm_table_row(arm: &AmbiguityArmMetrics, unit: &str, is_policy: bool, last: b
 fn four_arm_comparison_card(dom: &AmbiguityDomainView) -> View {
     if let Some(ref arms) = dom.four_arms {
         surface()
-            .p(px(18.0))
+            .p(px(14.0))
             .gap(px(10.0))
             .selectable(true)
             .child(
                 row()
                     .justify_between()
                     .flex_wrap()
+                    .min_w(px(0.0))
                     .gap(px(8.0))
-                    .child(caption(
-                        "TABLE 01 · 4-ARM HELD-OUT COMPARISON (POLICY VS MATCHED-BUDGET CONTROLS)",
-                        TEAL,
-                    ))
+                    .child(caption("03   /   POLICY AND MATCHED CONTROLS", TEAL))
                     .child(
                         body(
                             format!(
@@ -538,11 +466,11 @@ fn four_arm_comparison_card(dom: &AmbiguityDomainView) -> View {
     } else {
         let l = &dom.ledger;
         surface()
-            .p(px(18.0))
+            .p(px(14.0))
             .gap(px(8.0))
             .selectable(true)
             .child(caption(
-                "TABLE 01 · VERIFIED CONCRETE DOMAIN LEDGER (LEAN FIXED-POINT PPM)",
+                "03   /   DOMAIN LEDGER   ·   FIXED-POINT PPM",
                 TEAL,
             ))
             .child(
@@ -757,24 +685,22 @@ fn paired_bootstrap_card(desk: Desk) -> AnyElement {
         let boot_for_canvas = boot.clone();
         Some(
             obsidian_surface()
-                .p(px(18.0))
+                .p(px(14.0))
                 .gap(px(10.0))
                 .selectable(true)
                 .child(
                     row()
                         .justify_between()
                         .flex_wrap()
+                        .min_w(px(0.0))
                         .gap(px(8.0))
                         .child(caption(
-                            format!(
-                                "PLATE 01 · 95% CLUSTER-BOOTSTRAP CIs & LOO FAMILY MIN · {}",
-                                dom.observable_unit
-                            ),
+                            format!("02   /   POLICY GAIN   ·   {}", dom.observable_unit),
                             AQUA,
                         ))
                         .child(
                             body(
-                                "● mean gain   ━ 95% cluster CI   ◆ LOO family min   │ Δ = 0 gate",
+                                "● mean gain   ━ 95% cluster CI   ◆ Family minimum   │ Δ = 0 gate",
                                 11.8,
                                 FAINT,
                             )
@@ -811,13 +737,10 @@ fn paired_bootstrap_card(desk: Desk) -> AnyElement {
 fn colab_teardown_card(gpu_opt: Option<&ColabGpuTrainingAudit>, dom: &AmbiguityDomainView) -> View {
     let Some(gpu) = gpu_opt else {
         return surface()
-            .p(px(18.0))
+            .p(px(14.0))
             .gap(px(8.0))
             .selectable(true)
-            .child(caption(
-                "BAY C · COLAB GPU TRAINING & TEARDOWN AUDIT",
-                MUTED,
-            ))
+            .child(caption("04   /   GPU AUDIT", MUTED))
             .child(body(
                 "No Colab GPU training block attached to this standalone experiment receipt.",
                 13.0,
@@ -830,18 +753,18 @@ fn colab_teardown_card(gpu_opt: Option<&ColabGpuTrainingAudit>, dom: &AmbiguityD
         && !gpu.held_out_data_uploaded;
 
     surface()
-        .p(px(18.0))
+        .p(px(14.0))
         .gap(px(8.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
-                .flex_wrap()
+                .flex_wrap().min_w(px(0.0))
                 .gap(px(8.0))
-                .child(caption("BAY C · COLAB GPU & 0.00 CCU/HR TEARDOWN", TEAL))
+                .child(caption("04   /   GPU AUDIT", TEAL))
                 .child(arch_stamp(
                     if clean_teardown {
-                        "0.00 CCU/HR · 0 HELD-OUT UPLOAD"
+                        "RUNTIMES CLOSED"
                     } else {
                         "TEARDOWN UNVERIFIED"
                     },
@@ -875,11 +798,11 @@ fn colab_teardown_card(gpu_opt: Option<&ColabGpuTrainingAudit>, dom: &AmbiguityD
         ))
         .child(datum_cell(
             "HELD-OUT SPLIT UPLOADED TO GPU",
-            format!("{} (dev-only firewall enforced)", gpu.held_out_data_uploaded),
+            if gpu.held_out_data_uploaded { "Yes" } else { "No" }.to_owned(),
             true,
         ))
         .child(gpu.adviser_weights_json_sha256.as_ref().map(|sha| {
-            datum_cell("ADVISER WEIGHTS SHA-256", short_sha(sha), true)
+            datum_cell("ADVISER WEIGHTS SHA-256", sha.clone(), true)
         }))
         .child(dom.dev_training.as_ref().map(|dt| {
             view()
@@ -919,20 +842,20 @@ fn colab_teardown_card(gpu_opt: Option<&ColabGpuTrainingAudit>, dom: &AmbiguityD
 fn lean_certificate_card(desk: Desk, cert_opt: Option<&BundledLeanReceiptCert>) -> View {
     let lean_busy = desk.ambiguity_lean_busy.get();
     surface()
-        .p(px(18.0))
+        .p(px(14.0))
         .gap(px(10.0))
         .selectable(true)
         .child(
             row()
                 .justify_between()
-                .flex_wrap()
+                .flex_wrap().min_w(px(0.0))
                 .gap(px(8.0))
-                .child(caption("BAY D · LEAN 4 RECEIPT CERTIFICATE & AXIOMS", TEAL))
+                .child(caption("05   /   LEAN 4 RECEIPT", TEAL))
                 .child(arch_stamp(
                     if cert_opt.is_some_and(|c| c.standard_axioms_verified) {
-                        "AXIOMS: propext · Classical.choice · Quot.sound"
+                        "STANDARD AXIOMS"
                     } else {
-                        "PURE-RUST VERIFIED · READY FOR LEAN 4"
+                        "RUST REPLAY"
                     },
                     true,
                 )),
@@ -960,7 +883,7 @@ fn lean_certificate_card(desk: Desk, cert_opt: Option<&BundledLeanReceiptCert>) 
                         .overflow_hidden()
                         .p(px(11.0))
                         .child(
-                            body(cert.lean_stdout.clone(), 11.8, AQUA)
+                            body(cert.lean_stdout.replace(".campaign_receipts_valid", ".\ncampaign_receipts_valid"), 11.8, AQUA)
                                 .font_family("monospace")
                                 .whitespace_normal()
                                 .min_w(px(0.0)),
@@ -968,21 +891,21 @@ fn lean_certificate_card(desk: Desk, cert_opt: Option<&BundledLeanReceiptCert>) 
                 )
         } else {
             view().min_w(px(0.0)).child(body(
-                "Standalone experiment receipt verified algebraically in pure Rust. Run the live Lean 4 kernel below to emit and compile `GeneratedReceiptCheck.lean` plus 2 forged negative controls (`ForgedPromotion.lean` and `ForgedBudget.lean`).",
+                "Rust checked the receipt arithmetic. The native app can compile the Lean receipt and test forged promotion and budget claims.",
                 12.8,
                 MUTED,
             ))
         })
         .child(
             body(
-                "Theorem `Lupine.AmbiguityReceipt.validDecision_sound` proves accounting conservation and ensures `promoted = true` implies strictly positive 95% cluster-bootstrap lower bounds across all 3 controls, bounded harm (`≤ minControlHarm + 1`), and positive leave-one-family-out minimum gain.",
+                "Lean checks accounting and promotion rules on recorded values. Promotion requires positive lower confidence bounds against all three controls, positive gain with each family left out, and at most one extra harmful intervention.",
                 12.3,
                 MUTED,
             )
             .min_w(px(0.0)),
         )
         .child((!cfg!(target_arch = "wasm32")).then(|| {
-            row().flex_wrap().justify_end().child(
+            row().flex_wrap().min_w(px(0.0)).justify_end().child(
                 press(
                     "Verify with Lean 4 kernel & negative controls",
                     move || desk.run_ambiguity_lean_verification(),
@@ -1000,9 +923,9 @@ fn lean_certificate_card(desk: Desk, cert_opt: Option<&BundledLeanReceiptCert>) 
                 .child(glyph(Glyph::Check, PANEL, 15.0))
                 .child(strong(
                     if lean_busy {
-                        "Compiling Lean 4 + negative controls…"
+                        "Checking receipt…"
                     } else {
-                        "Verify with Lean 4 kernel & negative controls"
+                        "Run Lean 4 and controls"
                     },
                     12.8,
                     PANEL,
@@ -1014,18 +937,36 @@ fn lean_certificate_card(desk: Desk, cert_opt: Option<&BundledLeanReceiptCert>) 
 pub fn page(desk: Desk, narrow: bool) -> View {
     let camp = desk.ambiguity_campaign.get();
     let dom = selected_domain(desk);
-    let stack_cols = narrow || window().width.0 < 1260.0;
+    let stack_cols = narrow && window().width.0 < 1000.0;
 
     let main_left = view()
-        .gap(px(16.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
         .child(domain_verdict_and_gates_card(&dom))
-        .child(four_arm_comparison_card(&dom))
-        .child(paired_bootstrap_card(desk));
+        .child(paired_bootstrap_card(desk))
+        .child(four_arm_comparison_card(&dom));
 
     let side_right = view()
-        .gap(px(16.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
+        .child(
+            surface()
+                .px(px(14.0))
+                .py(px(8.0))
+                .selectable(true)
+                .child(datum_cell(
+                    "RECEIPT   /   SHA-256",
+                    camp.file_sha256.clone(),
+                    true,
+                ))
+                .child(datum_cell(
+                    "SCHEMA",
+                    camp.schema
+                        .replace("dev.lupine.", "dev.lupine.\n")
+                        .replace("campaign-", "campaign-\n"),
+                    true,
+                )),
+        )
         .child(colab_teardown_card(camp.colab_gpu_training.as_ref(), &dom))
         .child(lean_certificate_card(
             desk,
@@ -1033,21 +974,17 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         ));
 
     view()
-        .gap(px(18.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
-        .child(title(
-            "3-domain ambiguity & Lean receipts",
-            "Pre-registered multi-domain acquisition triage, 95% cluster-bootstrap falsification gates, 0.00 CCU/hr GPU teardown, and Lean 4 kernel certificates.",
-        ))
         .child(campaign_header_card(desk, &camp))
         .child(
             view()
-                .gap(px(18.0))
+                .gap(px(12.0))
                 .min_w(px(0.0))
                 .when(!stack_cols, |v| v.flex_row().items_start())
                 .child(main_left.when(!stack_cols, |v| v.flex_1().min_w(px(0.0))))
                 .child(side_right.when(!stack_cols, |v| {
-                    v.w(move || px((window().width.0 * 0.33).clamp(360.0, 440.0)))
+                    v.w(move || px((window().width.0 * 0.29).clamp(315.0, 386.0)))
                 })),
         )
 }

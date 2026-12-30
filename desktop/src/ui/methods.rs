@@ -4,6 +4,27 @@
 use super::*;
 use crate::study::{AUTHORS, DATA_SHA256, DATA_TITLE, DOI, LICENSE};
 
+/// A short running head beneath the lens and index controls.
+pub(super) fn folio(mark: &'static str, name: impl IntoReactive<SharedString>) -> View {
+    row()
+        .gap(px(10.0))
+        .min_w(px(0.0))
+        .child(
+            strong(mark, 11.5, PANEL)
+                .font_family("monospace")
+                .bg(TEAL)
+                .px(px(8.0))
+                .py(px(4.0))
+                .tabular_nums(),
+        )
+        .child(
+            strong(name, 18.0, INK)
+                .role(AccessibilityRole::Header)
+                .whitespace_normal()
+                .min_w(px(0.0)),
+        )
+}
+
 fn paragraph(kicker: &'static str, title_txt: &'static str, body_text: &'static str) -> View {
     view()
         .gap(px(4.0))
@@ -47,16 +68,15 @@ fn calculation(
 
 fn arithmetic() -> View {
     obsidian_surface()
-        .p(px(19.0))
+        .p(px(14.0))
         .gap(px(12.0))
-        .child(caption(
-            "PLATE 01 · REFERENCE ARITHMETIC STUDY · 1.5 MEV LIMIT",
-            AQUA,
-        ))
+        .child(caption("HALIDE REPLAY   /   ±1.5 meV", AQUA))
         .child(
             row()
-                .gap(px(14.0))
+                .gap(px(12.0))
                 .flex_wrap()
+                .min_w(px(0.0))
+                .w_full()
                 .items_stretch()
                 .child(calculation(
                     "Round first",
@@ -80,10 +100,10 @@ fn arithmetic() -> View {
 
 fn sources(desk: Desk) -> View {
     surface()
-        .p(px(19.0))
+        .p(px(14.0))
         .gap(px(10.0))
         .selectable(true)
-        .child(caption("COLOPHON · ARCHIVAL DATA SOURCE", TEAL))
+        .child(caption("SOURCE   /   LITHIUM HALIDES", TEAL))
         .child(strong(DATA_TITLE, 17.0, INK))
         .child(body(AUTHORS, 14.0, INK))
         .child(body(
@@ -94,7 +114,7 @@ fn sources(desk: Desk) -> View {
         .child(
             row()
                 .gap(px(10.0))
-                .flex_wrap()
+                .flex_wrap().min_w(px(0.0)).w_full()
                 .child(external(desk, "Dataset", DOI))
                 .child(external(desk, "Paper", "https://arxiv.org/abs/2511.15402"))
                 .child(external(desk, "CC BY 4.0", LICENSE)),
@@ -108,54 +128,90 @@ fn sources(desk: Desk) -> View {
         .child(datum_cell("HALIDES.CSV · SHA-256", DATA_SHA256.to_owned(), true))
 }
 
-fn shortcuts() -> View {
+fn shortcuts(desk: Desk) -> View {
     let modifier = if cfg!(target_os = "macos") {
         "⌘"
     } else {
         "Ctrl"
     };
-    let commands = [
-        ("Switch tabs", format!("{modifier} + 1 / 2 / 3 / 4 / 5")),
-        ("Browse pairs, metals or samples", "←    →".into()),
-        ("Open and verify", format!("{modifier} + O")),
-        ("Save study or run", format!("{modifier} + S")),
-        ("Stop playback", "Esc".into()),
-    ];
     surface()
-        .p(px(18.0))
-        .gap(px(8.0))
-        .child(caption("INSTRUMENT INDEX · KEYBOARD SHORTCUTS", TEAL))
-        .child(line())
-        .children(commands.into_iter().map(|(name, key)| {
-            row()
+        .p(px(14.0))
+        .gap(px(6.0))
+        .child(caption("FOUR LENSES   /   KEYBOARD INDEX", TEAL))
+        .child(body(
+            "Open any page below, or press the matching shortcut.",
+            12.5,
+            MUTED,
+        ))
+        .children(Page::ALL.into_iter().enumerate().map(move |(index, page)| {
+            let title = match page {
+                Page::Simulator => "Observatory",
+                Page::Study => "Precision & PTX",
+                Page::Geometry => "Elastic matrix",
+                Page::Ambiguity => "Falsification",
+                Page::Recovery => "Durable runs",
+                Page::Lab => "Ar₂ engine",
+                Page::Methods => "Colophon",
+            };
+            press(format!("Open {title}"), move || desk.go(page))
+                .min_w(px(0.0))
+                .w_full()
+                .min_h(px(30.0))
+                .border_t_1()
+                .border_t_color(LINE)
                 .justify_between()
-                .flex_wrap()
-                .gap(px(10.0))
-                .py(px(3.5))
-                .border_b_1()
-                .border_b_color(LINE)
-                .child(body(name, 13.2, MUTED).min_w(px(0.0)))
+                .hover(|s| s.bg(WASH))
+                .child(strong(page.spatial_lens().roman(), 12.2, MUTED).w(px(24.0)))
                 .child(
-                    strong(key, 12.8, INK)
-                        .font_family("monospace")
-                        .min_w(px(0.0)),
+                    strong(title, 13.2, TEAL)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .whitespace_normal(),
+                )
+                .child(
+                    strong(format!("{modifier} + {}", index + 1), 12.0, INK)
+                        .font_family("monospace"),
                 )
         }))
+        .child(line())
+        .children(
+            [
+                ("Step through data", "←    →".to_owned()),
+                ("Open file", format!("{modifier} + O")),
+                ("Save study or run", format!("{modifier} + S")),
+                ("Pause and close drawers", "Esc".to_owned()),
+            ]
+            .into_iter()
+            .map(|(name, key)| {
+                row()
+                    .min_w(px(0.0))
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(
+                        body(name, 13.0, MUTED)
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .whitespace_normal(),
+                    )
+                    .child(strong(key, 12.0, INK).font_family("monospace"))
+            }),
+        )
 }
 
 pub fn page(desk: Desk, narrow: bool) -> View {
+    let narrow = narrow && window().width.0 < 900.0;
     let methods = view()
-        .gap(px(16.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
         .child(arithmetic())
         .child(
             surface()
-                .p(px(20.0))
-                .gap(px(14.0))
+                .p(px(14.0))
+                .gap(px(12.0))
                 .child(paragraph(
                     "SECTION 01 · NUMERICAL PRECISION",
                     "Where the error enters",
-                    "On all 1,238 pairs, subtraction of the two rounded inputs was exact. Rounding each large total before subtracting had already discarded information. The largest discrepancy fell from 6.45938 to 0.0017824 meV when only the gap was rounded.",
+                    "On all 1,238 halide pairs, subtraction of the two rounded inputs was exact. Rounding each large total before subtracting had already discarded information. The largest discrepancy fell from 6.45938 to 0.0017824 meV when only the gap was rounded.",
                 ))
                 .child(paragraph(
                     "SECTION 02 · LOCAL CSV IMPORT",
@@ -165,7 +221,7 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .child(paragraph(
                     "SECTION 03 · INTEGER SIGNIFICAND REPLAY",
                     "Verify all pairs",
-                    "A second implementation uses integers to calculate each gap from the stored 64-bit inputs. It checks rounding, the result fingerprint and the counts at your current settings. Both calculations share the parsed inputs. A matching result cannot detect a wrong unit or an inaccurate simulation.",
+                    "A second calculation uses integers to reconstruct each gap from the stored 64-bit inputs. It checks rounding, the result fingerprint and the counts at your current settings. Both calculations share the parsed inputs. A matching result cannot detect a wrong unit or an inaccurate simulation.",
                 ))
                 .child(paragraph(
                     "SECTION 04 · PLOT READING & OFFSET INVARIANCE",
@@ -175,22 +231,22 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .child(paragraph(
                     "SECTION 05 · COHORT CONSTRUCTION & SCOPE",
                     "How the pairs were chosen and scope of evidence",
-                    "Lupine grouped 2,279 frames by composition and used the lowest total energy in each group as its reference. All 1,238 non-reference pairs in 45 groups are included. The original T4 and L4 runs agreed bit for bit on single- and double-precision subtractions; these checks concern arithmetic on recorded cell energies and establish neither DFT accuracy nor a migration barrier.",
+                    "Lupine grouped 2,279 frames by composition and used the lowest total energy in each group as its reference. All 1,238 non-reference pairs in 45 groups are included. The original T4 and L4 runs agreed bit for bit on the subtractions. This checks arithmetic on recorded energies. DFT accuracy and migration barriers need separate evidence.",
                 ))
                 .child(paragraph(
                     "SECTION 06 · PIPELINE RECOVERY",
                     "Durable run recovery (pipeline check)",
-                    "Open an exported dev.lupine.durable-run/v1 bundle offline in Run recovery. Lupine checks the input digest, the two 619-row shards, any mid-flight hold and replacement authorization, refused late submissions, and all 19,808 packed <dff bytes against integer significands. Download A.bin and B.bin for local replay. This arithmetic pipeline check stays outside the MLIP release gate.",
+                    "Open a saved halide run offline in Durable runs. Lupine checks the input digest, the two 619-row shards, any mid-flight hold and replacement authorization, refused late submissions, and all 19,808 packed <dff bytes against integer significands. Download A.bin and B.bin for local replay. This arithmetic pipeline check stays outside the MLIP release gate.",
                 )),
         )
         .child(
             surface()
-                .p(px(20.0))
-                .gap(px(14.0))
+                .p(px(14.0))
+                .gap(px(12.0))
                 .child(paragraph(
                     "SECTION 07 · ELASTIC ERROR GEOMETRY",
-                    "Elastic error geometry and Born-cone gating",
-                    "Error geometry evaluates 165 empirical cubic elastic predictions across 15 metals (8 FCC, 7 BCC) and 11 foundation MLIPs, including the 8-model MatPES 4×2 architecture-by-functional factorial ({M3GNet, TensorNet, CHGNet-MatPES, QET} × {PBE, r²SCAN}) plus MACE-MP-0, CHGNet-0.4.2 and Orb-v3. Partner labs can open their own cubic or 6×6 Kelvin elasticity CSV, save offline-verifiable dev.lupine.error-geometry-study/v1 reports, and dispatch batches directly to Cloud GPU PTX verification. Across Born-stable FCC metals in the 4×2 factorial, errors cluster by exchange-correlation functional rather than architecture (S_functional = +0.317 vs. S_architecture = −0.093, exact 70-labeling permutation p = 0.0286).",
+                    "How to compare stiffness errors",
+                    "The elastic matrix compares measurements on a model and a chosen reference. Match the property, units, crystal and functional before comparing errors. A hatched entry flags a reference that remains unsettled. The earlier 165-cell benchmark is a separate cohort. A later test did not reproduce the functional clustering result.",
                 ))
                 .child(paragraph(
                     "SECTION 08 · TAXONOMY T4 FINITE-STRAIN CURVATURE",
@@ -200,17 +256,18 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                 .child(paragraph(
                     "SECTION 09 · SYMPLECTIC DYNAMICS & TENSORLEAN",
                     "Independent dynamics check, PyTorch, and TensorLean",
-                    "Two Argon particles start at rest 1.2 σ apart under Velocity Verlet (400 steps of 0.005 τ at constant NVE; maximum sampled energy drift < 0.0001 ε, checked against archived LAMMPS). PyTorch computes the dimer forces and replays the built-in halide study on CPU while checking recorded TensorLean subtraction kernel evidence by SHA-256 hash.",
+                    "Two argon particles start at rest 1.2 σ apart. Velocity Verlet advances the NVE simulation for 400 steps of 0.005 τ. The maximum sampled energy drift stayed below 0.0001 ε in the archived comparison with LAMMPS. PyTorch computes the dimer forces and replays the built-in halide study on CPU while checking recorded TensorLean subtraction kernel evidence by SHA-256 hash.",
                 )),
         );
 
     let side = view()
-        .gap(px(16.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
+        .child(shortcuts(desk))
         .child(sources(desk))
         .child(
             surface()
-                .p(px(18.0))
+                .p(px(14.0))
                 .gap(px(12.0))
                 .child(paragraph(
                     "ARCHIVAL INTEGRITY",
@@ -223,13 +280,13 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     "The lab remembers your environment and paths on this computer. Save run exports a separate JSON receipt of a successful local run.",
                 )),
         )
-        .child(shortcuts())
+
         .child(
             body(
                 concat!(
                     "Lupine ",
                     env!("CARGO_PKG_VERSION"),
-                    "   ·   Native Shell 0.9.0   ·   GOHOME Monograph Edition"
+                    "   ·   Native Shell 0.9.0"
                 ),
                 12.5,
                 MUTED,
@@ -238,21 +295,18 @@ pub fn page(desk: Desk, narrow: bool) -> View {
         );
 
     view()
-        .gap(px(18.0))
+        .gap(px(12.0))
         .min_w(px(0.0))
-        .child(title(
-            "Methods and sources",
-            "The precision study runs offline. Local engine checks are optional.",
-        ))
+        .child(folio("IV · 03", "Methods and sources"))
         .child(
             view()
-                .gap(px(22.0))
+                .gap(px(12.0))
                 .min_w(px(0.0))
                 .when(!narrow, |v| v.flex_row().items_start())
                 .child(methods.when(!narrow, |v| v.flex_1().min_w(px(0.0))))
                 .child(side.when(!narrow, |v| {
-                    let side_fraction = 31.8 / 100.0;
-                    v.w(move || px((window().width.0 * side_fraction).clamp(345.0, 430.0)))
+                    let side_fraction = 0.31;
+                    v.w(move || px((window().width.0 * side_fraction).clamp(312.0, 393.0)))
                 })),
         )
 }
