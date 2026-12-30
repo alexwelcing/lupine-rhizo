@@ -122,12 +122,12 @@ class ChangedDeployment(RuntimeError):
     pass
 
 
-def switch(expected, target):
+def switch(expected, target, message="Desktop playback release #209"):
     if active() != expected:
         raise ChangedDeployment("Deployment changed concurrently, leaving traffic untouched")
     api("deployments", {"strategy": "percentage",
                         "versions": [{"version_id": target, "percentage": 100}],
-                        "annotations": {"workers/message": "Desktop playback release #209"}})
+                        "annotations": {"workers/message": message}})
 
 
 def verify(origin, original, deployed, *, rollback=False):

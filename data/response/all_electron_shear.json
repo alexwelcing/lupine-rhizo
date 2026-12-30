@@ -1,0 +1,378 @@
+{
+ "what": "C' and C44 in PBE from two codes given the same crystal, strain, mesh (20 per side) and electronic temperature: Quantum ESPRESSO with the pseudopotentials used here, and Elk with every electron. Only the difference between the two columns is meant to be used; the mesh is too coarse to quote the values.",
+ "made_with": "python -m response.check_all_electron --strain 0.03",
+ "rows": [
+  {
+   "material": "Ag",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 60,
+   "energies_ev": {
+    "espresso": {
+     "rest": -3913.5946771360177,
+     "C'": -3913.591378979948,
+     "C44": -3913.5856230914724
+    },
+    "elk": {
+     "rest": -144693.6127432186,
+     "C'": -144693.60958452092,
+     "C44": -144693.6035770632
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 16.43,
+     "C44": 45.1
+    },
+    "elk": {
+     "C'": 15.73,
+     "C44": 45.66
+    }
+   }
+  },
+  {
+   "material": "Al",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 80,
+   "energies_ev": {
+    "espresso": {
+     "rest": -1883.2062863419742,
+     "C'": -1883.2017688436865,
+     "C44": -1883.1999289458058
+    },
+    "elk": {
+     "rest": -6608.5239415894475,
+     "C'": -6608.519395954586,
+     "C44": -6608.517359699342
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 24.39,
+     "C44": 34.33
+    },
+    "elk": {
+     "C'": 24.54,
+     "C44": 35.54
+    }
+   }
+  },
+  {
+   "material": "Au",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 80,
+   "energies_ev": {
+    "espresso": {
+     "rest": -3737.9317299626277,
+     "C'": -3737.9293485581597,
+     "C44": -3737.926222105937
+    },
+    "elk": {
+     "rest": -518323.7047653248,
+     "C'": -518323.7026401155,
+     "C44": -518323.6992196443
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 11.78,
+     "C44": 27.24
+    },
+    "elk": {
+     "C'": 10.51,
+     "C44": 27.43
+    }
+   }
+  },
+  {
+   "material": "Cu",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 100,
+   "energies_ev": {
+    "espresso": {
+     "rest": -4968.950999481813,
+     "C'": -4968.947314651944,
+     "C44": -4968.939967713714
+    },
+    "elk": {
+     "rest": -45037.49927982177,
+     "C'": -45037.495666966024,
+     "C44": -45037.48813376585
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 27.43,
+     "C44": 82.12
+    },
+    "elk": {
+     "C'": 26.89,
+     "C44": 82.97
+    }
+   }
+  },
+  {
+   "material": "Mo",
+   "structure": "bcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 60,
+   "energies_ev": {
+    "espresso": {
+     "rest": -1866.1562149963022,
+     "C'": -1866.1296853913389,
+     "C44": -1866.138293033093
+    },
+    "elk": {
+     "rest": -110196.95857935431,
+     "C'": -110196.9321576425,
+     "C44": -110196.93973111552
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 149.67,
+     "C44": 101.11
+    },
+    "elk": {
+     "C'": 149.06,
+     "C44": 106.34
+    }
+   }
+  },
+  {
+   "material": "Nb",
+   "structure": "bcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 80,
+   "energies_ev": {
+    "espresso": {
+     "rest": -1552.9916449127759,
+     "C'": -1552.9803622556967,
+     "C44": -1552.9877568138522
+    },
+    "elk": {
+     "rest": -103962.36526890188,
+     "C'": -103962.35407114432,
+     "C44": -103962.36090065804
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 55.39,
+     "C44": 19.09
+    },
+    "elk": {
+     "C'": 54.97,
+     "C44": 21.44
+    }
+   }
+  },
+  {
+   "material": "Pb",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 60,
+   "energies_ev": {
+    "espresso": {
+     "rest": -1536.0468646247596,
+     "C'": -1536.0448109814397,
+     "C44": -1536.0406005636457
+    },
+    "elk": {
+     "rest": -569501.7734848052,
+     "C'": -569501.7712752407,
+     "C44": -569501.766962236
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 5.75,
+     "C44": 17.52
+    },
+    "elk": {
+     "C'": 6.18,
+     "C44": 18.25
+    }
+   }
+  },
+  {
+   "material": "Pd",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 100,
+   "energies_ev": {
+    "espresso": {
+     "rest": -3447.639580790222,
+     "C'": -3447.6345034176625,
+     "C44": -3447.625681078071
+    },
+    "elk": {
+     "rest": -137340.52226284478,
+     "C'": -137340.51765514075,
+     "C44": -137340.50796625458
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 29.56,
+     "C44": 80.91
+    },
+    "elk": {
+     "C'": 26.82,
+     "C44": 83.22
+    }
+   }
+  },
+  {
+   "material": "Pt",
+   "structure": "fcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 80,
+   "energies_ev": {
+    "espresso": {
+     "rest": -3301.0560805762084,
+     "C'": -3301.0481687296,
+     "C44": -3301.041830789573
+    },
+    "elk": {
+     "rest": -501964.2914453623,
+     "C'": -501964.2838125685,
+     "C44": -501964.2769172033
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 45.02,
+     "C44": 81.08
+    },
+    "elk": {
+     "C'": 43.43,
+     "C44": 82.67
+    }
+   }
+  },
+  {
+   "material": "Ta",
+   "structure": "bcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 60,
+   "energies_ev": {
+    "espresso": {
+     "rest": -6757.480214955119,
+     "C'": -6757.469494349222,
+     "C44": -6757.46467602906
+    },
+    "elk": {
+     "rest": -425211.44828221557,
+     "C'": -425211.437808553,
+     "C44": -425211.4334220775
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 52.15,
+     "C44": 75.59
+    },
+    "elk": {
+     "C'": 50.95,
+     "C44": 72.29
+    }
+   }
+  },
+  {
+   "material": "V",
+   "structure": "bcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 80,
+   "energies_ev": {
+    "espresso": {
+     "rest": -1935.3259309124219,
+     "C'": -1935.316336993973,
+     "C44": -1935.3218873004257
+    },
+    "elk": {
+     "rest": -25833.77468869136,
+     "C'": -25833.765284626752,
+     "C44": -25833.770362461906
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 63.26,
+     "C44": 26.66
+    },
+    "elk": {
+     "C'": 62.0,
+     "C44": 28.52
+    }
+   }
+  },
+  {
+   "material": "W",
+   "structure": "bcc",
+   "mesh": 20,
+   "fermi_ry": 0.01,
+   "strain": 0.03,
+   "rgkmax": 8.5,
+   "ecut": 60,
+   "energies_ev": {
+    "espresso": {
+     "rest": -7401.046501482918,
+     "C'": -7401.017719591515,
+     "C44": -7401.019709696247
+    },
+    "elk": {
+     "rest": -439906.2928542808,
+     "C'": -439906.2639775577,
+     "C44": -439906.2659966426
+    }
+   },
+   "stiffness_gpa": {
+    "espresso": {
+     "C'": 159.33,
+     "C44": 148.32
+    },
+    "elk": {
+     "C'": 159.86,
+     "C44": 148.68
+    }
+   }
+  }
+ ]
+}

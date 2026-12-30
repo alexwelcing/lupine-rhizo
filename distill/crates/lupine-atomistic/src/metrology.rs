@@ -93,133 +93,7 @@ fn pos_f64(p: [f32; 3]) -> [f64; 3] {
     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]
 }
 
-/// Compute exact triclinic minimum-image displacement `b - a` and integer Bravais image shift `[m0, m1, m2]`.
-fn mic_delta_and_image_shift(
-    cell: &PeriodicCell,
-    a: [f64; 3],
-    b: [f64; 3],
-) -> ([f64; 3], [i32; 3]) {
-    let raw = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    if !raw.iter().all(|v| v.is_finite()) || cell.pbc_mask == 0 {
-        return (raw, [0, 0, 0]);
-    }
-    let Some(ref inv) = cell.h_inv else {
-        return (raw, [0, 0, 0]);
-    };
-
-    if cell.is_orthorhombic() {
-        let mut d = raw;
-        let mut shift = [0_i32; 3];
-        for ((axis, dk), sk) in (0..3).zip(d.iter_mut()).zip(shift.iter_mut()) {
-            if cell.pbc[axis] {
-                let l = cell.h[axis * 4];
-                let m = -(*dk / l).round() as i64;
-                *dk += (m as f64) * l;
-                *sk = m.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            }
-        }
-        return (d, shift);
-    }
-
-    let s_raw = [
-        raw[0] * inv[0] + raw[1] * inv[3] + raw[2] * inv[6],
-        raw[0] * inv[1] + raw[1] * inv[4] + raw[2] * inv[7],
-        raw[0] * inv[2] + raw[1] * inv[5] + raw[2] * inv[8],
-    ];
-    let m_init = [
-        if cell.pbc[0] {
-            -(s_raw[0].round() as i64)
-        } else {
-            0
-        },
-        if cell.pbc[1] {
-            -(s_raw[1].round() as i64)
-        } else {
-            0
-        },
-        if cell.pbc[2] {
-            -(s_raw[2].round() as i64)
-        } else {
-            0
-        },
-    ];
-
-    let va = [cell.h[0], cell.h[1], cell.h[2]];
-    let vb = [cell.h[3], cell.h[4], cell.h[5]];
-    let vc = [cell.h[6], cell.h[7], cell.h[8]];
-
-    let m0f = m_init[0] as f64;
-    let m1f = m_init[1] as f64;
-    let m2f = m_init[2] as f64;
-    let r_base = [
-        raw[0] + m0f * va[0] + m1f * vb[0] + m2f * vc[0],
-        raw[1] + m0f * va[1] + m1f * vb[1] + m2f * vc[1],
-        raw[2] + m0f * va[2] + m1f * vb[2] + m2f * vc[2],
-    ];
-
-    // Match `PeriodicCell` lattice-projection search radius (`1..=3`) for unreduced/skewed cells.
-    let vecs = [va, vb, vc];
-    let lens2 = [dot3(va, va), dot3(vb, vb), dot3(vc, vc)];
-    let mut max_proj_ratio = 0.0_f64;
-    for (p, &vp) in vecs.iter().enumerate() {
-        for (q, (&vq, &lq2)) in vecs.iter().zip(lens2.iter()).enumerate() {
-            if p != q && lq2 > 1e-12 {
-                let ratio = dot3(vp, vq).abs() / lq2;
-                if ratio > max_proj_ratio {
-                    max_proj_ratio = ratio;
-                }
-            }
-        }
-    }
-    let rad = if max_proj_ratio > 1.02 {
-        (max_proj_ratio.ceil() as i32).clamp(2, 3)
-    } else {
-        1
-    };
-
-    let range0 = if cell.pbc[0] { -rad..=rad } else { 0..=0 };
-    let range1 = if cell.pbc[1] { -rad..=rad } else { 0..=0 };
-    let range2 = if cell.pbc[2] { -rad..=rad } else { 0..=0 };
-
-    let mut best_v = r_base;
-    let mut best_d2 = dot3(r_base, r_base);
-    let mut best_dm = [0_i64; 3];
-
-    for d0 in range0 {
-        let f0 = f64::from(d0);
-        let r0x = r_base[0] + f0 * va[0];
-        let r0y = r_base[1] + f0 * va[1];
-        let r0z = r_base[2] + f0 * va[2];
-        for d1 in range1.clone() {
-            let f1 = f64::from(d1);
-            let r1x = r0x + f1 * vb[0];
-            let r1y = r0y + f1 * vb[1];
-            let r1z = r0z + f1 * vb[2];
-            for d2 in range2.clone() {
-                if d0 == 0 && d1 == 0 && d2 == 0 {
-                    continue;
-                }
-                let f2 = f64::from(d2);
-                let cand = [r1x + f2 * vc[0], r1y + f2 * vc[1], r1z + f2 * vc[2]];
-                let d2_len = dot3(cand, cand);
-                if d2_len + 1e-15 < best_d2 {
-                    best_d2 = d2_len;
-                    best_v = cand;
-                    best_dm = [i64::from(d0), i64::from(d1), i64::from(d2)];
-                }
-            }
-        }
-    }
-
-    let shift = [
-        (m_init[0] + best_dm[0]).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-        (m_init[1] + best_dm[1]).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-        (m_init[2] + best_dm[2]).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-    ];
-    (best_v, shift)
-}
-
-/// Measure the exact 27-image triclinic MIC distance, displacement vector, and Bravais image shift
+/// Measure the triclinic MIC distance, displacement vector, and Bravais image shift
 /// between two explicit `f32` atomic coordinates tagged with indices `i` and `j`.
 #[inline]
 pub fn measure_pair_coords(
@@ -229,7 +103,8 @@ pub fn measure_pair_coords(
     i: usize,
     j: usize,
 ) -> PairMeasurement {
-    let (mic_delta, image_shift) = mic_delta_and_image_shift(cell, pos_f64(pos_i), pos_f64(pos_j));
+    let (mic_delta, shift) = cell.mic_delta_and_shift(pos_f64(pos_i), pos_f64(pos_j));
+    let image_shift = shift.map(|m| m.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
     let distance_a = norm3(mic_delta);
     PairMeasurement {
         i,
@@ -244,7 +119,7 @@ pub fn measure_pair_coords(
     }
 }
 
-/// Measure the exact 27-image triclinic MIC pair geometry between atoms `i` and `j`.
+/// Measure the triclinic MIC pair geometry between atoms `i` and `j`.
 ///
 /// Returns `None` if `i >= positions.len()` or `j >= positions.len()`.
 pub fn measure_pair(

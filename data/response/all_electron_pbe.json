@@ -1,0 +1,77 @@
+{
+ "what": "PBE rest volume (cubic angstrom per atom) and bulk modulus (GPa) from two all-electron codes, WIEN2k and FLEUR, averaged. No magnetism, so iron, chromium and nickel are left out.",
+ "source": "Bosoni et al., How to verify the precision of density-functional-theory implementations via reproducible and universal workflows, Nature Reviews Physics 6, 45 (2024)",
+ "url": "https://doi.org/10.24435/materialscloud:s4-3h",
+ "rows": [
+  {
+   "material": "Al",
+   "V": 16.49536,
+   "B": 77.51
+  },
+  {
+   "material": "Cu",
+   "V": 11.95222,
+   "B": 140.99
+  },
+  {
+   "material": "Ag",
+   "V": 17.83856,
+   "B": 90.98
+  },
+  {
+   "material": "Au",
+   "V": 17.97895,
+   "B": 139.55
+  },
+  {
+   "material": "Pt",
+   "V": 15.65595,
+   "B": 247.45
+  },
+  {
+   "material": "Pd",
+   "V": 15.32542,
+   "B": 168.03
+  },
+  {
+   "material": "Pb",
+   "V": 32.03307,
+   "B": 39.48
+  },
+  {
+   "material": "Mo",
+   "V": 15.79258,
+   "B": 259.21
+  },
+  {
+   "material": "W",
+   "V": 16.14548,
+   "B": 301.53
+  },
+  {
+   "material": "V",
+   "V": 13.46077,
+   "B": 181.97
+  },
+  {
+   "material": "Nb",
+   "V": 18.1415,
+   "B": 169.64
+  },
+  {
+   "material": "Ta",
+   "V": 18.29199,
+   "B": 193.03
+  },
+  {
+   "material": "Si",
+   "V": 20.45747,
+   "B": 88.51
+  },
+  {
+   "material": "MgO",
+   "V": 9.62452,
+   "B": 148.98
+  }
+ ]
+}

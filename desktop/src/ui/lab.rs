@@ -543,6 +543,7 @@ fn viewer(desk: Desk) -> View {
         ))
 }
 
+#[allow(dead_code)]
 pub fn page(desk: Desk, narrow: bool) -> View {
     let available = desk.baseline.with(|s| !s.is_empty());
     let trajectory = if available {
@@ -591,5 +592,154 @@ pub fn page(desk: Desk, narrow: bool) -> View {
                     MUTED,
                 ))
                 .child(link("Validation methods", move || desk.go(Page::Methods))),
+        )
+}
+
+/// Full-viewport Atrium **Zone 3** center aperture for `02 · LOCAL Ar₂ ENGINE` (`Page::Lab`).
+pub fn atrium_center_bay(desk: Desk, viewport_locked: bool) -> View {
+    let available = desk.baseline.with(|s| !s.is_empty());
+    if !available {
+        return surface().p(px(18.0)).child(note(
+            "Sample unavailable",
+            "Reference data could not be verified.".into(),
+            false,
+        ));
+    }
+    let local = move || desk.slot().result.get().is_some();
+    let energy = move || desk.series.get() == Series::Energy;
+
+    obsidian_surface()
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(12.0))
+        .gap(px(7.0))
+        .when(viewport_locked, |v| {
+            v.flex_1().h_full().min_h(px(0.0)).overflow_hidden()
+        })
+        .child(molecule::lab_atrium_stage(desk, desk.molecule_ui))
+        .child(view().h(px(1.0)).bg(NIGHT_MULLION).flex_none())
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(
+                    row()
+                        .gap(px(5.0))
+                        .flex_wrap()
+                        .min_w(px(0.0))
+                        .child(switch(
+                            "Separation",
+                            move || !energy(),
+                            move || desk.series.set(Series::Separation),
+                            true,
+                        ))
+                        .child(switch(
+                            "Energy drift",
+                            energy,
+                            move || desk.series.set(Series::Energy),
+                            true,
+                        )),
+                )
+                .child(
+                    body(
+                        move || {
+                            let src = if local() {
+                                desk.slot()
+                                    .result
+                                    .get()
+                                    .map(|r| r.receipt.probe.version.clone())
+                                    .unwrap_or_else(|| "Local verified".into())
+                            } else {
+                                "Archived LAMMPS 10 Dec 2025".to_owned()
+                            };
+                            let unit = if energy() {
+                                "ΔE (10⁻⁶ ε) / τ"
+                            } else {
+                                "r (σ) / τ"
+                            };
+                            format!("{src} · {unit}")
+                        },
+                        11.8,
+                        FAINT,
+                    )
+                    .font_family("monospace")
+                    .min_w(px(0.0)),
+                ),
+        )
+        .child(charts::trajectory(desk).h(px(132.0)))
+        .child(transport(desk))
+}
+
+/// Full-viewport Atrium **Zone 4** right marginalia column for `02 · LOCAL Ar₂ ENGINE` (`Page::Lab`).
+pub fn atrium_right_marginalia(desk: Desk) -> View {
+    let sample_metric = move |f: fn(Sample) -> f64, units: &'static str| -> String {
+        desk.with_samples(|data| {
+            data.get(desk.step.get())
+                .map(|s| format!("{:.5} {units}", f(*s)).replace('-', "−"))
+                .unwrap_or_else(|| "—".into())
+        })
+    };
+
+    view()
+        .w_full()
+        .min_w(px(0.0))
+        .gap(px(10.0))
+        .child(
+            surface()
+                .p(px(13.0))
+                .gap(px(4.0))
+                .selectable(true)
+                .child(caption("REDUCED-UNIT SYMPLECTIC OBSERVABLES", TEAL))
+                .child(dynamic(move || {
+                    Some(
+                        view()
+                            .w_full()
+                            .min_w(px(0.0))
+                            .child(datum_cell(
+                                "SEPARATION r",
+                                sample_metric(|m| m.separation, "σ"),
+                                true,
+                            ))
+                            .child(datum_cell(
+                                "POTENTIAL ENERGY U",
+                                sample_metric(|m| m.potential, "ε"),
+                                true,
+                            ))
+                            .child(datum_cell(
+                                "KINETIC ENERGY K",
+                                sample_metric(|m| m.kinetic, "ε"),
+                                true,
+                            ))
+                            .child(datum_cell(
+                                "TOTAL ENERGY H = U + K",
+                                sample_metric(|m| m.total, "ε"),
+                                true,
+                            )),
+                    )
+                }))
+                .child(
+                    body(
+                        "Initial r₀ = 1.2 σ · Δt = 0.005 τ · 81 samples / 400 NVE steps.",
+                        11.8,
+                        MUTED,
+                    )
+                    .whitespace_normal()
+                    .min_w(px(0.0)),
+                ),
+        )
+        .child(environment(desk))
+        .child(
+            row()
+                .w_full()
+                .min_w(px(0.0))
+                .justify_between()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(link("Validation methods & colophon", move || {
+                    desk.go(Page::Methods)
+                })),
         )
 }

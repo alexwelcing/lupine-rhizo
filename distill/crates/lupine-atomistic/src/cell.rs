@@ -1,4 +1,4 @@
-//! Exact triclinic [`PeriodicCell`] minimum-image geometry and `O(N)` perpendicular-slab
+//! Triclinic [`PeriodicCell`] minimum-image geometry and `O(N)` perpendicular-slab
 //! linked-cell spatial hash for closest-pair, species-aware Cordero ratios, coordination counts,
 //! and PBC-crossing covalent bond perception.
 
@@ -13,7 +13,7 @@ pub const BOND_COVALENT_TOLERANCE: f64 = 1.18;
 /// `< 61.97°` or `> 118.03°` (`~62°` / `~118°`).
 pub const SKEWED_COSINE_THRESHOLD: f64 = 0.47;
 
-/// Exact 3D periodic or open triclinic simulation cell (`H = [a; b; c]` row-major).
+/// 3D periodic or open triclinic simulation cell (`H = [a; b; c]` row-major).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PeriodicCell {
     /// Row-major `3×3` lattice matrix `[ax, ay, az, bx, by, bz, cx, cy, cz]` in Å.
@@ -31,7 +31,6 @@ pub struct PeriodicCell {
     /// `true` when any inter-vector cosine satisfies $|\cos\theta| > 0.47$ (`< 62°` or `> 118°`).
     pub is_skewed: bool,
     is_orthorhombic: bool,
-    image_search_radius: i32,
 }
 
 /// Output of a single `O(N)` neighbor and covalent bond analysis pass.
@@ -55,6 +54,133 @@ fn dot3(u: [f64; 3], v: [f64; 3]) -> f64 {
 #[inline]
 fn norm3(u: [f64; 3]) -> f64 {
     dot3(u, u).sqrt()
+}
+
+/// Cartesian layers of a restricted triclinic box, in Å. Only the enabled
+/// periodic rows participate. An orthogonal change of frame leaves distances
+/// unchanged, and each earlier box row lies in every later row's layer plane.
+/// Keep the original rows for computing the final Cartesian displacement.
+#[derive(Clone, Copy)]
+struct BoxLayers {
+    rows: [[f64; 3]; 3],
+    normals: [[f64; 3]; 3],
+    heights: [f64; 3],
+    axes: [usize; 3],
+    count: usize,
+}
+
+impl BoxLayers {
+    fn new(cell: &PeriodicCell) -> Result<Self, &'static str> {
+        let mut layers = Self {
+            rows: [[0.0; 3]; 3],
+            normals: [[0.0; 3]; 3],
+            heights: [0.0; 3],
+            axes: [0, 1, 2],
+            count: 0,
+        };
+        for axis in 0..3 {
+            if !cell.pbc[axis] {
+                continue;
+            }
+            let i = layers.count;
+            let row = [cell.h[3 * axis], cell.h[3 * axis + 1], cell.h[3 * axis + 2]];
+            let mut normal = row;
+            for n in &layers.normals[..i] {
+                let proj = dot3(normal, *n);
+                normal = std::array::from_fn(|j| normal[j] - proj * n[j]);
+            }
+            let height = norm3(normal);
+            if !height.is_finite() || height <= 1e-12 {
+                return Err("degenerate periodic box height");
+            }
+            layers.rows[i] = row;
+            layers.normals[i] = normal.map(|v| v / height);
+            layers.heights[i] = height;
+            layers.axes[i] = axis;
+            layers.count += 1;
+        }
+
+        // Successively wrapping z,y,x gives a trial image within half the
+        // diagonal of the rectangular box in the periodic subspace. A self
+        // image is at most one first-row length away. Reject pathological
+        // boxes up front instead of truncating a search and reporting a miss.
+        let radius = (0.5 * norm3(layers.heights)).max(layers.heights[0]);
+        let mut work = 1.0;
+        for &height in layers.heights.iter().take(layers.count).skip(1) {
+            work *= (2.0 * radius / height).ceil() + 3.0;
+        }
+        if !work.is_finite() || work > 65_536.0 {
+            return Err("unsupported triclinic box, excessive periodic layers");
+        }
+        Ok(layers)
+    }
+
+    #[inline]
+    fn center(&self, r: [f64; 3], i: usize) -> f64 {
+        -dot3(r, self.normals[i]) / self.heights[i]
+    }
+
+    #[inline]
+    fn translated(&self, r: [f64; 3], i: usize, m: i64) -> [f64; 3] {
+        std::array::from_fn(|j| r[j] + m as f64 * self.rows[i][j])
+    }
+
+    fn layer_range(&self, r: [f64; 3], i: usize, radius: f64) -> std::ops::RangeInclusive<i64> {
+        if i >= self.count {
+            return 0..=0;
+        }
+        // A nearer image cannot be farther than radius from this plane.
+        // Round the plane limits outward to include boundary images.
+        let center = self.center(r, i);
+        let half = radius / self.heights[i];
+        (center - half).floor() as i64..=(center + half).ceil() as i64
+    }
+
+    fn nearest(&self, raw: [f64; 3], exclude_origin: bool) -> ([f64; 3], [i64; 3]) {
+        let mut best = raw;
+        let mut shift = [0; 3];
+        if exclude_origin {
+            best = self.rows[0];
+            shift[self.axes[0]] = 1;
+        } else {
+            for i in (0..self.count).rev() {
+                let m = self.center(best, i).round() as i64;
+                best = self.translated(best, i, m);
+                shift[self.axes[i]] = m;
+            }
+        }
+
+        // After successive wrapping, the periodic projection is bounded
+        // by half the box diagonal. This bound does not grow with absolute
+        // coordinates or separation along the open directions of a slab.
+        let radius = if exclude_origin {
+            self.heights[0]
+        } else {
+            0.5 * norm3(self.heights)
+        };
+        let mut best_sq = dot3(best, best);
+        for k in self.layer_range(raw, 2, radius) {
+            let c = self.translated(raw, 2, k);
+            for j in self.layer_range(c, 1, radius) {
+                let bc = self.translated(c, 1, j);
+                // For fixed z,y layers only a one-dimensional wrap remains.
+                let i = self.center(bc, 0).round() as i64;
+                if exclude_origin && [i, j, k] == [0; 3] {
+                    continue; // ±first row was already considered
+                }
+                let candidate = self.translated(bc, 0, i);
+                let sq = dot3(candidate, candidate);
+                if sq < best_sq {
+                    best = candidate;
+                    best_sq = sq;
+                    for (n, m) in [i, j, k].into_iter().take(self.count).enumerate() {
+                        shift[self.axes[n]] = m;
+                    }
+                }
+            }
+        }
+        (best, shift)
+    }
 }
 
 impl PeriodicCell {
@@ -134,30 +260,7 @@ impl PeriodicCell {
 
         let off_diag = h[1].abs() + h[2].abs() + h[3].abs() + h[5].abs() + h[6].abs() + h[7].abs();
         let is_orthorhombic =
-            h_inv.is_some() && h[0] > 1e-6 && h[4] > 1e-6 && h[8] > 1e-6 && off_diag <= 1e-12;
-
-        // Determine lattice-image search radius along periodic axes (`1` for standard/45°-tilted cells,
-        // automatically expanding up to `3` if an unreduced cell projects > 1x onto another axis).
-        let mut max_proj_ratio = 0.0_f64;
-        let vecs = [a, b, c];
-        let lens2 = [la * la, lb * lb, lc * lc];
-        for p in 0..3 {
-            for q in 0..3 {
-                if p != q && lens2[q] > 1e-12 {
-                    let ratio = dot3(vecs[p], vecs[q]).abs() / lens2[q];
-                    if ratio > max_proj_ratio {
-                        max_proj_ratio = ratio;
-                    }
-                }
-            }
-        }
-        let image_search_radius = if is_orthorhombic {
-            0
-        } else if max_proj_ratio > 1.02 {
-            (max_proj_ratio.ceil() as i32).clamp(2, 3)
-        } else {
-            1
-        };
+            h_inv.is_some() && h[0] > 1e-6 && h[4] > 1e-6 && h[8] > 1e-6 && off_diag == 0.0;
 
         Self {
             h,
@@ -168,7 +271,6 @@ impl PeriodicCell {
             perp_widths_a,
             is_skewed,
             is_orthorhombic,
-            image_search_radius,
         }
     }
 
@@ -282,160 +384,49 @@ impl PeriodicCell {
         self.is_orthorhombic
     }
 
-    /// Shortest non-zero periodic lattice translation $\|\mathbf{m}\mathbf{H}\|_2$ across enabled PBC axes
-    /// (used for 1-atom primitive periodic cells; returns `9.99` when open).
+    /// Shortest non-zero periodic translation in Å for a one-atom cell.
+    /// Open boxes retain the legacy 9.99 Å sentinel.
     pub fn shortest_lattice_translation_a(&self) -> f64 {
         if !self.has_active_pbc() {
             return 9.99;
         }
-        let a = [self.h[0], self.h[1], self.h[2]];
-        let b = [self.h[3], self.h[4], self.h[5]];
-        let c = [self.h[6], self.h[7], self.h[8]];
-        let r0 = if self.pbc[0] { -1..=1 } else { 0..=0 };
-        let r1 = if self.pbc[1] { -1..=1 } else { 0..=0 };
-        let r2 = if self.pbc[2] { -1..=1 } else { 0..=0 };
-        let mut best_d2 = f64::INFINITY;
-        for i in r0 {
-            for j in r1.clone() {
-                for k in r2.clone() {
-                    if i == 0 && j == 0 && k == 0 {
-                        continue;
-                    }
-                    let fi = f64::from(i);
-                    let fj = f64::from(j);
-                    let fk = f64::from(k);
-                    let v = [
-                        fi * a[0] + fj * b[0] + fk * c[0],
-                        fi * a[1] + fj * b[1] + fk * c[1],
-                        fi * a[2] + fj * b[2] + fk * c[2],
-                    ];
-                    let d2 = dot3(v, v);
-                    if d2 > 1e-12 && d2 < best_d2 {
-                        best_d2 = d2;
-                    }
-                }
-            }
+        if self.is_orthorhombic {
+            return (0..3)
+                .filter(|&i| self.pbc[i])
+                .map(|i| self.h[4 * i])
+                .fold(f64::INFINITY, f64::min);
         }
-        if best_d2.is_finite() {
-            best_d2.sqrt()
-        } else {
-            9.99
-        }
+        BoxLayers::new(self).map_or(f64::NAN, |layers| norm3(layers.nearest([0.0; 3], true).0))
     }
 
-    /// Exact minimum-image displacement vector `b - a` in `f64` along with a flag indicating
-    /// whether a non-zero periodic lattice image shift was applied (`crosses_pbc_boundary`).
+    /// Shared pair displacement and translation for metrology and simulation.
+    pub(crate) fn mic_delta_and_shift(&self, a: [f64; 3], b: [f64; 3]) -> ([f64; 3], [i64; 3]) {
+        let mut raw = std::array::from_fn(|k| b[k] - a[k]);
+        let mut shift = [0; 3];
+        if !self.has_active_pbc() || !raw.iter().all(|x| x.is_finite()) {
+            return (raw, shift);
+        }
+        if self.is_orthorhombic {
+            for k in 0..3 {
+                if self.pbc[k] {
+                    let length = self.h[k * 4];
+                    shift[k] = (-raw[k] / length).round() as i64;
+                    raw[k] += shift[k] as f64 * length;
+                }
+            }
+            return (raw, shift);
+        }
+        BoxLayers::new(self).map_or(([f64::NAN; 3], shift), |layers| layers.nearest(raw, false))
+    }
+
+    /// Minimum-image displacement and whether a periodic shift was applied.
     #[inline]
     pub fn mic_delta_f64_with_pbc(&self, a: [f64; 3], b: [f64; 3]) -> ([f64; 3], bool) {
-        let raw = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        if self.pbc_mask == 0 {
-            return (raw, false);
-        }
-        let Some(ref inv) = self.h_inv else {
-            return (raw, false);
-        };
-
-        if self.is_orthorhombic {
-            let mut d = raw;
-            let mut crossed = false;
-            for (k, dk) in d.iter_mut().enumerate() {
-                if self.pbc[k] {
-                    let l = self.h[k * 4];
-                    let shift = -(*dk / l).round() as i64;
-                    if shift != 0 {
-                        *dk += (shift as f64) * l;
-                        crossed = true;
-                    }
-                }
-            }
-            return (d, crossed);
-        }
-
-        let s_raw = [
-            raw[0] * inv[0] + raw[1] * inv[3] + raw[2] * inv[6],
-            raw[0] * inv[1] + raw[1] * inv[4] + raw[2] * inv[7],
-            raw[0] * inv[2] + raw[1] * inv[5] + raw[2] * inv[8],
-        ];
-        let m_init = [
-            if self.pbc[0] {
-                -(s_raw[0].round() as i64)
-            } else {
-                0
-            },
-            if self.pbc[1] {
-                -(s_raw[1].round() as i64)
-            } else {
-                0
-            },
-            if self.pbc[2] {
-                -(s_raw[2].round() as i64)
-            } else {
-                0
-            },
-        ];
-
-        let va = [self.h[0], self.h[1], self.h[2]];
-        let vb = [self.h[3], self.h[4], self.h[5]];
-        let vc = [self.h[6], self.h[7], self.h[8]];
-
-        let m0f = m_init[0] as f64;
-        let m1f = m_init[1] as f64;
-        let m2f = m_init[2] as f64;
-        let r_base = [
-            raw[0] + m0f * va[0] + m1f * vb[0] + m2f * vc[0],
-            raw[1] + m0f * va[1] + m1f * vb[1] + m2f * vc[1],
-            raw[2] + m0f * va[2] + m1f * vb[2] + m2f * vc[2],
-        ];
-
-        let rad = self.image_search_radius;
-        let range0 = if self.pbc[0] { -rad..=rad } else { 0..=0 };
-        let range1 = if self.pbc[1] { -rad..=rad } else { 0..=0 };
-        let range2 = if self.pbc[2] { -rad..=rad } else { 0..=0 };
-
-        let mut best_v = r_base;
-        let mut best_d2 = dot3(r_base, r_base);
-        let mut best_dm = [0_i64; 3];
-
-        for d0 in range0 {
-            let f0 = f64::from(d0);
-            let r0x = r_base[0] + f0 * va[0];
-            let r0y = r_base[1] + f0 * va[1];
-            let r0z = r_base[2] + f0 * va[2];
-            for d1 in range1.clone() {
-                let f1 = f64::from(d1);
-                let r1x = r0x + f1 * vb[0];
-                let r1y = r0y + f1 * vb[1];
-                let r1z = r0z + f1 * vb[2];
-                for d2 in range2.clone() {
-                    if d0 == 0 && d1 == 0 && d2 == 0 {
-                        continue;
-                    }
-                    let f2 = f64::from(d2);
-                    let cand = [r1x + f2 * vc[0], r1y + f2 * vc[1], r1z + f2 * vc[2]];
-                    let d2_len = dot3(cand, cand);
-                    if d2_len + 1e-15 < best_d2 {
-                        best_d2 = d2_len;
-                        best_v = cand;
-                        best_dm = [i64::from(d0), i64::from(d1), i64::from(d2)];
-                    }
-                }
-            }
-        }
-
-        let total_m = [
-            m_init[0] + best_dm[0],
-            m_init[1] + best_dm[1],
-            m_init[2] + best_dm[2],
-        ];
-        let crossed = total_m[0] != 0 || total_m[1] != 0 || total_m[2] != 0;
-        (best_v, crossed)
+        let (delta, shift) = self.mic_delta_and_shift(a, b);
+        (delta, shift != [0; 3])
     }
 
-    /// Exact minimum-image displacement vector `b - a` in `f64` for `f32` atomic coordinates.
-    ///
-    /// Wraps `b - a` into fractional `[-0.5, 0.5)^3` on enabled periodic axes and searches
-    /// periodic image shifts on tilted/skewed triclinic cells (`< 60°` or `> 120°`) so the
-    /// mathematically shortest periodic vector is always returned.
+    /// Minimum-image displacement vector `b - a` in `f64` for `f32` atomic coordinates.
     #[inline]
     pub fn mic_delta(&self, a: [f32; 3], b: [f32; 3]) -> [f64; 3] {
         self.mic_delta_f64_with_pbc(
@@ -445,327 +436,137 @@ impl PeriodicCell {
         .0
     }
 
-    /// Exact minimum-image displacement vector `b - a` for `f64` atomic coordinates.
+    /// Minimum-image displacement vector `b - a` for `f64` atomic coordinates.
     #[inline]
     pub fn mic_delta_f64(&self, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         self.mic_delta_f64_with_pbc(a, b).0
     }
 
-    /// Visit every unordered pair `(i, j)` (`i < j`) within `cutoff_a` in `O(N)` expected time
-    /// using perpendicular-slab fractional binning (or direct MIC pair scan when `N <= 96` or
-    /// `n_alpha < 3` along a periodic axis).
-    ///
-    /// Callback arguments: `(i, j, dist_a, mic_vec_ij, crosses_pbc_boundary)`.
-    pub fn for_each_pair_within_cutoff<F>(
+    /// Visit each pair within the cutoff once with `i < j`.
+    pub fn for_each_pair_within_cutoff<F>(&self, positions: &[[f32; 3]], cutoff_a: f64, visit: F)
+    where
+        F: FnMut(usize, usize, f64, [f64; 3], bool),
+    {
+        self.visit_pairs(positions, cutoff_a, visit);
+    }
+
+    /// Same visitor with FP64 coordinates throughout, including binning and
+    /// cutoff comparison. For use on frames accepted by the checked analysis.
+    pub fn for_each_pair_within_cutoff_f64<F>(
         &self,
-        positions: &[[f32; 3]],
+        positions: &[[f64; 3]],
         cutoff_a: f64,
-        mut visit: F,
+        visit: F,
     ) where
+        F: FnMut(usize, usize, f64, [f64; 3], bool),
+    {
+        self.visit_pairs(positions, cutoff_a, visit);
+    }
+
+    /// Perpendicular-slab bins, expected O(N) at fixed density and cutoff.
+    fn visit_pairs<T: Copy, F>(&self, positions: &[[T; 3]], cutoff_a: f64, mut visit: F)
+    where
+        f64: From<T>,
         F: FnMut(usize, usize, f64, [f64; 3], bool),
     {
         let n = positions.len();
         if n < 2 || !cutoff_a.is_finite() || cutoff_a <= 0.0 {
             return;
         }
-        let r2_cut = cutoff_a * cutoff_a;
-        let bin_cutoff = cutoff_a * 1.000_01;
-
-        if let Some(ref inv) = self.h_inv {
-            let mut periodic_bins = [1_i32; 3];
-            let mut any_periodic_lt_3 = false;
-            for (axis, pbin) in periodic_bins.iter_mut().enumerate() {
-                if self.pbc[axis] {
-                    let nb = (self.perp_widths_a[axis] / bin_cutoff).floor() as i64;
-                    let nb_i32 = nb.clamp(1, i64::from(i32::MAX / 4)) as i32;
-                    *pbin = nb_i32;
-                    if nb_i32 < 3 {
-                        any_periodic_lt_3 = true;
-                    }
-                }
-            }
-
-            if n <= 96 || any_periodic_lt_3 {
-                for i in 0..n {
-                    let pa = [
-                        f64::from(positions[i][0]),
-                        f64::from(positions[i][1]),
-                        f64::from(positions[i][2]),
-                    ];
-                    for (j, pos_j) in positions.iter().enumerate().skip(i + 1) {
-                        let pb = [
-                            f64::from(pos_j[0]),
-                            f64::from(pos_j[1]),
-                            f64::from(pos_j[2]),
-                        ];
-                        let (mic, crossed) = self.mic_delta_f64_with_pbc(pa, pb);
-                        let d2 = dot3(mic, mic);
-                        if d2 <= r2_cut {
-                            visit(i, j, d2.sqrt(), mic, crossed);
-                        }
-                    }
-                }
+        let layers = if self.has_active_pbc() && !self.is_orthorhombic {
+            let Ok(layers) = BoxLayers::new(self) else {
                 return;
-            }
-
-            // O(N) perpendicular-slab fractional linked-cell hash (no 64-bin cap!).
-            let mut head: HashMap<(i32, i32, i32), u32> = HashMap::with_capacity(n);
-            let mut next = vec![u32::MAX; n];
-
-            for (idx, pos) in positions.iter().enumerate() {
-                let r = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
-                if !r[0].is_finite() || !r[1].is_finite() || !r[2].is_finite() {
-                    continue;
-                }
-                let s = [
-                    r[0] * inv[0] + r[1] * inv[3] + r[2] * inv[6],
-                    r[0] * inv[1] + r[1] * inv[4] + r[2] * inv[7],
-                    r[0] * inv[2] + r[1] * inv[5] + r[2] * inv[8],
-                ];
-                let mut key = [0_i32; 3];
-                for axis in 0..3 {
-                    if self.pbc[axis] {
-                        let nb = periodic_bins[axis];
-                        let wrapped = s[axis].rem_euclid(1.0);
-                        key[axis] = ((wrapped * f64::from(nb)).floor() as i32).clamp(0, nb - 1);
-                    } else {
-                        // Unbounded perpendicular slab index on open axes (`ds = bin_cutoff / d_alpha`).
-                        let width = self.perp_widths_a[axis].max(bin_cutoff);
-                        key[axis] = ((s[axis] * width) / bin_cutoff).floor() as i32;
-                    }
-                }
-                let k_tuple = (key[0], key[1], key[2]);
-                if let Some(prev) = head.insert(k_tuple, idx as u32) {
-                    next[idx] = prev;
-                }
-            }
-
-            let axis_neighbors = |axis: usize, c: i32| -> [i32; 3] {
-                if self.pbc[axis] {
-                    let nb = periodic_bins[axis];
-                    [
-                        (c - 1).rem_euclid(nb),
-                        c.rem_euclid(nb),
-                        (c + 1).rem_euclid(nb),
-                    ]
-                } else {
-                    [c - 1, c, c + 1]
-                }
             };
-
-            for (&key_a, &head_a) in &head {
-                let xs = axis_neighbors(0, key_a.0);
-                let ys = axis_neighbors(1, key_a.1);
-                let zs = axis_neighbors(2, key_a.2);
-
-                for &nx in &xs {
-                    for &ny in &ys {
-                        for &nz in &zs {
-                            let key_b = (nx, ny, nz);
-                            if key_b < key_a {
-                                continue;
-                            }
-                            let Some(&head_b) = head.get(&key_b) else {
-                                continue;
-                            };
-                            if key_b == key_a {
-                                let mut a = head_a;
-                                while a != u32::MAX {
-                                    let ia = a as usize;
-                                    let pa = [
-                                        f64::from(positions[ia][0]),
-                                        f64::from(positions[ia][1]),
-                                        f64::from(positions[ia][2]),
-                                    ];
-                                    let mut b = next[ia];
-                                    while b != u32::MAX {
-                                        let ib = b as usize;
-                                        let (lo, hi) = if ia < ib { (ia, ib) } else { (ib, ia) };
-                                        let pb = [
-                                            f64::from(positions[ib][0]),
-                                            f64::from(positions[ib][1]),
-                                            f64::from(positions[ib][2]),
-                                        ];
-                                        let (p_lo, p_hi) =
-                                            if ia < ib { (pa, pb) } else { (pb, pa) };
-                                        let (mic, crossed) =
-                                            self.mic_delta_f64_with_pbc(p_lo, p_hi);
-                                        let d2 = dot3(mic, mic);
-                                        if d2 <= r2_cut {
-                                            visit(lo, hi, d2.sqrt(), mic, crossed);
-                                        }
-                                        b = next[ib];
-                                    }
-                                    a = next[ia];
-                                }
-                            } else {
-                                let mut a = head_a;
-                                while a != u32::MAX {
-                                    let ia = a as usize;
-                                    let pa = [
-                                        f64::from(positions[ia][0]),
-                                        f64::from(positions[ia][1]),
-                                        f64::from(positions[ia][2]),
-                                    ];
-                                    let mut b = head_b;
-                                    while b != u32::MAX {
-                                        let ib = b as usize;
-                                        let (lo, hi, p_lo, p_hi) = if ia < ib {
-                                            (
-                                                ia,
-                                                ib,
-                                                pa,
-                                                [
-                                                    f64::from(positions[ib][0]),
-                                                    f64::from(positions[ib][1]),
-                                                    f64::from(positions[ib][2]),
-                                                ],
-                                            )
-                                        } else {
-                                            (
-                                                ib,
-                                                ia,
-                                                [
-                                                    f64::from(positions[ib][0]),
-                                                    f64::from(positions[ib][1]),
-                                                    f64::from(positions[ib][2]),
-                                                ],
-                                                pa,
-                                            )
-                                        };
-                                        let (mic, crossed) =
-                                            self.mic_delta_f64_with_pbc(p_lo, p_hi);
-                                        let d2 = dot3(mic, mic);
-                                        if d2 <= r2_cut {
-                                            visit(lo, hi, d2.sqrt(), mic, crossed);
-                                        }
-                                        b = next[ib];
-                                    }
-                                    a = next[ia];
-                                }
-                            }
-                        }
-                    }
-                }
+            Some(layers)
+        } else {
+            None
+        };
+        let r2_cut = cutoff_a * cutoff_a;
+        let mut check = |i: usize, j: usize| {
+            let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+            let a = positions[lo].map(f64::from);
+            let b = positions[hi].map(f64::from);
+            let (mic, shift) = if let Some(ref layers) = layers {
+                layers.nearest(std::array::from_fn(|k| b[k] - a[k]), false)
+            } else {
+                self.mic_delta_and_shift(a, b)
+            };
+            let d2 = dot3(mic, mic);
+            if d2 <= r2_cut {
+                visit(lo, hi, d2.sqrt(), mic, shift != [0; 3]);
             }
-            return;
-        }
-
-        // Fallback when H is singular (`h_inv == None`, purely open Cartesian coordinates):
+        };
         if n <= 96 {
             for i in 0..n {
-                let pa = [
-                    f64::from(positions[i][0]),
-                    f64::from(positions[i][1]),
-                    f64::from(positions[i][2]),
-                ];
-                for (j, pos_j) in positions.iter().enumerate().skip(i + 1) {
-                    let mic = [
-                        f64::from(pos_j[0]) - pa[0],
-                        f64::from(pos_j[1]) - pa[1],
-                        f64::from(pos_j[2]) - pa[2],
-                    ];
-                    let d2 = dot3(mic, mic);
-                    if d2 <= r2_cut {
-                        visit(i, j, d2.sqrt(), mic, false);
-                    }
+                for j in i + 1..n {
+                    check(i, j);
                 }
             }
             return;
         }
 
-        let inv_bin = 1.0 / bin_cutoff;
-        let mut head: HashMap<(i32, i32, i32), u32> = HashMap::with_capacity(n);
-        let mut next = vec![u32::MAX; n];
-        for (idx, pos) in positions.iter().enumerate() {
-            let r = [f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])];
-            if !r[0].is_finite() || !r[1].is_finite() || !r[2].is_finite() {
-                continue;
-            }
-            let key = (
-                (r[0] * inv_bin).floor() as i32,
-                (r[1] * inv_bin).floor() as i32,
-                (r[2] * inv_bin).floor() as i32,
-            );
-            if let Some(prev) = head.insert(key, idx as u32) {
-                next[idx] = prev;
+        let bin_cutoff = cutoff_a * 1.000_01;
+        let mut periodic_bins = [0_i32; 3];
+        if self.has_active_pbc() {
+            for (axis, count) in periodic_bins.iter_mut().enumerate() {
+                if self.pbc[axis] {
+                    *count = ((self.perp_widths_a[axis] / bin_cutoff).floor() as i32)
+                        .clamp(1, i32::MAX / 4);
+                }
             }
         }
-        for (&key_a, &head_a) in &head {
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for dz in -1..=1 {
-                        let key_b = (key_a.0 + dx, key_a.1 + dy, key_a.2 + dz);
-                        if key_b < key_a {
-                            continue;
-                        }
-                        let Some(&head_b) = head.get(&key_b) else {
-                            continue;
-                        };
-                        if key_b == key_a {
-                            let mut a = head_a;
-                            while a != u32::MAX {
-                                let ia = a as usize;
-                                let pa = [
-                                    f64::from(positions[ia][0]),
-                                    f64::from(positions[ia][1]),
-                                    f64::from(positions[ia][2]),
-                                ];
-                                let mut b = next[ia];
-                                while b != u32::MAX {
-                                    let ib = b as usize;
-                                    let (lo, hi) = if ia < ib { (ia, ib) } else { (ib, ia) };
-                                    let pb = [
-                                        f64::from(positions[ib][0]),
-                                        f64::from(positions[ib][1]),
-                                        f64::from(positions[ib][2]),
-                                    ];
-                                    let (p_lo, p_hi) = if ia < ib { (pa, pb) } else { (pb, pa) };
-                                    let mic =
-                                        [p_hi[0] - p_lo[0], p_hi[1] - p_lo[1], p_hi[2] - p_lo[2]];
-                                    let d2 = dot3(mic, mic);
-                                    if d2 <= r2_cut {
-                                        visit(lo, hi, d2.sqrt(), mic, false);
-                                    }
-                                    b = next[ib];
-                                }
-                                a = next[ia];
-                            }
-                        } else {
-                            let mut a = head_a;
-                            while a != u32::MAX {
-                                let ia = a as usize;
-                                let pa = [
-                                    f64::from(positions[ia][0]),
-                                    f64::from(positions[ia][1]),
-                                    f64::from(positions[ia][2]),
-                                ];
-                                let mut b = head_b;
-                                while b != u32::MAX {
-                                    let ib = b as usize;
-                                    let pb = [
-                                        f64::from(positions[ib][0]),
-                                        f64::from(positions[ib][1]),
-                                        f64::from(positions[ib][2]),
-                                    ];
-                                    let (lo, hi, p_lo, p_hi) = if ia < ib {
-                                        (ia, ib, pa, pb)
-                                    } else {
-                                        (ib, ia, pb, pa)
-                                    };
-                                    let mic =
-                                        [p_hi[0] - p_lo[0], p_hi[1] - p_lo[1], p_hi[2] - p_lo[2]];
-                                    let d2 = dot3(mic, mic);
-                                    if d2 <= r2_cut {
-                                        visit(lo, hi, d2.sqrt(), mic, false);
-                                    }
-                                    b = next[ib];
-                                }
-                                a = next[ia];
+        // Insert each atom after visiting earlier atoms in adjacent bins.
+        // A cell can have just one or two bins along a thin periodic axis.
+        // Visit distinct bins only, with no all-pairs fallback for that axis.
+        let mut head = HashMap::<[i32; 3], usize>::with_capacity(n);
+        let mut next = vec![usize::MAX; n];
+        for (i, pos) in positions.iter().enumerate() {
+            let r = pos.map(f64::from);
+            if !r.iter().all(|x| x.is_finite()) {
+                continue;
+            }
+            let mut key = [0; 3];
+            let mut adjacent = [[0; 3]; 3];
+            let mut len = [3; 3];
+            for axis in 0..3 {
+                let count = periodic_bins[axis];
+                let s = if let Some(inv) = &self.h_inv {
+                    dot3(r, [inv[axis], inv[3 + axis], inv[6 + axis]])
+                } else {
+                    r[axis]
+                };
+                if count == 0 {
+                    let width = if self.h_inv.is_some() {
+                        self.perp_widths_a[axis]
+                    } else {
+                        1.0
+                    };
+                    let c =
+                        ((s * width / bin_cutoff).floor() as i32).clamp(i32::MIN + 1, i32::MAX - 1);
+                    key[axis] = c;
+                    adjacent[axis] = [c - 1, c, c + 1];
+                } else {
+                    let c = ((s.rem_euclid(1.0) * count as f64).floor() as i32).clamp(0, count - 1);
+                    key[axis] = c;
+                    adjacent[axis] = [c, (c - 1).rem_euclid(count), (c + 1).rem_euclid(count)];
+                    len[axis] = count.min(3) as usize;
+                }
+            }
+            for &x in &adjacent[0][..len[0]] {
+                for &y in &adjacent[1][..len[1]] {
+                    for &z in &adjacent[2][..len[2]] {
+                        if let Some(&first) = head.get(&[x, y, z]) {
+                            let mut j = first;
+                            while j != usize::MAX {
+                                check(j, i);
+                                j = next[j];
                             }
                         }
                     }
                 }
+            }
+            if let Some(prev) = head.insert(key, i) {
+                next[i] = prev;
             }
         }
     }
@@ -778,6 +579,55 @@ impl PeriodicCell {
         positions: &[[f32; 3]],
         cutoff_a: f64,
     ) -> NeighborBondAnalysis {
+        self.analyze(atomic_numbers, positions, cutoff_a)
+    }
+
+    /// Checked simulation path. Keep FP64 coordinates for pair selection,
+    /// distances and contact ratios, even if the trajectory codec uses FP32.
+    pub fn analyze_neighbors_and_bonds_f64(
+        &self,
+        atomic_numbers: &[u8],
+        positions: &[[f64; 3]],
+        cutoff_a: f64,
+    ) -> Result<NeighborBondAnalysis, &'static str> {
+        if positions.len() != atomic_numbers.len() || positions.is_empty() {
+            return Err("invalid atom count for periodic geometry");
+        }
+        if !cutoff_a.is_finite()
+            || cutoff_a <= 0.0
+            || !positions.iter().flatten().all(|x| x.is_finite())
+        {
+            return Err("invalid coordinates or cutoff for periodic geometry");
+        }
+        if self.pbc_mask != 0 {
+            if self.h_inv.is_none()
+                || self
+                    .perp_widths_a
+                    .iter()
+                    .any(|&w| !w.is_finite() || w <= 0.0)
+            {
+                return Err("singular periodic box");
+            }
+            if !self.is_orthorhombic {
+                BoxLayers::new(self)?;
+            }
+        }
+        let result = self.analyze(atomic_numbers, positions, cutoff_a);
+        if positions.len() > 1 && result.closest_pair.is_none() {
+            return Err("no finite closest pair in simulation box");
+        }
+        Ok(result)
+    }
+
+    fn analyze<T: Copy>(
+        &self,
+        atomic_numbers: &[u8],
+        positions: &[[T; 3]],
+        cutoff_a: f64,
+    ) -> NeighborBondAnalysis
+    where
+        f64: From<T>,
+    {
         let n = atomic_numbers.len().min(positions.len());
         if n == 0 {
             return NeighborBondAnalysis {
@@ -790,7 +640,7 @@ impl PeriodicCell {
         let mut cov_radii = Vec::with_capacity(n);
         let mut max_cov = 0.31_f64;
         for &z in &atomic_numbers[..n] {
-            let r = f64::from(cordero_covalent_radius_a(z));
+            let r = cordero_covalent_radius_a(z) as f64;
             if r > max_cov {
                 max_cov = r;
             }
@@ -817,36 +667,30 @@ impl PeriodicCell {
         let mut per_atom_coord_count = vec![0_u16; n];
         let mut perceived_bonds: Vec<(usize, usize, bool)> = Vec::new();
 
-        self.for_each_pair_within_cutoff(
-            &positions[..n],
-            eff_cutoff,
-            |i, j, dist, mic, crossed| {
-                let is_closer = match closest_pair {
-                    None => true,
-                    Some((bi, bj, bd, _)) => {
-                        dist + 1e-13 < bd || ((dist - bd).abs() <= 1e-13 && (i, j) < (bi, bj))
-                    }
-                };
-                if is_closer {
-                    closest_pair = Some((i, j, dist, mic));
-                }
+        self.visit_pairs(&positions[..n], eff_cutoff, |i, j, dist, mic, crossed| {
+            let is_closer = match closest_pair {
+                None => true,
+                Some((bi, bj, bd, _)) => dist < bd || (dist == bd && (i, j) < (bi, bj)),
+            };
+            if is_closer {
+                closest_pair = Some((i, j, dist, mic));
+            }
 
-                let cov_sum = (cov_radii[i] + cov_radii[j]).max(0.2);
-                let ratio = dist / cov_sum;
-                if ratio < per_atom_min_ratio[i] {
-                    per_atom_min_ratio[i] = ratio;
-                }
-                if ratio < per_atom_min_ratio[j] {
-                    per_atom_min_ratio[j] = ratio;
-                }
+            let cov_sum = (cov_radii[i] + cov_radii[j]).max(0.2);
+            let ratio = dist / cov_sum;
+            if ratio < per_atom_min_ratio[i] {
+                per_atom_min_ratio[i] = ratio;
+            }
+            if ratio < per_atom_min_ratio[j] {
+                per_atom_min_ratio[j] = ratio;
+            }
 
-                if dist <= BOND_COVALENT_TOLERANCE * cov_sum {
-                    per_atom_coord_count[i] = per_atom_coord_count[i].saturating_add(1);
-                    per_atom_coord_count[j] = per_atom_coord_count[j].saturating_add(1);
-                    perceived_bonds.push((i, j, crossed));
-                }
-            },
-        );
+            if dist <= BOND_COVALENT_TOLERANCE * cov_sum {
+                per_atom_coord_count[i] = per_atom_coord_count[i].saturating_add(1);
+                per_atom_coord_count[j] = per_atom_coord_count[j].saturating_add(1);
+                perceived_bonds.push((i, j, crossed));
+            }
+        });
 
         // Rare dilute-gas fallback: if N > 96 and all pairs were farther than `eff_cutoff`,
         // widen once so `closest_pair` is always populated for `N >= 2`.
@@ -857,29 +701,23 @@ impl PeriodicCell {
                 .copied()
                 .fold(eff_cutoff * 4.0, f64::max)
                 .max(1e6);
-            self.for_each_pair_within_cutoff(
-                &positions[..n],
-                wide_cutoff,
-                |i, j, dist, mic, _crossed| {
-                    let is_closer = match closest_pair {
-                        None => true,
-                        Some((bi, bj, bd, _)) => {
-                            dist + 1e-13 < bd || ((dist - bd).abs() <= 1e-13 && (i, j) < (bi, bj))
-                        }
-                    };
-                    if is_closer {
-                        closest_pair = Some((i, j, dist, mic));
-                    }
-                    let cov_sum = (cov_radii[i] + cov_radii[j]).max(0.2);
-                    let ratio = dist / cov_sum;
-                    if ratio < per_atom_min_ratio[i] {
-                        per_atom_min_ratio[i] = ratio;
-                    }
-                    if ratio < per_atom_min_ratio[j] {
-                        per_atom_min_ratio[j] = ratio;
-                    }
-                },
-            );
+            self.visit_pairs(&positions[..n], wide_cutoff, |i, j, dist, mic, _crossed| {
+                let is_closer = match closest_pair {
+                    None => true,
+                    Some((bi, bj, bd, _)) => dist < bd || (dist == bd && (i, j) < (bi, bj)),
+                };
+                if is_closer {
+                    closest_pair = Some((i, j, dist, mic));
+                }
+                let cov_sum = (cov_radii[i] + cov_radii[j]).max(0.2);
+                let ratio = dist / cov_sum;
+                if ratio < per_atom_min_ratio[i] {
+                    per_atom_min_ratio[i] = ratio;
+                }
+                if ratio < per_atom_min_ratio[j] {
+                    per_atom_min_ratio[j] = ratio;
+                }
+            });
         }
 
         for r in &mut per_atom_min_ratio {
@@ -912,6 +750,122 @@ pub fn analyze_neighbors_and_bonds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equivalent_sheared_cells_preserve_distance_shift_and_self_image() {
+        let origin = [0.; 3];
+        for shear in [0., 1., -6., 7., 12.] {
+            let cell = PeriodicCell::from_row_major_f64(
+                &[16., 0., 0., 16. * shear, 16., 0., 0., 16. * shear, 16.],
+                7,
+            );
+            assert_eq!(
+                cell.mic_delta_and_shift(origin, [0., 0., 1.25]),
+                ([0., 0., 1.25], [0; 3])
+            );
+            let m = shear as i64;
+            assert_eq!(
+                cell.mic_delta_and_shift(origin, [0., 0., 17.25]),
+                ([0., 0., 1.25], [-m * m, m, -1])
+            );
+            assert_eq!(cell.shortest_lattice_translation_a(), 16.);
+        }
+        let cell = PeriodicCell::from_row_major_f64(&[4., 0., 0., 36., 3., 0., 0., 0., 4.], 7);
+        let pair = crate::measure_pair_coords(&cell, [0.; 3], [16., 1.25, 0.], 0, 1);
+        assert_eq!(pair.image_shift, [-4, 0, 0]);
+        assert_eq!(pair.mic_delta, [0., 1.25, 0.]);
+        assert_eq!(cell.shortest_lattice_translation_a(), 3.);
+    }
+
+    #[test]
+    fn distance_and_cutoff_use_fp64_before_and_after_rotation() {
+        let d = 1.44999999;
+        assert!((d as f32) as f64 >= 1.45);
+        for (c, s) in [(1., 0.), (0.8, 0.6)] {
+            let cell = PeriodicCell::from_row_major_f64(
+                &[16. * c, 16. * s, 0., -16. * s, 16. * c, 0., 0., 0., 16.],
+                7,
+            );
+            let xyz = [[0.; 3], [d * c, d * s, 0.]];
+            let nb = cell
+                .analyze_neighbors_and_bonds_f64(&[6, 6], &xyz, 5.)
+                .unwrap();
+            let closest = nb.closest_pair.unwrap().2;
+            assert!(closest < 1.45 && (d - closest).abs() < 1e-14);
+            let mut seen = 0;
+            cell.for_each_pair_within_cutoff_f64(&xyz, 1.45, |_, _, r, _, _| {
+                assert_eq!(r, closest);
+                seen += 1;
+            });
+            assert_eq!(seen, 1);
+        }
+    }
+
+    #[test]
+    fn thin_and_open_axes_visit_every_neighbor_once() {
+        let positions: Vec<[f64; 3]> = (0..120)
+            .map(|i| {
+                [
+                    (i * 7 % 17) as f64 * 0.18,
+                    (i * 11 % 31) as f64 * 0.22,
+                    (i * 3 % 41) as f64 * 0.71,
+                ]
+            })
+            .collect();
+        for mask in 0..=7 {
+            let cell =
+                PeriodicCell::from_row_major_f64(&[3., 0., 0., 1., 5., 0., 0., 0.2, 30.], mask);
+            let mut seen = vec![vec![false; positions.len()]; positions.len()];
+            cell.for_each_pair_within_cutoff_f64(&positions, 2., |i, j, _, _, _| {
+                assert!(i < j && !seen[i][j]);
+                seen[i][j] = true;
+            });
+            for (i, &a) in positions.iter().enumerate() {
+                for (j, &b) in positions.iter().enumerate().skip(i + 1) {
+                    let (r, shift) = cell.mic_delta_and_shift(a, b);
+                    for (periodic, m) in cell.pbc.into_iter().zip(shift) {
+                        assert!(periodic || m == 0);
+                    }
+                    assert_eq!(seen[i][j], dot3(r, r) <= 4.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coincident_atoms_and_strict_order_survive_pair_selection() {
+        let cell = PeriodicCell::from_row_major_f64(&[16., 0., 0., 16., 16., 0., 0., 0., 16.], 7);
+        let closest = |p: &[[f64; 3]]| {
+            cell.analyze_neighbors_and_bonds_f64(&[6; 3], p, 5.)
+                .unwrap()
+                .closest_pair
+                .unwrap()
+        };
+        assert_eq!(
+            closest(&[[0.; 3], [16., 0., 0.], [0.; 3]]),
+            (0, 1, 0., [0.; 3])
+        );
+        let d = 1.45 - 1e-14;
+        assert_eq!(closest(&[[0.; 3], [1.45, 0., 0.], [-d, 0., 0.]]).1, 2);
+        assert_eq!(closest(&[[0.; 3], [1.45, 0., 0.], [-1.45, 0., 0.]]).1, 1);
+    }
+
+    #[test]
+    fn unsupported_inputs_return_errors_in_checked_geometry() {
+        for h in [[0.; 9], [10., 0., 0., 1., 1e-6, 0., 0., 0., 10.]] {
+            let cell = PeriodicCell::from_row_major_f64(&h, 7);
+            assert!(cell
+                .analyze_neighbors_and_bonds_f64(&[6, 6], &[[0.; 3]; 2], 5.)
+                .is_err());
+        }
+        let open = PeriodicCell::from_row_major_f64(&[0.; 9], 0);
+        assert!(open
+            .analyze_neighbors_and_bonds_f64(&[6], &[[f64::NAN; 3]], 5.)
+            .is_err());
+        assert!(open
+            .analyze_neighbors_and_bonds_f64(&[6], &[[0.; 3]], 5.)
+            .is_ok());
+    }
 
     fn brute_force_125_image_mic(cell: &PeriodicCell, a: [f32; 3], b: [f32; 3]) -> (f64, [f64; 3]) {
         let va = [cell.h[0], cell.h[1], cell.h[2]];
