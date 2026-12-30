@@ -1,11 +1,11 @@
 /**
- * Entry point for the self-hosted Lupi.live × Lupine Desktop v1.0.0 4D Atomistic Observatory Stage:
+ * Entry point for the self-hosted Lupi.live × Lupine Desktop v1.1.0 4D Atomistic Observatory Stage:
  *   export function registerLupiStage(player)
  *
  * Registers native component "lupi-stage" on nsh-platform-web's player with:
  * - Ray-cast sphere & cylinder GPU impostors + analytic [hkl] crystallographic cross-section slicer
  * - 8-mode scientific colormaps + 16-bin distribution histogram colorbar HUD
- * - Periodic 27-image triclinic MIC bonds, supercells ('1x1x1', 'ghost_shell', '2x2x2'),
+ * - Periodic triclinic MIC bonds, supercells ('1x1x1', 'ghost_shell', '2x2x2'),
  *   Wigner–Seitz vacancy wireframe cubes, CNA crystal phase, & X-Ray Bulk (0.09 alpha) filtering
  * - 3D Marching-Tetrahedra volumetric glass isosurfaces ('calm_envelope', 't4_cloud', 'ion_percolation')
  * - 120 Hz MIC-unwrapped Catmull–Rom / cubic Hermite fractional-step trajectory interpolation
@@ -779,8 +779,18 @@ export function createLupiStageInstance(
   // ─── Compact Top Observatory Quick-Pill Bar & Live i-PI Cockpit DOM ──────
   const quickBar = document.createElement('div');
   quickBar.setAttribute('data-lupi-observatory-bar', '1');
+  quickBar.setAttribute('role', 'group');
+  quickBar.setAttribute('aria-label', 'Structure display and export');
+  const toolsStyle = document.createElement('style');
+  toolsStyle.textContent = `
+    [data-lupi-observatory-bar] button:hover { border-color: #6bc4e8 !important; color: white !important; }
+    [data-lupi-observatory-bar] :focus-visible { outline: 2px solid #e6c875; outline-offset: 1px; }
+    [data-lupi-observatory-bar] button[aria-pressed="true"] { box-shadow: inset 0 -2px 0 #6bc4e8; }
+    [data-lupi-observatory-bar] button:disabled { opacity: .55; cursor: default !important; }
+  `;
+  container.appendChild(toolsStyle);
   quickBar.style.cssText =
-    'position:absolute;top:7px;left:10px;right:10px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
+    'position:absolute;top:7px;left:10px;right:10px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:4px;box-sizing:border-box;pointer-events:none;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;';
   container.appendChild(quickBar);
 
   const ipiCard = document.createElement('div');
@@ -934,7 +944,7 @@ export function createLupiStageInstance(
       ? (accent === 'rust' ? 'rgba(92,24,14,0.92)' : accent === 'apricot' ? 'rgba(64,38,18,0.90)' : 'rgba(29,59,114,0.84)')
       : 'rgba(11,19,27,0.88)';
     const col = active ? '#f2f4f7' : '#b9c5d3';
-    return `pointer-events:auto;cursor:pointer;height:21px;padding:0 7px;border-radius:0;border:1px solid ${border};background:${bg};color:${col};font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;font-weight:600;letter-spacing:0.03em;line-height:19px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;outline:none;`;
+    return `pointer-events:auto;cursor:pointer;height:24px;max-width:100%;box-sizing:border-box;padding:0 7px;border-radius:0;border:1px solid ${border};background:${bg};color:${col};font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;font-weight:600;letter-spacing:0.03em;line-height:19px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;`;
   };
 
   let syncQuickBarUi = () => {};
@@ -963,6 +973,7 @@ export function createLupiStageInstance(
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.title = title;
+    btn.setAttribute('aria-description', title);
     for (const evName of ['pointerdown', 'pointerup', 'dblclick']) {
       btn.addEventListener(evName, stopDomEvent);
     }
@@ -1003,6 +1014,7 @@ export function createLupiStageInstance(
   sliceSlider.step = '0.04';
   sliceSlider.value = '0';
   sliceSlider.title = '[hkl] slice plane offset';
+  sliceSlider.setAttribute('aria-label', sliceSlider.title);
   sliceSlider.style.cssText =
     'pointer-events:auto;width:52px;height:16px;margin:0 2px;accent-color:#6bc4e8;cursor:ew-resize;display:none;';
   for (const evName of ['pointerdown', 'pointermove', 'pointerup', 'click']) {
@@ -1094,14 +1106,18 @@ export function createLupiStageInstance(
 
   const btnWebm = makeQuickBtn('Record / stop 60 fps WebM stage video', () => {
     if (webmRecorder.isRecording) {
-      webmRecorder.stopAndDownload().finally(() => {
+      webmRecorder.stopAndDownload().then(() => {
+        statusBanner = { text: 'WEBM SAVED', tone: 'aqua' };
+      }).catch(() => {
+        statusBanner = { text: 'WEBM EXPORT FAILED', tone: 'rust' };
+      }).finally(() => {
         syncQuickBarUi();
         demand.requestRender();
       });
     } else {
       try {
         webmRecorder.start(glCanvas, hudCanvas, 60);
-        statusBanner = { text: 'RECORDING 60 FPS WEBM — CLICK REC TO SAVE', tone: 'apricot' };
+        statusBanner = { text: 'RECORDING · SELECT STOP WEBM TO SAVE', tone: 'apricot' };
       } catch {
         statusBanner = { text: 'WEBM RECORDER UNAVAILABLE IN THIS BROWSER', tone: 'rust' };
       }
@@ -1187,17 +1203,20 @@ export function createLupiStageInstance(
     btnIso.style.cssText = pillCss(iso !== 'off', iso === 'calm_envelope' ? 'apricot' : 'aqua');
     btnIso.textContent = `Iso: ${ISOSURFACE_LABELS[iso]}`;
 
+    btnRdf.setAttribute('aria-pressed', String(rdfOn));
     btnRdf.style.cssText = pillCss(rdfOn);
     btnRdf.textContent = 'g(r)';
 
     btnPng.style.cssText = pillCss(false);
     btnPng.textContent = '4× PNG';
 
+    btnWebm.setAttribute('aria-pressed', String(webmRecorder.isRecording));
     btnWebm.style.cssText = pillCss(webmRecorder.isRecording, 'rust');
     btnWebm.textContent = webmRecorder.isRecording ? '● Stop WebM' : 'WebM Rec';
 
     btnExtxyz.style.cssText = pillCss(false);
     btnExtxyz.textContent = '.extxyz';
+    btnExtxyz.disabled = !builtScene?.frameExport;
 
     btnClearTuple.style.cssText = pillCss(true, 'apricot');
     btnClearTuple.style.display = tupleLen > 0 ? 'inline-flex' : 'none';
@@ -1333,6 +1352,7 @@ export function createLupiStageInstance(
     hudCtx.font = '600 11.5px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     hudCtx.textBaseline = 'middle';
 
+    btnExtxyz.disabled = !builtScene?.frameExport;
     const barH = quickBar.offsetHeight || 24;
     const topSafeY = Math.max(34, barH + 12);
     const isSplit = currentState.mode === 'split_lockstep' && Boolean(builtScene?.secondary);
@@ -1350,13 +1370,14 @@ export function createLupiStageInstance(
       const drawCornerPill = (x: number, y: number, label: string, tone: 'apricot' | 'aqua') => {
         const tc = toneColors(tone);
         const tw = hudCtx.measureText(label).width;
-        const pw = tw + 26;
+        const pw = Math.min(tw + 26, Math.floor(cssWidth / 2) - 24);
+        if (pw < 42) return;
         const ph = 22;
         drawRoundedPill(hudCtx, x, y, pw, ph, 0, tc.bg, tc.border);
         hudCtx.fillStyle = tc.dot;
         hudCtx.fillRect(x + 8, y + ph * 0.5 - 3, 6, 6);
         hudCtx.fillStyle = tc.text;
-        hudCtx.fillText(label, x + 19, y + ph * 0.5 + 0.5);
+        hudCtx.fillText(label, x + 19, y + ph * 0.5 + 0.5, pw - 24);
         placedBoxes.push({ x, y, w: pw, h: ph });
       };
 
@@ -1397,7 +1418,7 @@ export function createLupiStageInstance(
       const tw = hudCtx.measureText(label).width;
       const pw = Math.min(cssWidth - 24, tw + 20);
       const py = leftBottomCursorY - 22;
-      drawRoundedPill(hudCtx, 12, py, pw, 22, 7, tc.bg, tc.border);
+      drawRoundedPill(hudCtx, 12, py, pw, 22, 0, tc.bg, tc.border);
       hudCtx.fillStyle = tc.text;
       hudCtx.fillText(label, 22, py + 11.5, pw - 16);
       placedBoxes.push({ x: 12, y: py, w: pw, h: 22 });
@@ -1415,7 +1436,7 @@ export function createLupiStageInstance(
         const tw = hudCtx.measureText(label).width;
         const pw = Math.min(cssWidth - 24, tw + 20);
         const py = leftBottomCursorY - 22;
-        drawRoundedPill(hudCtx, 12, py, pw, 22, 7, tc.bg, tc.border);
+        drawRoundedPill(hudCtx, 12, py, pw, 22, 0, tc.bg, tc.border);
         hudCtx.fillStyle = tc.text;
         hudCtx.fillText(label, 22, py + 11.5, pw - 16);
         placedBoxes.push({ x: 12, y: py, w: pw, h: 22 });
@@ -1466,7 +1487,11 @@ export function createLupiStageInstance(
       const tw = hudCtx.measureText(b.text).width;
       const pw = Math.min(cssWidth - 24, tw + 20);
       const bx = Math.max(12, cssWidth - pw - 12);
-      drawRoundedPill(hudCtx, bx, badgeY, pw, 22, 7, tc.bg, tc.border);
+      // Keep export and PTX badges clear of the metrology, RDF and i-PI cards.
+      while (placedBoxes.some((b) => bx < b.x + b.w + 5 && bx + pw + 5 > b.x &&
+              badgeY < b.y + b.h + 4 && badgeY + 26 > b.y)) badgeY -= 26;
+      if (badgeY < topSafeY) break;
+      drawRoundedPill(hudCtx, bx, badgeY, pw, 22, 0, tc.bg, tc.border);
       hudCtx.fillStyle = tc.text;
       hudCtx.fillText(b.text, bx + 10, badgeY + 11.5, pw - 18);
       placedBoxes.push({ x: bx, y: badgeY, w: pw, h: 22 });
@@ -1497,8 +1522,10 @@ export function createLupiStageInstance(
           if (!hit) break;
           by = hit.y + hit.h + 5 <= maxY ? hit.y + hit.h + 5 : Math.max(minY, hit.y - ph - 5);
         }
+        if (placedBoxes.some((b) => bx < b.x + b.w + 6 && bx + pw + 6 > b.x &&
+            by < b.y + b.h + 4 && by + ph + 4 > b.y)) return;
         placedBoxes.push({ x: bx, y: by, w: pw, h: ph });
-        drawRoundedPill(hudCtx, bx, by, pw, ph, 7, tc.bg, tc.border);
+        drawRoundedPill(hudCtx, bx, by, pw, ph, 0, tc.bg, tc.border);
         hudCtx.fillStyle = tc.text;
         hudCtx.fillText(c.text, bx + 9, by + ph * 0.5 + 0.5, pw - 16);
       };

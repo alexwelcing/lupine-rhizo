@@ -1,0 +1,56 @@
+name: Deploy published desktop
+on:
+  workflow_dispatch:
+    inputs:
+      archive_sha256:
+        description: SHA-256 of the published WebAssembly archive
+        type: string
+        required: true
+      publish:
+        description: Activate after verifying the pinned live baseline and uploaded bindings
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: production-desktop-playback
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Test rollout and download the exact published payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s desktop/cloudflare -p 'test_*.py'
+          VERSION="$(python3 -c 'import json; print(json.load(open("desktop/nsh.json"))["version"])')"
+          TAG="desktop-v${VERSION}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release download "$TAG" -p "Lupine-${VERSION}-cloudflare-wasm.tar.gz" -D "$RUNNER_TEMP"
+          echo "ARCHIVE=$RUNNER_TEMP/Lupine-${VERSION}-cloudflare-wasm.tar.gz" >> "$GITHUB_ENV"
+      - name: Install pinned Wrangler
+        working-directory: glim-think
+        run: npm ci --prefer-offline --no-audit --ignore-scripts
+      - name: Stage the release without credentials
+        env:
+          ARCHIVE_SHA: ${{ inputs.archive_sha256 }}
+        run: python3 desktop/cloudflare/deploy_desktop.py "$ARCHIVE" "$ARCHIVE_SHA"
+      - name: Verify account, upload, activate, and verify all live files
+        if: inputs.publish
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ARCHIVE_SHA: ${{ inputs.archive_sha256 }}
+        run: python3 desktop/cloudflare/deploy_desktop.py "$ARCHIVE" "$ARCHIVE_SHA" --publish

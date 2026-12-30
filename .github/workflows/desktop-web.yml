@@ -1,0 +1,59 @@
+name: Desktop WebGL verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'distill/crates/**'
+      - 'exports/ptx-kernel-certificates.v1.json'
+      - '.github/workflows/desktop-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: desktop-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chromium:
+    name: WebGL2 stage, controls and seven pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.98.1'
+          targets: wasm32-unknown-unknown
+      - name: Build and verify the web assets
+        run: |
+          node --test desktop/cloudflare/lupi-stage/*.test.mjs
+          python3 -m unittest discover -s desktop/cloudflare -p 'test_*.py'
+          python3 desktop/cloudflare/build_web.py
+          git diff --exit-code -- desktop/cloudflare/assets/lupi-stage.js
+          (cd desktop/cloudflare/dist && sha256sum --strict -c SHA256SUMS)
+      - name: Check the compiled app on loopback
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/python" -m pip install playwright==1.62.0
+          "$RUNNER_TEMP/browser/bin/python" desktop/verification/spatial.py \
+            --chromium "$(command -v google-chrome)" --screenshots "$RUNNER_TEMP/views" \
+            | tee "$RUNNER_TEMP/layout.json"
+      - name: Keep layout diagnostics for the release review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-layout
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/layout.json
+            ${{ runner.temp }}/views/*.png
+            desktop/cloudflare/dist/

@@ -48,6 +48,68 @@ type CloudSimPollOutcome = Result<
 >;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpatialLens {
+    Observatory,
+    ElasticMatrix,
+    PrecisionPtx,
+    LedgerProofs,
+}
+
+impl SpatialLens {
+    pub const ALL: [Self; 4] = [
+        Self::Observatory,
+        Self::ElasticMatrix,
+        Self::PrecisionPtx,
+        Self::LedgerProofs,
+    ];
+
+    pub fn roman(self) -> &'static str {
+        match self {
+            Self::Observatory => "I",
+            Self::ElasticMatrix => "II",
+            Self::PrecisionPtx => "III",
+            Self::LedgerProofs => "IV",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Observatory => "OBSERVATORY",
+            Self::ElasticMatrix => "ELASTIC MATRIX",
+            Self::PrecisionPtx => "PRECISION & PTX",
+            Self::LedgerProofs => "LEDGER & PROOFS",
+        }
+    }
+
+    pub fn scale_ruler(self) -> &'static str {
+        match self {
+            Self::Observatory => "10⁰–10⁵ ATOMS",
+            Self::ElasticMatrix => "C_ij · 10¹–10² GPa",
+            Self::PrecisionPtx => "10⁻⁷–10² meV",
+            Self::LedgerProofs => "SHA-256 · LEAN 4",
+        }
+    }
+
+    pub fn rail_code(self) -> &'static str {
+        match self {
+            Self::Observatory => "10⁵",
+            Self::ElasticMatrix => "C_ij",
+            Self::PrecisionPtx => "FP64",
+            Self::LedgerProofs => "LEAN",
+        }
+    }
+
+    pub fn primary_page(self) -> Page {
+        match self {
+            Self::Observatory => Page::Simulator,
+            Self::ElasticMatrix => Page::Geometry,
+            Self::PrecisionPtx => Page::Study,
+            Self::LedgerProofs => Page::Ambiguity,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Simulator,
     Study,
@@ -97,6 +159,7 @@ impl Page {
         Self::Lab,
         Self::Methods,
     ];
+    #[allow(dead_code)]
     pub fn name(self) -> &'static str {
         match self {
             Self::Simulator => "Simulator plugin",
@@ -106,6 +169,15 @@ impl Page {
             Self::Recovery => "Run recovery",
             Self::Lab => "Dynamics lab",
             Self::Methods => "Methods",
+        }
+    }
+
+    pub fn spatial_lens(self) -> SpatialLens {
+        match self {
+            Self::Simulator | Self::Lab => SpatialLens::Observatory,
+            Self::Geometry => SpatialLens::ElasticMatrix,
+            Self::Study => SpatialLens::PrecisionPtx,
+            Self::Ambiguity | Self::Recovery | Self::Methods => SpatialLens::LedgerProofs,
         }
     }
 }
@@ -418,6 +490,8 @@ pub struct Desk {
     pub simulator_presets_open: Signal<bool>,
     pub simulator_attach_open: Signal<bool>,
     pub simulator_switchboard_open: Signal<bool>,
+    pub byo_drawer_open: Signal<bool>,
+    pub optics_drawer_open: Signal<bool>,
     pub simulator_commercial_only: Signal<bool>,
     pub simulator_lammps_busy: Signal<bool>,
     pub simulator_live_follow: Signal<bool>,
@@ -494,6 +568,8 @@ impl Desk {
             simulator_presets_open: signal(false),
             simulator_attach_open: signal(false),
             simulator_switchboard_open: signal(false),
+            byo_drawer_open: signal(false),
+            optics_drawer_open: signal(false),
             simulator_commercial_only: signal(false),
             simulator_lammps_busy: signal(false),
             simulator_live_follow: signal(false),
@@ -606,6 +682,9 @@ impl Desk {
         on_key("escape", move |_| {
             self.playing.set(false);
             self.sim_playing.set(false);
+            self.byo_drawer_open.set(false);
+            self.simulator_presets_open.set(false);
+            self.optics_drawer_open.set(false);
             self.notice.set(None);
         });
         for (key, shift) in [("left", -1), ("right", 1)] {
@@ -625,6 +704,12 @@ impl Desk {
         self.sim_playing.set(false);
         self.notice.set(None);
         self.page.set(page);
+    }
+
+    pub fn go_lens(self, lens: SpatialLens) {
+        if self.page.get_untracked().spatial_lens() != lens {
+            self.go(lens.primary_page());
+        }
     }
 
     pub fn configure(self, f: impl FnOnce(&mut Settings)) {
@@ -897,7 +982,7 @@ impl Desk {
             spawn(async move {
                 let _ = clip.await;
                 self.info(
-                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v1.0.0 release).",
+                    "Copied static musl CUDA worker command to clipboard. Run it on any Colab GPU or university SLURM node with DURABLE_WORKER_TOKEN set (download binary from the desktop-v1.1.0 release).",
                 );
             });
         });

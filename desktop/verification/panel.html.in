@@ -78,7 +78,7 @@ footer p+p{margin-top:7px}
 </style>
 </head>
 <body>
-<header><div><img src="data:image/png;base64,%%ICON%%" alt="">Lupine<span>Precision study</span><small>Offline replay · Desktop 1.0.0</small></div></header>
+<header><div><img src="data:image/png;base64,%%ICON%%" alt="">Lupine<span>Precision study</span><small>Offline replay · Desktop 1.1.0</small></div></header>
 <main>
 <div class="spread">
   <div><h1>When can an energy gap disappear?</h1><p>Compare rounding two totals to 32 bits with rounding only their difference.</p></div>
@@ -134,7 +134,7 @@ footer p+p{margin-top:7px}
 </main>
 <footer>
 <p>The reference is the difference of two stored 64-bit numbers. A pair is outside when the absolute error exceeds the limit. A nonzero reference stored as zero counts as erased, even inside the limit. This measures numerical precision only.</p>
-<p>Lupine paired energies from D. Tisi, S. Pozdnyakov and M. Ceriotti, <a href="https://doi.org/10.24435/materialscloud:6r-r1" rel="noreferrer">Materials Cloud Archive 2026.157</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>. The five test pairs are constructed examples. <a href="https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.0.0" rel="noreferrer">Desktop downloads and CSV import</a></p>
+<p>Lupine paired energies from D. Tisi, S. Pozdnyakov and M. Ceriotti, <a href="https://doi.org/10.24435/materialscloud:6r-r1" rel="noreferrer">Materials Cloud Archive 2026.157</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>. The five test pairs are constructed examples. <a href="https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0" rel="noreferrer">Desktop downloads and CSV import</a></p>
 </footer>
 <script type="application/json" id="pairs">%%PAIRS%%</script>
 <script>

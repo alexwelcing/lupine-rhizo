@@ -2336,27 +2336,11 @@ pub fn resolve_simulator_trajectory(
 // 2x2x2 Metal C' Orthorhombic Shear & CALM Shield Stage
 // ---------------------------------------------------------------------------
 
-/// Paired GPAW PAW `DFT-r²SCAN` $C'$ stiffness anchors (in GPa) across the
-/// 15-metal benchmark (`paired_dft_pbe_r2scan_15metal_elastic_anchor.json`).
+/// The r²SCAN `C'` in GPa, for the metals where it is settled.
 pub fn dft_r2scan_cprime_anchor_gpa(element: &str) -> Option<f64> {
-    match element.trim() {
-        "Al" => Some(45.8),
-        "Cu" => Some(38.2),
-        "Ni" => Some(69.7),
-        "Ag" => Some(31.4),
-        "Au" => Some(28.4),
-        "Pt" => Some(47.8),
-        "Pd" => Some(21.3),
-        "Pb" => Some(6.7),
-        "Fe" => Some(48.1),
-        "Cr" => Some(187.2),
-        "Mo" => Some(160.9),
-        "W" => Some(164.9),
-        "V" => Some(55.5),
-        "Nb" => Some(79.1),
-        "Ta" => Some(39.1),
-        _ => None,
-    }
+    crate::response::atlas()
+        .settled_cubic(element.trim(), "r2SCAN")
+        .map(|[c11, c12, _]| (c11 - c12) / 2.0)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2404,7 +2388,7 @@ impl MetalShearScene {
     /// cell deformed by volume-conserving orthorhombic $C'$ shear
     /// `diag(1 + d, 1 - d, 1 / (1 - d^2))` (`d = shear_delta * magnify`),
     /// computing `FP64` vs `FP32` round-first $C'$ stiffness, `DFT-r²SCAN`
-    /// anchor (`55.5 GPa` on `V`), and `CALM γ` lock threshold (`2.5`).
+    /// anchor, and `CALM γ` lock threshold (`2.5`).
     pub fn from_geometry_element(
         row: &ElementGeometryRow,
         precision: GeometryPrecision,
@@ -3319,7 +3303,6 @@ mod tests {
         );
         assert!(v_scene.is_bcc && !v_scene.is_afm_b2);
         assert_eq!(v_scene.atomic_numbers.len(), 16);
-        assert_eq!(v_scene.dft_r2scan_cprime_gpa, Some(55.5));
         // Volume conservation: det(diag(1+d, 1-d, 1/(1-d^2))) == 1
         let vol0 =
             f64::from(v_scene.cell0[0]) * f64::from(v_scene.cell0[4]) * f64::from(v_scene.cell0[8]);
