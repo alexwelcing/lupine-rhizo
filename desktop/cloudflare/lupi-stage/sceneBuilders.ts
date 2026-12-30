@@ -1,7 +1,7 @@
 /**
  * 4D Atomistic Observatory Scene & Scientific Overlay Builders for Lupi Stage:
  * - MIC-unwrapped Catmull–Rom / cubic Hermite 120 Hz fractional-step trajectory interpolator
- * - Exact 27-image triclinic MIC periodic bonds (half-bond boundary stubs), r_min collision chords,
+ * - Triclinic MIC periodic bonds (half-bond boundary stubs), r_min collision chords,
  *   and MIC-unwrapped PS4 / SiO4 coordination tetrahedra
  * - Periodic supercells ('1x1x1', 'ghost_shell' within 3.2 Å, '2x2x2')
  * - Wigner–Seitz empty-site AQUA wireframe vacancy cubes, split-interstitial highlights,
@@ -307,7 +307,7 @@ function interpolateBranchHermiteMic(
     const b = 3 * i;
     const p0x = k0.pos[b], p0y = k0.pos[b + 1], p0z = k0.pos[b + 2];
 
-    // Unwrap k-1, k+1, k+2 continuously around k0 via 27-image triclinic MIC
+    // Unwrap k-1, k+1, k+2 continuously around k0 via triclinic MIC
     micDeltaInto(tc, p0x, p0y, p0z, km1.pos[b], km1.pos[b + 1], km1.pos[b + 2], buf);
     const pmx = p0x + buf[0], pmy = p0y + buf[1], pmz = p0z + buf[2];
 

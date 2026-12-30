@@ -647,6 +647,17 @@ fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
                     .child(glyph(Glyph::Save, PANEL, 15.5)),
             )
     } else {
+        let ptx_label = crate::simulator::bundled_ptx_certificate_manifest().map_or_else(
+            |_| "PTX UNAVAILABLE".to_string(),
+            |manifest| {
+                let verified = manifest
+                    .kernels
+                    .iter()
+                    .filter(|k| k.verdict == "VERIFIED_PTX")
+                    .count();
+                format!("{verified}/{} PTX · LEAN 4", manifest.kernels.len())
+            },
+        );
         view()
             .w_full()
             .min_w(px(0.0))
@@ -670,7 +681,7 @@ fn zone1_scale_spine(desk: Desk, compact_rail: bool) -> View {
                             .letter_spacing(px(0.4)),
                     )
                     .child(
-                        strong("20/30 PTX · LEAN 4", 9.4, SAGE)
+                        strong(ptx_label, 9.4, SAGE)
                             .font_family("monospace")
                             .letter_spacing(px(0.35)),
                     ),

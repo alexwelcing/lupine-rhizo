@@ -14,7 +14,18 @@ Download the HTML file, open it locally with JavaScript enabled and select **Sub
 | Switch to the constructed data and inspect row 5 | Both orders miss by 3.906250 meV. The single-precision spacing of the final gap matters. |
 | Change the limit to 5 meV | Both values in row 5 pass. The numerical errors are unchanged. |
 
-The desktop opens at frame 1402. Choose **Inspect 1 erased gap** to reach frame 24. The browser opens directly there. Its seven limits change only the classification. Selecting a named example restores the 1.5 meV limit and round-first view. The screen recording uses two Linux sessions with the packaged app. The dimer sequence switches from an archived trace to separately checked local installations. The PyTorch run also repeats the default halide calculation and checks stored TensorLean file hashes.
+Open **Precision & PTX** to see frame 1402. Choose **Inspect 1 erased gap** to reach frame 24. The browser opens directly there. Its seven limits change only the classification. Selecting a named example restores the 1.5 meV limit and round-first view. The screen recording uses two Linux sessions with the packaged app. The dimer sequence switches from an archived trace to separately checked local installations. The PyTorch run also repeats the default halide calculation and checks stored TensorLean file hashes.
+
+## Check the four views and seven shortcuts
+
+From the repository root, build the web app, then run the layout check with Python Playwright and Chromium installed. Supply `--chromium PATH` for a custom browser or `--dist PATH` for the extracted release directory containing `index.html`.
+
+```sh
+python3 desktop/cloudflare/build_web.py
+python3 desktop/verification/spatial.py
+```
+
+The check serves the files on loopback. It verifies WebGL2, the visible area on startup, navigation with Ctrl+1 through Ctrl+7 and horizontal layout at three window sizes. Use `--screenshots DIRECTORY` for visual review.
 
 ## Check a download without running the desktop
 

@@ -7,7 +7,7 @@
 //!   updates (`60–120 Hz` fractional Hermite `step: f64` + 10 Observatory props).
 //! - On native Desktop (`not(wasm32)`) or when `mol.webgl_fallback.get()` is
 //!   `true`: mounts a pure-Rust interactive 3D `CanvasView` (`Painter`) with
-//!   full 4D Observatory parity (27-image triclinic `pbc_mask` MIC bonds &
+//!   full 4D Observatory parity (triclinic `pbc_mask` MIC bonds &
 //!   `r_min` chords, `1×1×1` / `+Ghost` / `2×2×2` supercells, `[hkl]` plane
 //!   culling + flat cross-section caps, 8 scientific colormaps + histogram
 //!   colorbar, Wigner–Seitz `AQUA` vacancy cubes & CNA crystal phase, `X-Ray`
@@ -2974,7 +2974,7 @@ fn draw_observatory_pane(
             .stroke();
     }
 
-    // 3. Back-to-front covalent bonds (including 27-image triclinic MIC PBC half-stubs!)
+    // 3. Back-to-front covalent bonds (including triclinic MIC PBC half-stubs!)
     if !periodic_bonds.is_empty() {
         let mut sorted_bonds: Vec<(f32, PeriodicBond)> = periodic_bonds
             .iter()
@@ -3275,7 +3275,7 @@ fn draw_observatory_pane(
         }
     }
 
-    // 7. Pulsing RUST r_min close-contact chord (27-image triclinic MIC!)
+    // 7. Pulsing RUST r_min close-contact chord (triclinic MIC!)
     if let Some(cc) = mic_contact
         && cc.dist_a < CLOSE_CONTACT_CHORD_THRESHOLD_A
         && cc.i < n
