@@ -5,7 +5,10 @@ the structured counterpart to the narrative changelog: the changelog tells the s
 the ledger tells the state. Failed, abstained and withdrawn results stay here with
 the same prominence as the ones that held.
 
-**Updated 2026-11-11.** This revision adds the registered campaigns that were
+**Correction, 29 December 2026.** The [replayed error directions](cross-mlip-orthogonal-errors.md)
+replace our previous interpretation of the Ag, Nb and Pd comparison.
+
+**Update of 11 November 2026.** This revision adds the registered campaigns that were
 missing (Rounds 1, 3, 4 and 5, the Z1 sparse-DFT pilot, Projection Law Round 2,
 the classical-to-MLIP transfer test, the stopped 128-group study and two withdrawn
 claims), sets the hyper-ribbon row to Open to match its own page, and replaces a
@@ -60,7 +63,7 @@ original gate's verdict is reported next to the amended one.
 | Hyper-ribbon universality (classical potentials) | **Open** | Descriptive only. Historical counts are not re-verified ("559 potentials" are 559 model–element tensors with 423 distinct KIM ids); low participation ratios are partly rank-limited; universality and correction value unproven. The Lean item compares a hard-coded constant (0.398 < 0.5) — Lean-checked arithmetic, not evidence. → [page](hyper-ribbon-universality.md) · [count audit](https://github.com/alexwelcing/lupine-rhizo/blob/main/docs/plans/2026-09-09-tms-manuscript-sprint.md) |
 | Hyper-ribbon transfers classical → MLIP | **Open** (re-audit 2026-06-11) | The pre-screening "14 of 15" count is retired. Born screening excludes 7/45 foundation-model tensors; directional structure remains at n = 8–11 models (rank-1 share 0.56–0.94), but classical alignment does not predict MLIP alignment (ρ = 0.26, p = 0.34). → [page](hyper-ribbon-mlip-transfer.md) |
 | Projected hyper-ribbon release | Open | New Lean-first release lane: check projected-ribbon gates, then require replay plus cloud evidence before promotion. |
-| Cross-MLIP orthogonal error modes | Supported | MACE and CHGNet have orthogonal error directions on Ag/Nb/Pd. |
+| [Cross-MLIP orthogonal error modes](cross-mlip-orthogonal-errors.md) | **Self-corrected** | Signed error cosines for MACE-MP-0 small and CHGNet are +0.998584 (Ag), −0.397801 (Nb) and +0.782522 (Pd). The archived comparison does not support the three-metal orthogonality claim. |
 | Au escapes the ribbon under foundation MLIPs | Open | Confirmed for MACE+CHGNet; Ag escape refuted. |
 | Fe magnetic MLIP failure mode | Open · under re-audit | The old PR > 2 trio claim is frozen after Born screening excluded CHGNet-Fe; Fe remains a magnetic/mechanical-stability failure-mode target. |
 | D-band controls error correlation | **Refuted by us** | Sample-size confounder (full-sample ρ = −0.02). |

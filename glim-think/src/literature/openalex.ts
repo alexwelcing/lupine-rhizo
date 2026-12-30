@@ -2,19 +2,16 @@
  * OpenAlex search adapter.
  *
  * Endpoint: https://api.openalex.org/works
- * Polite pool requires a contact in the User-Agent header (or `mailto` query
- * parameter). We send both for redundancy.
+ * Use the public tier without claiming a contact address.
  */
 
 import type { Env, LiteraturePaper } from "../types";
-import { createRateLimiter } from "./rate_limit";
-import { claimSlot, parseRetryAfter, record429, recordSuccess } from "./rate_limit_kv";
+import { claimSlot } from "./rate_limit_kv";
+import { checkResponse } from "./response";
 
 const ENDPOINT = "https://api.openalex.org/works";
-const USER_AGENT = "glim-think/1.0 (mailto:research@glim)";
-const localBackstop = createRateLimiter(200);
-// OpenAlex polite pool advertises 10 req/s. We use 1s as the global floor —
-// small batch sizes mean the throughput is dominated by upstream latency anyway.
+const USER_AGENT = "glim-think/1.0";
+// Use one second as the minimum interval for anonymous requests.
 const OPENALEX_MIN_INTERVAL_MS = 1_000;
 
 interface OAAuthor {
@@ -122,34 +119,25 @@ export async function searchOpenAlex(
   if (!safeQuery) return [];
 
   await claimSlot(env, "openalex", OPENALEX_MIN_INTERVAL_MS);
-  await localBackstop();
 
   const url =
     `${ENDPOINT}?search=${encodeURIComponent(safeQuery)}` +
-    `&per_page=${max}` +
-    `&mailto=research@glim`;
+    `&per_page=${max}`;
 
   const res = await fetch(url, {
     headers: {
       Accept: "application/json",
       "User-Agent": USER_AGENT,
     },
-    signal: options.signal,
+    signal: options.signal ?? AbortSignal.timeout(18_000),
   });
 
-  if (res.status === 429) {
-    const retryMs = parseRetryAfter(res.headers.get("retry-after"));
-    await record429(env, "openalex", retryMs);
-    throw new Error(`OpenAlex HTTP 429: Too Many Requests${retryMs ? ` (retry-after ${Math.round(retryMs/1000)}s)` : ""}`);
-  }
-  if (!res.ok) {
-    throw new Error(`OpenAlex HTTP ${res.status}: ${res.statusText}`);
-  }
-  await recordSuccess(env, "openalex");
+  await checkResponse(env, "openalex", res);
 
   const data = (await res.json()) as OAResponse;
   const fetchedAt = new Date().toISOString();
-  const items = Array.isArray(data.results) ? data.results : [];
+  if (!Array.isArray(data?.results)) throw new Error("Invalid paper list");
+  const items = data.results;
   const out: LiteraturePaper[] = [];
   for (const w of items) {
     const np = normalizeWork(w, fetchedAt);

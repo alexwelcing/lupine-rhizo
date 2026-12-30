@@ -10,7 +10,7 @@ const evidenceInput = z.object({
 
 /** Fixed SELECT statements, projected text bounds, bound values, and bounded rows. */
 export const EVIDENCE_SQL = {
-  hypotheses: "SELECT id, substr(title,1,400) AS title, status, confidence, substr(evidence_ids,1,800) AS evidence_ids, updated_at FROM hypotheses WHERE title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?",
+  hypotheses: "SELECT id, substr(title,1,400) AS title, status, NULL AS confidence, substr(evidence_ids,1,800) AS evidence_ids, updated_at FROM hypotheses WHERE title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT ?",
   papers: "SELECT doi, arxiv_id, substr(title,1,400) AS title, substr(abstract,1,1600) AS abstract, year, source, fetched_at FROM literature_papers WHERE title LIKE ? ESCAPE '\\' ORDER BY fetched_at DESC LIMIT ?",
   activity: "SELECT beat_id, agent, substr(summary,1,1200) AS summary, ts FROM lab_beats WHERE summary LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?",
 } as const;

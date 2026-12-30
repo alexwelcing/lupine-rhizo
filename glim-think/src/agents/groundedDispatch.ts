@@ -59,14 +59,12 @@ export async function dispatchGroundedChild(
   const formalBasis = await resolveChildFormalBasis(child);
   // When a formal basis is attached, prepend a compact grounding preamble so
   // the receiving facet reasons within the proven theorems, and surface the
-  // basis on the span for Phoenix.
+  // basis on the local span.
   const groundedPrompt =
     formalBasis.length > 0
       ? `${formalGroundingPreamble(formalBasis)}\n\n${prompt}`
       : prompt;
-  // Wrap every sub-agent dispatch in an OpenInference AGENT span so the
-  // hypothesis-generation cycle (not just its LLM calls) is visible in Phoenix.
-  return traceAgentCycle(agentLabel, groundedPrompt, async () => {
+  return traceAgentCycle(agentLabel, async () => {
     if (formalBasis.length > 0) {
       const span = trace.getActiveSpan();
       span?.setAttribute("lupine.formal_basis.count", formalBasis.length);

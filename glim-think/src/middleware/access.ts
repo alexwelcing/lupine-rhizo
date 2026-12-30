@@ -66,7 +66,7 @@ function decodeJsonSegment<T>(segment: string): T {
 }
 
 /** Constant-time string compare — avoids leaking the secret via timing. */
-function timingSafeEqual(a: string, b: string): boolean {
+export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -153,6 +153,25 @@ async function verifyJwt(
   return payload;
 }
 
+/** Minting a separate device capability always requires a named human.
+ * Never accept development, service, or internal-token bypasses here. */
+export async function verifiedPiOperator(request: Request, env: Pick<Env, "CF_ACCESS_TEAM_DOMAIN" | "CF_ACCESS_AUD" | "ADMIN_EMAIL" | "DEV_MODE">): Promise<boolean> {
+  const team = env.CF_ACCESS_TEAM_DOMAIN;
+  const audience = env.CF_ACCESS_AUD;
+  const admin = env.ADMIN_EMAIL?.trim().toLowerCase();
+  const jwt = request.headers.get("Cf-Access-Jwt-Assertion");
+  if (!team || !audience || !admin || !jwt || env.DEV_MODE === "true" ||
+      request.headers.has("X-Internal-Token")) return false;
+  try {
+    const claims = await verifyJwt(jwt, team, audience);
+    return claims.iss === "https://" + team + ".cloudflareaccess.com" &&
+      typeof claims.exp === "number" && claims.exp > Date.now() / 1000 &&
+      claims.email?.toLowerCase() === admin;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeAllowList(emails: readonly string[]): Set<string> {
   return new Set(
     emails
@@ -174,17 +193,6 @@ export async function checkAccess(
   if (env.DEV_MODE === "true") return null;
 
   const pathname = new URL(request.url).pathname;
-  const phoenixSyncToken = env.PHOENIX_SYNC_TOKEN?.trim();
-  if (
-    phoenixSyncToken &&
-    request.method === "POST" &&
-    pathname.startsWith("/research/workflows/") &&
-    pathname.endsWith("/phoenix-sync")
-  ) {
-    const presented = request.headers.get("X-Phoenix-Sync-Token");
-    if (presented && timingSafeEqual(presented, phoenixSyncToken)) return null;
-  }
-
   // Trusted service bypass. Queue self-fetches retain the existing global
   // X-Internal-Token behavior.
   const internalToken = env.INTERNAL_TASK_TOKEN?.trim();
@@ -287,6 +295,7 @@ export function isGatedRoute(pathname: string, method: string): boolean {
   // Include GET/WebSocket upgrades and SDK-normalized repeated slashes.
   if (isWorkspaceRoute(pathname)) return true;
   if (pathname.startsWith("/admin/") || pathname === "/admin") return true;
+  if (pathname === "/ops/llm-selftest") return method !== "OPTIONS";
   if (pathname.startsWith("/ops/") || pathname === "/ops") {
     // OPTIONS preflights for CORS must pass through unguarded; the browser
     // sends them without credentials.
@@ -326,6 +335,10 @@ export function isGatedRoute(pathname: string, method: string): boolean {
     pathname === "/run" ||
     pathname === "/fleet/run" ||
     pathname === "/ingest/batch" ||
+    pathname === "/claims/ingest" ||
+    pathname === "/critiques" ||
+    /^\/critiques\/[^/]+\/respond$/.test(pathname) ||
+    pathname === "/research/vignette/submit" ||
     pathname === "/broadcasts/trigger"
   );
 }

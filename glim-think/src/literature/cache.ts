@@ -61,8 +61,10 @@ export async function getCachedSearch(
     const parsed = JSON.parse(text) as CachedSearch;
     if (!parsed.cachedAt) return null;
     const age = Date.now() - new Date(parsed.cachedAt).getTime();
-    if (Number.isNaN(age) || age > SEARCH_TTL_MS) return null;
-    return Array.isArray(parsed.papers) ? parsed.papers : null;
+    if (!Array.isArray(parsed.papers) || !Number.isFinite(age) || age < 0) return null;
+    // Cache a successful zero-hit query briefly. Failed requests never get here.
+    const ttl = parsed.papers.length ? SEARCH_TTL_MS : 15 * 60_000;
+    return age <= ttl ? parsed.papers : null;
   } catch (e) {
     console.warn(`[literature.cache] getCachedSearch(${source}) failed:`, e);
     return null;

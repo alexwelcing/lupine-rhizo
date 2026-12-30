@@ -9,7 +9,9 @@ vi.mock("cloudflare:workers", () => ({
 
 import { checkAccess, isGatedRoute } from "../../middleware/access";
 import {
+  exportDurableExperimentBundle,
   handleDurableSessionRoute,
+  registerDurableExperimentRun,
   rebuildDurableExperimentView,
   reconcileAllExpiredDurableRuns,
   resolveDurableOperatorAuthFromRequest,
@@ -237,6 +239,60 @@ afterEach(() => {
 });
 
 describe("durable experiment session control plane and interrupted-run recovery rehearsal", () => {
+  it("batches part reads for the owner's page before filtering claimable runs", async () => {
+    const { env, clock, d1, callRoute } = buildDurableTestHarness();
+    const input = loadHalidesFixtureBytes();
+    async function register(run_id: string, owner_id = "alpha", spec = buildHalideAuditSpec()) {
+      clock.advanceSeconds(1);
+      await registerDurableExperimentRun(env, {
+        run_id, owner_id, max_concurrent_claims: 1, spec, input_bytes: input,
+      }, clock.now);
+    }
+    async function list(query = "", operatorId = "alpha") {
+      d1.resetQueryLog();
+      const res = await callRoute("/research/durable-runs" + query, "GET", undefined, { operatorId });
+      expect(res.status).toBe(200);
+      expect(d1.businessWrites()).toEqual([]);
+      for (const { sql } of d1.readQueries()) expect(sql).not.toMatch(/SELECT\s+\*/i);
+      return res.json.runs as { run_id: string; claimable_part_ids: string[] }[];
+    }
+
+    for (let i = 1; i <= 51; i++) await register("run-" + i);
+    await register("other", "beta");
+    d1.exec(`
+      UPDATE durable_experiment_runs SET rollback_active = 1 WHERE run_id = 'run-51';
+      UPDATE durable_experiment_parts SET status = 'completed', accepted_output_sha256 = 'verified'
+        WHERE run_id = 'run-50' AND part_id = 'A';
+      UPDATE durable_experiment_parts SET status = 'on_hold', attempt_count = 1,
+        replacement_authorized_generation = part_index + 1 WHERE run_id = 'run-49';
+    `);
+    expect(await list("", "empty")).toEqual([]);
+    expect(d1.readQueries()).toHaveLength(1);
+    const page = await list();
+    expect(d1.readQueries()).toHaveLength(2);
+    expect(page).toHaveLength(20);
+    expect(page[0]).toMatchObject({ run_id: "run-51", claimable_part_ids: [] });
+    expect(page[1]).toMatchObject({ run_id: "run-50", completed_parts_count: 1, claimable_part_ids: ["B"] });
+    expect(page[2]).toMatchObject({ run_id: "run-49", completed_parts_count: 0, claimable_part_ids: ["B"] });
+    expect(await list("?limit=1&claimable=1")).toEqual([]);
+    const capped = await list("?limit=100");
+    expect(d1.readQueries()).toHaveLength(2);
+    expect(d1.readQueries()[1].bindings).toEqual(capped.map(r => r.run_id));
+    expect(capped.map(r => r.run_id)).toEqual(Array.from({ length: 50 }, (_, i) => "run-" + (51 - i)));
+
+    // A single oversized run stays separate. Numeric part order differs from ID order.
+    const parts = Array.from({ length: 1238 }, (_, i) => ({
+      part_id: "part-" + i, part_index: i, start_row: i, end_row: i + 1,
+    }));
+    await register("large", "alpha", buildHalideAuditSpec({ parts }));
+    const mixed = await list("?limit=4");
+    expect(d1.readQueries().slice(1).map(q => q.bindings)).toEqual([
+      ["large"], ["run-51", "run-50", "run-49"],
+    ]);
+    expect(mixed[0].claimable_part_ids).toEqual(parts.map(p => p.part_id));
+    expect(mixed.slice(1)).toEqual(page.slice(0, 3));
+  });
+
   it("gates durable routes and keeps the session pull backend disabled by default", async () => {
     expect(isGatedRoute("/research/durable-runs", "POST")).toBe(true);
     expect(isGatedRoute("/research/durable-runs/r1", "GET")).toBe(true);
@@ -1449,6 +1505,30 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(submitB.status).toBe(200);
     expect(submitB.json.run_status).toBe("completed");
 
+    const runId = "partner-pilot-01";
+    const inspected = await harness.callRoute(
+      "/research/durable-runs/partner-pilot-01", "GET", undefined, { operatorId: "partner-lab-1" },
+    );
+    expect(inspected.status).toBe(200);
+    const { input_r2_key: inputKey, spec_json } = inspected.json.run as { input_r2_key: string; spec_json: string };
+    for (const part of inspected.json.parts as object[]) {
+      expect(part).not.toHaveProperty("attempt_count");
+      expect(part).not.toHaveProperty("input_sha256");
+      expect(part).not.toHaveProperty("bytes");
+    }
+
+    const get = vi.mocked(harness.r2.bucket.get);
+    get.mockClear();
+    harness.d1.resetQueryLog();
+    const bundle = await exportDurableExperimentBundle(harness.env, runId);
+    expect(bundle.run.verified_input_base64).toBe(bytesToBase64(manifestBytes));
+    expect(bundle.parts.map(p => [p.part_id, p.attempt_count, p.start_row])).toEqual([
+      ["A", 1, 0], ["B", 1, 2],
+    ]);
+    expect(harness.d1.readQueries()).toHaveLength(4);
+    expect(get).toHaveBeenCalledTimes(3); // manifest and two accepted summaries
+    expect(get.mock.calls.filter(([key]) => key === inputKey)).toHaveLength(1);
+
     const exported = await harness.callRoute(
       "/research/durable-runs/partner-pilot-01/export",
       "GET",
@@ -1460,6 +1540,26 @@ describe("durable experiment session control plane and interrupted-run recovery 
     expect(exported.json.outside_mlip_release_gate).toBe(false);
     expect((exported.json.run as Record<string, unknown>).can_claim_success).toBe(true);
     expect(JSON.stringify(exported.json)).not.toContain("partner-lab-1");
+    expect(exported.json).toEqual(bundle);
+
+    // Corrupt input must be rechecked on each request and never embedded.
+    await harness.r2.bucket.put(inputKey, "corrupt");
+    const bad = await exportDurableExperimentBundle(harness.env, runId);
+    expect(bad.run.verified_input_base64).toBeNull();
+    expect(bad.run.can_claim_success).toBe(false);
+    expect(bad.parts.every(p => !p.verified && p.verified_bytes_base64 === null)).toBe(true);
+    harness.r2.objects.delete(inputKey);
+    const missing = await exportDurableExperimentBundle(harness.env, runId);
+    expect(missing).toEqual(bad);
+
+    // A verified manifest above the 1 MiB limit stays out of the bundle.
+    const large = new TextEncoder().encode(JSON.stringify(cleanManifest).padEnd(1_048_577));
+    await registerDurableExperimentRun(harness.env, {
+      run_id: "large-manifest", owner_id: "partner-lab-1", max_concurrent_claims: 1, input_bytes: large,
+      spec: { ...JSON.parse(spec_json), input_sha256: await sha256HexBytes(large) },
+    }, harness.clock.now);
+    const largeBundle = await exportDurableExperimentBundle(harness.env, "large-manifest");
+    expect(largeBundle.run.verified_input_base64).toBeNull();
   });
 
   it("enforces strict multi-tenant isolation, scoped lptenant_ tokens, grant revocation, and cryptographic bundle restore", async () => {

@@ -9,12 +9,12 @@ For the narrative front door, read [`README.md`](../README.md). This file is the
 
 ---
 
-## The claim, in one sentence
+## What the elastic-error measurements show
 
-Interatomic potentials are necessary and wrong in *structured* ways: across
-hundreds of potentials their prediction errors collapse onto a low-dimensional
-("hyper-ribbon") structure, and that structure — if it is real and stable — tells
-you where a model fails and what correction would matter.
+Some samples show concentrated errors, but the [matched-null comparison](../data/candidates/tms2027/GEOMETRY_METHODS.md)
+failed the strict criterion across sample sizes and scaling conventions.
+The [IMMI draft correction](../paper/README.md) explains why this leaves
+universality and transferable correction unproven.
 
 ## The 60-second path to the real info
 
@@ -27,9 +27,9 @@ Read in this order. Each row is the canonical source for that layer.
 | 1 | [`README.md`](../README.md) → "Science Spine" | the 7-layer program and why it matters |
 | 2 | [`archive/swarm_preprint_review/research/immi_dim01_sloppy_theory.md`](../archive/swarm_preprint_review/research/immi_dim01_sloppy_theory.md) | **the literature foundation** — sloppy models, the hyper-ribbon, 25+ primary sources (Transtrum, Waterfall, Frederiksen, Kurniawan…). Start here for the theory. |
 | 3 | [`lit-review.md`](../lit-review.md) | the assembled review: sloppy theory + Simpson's-paradox/permutation methodology + benchmarking |
-| 4 | [`docs/data-provenance.md`](./data-provenance.md) | **where every number comes from** — OpenKIM elastic constants vs NIST, 559 potentials × 15 metals, LAMMPS for Phase-D |
+| 4 | [`docs/data-provenance.md`](./data-provenance.md) | **where every number comes from** — OpenKIM elastic constants vs NIST, 559 model–element tensors across 15 metals, LAMMPS for Phase-D |
 | 5 | [`docs/methodology.md`](./methodology.md) · [`docs/conjectures/ledger.md`](./conjectures/ledger.md) | how claims are tested; the live **claim ledger** (supported / refuted / open) |
-| 6 | [`paper/immi-paper.tex`](../paper/immi-paper.tex) | the IMMI manuscript (the actual paper) |
+| 6 | [IMMI correction and historical source](../paper/README.md) | why the original universality claim was superseded |
 | 7 | [`CHANGELOG.md`](../CHANGELOG.md) | what changed and what was learned/corrected, newest first |
 | 8 | [`lean-spec/`](../lean-spec/) · [`docs/formal-proof-ledger.md`](./formal-proof-ledger.md) | the formal-specification layer |
 
@@ -54,21 +54,17 @@ included). Keep them straight:
 | **B. The empirical effective-dimensionality** | observable space (e.g. C11/C12/C44) | participation ratio `PR = (Σλ)²/Σλ²` of the **error covariance** across potentials (PR ≈ 1.05–1.86 of 3 → near-1D ribbon). This is how you *measure* A from data — **not** a separate manifold. | `immi_dim01` §4; `archive/lupine-distill-rust/src/hypothesis/manifold.rs` |
 | **C. The configuration-space error core** | configuration space `Ω ⊂ ℝᵐ` | a low-dim core `H` with the error boundary a codim-1 tube around it; a *distinct, more demanding* object with a **conditional** universality theorem | the root PDF *"A Conditional Universality Theorem for Error Geometry in MLIPs"* |
 
-A and B are the established program (B measures A; standard sloppy-model usage). C
-is a separate, rigor-first reframing whose theorem is **conditional** on nonstandard
-assumptions (notably "A6", that different models share spatial error modes). Bridging
-B→C is *not* automatic — it needs A6, which had never been tested.
+The empirical covariance in B describes the chosen observations. Inferring
+the parameter-space geometry in A or the spatial error modes in C requires
+additional evidence. The argument in C remains conditional on shared
+spatial error modes (A6). See the [calculation contract](science/objects.md).
 
-## Claim status (live)
+## Current claim status
 
-The honest record is [`docs/conjectures/ledger.md`](./conjectures/ledger.md) and
-[`CHANGELOG.md`](../CHANGELOG.md). Snapshot from the README: **supported** —
-classical hyper-ribbon universality and early de-myopization beyond elastic
-constants; **open / under re-audit** — per-element classical→MLIP transfer counts
-after Born screening, Au escape, Fe magnetic failure mode, predicting `E_coh`/`B0`;
-**refuted by us** — d-band (sample size), MEAM anomaly (matched-n bootstrap),
-BCC/FCC shield (data contamination).
-Per-conjecture detail: [`docs/conjectures/`](./conjectures/).
+The [hypothesis and replication ledger](conjectures/ledger.md) lists
+[hyper-ribbon universality](conjectures/hyper-ribbon-universality.md) as open.
+It records failed replication and transfer tests separately. See the
+[changelog](../CHANGELOG.md) for the correction history.
 
 ## This session's additions (MiniMax-M3 upgrade + the live campaign) — and their status
 

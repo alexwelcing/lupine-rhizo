@@ -53,11 +53,6 @@ runs:
       working-directory: cocoindex
       run: python fetch_site_content.py || echo "::warning::site-guide fetch failed"
 
-    - name: Fetch Phoenix agent traces (best-effort; skips without secrets)
-      shell: bash -e {0}
-      working-directory: cocoindex
-      run: python fetch_phoenix_traces.py || echo "::warning::phoenix fetch failed"
-
     - name: Build index + sidecars
       shell: bash -e {0}
       working-directory: cocoindex

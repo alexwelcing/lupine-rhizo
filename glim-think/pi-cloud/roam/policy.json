@@ -1,0 +1,27 @@
+{
+  "plugins": {
+    "ownFolder": false,
+    "allowSources": [],
+    "deny": [
+      "pi.tools",
+      "pi.terminals",
+      "pi.mcp",
+      "pi.ports",
+      "pi.ssh",
+      "pi.radius",
+      "pi.git",
+      "pi.vcs",
+      "pi.prompt",
+      "pi.subagents",
+      "pi.agent-to-agent",
+      "pi.public-address",
+      "pi.html-widgets",
+      "pi.model-tools"
+    ]
+  },
+  "kinds": {
+    "pi.providers.model-provider": {
+      "make": "listed"
+    }
+  }
+}

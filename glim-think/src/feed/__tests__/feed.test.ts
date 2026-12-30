@@ -15,7 +15,8 @@
  * D1 or R2 service. The cache global is replaced with a noop cache
  * so the section's cache-API write doesn't blow up under node.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
+import { createSqliteD1 } from "../../testing/sqliteD1";
 import { handleFeedRoute } from "../split";
 import { buildStubEnv, stubLedger, stubArtifacts } from "../../testing/envStub";
 
@@ -42,19 +43,19 @@ function makeEnv() {
       queries: [
         {
           match: "FROM cron_runs",
-          first: { started_at: FIXED_NOW, outcome: "ok" },
+          all: [{ started_at: FIXED_NOW, outcome: "ok" }],
         },
         {
           match: "FROM claims\n        WHERE agent_id",
-          first: { created_at: FIXED_NOW, claim_data: "{}" },
+          all: [{ created_at: FIXED_NOW }],
         },
         {
           match: "FROM records ORDER BY timestamp DESC LIMIT 1",
-          first: { timestamp: FIXED_NOW, element: "Cu" },
+          all: [{ timestamp: FIXED_NOW, element: "Cu" }],
         },
         {
           match: "FROM pending_experiments WHERE status = 'pending'",
-          first: { n: 3 },
+          all: [{ n: 3 }],
         },
         {
           match: "FROM pending_experiments",
@@ -104,11 +105,75 @@ describe("handleFeedRoute", () => {
     );
     expect(res).not.toBeNull();
     const body = (await res!.json()) as Record<string, { status: string; task: string; last_seen: string }>;
+    expect(body.experiment.task).toBe("3 experiments queued");
+    expect(body.theorist.last_seen).toBe(FIXED_NOW);
     for (const key of ["orchestrator", "manifold", "causal", "theorist", "experiment"]) {
       expect(body[key]).toBeDefined();
       expect(body[key].status).toMatch(/^(active|idle)$/);
       expect(typeof body[key].task).toBe("string");
       expect(typeof body[key].last_seen).toBe("string");
+    }
+  });
+
+  it("batches swarm reads and keeps other agents available when a table is missing", async () => {
+    const ledger = createSqliteD1();
+    const batch = vi.spyOn(ledger.db, "batch");
+    const env = buildStubEnv({ LEDGER: ledger.db });
+    const swarm = async () => {
+      const response = await handleFeedRoute(new Request("https://worker.dev/feed/swarm"), env);
+      return await response!.json();
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(FIXED_NOW));
+    try {
+      ledger.exec(`
+        CREATE TABLE cron_runs (cron_name TEXT, started_at TEXT, outcome TEXT);
+        CREATE TABLE claims (agent_id TEXT, created_at TEXT);
+        CREATE TABLE records (timestamp TEXT, element TEXT);
+        CREATE TABLE pending_experiments (status TEXT);
+        INSERT INTO cron_runs VALUES ('research-orchestrator', '${FIXED_NOW}', 'success');
+        INSERT INTO claims VALUES ('theorist+old-model', '2026-05-11T10:30:00.000Z');
+        INSERT INTO records VALUES ('${FIXED_NOW}', 'Cu');
+        INSERT INTO pending_experiments VALUES ('pending'), ('completed'), ('pending');
+      `);
+      const expected = {
+        orchestrator: { task: "Hourly tick · last success" },
+        theorist: { status: "idle", last_seen: "2026-05-11T10:30:00.000Z" },
+        experiment: { task: "2 experiments queued" },
+      };
+      expect(await swarm()).toMatchObject({ ...expected, manifold: { task: "PCA on Cu" } });
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(batch.mock.calls[0][0]).toHaveLength(4);
+      expect(ledger.readQueries()).toHaveLength(4);
+
+      ledger.exec(`INSERT INTO claims VALUES ('theorist+claude-test+literature-grounded', '${FIXED_NOW}')`);
+      expect(await swarm()).toMatchObject({ theorist: { status: "active", model: "claude-test" } });
+      ledger.exec("DELETE FROM claims WHERE agent_id LIKE 'theorist+claude-%'");
+      ledger.exec("DROP TABLE records");
+      expect(await swarm()).toMatchObject({ ...expected, manifold: { status: "idle" } });
+    } finally {
+      vi.useRealTimers();
+      ledger.close();
+    }
+  });
+
+  it("withholds legacy hypothesis confidence without masking unrelated claims", async () => {
+    const ledger = createSqliteD1();
+    const env = buildStubEnv({ LEDGER: ledger.db });
+    try {
+      ledger.exec(`
+        CREATE TABLE hypotheses (id, title, status, confidence, evidence_ids, agent_id, created_at, updated_at);
+        INSERT INTO hypotheses VALUES ('h_lam_consistency_Cu','MACE+CHGNet+Orb agree on Cu elastic constants','testing',0.85,NULL,NULL,NULL,NULL);
+        CREATE TABLE claims (claim_id, agent_id, claim_type, claim_data, description, confidence, created_at);
+        INSERT INTO claims VALUES ('old','theorist+legacy','AutoHypothesisEvaluation','{}','legacy',0.85,'2026-06-02'),
+          ('other','simulator','Other','{}','other',0.6,'2026-06-01');
+      `);
+      const hypotheses = await handleFeedRoute(new Request("https://worker.dev/feed/hypotheses"), env);
+      expect(await hypotheses!.json()).toMatchObject([{ test_name: "elastic_spread", confidence: null }]);
+      const claims = await handleFeedRoute(new Request("https://worker.dev/feed/recent-claims"), env);
+      expect(await claims!.json()).toMatchObject([{ confidence: null, model: "legacy" }, { confidence: 0.6 }]);
+    } finally {
+      ledger.close();
     }
   });
 

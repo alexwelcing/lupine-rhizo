@@ -2,7 +2,7 @@
  * Combo evaluators: code validation + LLM judgment working together.
  *
  * Each evaluator:
- *   1. Extracts structured data from a Phoenix span's output.value attribute
+ *   1. Extracts structured data from a private sample's output.value attribute
  *   2. Runs fast code-level validation (math checks, bounds, consistency)
  *   3. Runs LLM-as-a-judge on semantic quality
  *   4. Combines scores with domain-specific weights
@@ -10,8 +10,7 @@
  * Designed to run in the Node.js eval runner (outside the Worker).
  */
 
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
+import { scientificScore } from "./piJudge.js";
 
 // ─── Shared types ───
 
@@ -45,22 +44,8 @@ function parseOutput(attr: unknown): Record<string, unknown> | null {
 }
 
 // ─── Helper: LLM judge ───
-async function llmJudge(prompt: string): Promise<{ score: number; explanation: string }> {
-  const result = await generateText({
-    model: openai("gpt-4o-mini"),
-    system: `You are a rigorous scientific reviewer scoring research outputs.
-Respond in EXACTLY this format (no extra text):
-SCORE: <number 0.0-1.0>
-EXPLANATION: <one sentence>`
-,
-    prompt,
-  });
-  const text = result.text.trim();
-  const scoreMatch = text.match(/SCORE:\s*([0-9]*\.?[0-9]+)/);
-  const explanationMatch = text.match(/EXPLANATION:\s*(.+)/);
-  const score = scoreMatch ? Math.max(0, Math.min(1, parseFloat(scoreMatch[1]))) : 0.5;
-  const explanation = explanationMatch ? explanationMatch[1].trim() : text.slice(0, 200);
-  return { score, explanation };
+async function llmJudge(prompt: string) {
+  return scientificScore("scientific output quality", prompt);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -252,23 +237,28 @@ export async function evalManifoldQuality(span: SpanInput): Promise<ComboEvalRes
   const data = parseOutput(span.attributes["output.value"]);
   if (!data) return null;
 
+  // Failed runs and legacy scalar caches have no comparable spectrum. Avoid
+  // rewarding empty arrays or spending a judge call on an abstention.
+  if (data.ok !== true) return null;
   const checks: string[] = [];
   let codeScore = 0;
 
-  const eigenvalues = (data.eigenvalues as number[] | undefined) ?? [];
-  const pr = Number(data.pr ?? 0);
-  const logR2 = Number(data.log_spacing_r2 ?? 0);
+  const eigenvalues = data.eigenvalues;
+  const pr = Number(data.pr);
+  const logR2 = Number(data.log_spacing_r2);
   const hyperRibbon = Boolean(data.hyper_ribbon);
-  const potCount = Number(data.potential_count ?? 0);
-  const propCount = Number(data.property_count ?? 0);
+  const potCount = Number(data.potential_count);
+  const propCount = Number(data.property_count);
+  const noise = data.noise_baseline as { pr_p05?: number; p_value?: number } | undefined;
+  if (!Array.isArray(eigenvalues) || !eigenvalues.length || !eigenvalues.every(Number.isFinite)
+      || !Number.isFinite(noise?.pr_p05) || !Number.isFinite(noise?.p_value)) return null;
 
-  // Check 1: all eigenvalues positive (covariance matrix PSD)
-  const allPositive = eigenvalues.every(v => v > 0);
-  if (allPositive) {
+  // Check 1: zero modes are allowed for a rank-deficient covariance.
+  if (eigenvalues.length === propCount && eigenvalues[0] > 0 && eigenvalues.every(v => v >= 0)) {
     codeScore += 0.2;
-    checks.push("eigenvalues_positive");
+    checks.push("spectrum_psd");
   } else {
-    checks.push("non_positive_eigenvalue");
+    checks.push("invalid_spectrum");
   }
 
   // Check 2: eigenvalues sorted descending
@@ -290,7 +280,7 @@ export async function evalManifoldQuality(span: SpanInput): Promise<ComboEvalRes
   }
 
   // Check 4: sufficient data for covariance
-  if (potCount >= 3 && propCount >= 3) {
+  if (potCount >= 12 && propCount === 3) {
     codeScore += 0.2;
     checks.push("data_sufficient");
   } else {
@@ -313,8 +303,10 @@ Results:
 - Eigenvalues: [${eigenvalues.map(v => v.toFixed(4)).join(", ")}]
 - Participation Ratio: ${pr.toFixed(3)}
 - Log-spacing R²: ${logR2.toFixed(3)}
-- Hyper-ribbon detected: ${hyperRibbon ? "yes" : "no"}
-- Data size: ${potCount} potentials × ${propCount} properties
+- Independent-column shuffle baseline: PR fifth percentile ${noise?.pr_p05}, lower-tail p ${noise?.p_value}
+- Descriptive flag (PR < 2, below fifth percentile, p <= 0.05): ${hyperRibbon ? "yes" : "no"}
+- Data size: ${potCount} complete element/model rows × ${propCount} properties
+- Physical coupling remains uncontrolled. This screen cannot establish universality.
 
 Score the quality of this manifold analysis (0.0–1.0). Consider:
 1. Does the PR correctly indicate dimensionality given the eigenvalue spectrum?
@@ -465,7 +457,8 @@ export async function evalJsonSchemaValidity(span: SpanInput): Promise<ComboEval
       checks.push(`missing_fields:${missing.join(",")}`);
     }
   } else if (span.name.includes("Manifold.runAnalysis")) {
-    const required = ["ok", "pr", "eigenvalues"];
+    const required = parsed.ok === false
+      ? ["ok", "error"] : ["ok", "pr", "eigenvalues", "matrix", "noise_baseline"];
     const missing = required.filter(k => !(k in parsed));
     if (missing.length === 0) {
       codeScore += 0.35;

@@ -51,10 +51,10 @@ function agent() {
 }
 function insertRows() {
   const stmt = sqlite.prepare("INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?)");
-  const errors = [[0, 0], [0.1, 0], [0, 0.1], [0.1, 0.1]];
+  const errors = Array.from({ length: 12 }, (_, i) => [(i % 2) / 10, (Math.floor(i / 2) % 2) / 10, 0]);
   errors.forEach((row, i) => row.forEach((error, j) => {
     const reference = j === 0 ? 200 : 100;
-    stmt.run(`record:${i}:${j}`, "Cu", null, `model-${i}`, j === 0 ? "C11" : "C12",
+    stmt.run(`record:${i}:${j}`, "Cu", null, `model-${i}`, ["C11", "C12", "C44"][j],
       reference, reference * (1 + error), "GPa", "fixture", "2026-11-04T00:00:00Z");
   }));
   stmt.run("excluded", "Cu", null, "missing", "C11", 200, 210, "GPa", "fixture", "2026-11-04T00:00:00Z");
@@ -93,11 +93,9 @@ describe("Manifold evidence through the knowledge graph", () => {
     insertRows();
     await expect(agent().runAnalysis({ element: "Cu", force: true })).resolves.toMatchObject({ ok: true, pr: 2 });
     const saved = sqlite.prepare("SELECT * FROM claims").get();
-    // The legacy producer uses a floating-point PR threshold. This handoff test
-    // must preserve its stored value, not select a side of that numerical boundary.
     const stored = JSON.parse(saved.claim_data);
     expect(stored.descriptive_only).toBe(true);
-    expect(JSON.parse(saved.evidence_ids)).toHaveLength(8);
+    expect(JSON.parse(saved.evidence_ids)).toHaveLength(36);
     sqlite.prepare("INSERT INTO hypotheses VALUES (?,?,?,?,?,?)").run(
       "h1", "Fixture hypothesis", "open", null, JSON.stringify([saved.claim_id]), saved.created_at,
     );
@@ -107,11 +105,12 @@ describe("Manifold evidence through the knowledge graph", () => {
       type: "claim", status: "proposed", confidence: saved.confidence,
       description: saved.description, analysis_scope: "descriptive only",
       confidence_basis: "legacy heuristic, not a calibrated probability",
-      matrix_contract: "observed-complete-cases-v1",
+      matrix_contract: "elastic-complete-cases-v2",
       row_unit: "element-and-potential-identity", scaling: "relative-error-by-reference",
-      matrix_properties: "C11, C12", complete_row_count: 4, excluded_row_count: 1,
-      missing_cell_count: 1, invalid_cell_count: 0, conflicting_cell_count: 0,
-      duplicate_record_count: 0, centered_rank_ceiling: 2,
+      matrix_properties: "C11, C12, C44", complete_row_count: 12, excluded_row_count: 1,
+      missing_cell_count: 2, invalid_cell_count: 0, conflicting_cell_count: 0,
+      duplicate_record_count: 0, centered_rank_ceiling: 3,
+      noise_method: "independent-column-permutation", noise_pr_p05: stored.noise_baseline.pr_p05, noise_p_value: 1,
     });
     expect(node.label).toMatch(/^Descriptive:/);
     expect(graph.edges).toContainEqual(expect.objectContaining({
@@ -120,13 +119,44 @@ describe("Manifold evidence through the knowledge graph", () => {
     const panel = panelFor(node);
     expect(panel).toContain("descriptive only");
     expect(panel).toContain("not a calibrated probability");
-    expect(panel).toContain("<dt>complete_row_count</dt><dd>4</dd>");
+    expect(panel).toContain("<dt>complete_row_count</dt><dd>12</dd>");
     expect(panel).toContain("<dt>excluded_row_count</dt><dd>1</dd>");
+    expect(panel).toContain("<dt>noise_p_value</dt><dd>1</dd>");
     expect(panel).toContain("<dt>invalid_cell_count</dt><dd>0</dd>");
     expect(panel).toContain("<dt>confidence</dt><dd>" + saved.confidence + "</dd>");
     expect(panel).toContain("/claims/" + encodeURIComponent(saved.claim_id));
     expect(node).not.toHaveProperty("claim_data");
     expect(node).not.toHaveProperty("scientific_validation");
+  });
+
+  it("keeps graph links and deployment order without fetching unused columns", async () => {
+    claim("c1", { descriptive_only: true });
+    sqlite.exec(`
+      INSERT INTO hypotheses VALUES ('h1', 'Fixture', 'testing', 0.5, '[]', '2026-07-01');
+      CREATE TABLE daily_vignettes (vignette_id, date_key, status, prompt, claim_ids, created_at);
+      INSERT INTO daily_vignettes VALUES ('v1', '2026-07-01', 'complete', 'unused', '["c1"]', NULL);
+      CREATE TABLE critiques (id, source, question, target_hypothesis_id, status, created_at, completed_at);
+      CREATE VIEW critique_results AS SELECT * FROM critiques;
+      INSERT INTO critiques VALUES ('q1', 'lab', 'Why?', 'h1', 'completed', NULL, '2026-07-01');
+      CREATE TABLE theories (theory_id, observation_claim_id, explanation, prediction, timestamp);
+      INSERT INTO theories VALUES ('t1', 'c1', 'Evidence', 'unused', NULL);
+      CREATE TABLE deployments (id, service, status, branch, commit_sha, started_at, completed_at);
+      INSERT INTO deployments VALUES ('d1', 'worker', 'success', 'main', NULL, '2026-07-02', '2026-07-03'),
+                                     ('d2', 'worker', 'success', 'main', NULL, '2026-07-01', '2026-07-04');
+      CREATE TABLE experiment_runs (run_id, potential_label, element, status, records_count, timestamp);
+      INSERT INTO experiment_runs VALUES ('r1', 'EAM', 'Cu', 'complete', 30, NULL);
+    `);
+    const reads = vi.spyOn(ledger, "prepare");
+    const graph = await snapshot();
+    expect(graph.nodes.map(n => n.id)).toEqual(["h1", "c1", "v1", "q1", "t1", "d2", "d1", "r1"]);
+    expect(graph.edges.map(e => [e.source, e.target])).toEqual([["v1", "c1"], ["q1", "h1"], ["t1", "c1"]]);
+    for (const [sql] of reads.mock.calls) {
+      if (!/FROM (daily_vignettes|critiques|theories|deployments|experiment_runs)/i.test(sql)) continue;
+      const row = sqlite.prepare(sql).get();
+      for (const key of ["prompt", "prediction", "completed_at", "branch", "records_count"]) {
+        expect(row).not.toHaveProperty(key);
+      }
+    }
   });
 
   it("does not create a graph claim when the actual producer abstains", async () => {

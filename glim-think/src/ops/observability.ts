@@ -18,6 +18,7 @@
  * proper migration.)
  */
 import type { Env } from "../types";
+import { evaluatorProgress } from "./dispatchOutcomes";
 import { createLabBroadcast } from "../scheduled";
 
 const CRON_RUNS_DDL = `
@@ -71,16 +72,16 @@ const SMOKETEST_INDEX = `
     ON smoketest_runs(started_at DESC)
 `;
 
-let schemaReady = false;
+const schemaReady = new WeakSet<D1Database>();
 async function ensureSchema(env: Env): Promise<void> {
-  if (schemaReady) return;
+  if (schemaReady.has(env.LEDGER)) return;
   await env.LEDGER.prepare(CRON_RUNS_DDL).run();
   await env.LEDGER.prepare(CRON_RUNS_INDEX).run();
   await env.LEDGER.prepare(OPS_ERRORS_DDL).run();
   await env.LEDGER.prepare(OPS_ERRORS_INDEX).run();
   await env.LEDGER.prepare(SMOKETEST_RUNS_DDL).run();
   await env.LEDGER.prepare(SMOKETEST_INDEX).run();
-  schemaReady = true;
+  schemaReady.add(env.LEDGER);
 }
 
 function newId(prefix: string): string {
@@ -130,7 +131,7 @@ export async function recordCronRun<T>(
   env: Env,
   cronName: string,
   cronExpression: string | undefined,
-  fn: () => Promise<T>,
+  fn: (receipt: (value: string | null) => void) => Promise<T>,
 ): Promise<T> {
   await ensureSchema(env);
   const runId = newId(`cron-${cronName}`);
@@ -151,16 +152,19 @@ export async function recordCronRun<T>(
   }
 
   try {
-    const result = await fn();
+    // Only this successful invocation owns these private dispatch pointers.
+    // Never include notes in the public heartbeat or in error logs.
+    let notes: string | null = null;
+    const result = await fn(value => { notes = value; });
     const finishedAt = Date.now();
     await env.LEDGER.prepare(
       `UPDATE cron_runs
-         SET finished_at = ?1, outcome = 'success', duration_ms = ?2
-       WHERE run_id = ?3`,
+         SET finished_at = ?1, outcome = 'success', duration_ms = ?2, notes = ?3
+       WHERE run_id = ?4`,
     )
-      .bind(new Date(finishedAt).toISOString(), finishedAt - startedAt, runId)
+      .bind(new Date(finishedAt).toISOString(), finishedAt - startedAt, notes, runId)
       .run()
-      .catch((e: unknown) => console.error(`recordCronRun: success update failed:`, e));
+      .catch(() => console.error(`recordCronRun: success update failed for ${cronName}`));
     return result;
   } catch (e) {
     const finishedAt = Date.now();
@@ -185,7 +189,7 @@ export async function recordCronRun<T>(
 
 export interface ProbeResult {
   name: string;
-  outcome: "pass" | "fail";
+  outcome: "pass" | "fail" | "unknown" | "pending";
   latency_ms?: number;
   error?: string;
   notes?: string;
@@ -276,7 +280,7 @@ async function probeBroadcastEndToEnd(env: Env): Promise<ProbeResult> {
  */
 export async function runSmoketest(env: Env): Promise<{
   run_id: string;
-  overall_outcome: "pass" | "fail";
+  overall_outcome: ProbeResult["outcome"];
   probes: ProbeResult[];
 }> {
   await ensureSchema(env);
@@ -296,9 +300,12 @@ export async function runSmoketest(env: Env): Promise<{
     probeHypothesesCount(env),
     probeR2Diary(env),
     probeBroadcastEndToEnd(env),
+    evaluatorProgress(env.LEDGER),
   ]);
 
-  const overall: "pass" | "fail" = probes.every((p) => p.outcome === "pass") ? "pass" : "fail";
+  const overall = probes.some(p => p.outcome === "fail") ? "fail"
+    : probes.some(p => p.outcome === "unknown") ? "unknown"
+    : probes.some(p => p.outcome === "pending") ? "pending" : "pass";
   const finishedAt = Date.now();
 
   await env.LEDGER.prepare(
@@ -354,8 +361,26 @@ export interface HealthSnapshot {
   recent_errors: Array<{ source: string; message: string; occurred_at: string }>;
 }
 
-export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
-  await ensureSchema(env);
+type HealthCounts = Pick<HealthSnapshot,
+  "records" | "hypotheses" | "claims" | "pending_experiments" | "pending_critiques"
+>;
+
+async function readHealthCounts(env: Env): Promise<HealthCounts> {
+  const recordsSql = "SELECT COUNT(*) AS n FROM records";
+  const hypothesesSql = "SELECT COUNT(*) AS n FROM hypotheses";
+  const claimsSql = "SELECT COUNT(*) AS n FROM claims";
+  const experimentsSql = "SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'";
+  const critiquesSql = "SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'";
+  try {
+    const counts = await env.LEDGER.prepare(
+      `SELECT (${recordsSql}) AS records, (${hypothesesSql}) AS hypotheses, (${claimsSql}) AS claims,
+              (${experimentsSql}) AS pending_experiments, (${critiquesSql}) AS pending_critiques`,
+    ).first<HealthCounts>();
+    if (counts) return counts;
+  } catch {
+    // Recover each count independently when a table is unavailable.
+  }
+
   const safeCount = async (sql: string): Promise<number | null> => {
     try {
       const row = await env.LEDGER.prepare(sql).first<{ n: number }>();
@@ -365,16 +390,18 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
     }
   };
 
-  const [records, hypotheses, claims, pendingExperiments, pendingCritiques] =
-    await Promise.all([
-      safeCount("SELECT COUNT(*) AS n FROM records"),
-      safeCount("SELECT COUNT(*) AS n FROM hypotheses"),
-      safeCount("SELECT COUNT(*) AS n FROM claims"),
-      safeCount("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'"),
-      safeCount("SELECT COUNT(*) AS n FROM critiques WHERE status = 'pending'"),
-    ]);
+  const [records, hypotheses, claims, pending_experiments, pending_critiques] = await Promise.all([
+    safeCount(recordsSql), safeCount(hypothesesSql), safeCount(claimsSql),
+    safeCount(experimentsSql), safeCount(critiquesSql),
+  ]);
+  return { records, hypotheses, claims, pending_experiments, pending_critiques };
+}
 
-  const cronLatest = await env.LEDGER.prepare(
+export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
+  await ensureSchema(env);
+  const counts = await readHealthCounts(env);
+
+  const cron = env.LEDGER.prepare(
     `SELECT cron_name,
             MAX(started_at) AS last_started_at,
             outcome AS last_outcome,
@@ -383,44 +410,27 @@ export async function getHealthSnapshot(env: Env): Promise<HealthSnapshot> {
       GROUP BY cron_name
       ORDER BY last_started_at DESC
       LIMIT 10`,
-  )
-    .all<{
-      cron_name: string;
-      last_started_at: string;
-      last_outcome: string;
-      last_duration_ms: number | null;
-    }>()
-    .catch(() => ({ results: [] as never[] }));
-
-  const lastSmoke = await env.LEDGER.prepare(
+  );
+  const smoke = env.LEDGER.prepare(
     `SELECT run_id, started_at, overall_outcome, duration_ms
-       FROM smoketest_runs
+       FROM smoketest_runs WHERE overall_outcome <> 'running'
       ORDER BY started_at DESC
       LIMIT 1`,
-  )
-    .first<{
-      run_id: string;
-      started_at: string;
-      overall_outcome: string;
-      duration_ms: number | null;
-    }>()
-    .catch(() => null);
-
-  const recentErrors = await env.LEDGER.prepare(
+  );
+  const errors = env.LEDGER.prepare(
     `SELECT source, message, occurred_at FROM ops_errors
       ORDER BY occurred_at DESC LIMIT 10`,
-  )
-    .all<{ source: string; message: string; occurred_at: string }>()
-    .catch(() => ({ results: [] as never[] }));
+  );
 
+  const statements = [cron, smoke, errors];
+  const [cronLatest, lastSmoke, recentErrors] = await env.LEDGER.batch<unknown>(statements).catch(() =>
+    // A missing table rejects the whole batch. Recover each available section independently.
+    Promise.all(statements.map((stmt) => stmt.all<unknown>().catch(() => ({ results: [] })))),
+  );
   return {
-    records,
-    hypotheses,
-    claims,
-    pending_experiments: pendingExperiments,
-    pending_critiques: pendingCritiques,
-    cron_runs: cronLatest.results ?? [],
-    last_smoketest: lastSmoke ?? null,
-    recent_errors: recentErrors.results ?? [],
+    ...counts,
+    cron_runs: (cronLatest.results ?? []) as HealthSnapshot["cron_runs"],
+    last_smoketest: (lastSmoke.results?.[0] ?? null) as HealthSnapshot["last_smoketest"],
+    recent_errors: (recentErrors.results ?? []) as HealthSnapshot["recent_errors"],
   };
 }

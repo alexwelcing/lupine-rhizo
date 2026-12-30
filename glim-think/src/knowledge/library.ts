@@ -1,3 +1,4 @@
+import { CLAIM_CONFIDENCE_SQL, hypothesisTest } from "../research/hypothesisTests";
 import type { Env } from "../types";
 import {
   inferEvidenceIdsFromClaimData,
@@ -83,12 +84,15 @@ interface UpsertKnowledgeConceptOptions {
   useBatch?: boolean;
 }
 
+type GraphConceptRow = Pick<KnowledgeConceptRow,
+  "concept_id" | "type" | "title" | "timestamp" | "tags_json" | "source_kind"
+>;
+
 interface KnowledgeEdgeRow {
   from_concept_id: string;
   to_concept_id: string;
   edge_kind: string;
   label: string | null;
-  created_at: string | null;
 }
 
 interface SourceHypothesisRow {
@@ -362,7 +366,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   const inputs: KnowledgeConceptInput[] = [];
 
   const hypotheses = await env.LEDGER.prepare(`
-    SELECT id, title, status, confidence, evidence_ids, agent_id, created_at, updated_at
+    SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id, created_at, updated_at
     FROM hypotheses
     ORDER BY COALESCE(updated_at, created_at) DESC
     LIMIT ?1
@@ -373,7 +377,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
       concept_id: `hypotheses/${row.id}`,
       type: "Research Hypothesis",
       title: row.title,
-      description: `Status ${row.status ?? "unknown"}; confidence ${row.confidence ?? "unknown"}.`,
+      description: `Status ${row.status ?? "unknown"}.`,
       resource: `/hypotheses/${encodeURIComponent(row.id)}`,
       tags: ["hypothesis", row.status ?? "unknown", ...(row.agent_id ? [`agent:${row.agent_id}`] : [])],
       timestamp: row.updated_at ?? row.created_at,
@@ -383,7 +387,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
         `# ${row.title}`,
         "",
         `- Status: ${row.status ?? "unknown"}`,
-        `- Confidence: ${row.confidence ?? "unknown"}`,
+        `- Named test: ${hypothesisTest(row)?.name ?? "unregistered"}`,
         ...(row.agent_id ? [`- Agent: ${row.agent_id}`] : []),
         ...(evidence.length ? ["", "# Evidence", ...evidence.map((id) => `- [${id}](/claims/${encodeURIComponent(id)}.md)`)] : []),
       ].join("\n"),
@@ -391,7 +395,7 @@ export async function syncKnowledgeLibraryFromLedger(env: Env, limit = 100): Pro
   }
 
   const claims = await env.LEDGER.prepare(`
-    SELECT claim_id, claim_type, claim_data, status, confidence, description, evidence_ids, created_at
+    SELECT claim_id, claim_type, claim_data, status, ${CLAIM_CONFIDENCE_SQL}, description, evidence_ids, created_at
     FROM claims
     ORDER BY created_at DESC
     LIMIT ?1
@@ -619,33 +623,35 @@ export async function buildKnowledgeGraph(env: Env, limit = 250): Promise<{
 }> {
   await ensureKnowledgeLibrarySchema(env);
   const capped = Math.min(Math.max(Math.trunc(limit), 1), 500);
-  const rows = await env.LEDGER.prepare(`
-    SELECT *
-    FROM knowledge_documents
-    ORDER BY COALESCE(timestamp, updated_at, created_at) DESC, concept_id ASC
-    LIMIT ?1
-  `).bind(capped).all<KnowledgeConceptRow>();
-  const concepts = (rows.results ?? []).map(rowToConcept);
-  const ids = new Set(concepts.map((concept) => concept.concept_id));
-  const edgesRows = await env.LEDGER.prepare(`
-    SELECT from_concept_id, to_concept_id, edge_kind, label, created_at
-    FROM knowledge_edges
-    ORDER BY created_at DESC
-    LIMIT ?1
-  `).bind(capped * 4).all<KnowledgeEdgeRow>();
+  // Both windows have independent limits. Only the edge filtering needs the node IDs.
+  const [rows, edgesRows] = await env.LEDGER.batch([
+    env.LEDGER.prepare(`
+      SELECT concept_id, type, title, timestamp, tags_json, source_kind
+      FROM knowledge_documents
+      ORDER BY COALESCE(timestamp, updated_at, created_at) DESC, concept_id ASC
+      LIMIT ?1
+    `).bind(capped),
+    env.LEDGER.prepare(`
+      SELECT from_concept_id, to_concept_id, edge_kind, label
+      FROM knowledge_edges
+      ORDER BY created_at DESC
+      LIMIT ?1
+    `).bind(capped * 4),
+  ]) as [D1Result<GraphConceptRow>, D1Result<KnowledgeEdgeRow>];
   const byType: Record<string, number> = {};
-  const nodes = concepts.map((concept) => {
+  const nodes = rows.results.map((concept) => {
     byType[concept.type] = (byType[concept.type] ?? 0) + 1;
     return {
       id: concept.concept_id,
       type: concept.type,
-      label: concept.title,
+      label: concept.title || titleFromConceptId(concept.concept_id),
       timestamp: concept.timestamp,
-      tags: concept.tags,
+      tags: parseJsonArray(concept.tags_json),
       source_kind: concept.source_kind,
     };
   });
-  const edges = (edgesRows.results ?? [])
+  const ids = new Set(nodes.map((node) => node.id));
+  const edges = edgesRows.results
     .filter((edge) => ids.has(edge.from_concept_id) && ids.has(edge.to_concept_id))
     .map((edge) => ({
       id: `${edge.from_concept_id}->${edge.to_concept_id}:${edge.edge_kind}`,

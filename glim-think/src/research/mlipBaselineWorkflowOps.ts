@@ -60,7 +60,6 @@ export const MLIP_BASELINE_DESCRIPTOR: ResearchWorkflowDescriptor = {
       "GET /research/workflows/mlip-baseline-grid/campaigns/:run_id/report?format=phoenix",
       "GET /research/workflows/mlip-baseline-grid/campaigns/:run_id/ops",
       "POST /research/workflows/mlip-baseline-grid/campaigns/:run_id/maintain",
-      "POST /research/workflows/mlip-baseline-grid/campaigns/:run_id/phoenix-sync",
       "GET /research/workflows/mlip-baseline-grid/campaigns/:run_id/units/next",
       "POST /research/workflows/mlip-baseline-grid/campaigns/:run_id/units/:cell_id/enqueue",
       "POST /research/workflows/mlip-baseline-grid/campaigns/:run_id/units/:cell_id/result",
@@ -204,7 +203,7 @@ export async function inspectMlipBaselineCampaign(
         body: { dry_run: false },
       },
       can_auto_execute: missingConfig.length === 0,
-      surfaces: ["cloudflare", "ledger", "phoenix", "agenda"],
+      surfaces: ["cloudflare", "ledger", "agenda"],
     });
   }
 
@@ -217,7 +216,7 @@ export async function inspectMlipBaselineCampaign(
       priority: 1,
       unit_id: cell.cell_id,
       can_auto_execute: false,
-      surfaces: ["cloudflare", "phoenix", "ledger"],
+      surfaces: ["cloudflare", "ledger"],
     });
   }
 
@@ -235,25 +234,11 @@ export async function inspectMlipBaselineCampaign(
         body: { dry_run: false },
       },
       can_auto_execute: false,
-      surfaces: ["cloudflare", "ledger", "phoenix", "agenda"],
+      surfaces: ["cloudflare", "ledger", "agenda"],
     });
   }
 
   if (actions.length === 0) {
-    actions.push({
-      action_id: "phoenix-experiment-packet",
-      kind: "sync_phoenix",
-      label: "Sync Phoenix dataset, experiments, and evaluator rows",
-      reason: "The run is complete; Phoenix should receive stable held-out dataset examples, a baseline experiment, and deterministic evaluator rows before release comparison.",
-      priority: 2,
-      route: {
-        method: "POST",
-        path: `/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/${encodeURIComponent(runId)}/phoenix-sync`,
-        body: { reuse_experiments: true },
-      },
-      can_auto_execute: true,
-      surfaces: ["phoenix", "ledger", "agenda"],
-    });
     actions.push({
       action_id: "summarize-campaign",
       kind: "summarize_campaign",
@@ -261,7 +246,7 @@ export async function inspectMlipBaselineCampaign(
       reason: "No immediate dispatch, retry, or repair action is pending.",
       priority: 3,
       can_auto_execute: true,
-      surfaces: ["phoenix", "ledger", "agenda"],
+      surfaces: ["ledger", "agenda"],
     });
   }
 

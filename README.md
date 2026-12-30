@@ -6,6 +6,8 @@
 
 **[Download Lupine 1.1.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.1.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.1.0/Lupine-1.1.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
 
+**[Reproduce three public results](docs/releases/replay-2026-12-28.md)** · Check the erased gap, projected DFT counts and a failed adsorption correction offline. The release note also identifies the later revision behind the attached desktop ZIP and HTML.
+
 [![Lupine showing frame 24, where a gap has rounded to zero inside the tolerance](desktop/verification/erased.png)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v0.2.0/Lupine-0.2.0-walkthrough.mp4)
 
 ## Zero-Python Lab Quickstart (`lupinectl`)
@@ -82,6 +84,7 @@ Working drafts, not peer-reviewed. Failures and abstentions are published beside
 - [Hypothesis ledger](docs/conjectures/ledger.md): every tested claim and its status
 - [Negative-results preprint](paper/negative-results-preprint/): three locked negative results
 - [Replication kit](replication/error-geometry/): recompute the statistics yourself
+- [Alloy lattice replay](replication/alloy-lattice/) compares four models against two DFT references and shows where the trend reverses.
 
 ## More
 

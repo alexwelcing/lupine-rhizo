@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "rhizo-pi-cloud",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ai": { "binding": "AI" },
+  "durable_objects": { "bindings": [
+    { "name": "PI", "class_name": "PiChat" },
+    { "name": "ROAM", "class_name": "RoamBox" }
+  ] },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PiChat", "RoamBox"] }
+  ],
+  "containers": [{
+    "class_name": "RoamBox",
+    "scheduling_policy": "durable_object",
+    "ssh": { "enabled": false },
+    "observability": { "logs": { "enabled": false } },
+    "images": { "base": { "dockerfile": "./roam/Dockerfile", "build_context": "./roam" } }
+  }]
+}

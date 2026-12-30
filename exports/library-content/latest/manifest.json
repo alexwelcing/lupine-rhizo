@@ -1,10 +1,10 @@
 {
   "schemaVersion": "library-content.v1",
-  "generatedAt": "2026-12-18T21:03:34.794Z",
+  "generatedAt": "2026-12-29T18:37:10.323Z",
   "source": {
     "repo": "lupine-rhizo",
-    "commit": "9af3747475db5d83d54546b5154a260b46a463a8",
-    "dirty": true,
+    "commit": "d674c96b4c94a4a8ac15c46c8a535bfe97ead740",
+    "dirty": false,
     "generator": "scripts/export_library_content.mjs"
   },
   "catalog": {
@@ -407,7 +407,7 @@
         "id": "hyp-cross-mlip-orthogonal-errors",
         "source": "articles/docs/conjectures/cross-mlip-orthogonal-errors.md",
         "title": "Cross-MLIP Orthogonal Error Modes",
-        "subtitle": "MACE and CHGNet fail in orthogonal directions — the precondition for ensembling.",
+        "subtitle": "A replay of silver, niobium and palladium corrects the original orthogonality claim.",
         "category": "conjectures",
         "tags": [
           "mlip",
@@ -415,7 +415,7 @@
           "error-geometry"
         ],
         "group": "hypotheses",
-        "status": "supported",
+        "status": "self-corrected",
         "originalSource": "docs/conjectures/cross-mlip-orthogonal-errors.md"
       },
       {
@@ -955,6 +955,20 @@
         "originalSource": "CHANGELOG.md"
       },
       {
+        "id": "public-replay-2026-12-28",
+        "source": "articles/docs/releases/replay-2026-12-28.md",
+        "title": "Three checks on Lupine’s public evidence",
+        "subtitle": "Replay a hidden energy gap, projected evaluation counts and a failed adsorption correction. Check the desktop downloads against their source revision.",
+        "category": "changelog",
+        "tags": [
+          "reproducibility",
+          "validation",
+          "precision",
+          "desktop"
+        ],
+        "originalSource": "docs/releases/replay-2026-12-28.md"
+      },
+      {
         "id": "working-papers",
         "source": "articles/docs/papers-working.md",
         "title": "Working Papers: The Projection Law & The Causal Geometry of Prediction Errors",
@@ -1397,8 +1411,8 @@
     {
       "source": "docs/ai-and-data.md",
       "bundleSource": "articles/docs/ai-and-data.md",
-      "bytes": 10450,
-      "sha256": "7d0ea384406e30bc9da27c8bbdf1784120e4c675a09e3a382250422ce1cfa997"
+      "bytes": 11342,
+      "sha256": "88a3a0007429838d8b29c0923a1c511e2debc0099c97f48808599b94b37eb539"
     },
     {
       "source": "docs/data-provenance.md",
@@ -1415,8 +1429,8 @@
     {
       "source": "docs/conjectures/ledger.md",
       "bundleSource": "articles/docs/conjectures/ledger.md",
-      "bytes": 13996,
-      "sha256": "7793e48c7ba29e2565917fa2f5f4f2ef281a50ec97ac19c710d495aac0f1470d"
+      "bytes": 14342,
+      "sha256": "d24ae45a646d8a97a2df06531bcc951febc53cb528037fa1d206f7d131369836"
     },
     {
       "source": "docs/conjectures/hyper-ribbon-universality.md",
@@ -1433,8 +1447,8 @@
     {
       "source": "docs/conjectures/cross-mlip-orthogonal-errors.md",
       "bundleSource": "articles/docs/conjectures/cross-mlip-orthogonal-errors.md",
-      "bytes": 1318,
-      "sha256": "bb196383f3cadbf7851f5b12caaddf268f607a8db31ee2d56574042b3d53efe8"
+      "bytes": 2388,
+      "sha256": "6f50c87db057ae1e23ddc9bb77cc9670d2b262d1ca0a4ba5816ef333789a29de"
     },
     {
       "source": "docs/conjectures/au-mlip-escape.md",
@@ -1469,8 +1483,8 @@
     {
       "source": "docs/science/objects.md",
       "bundleSource": "articles/docs/science/objects.md",
-      "bytes": 11928,
-      "sha256": "9f209e5f4d413fe47d56f09c3cc9b252c705c3087fd74a9d58609e4d96bd8bd3"
+      "bytes": 12314,
+      "sha256": "7e3c466d7593dcdc76c90ec27016295d80dce9e91a21ba9c02ffdb7ae5edacec"
     },
     {
       "source": "docs/methodology.md",
@@ -1637,8 +1651,14 @@
     {
       "source": "CHANGELOG.md",
       "bundleSource": "articles/CHANGELOG.md",
-      "bytes": 90518,
-      "sha256": "eb36bfab59b31dcd8e35c4924e6a1096dd2b622b6c116e09c342ba5bcad40478"
+      "bytes": 92614,
+      "sha256": "e195e55fa143f6d14d9e4b8c90ea327f39eed22fc798d1abd00bec43fa2ea56f"
+    },
+    {
+      "source": "docs/releases/replay-2026-12-28.md",
+      "bundleSource": "articles/docs/releases/replay-2026-12-28.md",
+      "bytes": 10810,
+      "sha256": "4223bdd5d796e000379266aa7bc2fd79a7be7240de901830aeb7fe747ea7e2f6"
     },
     {
       "source": "docs/papers-working.md",
@@ -1703,44 +1723,44 @@
     {
       "source": "lit-review/savings-surrogate-neb.md",
       "bundleSource": "articles/lit-review/savings-surrogate-neb.md",
-      "bytes": 22088,
-      "sha256": "f4241722e75cc5a5a988f76dcb70dec5de1baff65dfb3398450bea4f3f0d2a3d"
+      "bytes": 21929,
+      "sha256": "79badadd9d2272ac99642d8c37347f91e2e8fd8a467e58c62782703dd147d8f3"
     },
     {
       "source": "lit-review/savings-active-learning.md",
       "bundleSource": "articles/lit-review/savings-active-learning.md",
-      "bytes": 18737,
-      "sha256": "5ff83af9bbc2d72fb2bf9f06f5345486638e26a0270d0952e4a44c78d9e17d4f"
+      "bytes": 18403,
+      "sha256": "196fd553268c4fccdf8be14cc0718a8f035fcff8a94e5c45c1a5881ac6866c3e"
     },
     {
       "source": "lit-review/savings-delta-multifidelity.md",
       "bundleSource": "articles/lit-review/savings-delta-multifidelity.md",
-      "bytes": 20171,
-      "sha256": "338bb2e2663ae9997636b0372e8debba7ab3f08a37d9cb26b5a9c5543e076d23"
+      "bytes": 19326,
+      "sha256": "160536a88c38b85036799f1484e49d1da80fef4ad902be005cf2766387c22947"
     },
     {
       "source": "lit-review/savings-abstention-economics.md",
       "bundleSource": "articles/lit-review/savings-abstention-economics.md",
-      "bytes": 18071,
-      "sha256": "6781754544f9d418319e3ec1ecb125ac12d18fcfe762010ab1a0beb356729939"
+      "bytes": 18176,
+      "sha256": "8017fee3b771e727e3b496b1f778768b33f426d1c88cec68e25065d28ca49d88"
     },
     {
       "source": "lit-review/savings-dft-systems.md",
       "bundleSource": "articles/lit-review/savings-dft-systems.md",
-      "bytes": 23682,
-      "sha256": "b4cdb50db7d61b0c639b289482914854993868d442fe27ad10628c711cc6febc"
+      "bytes": 22458,
+      "sha256": "4861f4365669203608e86fd387659a2bad02d5dba39fa41bf3ef0a26ac723704"
     },
     {
       "source": "lit-review/savings-electronic-surrogates.md",
       "bundleSource": "articles/lit-review/savings-electronic-surrogates.md",
-      "bytes": 20616,
-      "sha256": "c54a2fd0ee57dfb49fbdedb6a8a5092daefcb588ad106cbfb4d4bb4c3b8bbdce"
+      "bytes": 20537,
+      "sha256": "e259e0d891b7ad513d3151089b2eaaa7836f846ddf1be81ee44843cdf48d687b"
     },
     {
       "source": "lit-review/savings-path-sampling-algorithms.md",
       "bundleSource": "articles/lit-review/savings-path-sampling-algorithms.md",
-      "bytes": 19748,
-      "sha256": "74adf54edaa1957433d3bb190b8d95d2663cf5e2b1bea9345363faeaec9f13dd"
+      "bytes": 19853,
+      "sha256": "da3db4f708204919f01cbce25d73191b3735998414da3213c9f54f71eba366b8"
     },
     {
       "source": "lit-review/supercomputing-atomistic-history.md",
@@ -1757,8 +1777,8 @@
     {
       "source": "lit-review/savings-techniques-synthesis-2026-07-21.md",
       "bundleSource": "articles/lit-review/savings-techniques-synthesis-2026-07-21.md",
-      "bytes": 15657,
-      "sha256": "d2b6b967fc8b02e37a2968a1503a9ae0315ad6bf72b173eae66e9af3f2d05add"
+      "bytes": 13754,
+      "sha256": "e247b23b64474049f499375247b9981a5c59d09cd86aad1e45cf5bb190987655"
     },
     {
       "source": "docs/analysis/z1-union-anchor-economics.md",

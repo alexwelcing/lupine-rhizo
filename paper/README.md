@@ -1,5 +1,32 @@
 # IMMI Paper: The Causal Geometry of Prediction Errors in Interatomic Potentials
 
+## Historical draft · notice of 28 December 2026
+
+**The universality claim in [the IMMI draft](immi-paper.tex) is superseded.** Its original
+title and abstract remain for historical context. The [current hypothesis and
+replication ledger](../docs/conjectures/ledger.md#error-geometry-hypotheses)
+keeps the broader hypothesis **open**. Selected samples show anisotropic
+elastic-error covariance. That observation alone establishes neither a universal
+model manifold nor a transferable correction.
+
+The later [matched-null analysis](https://github.com/alexwelcing/lupine-rhizo/blob/387f412afcdcfb5561d79c918ccfe1a3dc555fe8/data/candidates/tms2027/GEOMETRY_METHODS.md) required all 24 combinations of
+sample size and scaling convention to meet the lower-tail threshold of 0.05.
+**Eleven did not.** The 559 model–element tensors in the historical count
+are distinct from the 42 groups formed by short model labels. Half of those
+groups contain just three materials. Centering limits their covariance rank to
+two in both the observed and permuted data.
+
+The [recorded results](../data/candidates/tms2027/tms2027-geometry-recompute.json)
+give a lower-tail p-value of 2/37 for all three scalings at that sample size. The [calculation](../data/candidates/tms2027/recompute_geometry.py)
+aligns 36 permutations by index across groups and uses a plus-one count.
+Other sample sizes also miss the criterion. See the [scope of the remaining
+claim](../docs/conjectures/hyper-ribbon-universality.md) and the [separate
+replication outcome](../replication/error-geometry/README.md) for the foundation
+models. The original figures, build instructions and citation below refer to
+historical material. No PDF accompanies this correction.
+
+## Historical project notes
+
 LaTeX source, figures, and build infrastructure for the working paper
 *"The Causal Geometry of Prediction Errors in Interatomic Potentials: A
 Hyper-Ribbon Manifold Analysis with Ecological Fallacy Detection."*

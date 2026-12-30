@@ -16,7 +16,7 @@ import {
   mlipCellReadiness,
   MLIP_BASELINE_RELEASE_FIXTURE_ID,
 } from "./mlipBaselineReadiness";
-import { annotateMlipBaselineCellForPhoenix, MLIP_PHOENIX_EVALUATOR_SPECS } from "./mlipPhoenix";
+import { MLIP_PHOENIX_EVALUATOR_SPECS } from "./mlipPhoenix";
 
 export const MLIP_BASELINE_WORKFLOW_ID = "mlip-baseline-grid";
 export const MLIP_BASELINE_FIXTURE_ID = MLIP_BASELINE_RELEASE_FIXTURE_ID;
@@ -584,9 +584,48 @@ export async function getMlipBaselineRun(env: Env, runId: string): Promise<MlipB
   return { run, cells, summary: summarizeMlipBaselineRun(run, cells) };
 }
 
+export async function getMlipBaselinePollState(
+  env: Env,
+  runId: string,
+): Promise<{ run: Pick<MlipBaselineRunRecord, "max_poll_waves"> } | null> {
+  try {
+    const run = await env.LEDGER.prepare(
+      `SELECT max_poll_waves FROM mlip_baseline_runs WHERE run_id = ?1`,
+    ).bind(runId).first<Pick<MlipBaselineRunRecord, "max_poll_waves">>();
+    return run ? { run } : null;
+  } catch (error) {
+    if (isMissingSqliteTableError(error)) return null;
+    throw error;
+  }
+}
+
+type SummaryRun = Pick<MlipBaselineRunRecord, "cost_estimate_json" | "started_at" | "finished_at">;
+type SummaryCell = Pick<MlipBaselineCellRecord, "status" | "accuracy_score" | "speed_score">;
+
+export async function getMlipBaselineSummary(env: Env, runId: string): Promise<MlipBaselineSummary | null> {
+  try {
+    const [runs, cells] = await env.LEDGER.batch([
+      env.LEDGER.prepare(
+        `SELECT cost_estimate_json, started_at, finished_at FROM mlip_baseline_runs
+          WHERE run_id = ?1`,
+      ).bind(runId),
+      env.LEDGER.prepare(
+        `SELECT status, accuracy_score, speed_score FROM mlip_baseline_cells
+          WHERE run_id = ?1 ORDER BY row_id, mlip_id`,
+      ).bind(runId),
+    ]) as [D1Result<SummaryRun>, D1Result<SummaryCell>];
+    const run = runs.results[0];
+    return run ? summarizeMlipBaselineRun(run, cells.results) : null;
+  } catch (error) {
+    // D1 rejects the whole batch if the cells table is missing on a fresh ledger.
+    if (!isMissingSqliteTableError(error)) throw error;
+    return (await getMlipBaselineRun(env, runId))?.summary ?? null;
+  }
+}
+
 export function summarizeMlipBaselineRun(
-  run: MlipBaselineRunRecord,
-  cells: MlipBaselineCellRecord[],
+  run: SummaryRun,
+  cells: SummaryCell[],
 ): MlipBaselineSummary {
   const completed = cells.filter((cell) => cell.status === "completed");
   const accuracies = completed
@@ -621,7 +660,36 @@ function workerBeatEmitUrl(env: Env): string {
   return base.endsWith("/feed/beats") ? base : `${base.replace(/\/+$/, "")}/feed/beats`;
 }
 
-function cellArtifactPrefix(run: MlipBaselineRunRecord, cell: MlipBaselineCellRecord): string {
+type DispatchRun = Pick<MlipBaselineRunRecord,
+  "run_id" | "workflow_instance_id" | "hypothesis_id" | "profile" | "fixture_id" |
+  "manifest_url" | "artifact_prefix" | "max_active_gpu_cells">;
+type DispatchCell = Pick<MlipBaselineCellRecord, "cell_id" | "row_id" | "mlip_id" | "status" | "target_job">;
+type DispatchState<Cell extends DispatchCell = DispatchCell> = { run: DispatchRun; cells: Cell[] };
+
+// Read fresh capacity on every wave without transferring previous cells' metrics and traces.
+async function readDispatchState(env: Env, runId: string): Promise<DispatchState | null> {
+  try {
+    const [runs, cells] = await env.LEDGER.batch([
+      env.LEDGER.prepare(
+        `SELECT run_id, workflow_instance_id, hypothesis_id, profile, fixture_id, manifest_url,
+                artifact_prefix, max_active_gpu_cells
+           FROM mlip_baseline_runs WHERE run_id = ?1`,
+      ).bind(runId),
+      env.LEDGER.prepare(
+        `SELECT cell_id, row_id, mlip_id, status, target_job
+           FROM mlip_baseline_cells WHERE run_id = ?1 ORDER BY row_id, mlip_id`,
+      ).bind(runId),
+    ]) as [D1Result<DispatchRun>, D1Result<DispatchCell>];
+    const run = runs.results[0];
+    return run ? { run, cells: cells.results } : null;
+  } catch (error) {
+    if (!isMissingSqliteTableError(error)) throw error;
+    // The existing reader distinguishes an absent run from a missing cells table.
+    return getMlipBaselineRun(env, runId);
+  }
+}
+
+function cellArtifactPrefix(run: DispatchRun, cell: DispatchCell): string {
   return [
     run.artifact_prefix.replace(/\/+$/, ""),
     cell.row_id,
@@ -629,7 +697,7 @@ function cellArtifactPrefix(run: MlipBaselineRunRecord, cell: MlipBaselineCellRe
   ].join("/");
 }
 
-function buildCellPayload(run: MlipBaselineRunRecord, cell: MlipBaselineCellRecord, env: Env): TaskPayload {
+function buildCellPayload(run: DispatchRun, cell: DispatchCell, env: Env): TaskPayload {
   return {
     fixture_url: run.manifest_url,
     target_job: cell.target_job ?? undefined,
@@ -670,7 +738,7 @@ type MlipBaselinePreflightCheck =
   | { ok: true; profile: MlipBaselineProfile; checked: string[] }
   | { ok: false; profile: MlipBaselineProfile; missing: string[] };
 
-function evaluateMlipBaselinePreflight(state: MlipBaselineState, env: Env): MlipBaselinePreflightCheck {
+function evaluateMlipBaselinePreflight(state: DispatchState, env: Env): MlipBaselinePreflightCheck {
   const checked = ["D1:mlip_baseline_runs", "D1:mlip_baseline_cells"];
   if (state.run.profile === "smoke") {
     return { ok: true, profile: state.run.profile, checked };
@@ -696,7 +764,7 @@ export async function preflightMlipBaselineRun(
   runId: string,
   opts: { dryRun?: boolean } = {},
 ): Promise<{ ok: boolean; profile: MlipBaselineProfile; checked: string[] }> {
-  const state = await getMlipBaselineRun(env, runId);
+  const state = await readDispatchState(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
   const evaluation = evaluateMlipBaselinePreflight(state, env);
   if (!evaluation.ok) {
@@ -763,19 +831,19 @@ export async function completeSmokeMlipBaselineRun(
   return { completed };
 }
 
-interface PlannedMlipCellDispatch {
-  cell: MlipBaselineCellRecord;
+interface PlannedMlipCellDispatch<Cell> {
+  cell: Cell;
   targetJob: string;
   payload: TaskPayload;
 }
 
-type MlipBaselineDispatchPlan =
-  | { kind: "smoke"; candidates: MlipBaselineCellRecord[] }
+type MlipBaselineDispatchPlan<Cell = MlipBaselineCellRecord> =
+  | { kind: "smoke"; candidates: Cell[] }
   | { kind: "preflight_failed"; missing: string[] }
   | { kind: "full_capacity"; active: number; capacity: number; skipped: MlipBaselineDispatchRecord[] }
   | {
     kind: "ready";
-    items: PlannedMlipCellDispatch[];
+    items: PlannedMlipCellDispatch<Cell>[];
     skipped: MlipBaselineDispatchRecord[];
     active: number;
     capacity: number;
@@ -786,6 +854,14 @@ export function planMlipBaselineDispatch(
   env: Env,
   opts: { limit?: number; onlyCellId?: string; allowFailed?: boolean } = {},
 ): MlipBaselineDispatchPlan {
+  return planDispatch(state, env, opts);
+}
+
+function planDispatch<Cell extends DispatchCell>(
+  state: DispatchState<Cell>,
+  env: Env,
+  opts: { limit?: number; onlyCellId?: string; allowFailed?: boolean },
+): MlipBaselineDispatchPlan<Cell> {
   if (state.run.profile === "smoke") {
     const requested = Math.max(1, Math.trunc(opts.limit ?? Math.max(1, state.cells.length)));
     const candidates = state.cells
@@ -819,7 +895,7 @@ export function planMlipBaselineDispatch(
     .slice(0, limit);
 
   const skipped: MlipBaselineDispatchRecord[] = [];
-  const items: PlannedMlipCellDispatch[] = [];
+  const items: PlannedMlipCellDispatch<Cell>[] = [];
   for (const cell of candidates) {
     if (!cell.target_job) {
       skipped.push({ cell_id: cell.cell_id, reason: "missing_target_job" });
@@ -838,10 +914,10 @@ export async function dispatchQueuedMlipBaselineCells(
   runId: string,
   opts: { limit?: number; dryRun?: boolean; onlyCellId?: string; allowFailed?: boolean } = {},
 ): Promise<MlipBaselineDispatchResult> {
-  const state = await getMlipBaselineRun(env, runId);
+  const state = await readDispatchState(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
 
-  const plan = planMlipBaselineDispatch(state, env, opts);
+  const plan = planDispatch(state, env, opts);
 
   if (plan.kind === "preflight_failed") {
     if (!opts.dryRun) {
@@ -1144,12 +1220,6 @@ export async function recordMlipBaselineCellResult(
     },
   });
 
-  try {
-    await annotateMlipBaselineCellForPhoenix(env, input, traceId, spanId, status);
-  } catch (e) {
-    console.warn("Phoenix MLIP cell annotation failed:", e);
-  }
-
   return { updated: input.cell_id, status };
 }
 
@@ -1163,16 +1233,19 @@ export async function recordMlipBaselineBeat(
   const runId = typeof metrics.run_id === "string" ? metrics.run_id : "";
   const cellId = typeof metrics.cell_id === "string" ? metrics.cell_id : "";
   if (!runId || !cellId) return;
-  await ensureMlipBaselineSchema(env);
-  const existingRun = await env.LEDGER.prepare(
-    `SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?1`,
-  ).bind(runId).first<{ run_id: string }>();
-  if (!existingRun && typeof metrics.campaign_id === "string" && metrics.campaign_id) {
-    await ensureMlipCampaignSchema(env);
-    const campaign = await env.LEDGER.prepare(
-      `SELECT campaign_id FROM mlip_campaigns WHERE campaign_id = ?1`,
-    ).bind(metrics.campaign_id).first<{ campaign_id: string }>();
-    if (campaign) return;
+  // Only campaign beats need routing. The result writer sets up baseline tables itself.
+  if (typeof metrics.campaign_id === "string" && metrics.campaign_id) {
+    await ensureMlipBaselineSchema(env);
+    const existingRun = await env.LEDGER.prepare(
+      `SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?1`,
+    ).bind(runId).first<{ run_id: string }>();
+    if (!existingRun) {
+      await ensureMlipCampaignSchema(env);
+      const campaign = await env.LEDGER.prepare(
+        `SELECT campaign_id FROM mlip_campaigns WHERE campaign_id = ?1`,
+      ).bind(metrics.campaign_id).first<{ campaign_id: string }>();
+      if (campaign) return;
+    }
   }
   const accuracy = metrics.accuracy as Record<string, unknown> | undefined;
   const speed = metrics.speed as Record<string, unknown> | undefined;
@@ -1278,7 +1351,8 @@ export async function finalizeMlipBaselineRun(
       : state.summary.cells_completed === state.summary.cells_total
         ? "completed"
         : "partial";
-  const report = await writeMlipBaselineReportArtifacts(env, runId);
+  // Report and evaluate the same cells even if another result arrives mid-finalization.
+  const report = await writeMlipBaselineReportFromState(env, state);
   await env.LEDGER.prepare(
     `UPDATE mlip_baseline_runs
        SET status = ?2, report_r2_key = ?3, finished_at = ?4, updated_at = ?4
@@ -1306,6 +1380,11 @@ export async function writeMlipBaselineReportArtifacts(
 ): Promise<{ report_r2_key: string; json_r2_key: string }> {
   const state = await getMlipBaselineRun(env, runId);
   if (!state) throw new Error(`MLIP baseline run '${runId}' not found`);
+  return writeMlipBaselineReportFromState(env, state);
+}
+
+async function writeMlipBaselineReportFromState(env: Env, state: MlipBaselineState) {
+  const runId = state.run.run_id;
   const reportKey = `reports/mlip-baseline-grid/${runId}/report.html`;
   const jsonKey = `reports/mlip-baseline-grid/${runId}/report.json`;
   await env.ARTIFACTS.put(reportKey, renderMlipBaselineReportHtml(state), {
@@ -1913,9 +1992,9 @@ export function renderMlipBaselineReportHtml(state: MlipBaselineState): string {
       </ul>
     </div>
 
-    <h2>Phoenix And Evaluators</h2>
+    <h2>Local evaluations</h2>
     <div class="callout">
-      <p class="note">Phoenix is the comparison home for model upgrades. The machine-readable dataset, experiment, and evaluator packet for this run is available at <strong>?format=phoenix</strong>.</p>
+      <p class="note">Rhizo records results in its ledger. The legacy offline comparison packet is available at <strong>?format=phoenix</strong>.</p>
     </div>
     <pre class="code-list">mlip_baseline.gcp_dispatch_contract
 mlip_baseline.cell_accuracy_speed
@@ -1935,7 +2014,7 @@ ${MLIP_PHOENIX_EVALUATOR_SPECS.map((spec) => htmlEscape(spec.name)).join("\n")}<
             <th>GCS artifact</th>
             <th>Cloud Task</th>
             <th>Cloud Run operation</th>
-            <th>Phoenix trace/span</th>
+            <th>Trace/span</th>
             <th>Retry</th>
             <th>Versions and GPU</th>
             <th>Model</th>

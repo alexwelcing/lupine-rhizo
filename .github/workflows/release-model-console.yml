@@ -1,0 +1,127 @@
+name: Release reviewed Glim versions
+# Only explicitly dispatched status operations can reach the read-only probes.
+# The existing gateway branch and dispatch remain pinned to #242.
+on:
+  create:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Pinned version operation
+        options: [gateway-242, inspect-job-manifest, release-operational-evidence]
+        default: gateway-242
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: production-glim-think
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: >-
+      (github.event_name == 'create' && github.event.ref_type == 'branch' &&
+       github.event.ref == 'release/rhizo-pi-242') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: glim-think
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Require the merged PR, current main and both green checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation || 'gateway-242' }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          revisions=("$GITHUB_SHA")
+          if [[ "$OPERATION" == gateway-242 ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/242" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$GITHUB_SHA"
+          else
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REF" = refs/heads/main
+            [[ "$OPERATION" == inspect-job-manifest || "$OPERATION" == release-operational-evidence ]]
+            # Verify the active baseline, intervening controls and two allowed runtime diffs.
+            prior=$(node --input-type=module -e 'import { previous } from "./scripts/release-glim-read.mjs"; console.log(previous)')
+            runtime=$(node --input-type=module -e 'import { revision } from "./scripts/release-glim-read.mjs"; console.log(revision)')
+            test "$prior" = db538e1b1bdab6bc8266f16afa1d3e372d8986eb
+            test "$runtime" = d8900009a56a2dd465f714510c1159c10cc06756
+            baseline=537e6afca0622e0916a687cfaeb1adf167e0bcca
+            archive=b043c50b8a2b50a7244752d7b0edcfac9b107aa5
+            outcomes=9def625ba6b3702bc9b88debc38db07e87a26dda
+            for reviewed in \
+              "300@$baseline" \
+              "310@$prior" \
+              311@e79930c2f2ea74b8bced0c0f1723e72ae723f5dc \
+              "312@$archive" \
+              "313@$outcomes" \
+              "314@$runtime"; do
+              pr=${reviewed%@*}
+              sha=${reviewed#*@}
+              test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.merged and .base.ref == "main") | .merge_commit_sha')" = "$sha"
+              git merge-base --is-ancestor "$baseline" "$sha"
+              revisions+=("$sha")
+              baseline=$sha
+            done
+            git merge-base --is-ancestor "$baseline" HEAD
+            git diff --quiet "$prior" "$archive" -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
+            git diff --quiet "$archive" "$outcomes" -- . \
+              ':!docs/dispatch-outcomes.md' ':!scripts/testing/worker-bundle.test.mjs' ':!src/__tests__/researchCron.test.ts' \
+              ':!src/fleet/orchestrator.ts' ':!src/ops/dispatchOutcomes.ts' ':!src/ops/observability.ts' \
+              ':!src/research/orchestrator.ts' ':!src/scheduled.ts' ':!src/server.ts'
+            git diff --quiet "$outcomes" "$runtime" -- . \
+              ':!docs/dispatch-outcomes.md' ':!scripts/testing/worker-bundle.test.mjs' ':!src/agents/manifold.ts' \
+              ':!src/fleet/orchestrator.ts' ':!src/research/__tests__/currentManifold.test.ts' \
+              ':!src/research/__tests__/sync.test.ts' ':!src/research/queue.ts' ':!src/research/recurringClaims.ts' ':!src/scheduled.ts'
+            git diff --quiet "$runtime" HEAD -- . ':!scripts/release-glim-read.mjs' ':!scripts/release-glim-read.test.mjs'
+            echo "GLIM_READ_REVISION=$runtime" >> "$GITHUB_ENV"
+          fi
+          for sha in "${revisions[@]}"; do
+            for workflow in verify.yml glim-think.yml; do
+              test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=push&branch=main&head_sha=$sha" --jq '.workflow_runs[0].conclusion')" = success
+            done
+          done
+      - name: Rebuild and exercise the release bundle without production credentials
+        if: inputs.operation != 'inspect-job-manifest'
+        run: |
+          npm ci --no-audit
+          npm ci --prefix evals --no-audit
+          npm test
+          node --test evals/weekly-review.test.mjs
+          node --test scripts/*.test.mjs scripts/testing/model-console-browser.test.mjs
+          node scripts/gen-prompts.mjs
+          npm run test:bundle
+          git diff --exit-code --quiet
+      - name: Check baseline and bindings, switch traffic and verify
+        if: github.event_name == 'create' || inputs.operation == 'gateway-242'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/release-model-console.mjs
+      - name: Check pinned Pi metadata, container isolation and Access without reading research
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-operational-evidence'
+        env:
+          RHIZO_PI_CLOUDFLARE_TOKEN: ${{ secrets.RHIZO_PI_CLOUDFLARE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/release-glim-read.mjs inspect-pi
+      - name: Check Glim version, trace policy and private HEAD markers
+        if: inputs.operation == 'inspect-job-manifest' || inputs.operation == 'release-operational-evidence'
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+        run: node scripts/release-glim-read.mjs "$OPERATION"

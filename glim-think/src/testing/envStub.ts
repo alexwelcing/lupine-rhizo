@@ -76,7 +76,7 @@ export function stubLedger(options: StubLedgerOptions = {}): D1Database {
     batch: async (statements: D1PreparedStatement[]) => {
       const results = [];
       for (const statement of statements) {
-        results.push(await statement.run());
+        results.push(await statement.all());
       }
       return results;
     },

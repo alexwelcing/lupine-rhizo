@@ -41,7 +41,7 @@ export interface HypothesisRecord {
  * Row in the `critiques` D1 table — peer-review critique queue with R2-backed
  * markdown responses. See migrations/0002_critiques.sql.
  */
-export type CritiqueStatus = "pending" | "in_progress" | "completed";
+export type CritiqueStatus = "pending" | "in_progress" | "completed" | "failed";
 
 export interface Critique {
   id: string;
@@ -49,6 +49,9 @@ export interface Critique {
   question: string;
   target_hypothesis_id: string | null;
   status: CritiqueStatus;
+  error?: string | null;
+  provider?: string | null;
+  model?: string | null;
   response_md: string | null;
   response_artifact_key: string | null;
   created_at: string;
@@ -132,6 +135,7 @@ export interface LiteraturePaper {
 }
 
 export interface LiteratureSearchResult {
+  retryAfterSeconds?: Partial<Record<LiteratureSource, number>>;
   results: Partial<Record<LiteratureSource, LiteraturePaper[]>>;
   cached: Partial<Record<LiteratureSource, boolean>>;
   errors: Partial<Record<LiteratureSource, string>>;
@@ -179,10 +183,18 @@ export interface Env {
   GOOGLE_MODEL?: string;
   /** Workers AI model. Default @cf/meta/llama-4-scout-17b-16e-instruct. */
   WORKERS_AI_MODEL?: string;
-  /** Optional preferred deep provider: minimax, zai, openai, anthropic,
+  /** Optional preferred deep provider: anthropic, openai, zai,
    * google, or workers-ai. Missing credentials never become implied access. */
   DEEP_PROVIDER?: string;
-  /** Explicit Workers AI deep profile. Default @cf/moonshotai/kimi-k2.6;
+  /** Shared Pi and Pi Roam models.json and a separate runtime secret. */
+  RHIZO_PI_MODELS?: string;
+  /** Exact HTTPS Worker origin selects the in-process Pi backend. Mutually exclusive with external settings. */
+  RHIZO_PI_ORIGIN?: string;
+  RHIZO_PI_API_KEY?: string;
+  RHIZO_EVAL_CAPTURE?: string;
+  /** Cloudflare OTLP binding. Only accepts reconstructed GenAI metadata. */
+  AGENT_TRACES?: { ingest(payload: object): Promise<{ ok: boolean }> };
+  /** Explicit Workers AI deep profile. defaults to the managed primary,
    * used only when selected, preserving the Scout background fallback. */
   WORKERS_AI_DEEP_MODEL?: string;
   /** Clef advises model selection and bounded evidence/task planning. Auto requires a configured task map. */
@@ -206,24 +218,10 @@ export interface Env {
   ZAI_BASE_URL?: string;
   /** Z.ai model. Default glm-5.3. */
   ZAI_MODEL?: string;
-  MINIMAX_API_KEY?: string;
-  /** Override the MiniMax model used by deep-tier agents. Default: MiniMax-M3
-   * (MINIMAX_DEFAULT_MODEL in agents/models.ts). Set via
-   * `wrangler secret put MINIMAX_MODEL` to pin a specific id — e.g. the
-   * "MiniMax-M2.7" A/B baseline, which is also the documented rollback target. */
-  MINIMAX_MODEL?: string;
-  /** Override the MiniMax OpenAI-compatible base URL. Default: api.minimax.io/v1
-   * (used by the /admin diagnostics + model-list probes). */
-  MINIMAX_BASE_URL?: string;
-  /** Override the MiniMax Anthropic-compatible base URL (Messages API). Default:
-   * api.minimax.io/anthropic/v1 — MUST include /v1 (@ai-sdk/anthropic POSTs to
-   * `${baseURL}/messages`). The endpoint the deep-tier agents call M3 through. */
-  MINIMAX_ANTHROPIC_BASE_URL?: string;
-  HF_API_KEY?: string;
-  /** HF Inference Providers model id (router.huggingface.co). Default:
-   * meta-llama/Llama-3.1-8B-Instruct. The legacy api-inference endpoint is
-   * deprecated. */
-  HF_MODEL?: string;
+  /** Supplied at deploy time, independent of the deployments table. */
+  COMMIT_SHA?: string;
+  OPENAI_IMAGE_MODEL?: string;
+  DAILY_VIGNETTE_RENDERER?: string;
   /** Hours a window:"experiment" ModelScorecard stays authoritative over
    * production sampling in getModelQualityTrend. Default 168 (7 days). */
   EXPERIMENT_FRESH_HOURS?: string;
@@ -271,22 +269,8 @@ export interface Env {
   MLIP_DISTILL_POLICY_URLS_JSON?: string;
   /** Canonical Distill hyperribbon version used by MLIP runner variants. */
   MLIP_DISTILL_RIBBON_VERSION?: string;
-  /** Phoenix Cloud OTLP collector endpoint (e.g. https://app.phoenix.arize.com/v1/traces) */
-  PHOENIX_COLLECTOR_ENDPOINT?: string;
-  /** Phoenix Cloud API key for trace ingestion. */
-  PHOENIX_API_KEY?: string;
-  /** Phoenix Cloud project name. Default: "glim-think" */
+  /** Project label for MLIP export packets and workflow metadata. */
   PHOENIX_PROJECT_NAME?: string;
-  /** Route-scoped operator token for Phoenix sync workflow POST routes. */
-  PHOENIX_SYNC_TOKEN?: string;
-  /**
-   * GCP Cloud Run OTLP relay base URL. Cloudflare black-holes Worker→Phoenix
-   * Cloud OTLP at the edge (see OBSERVABILITY.md); when set, traces export
-   * through this relay (GCP→Phoenix ingests fine). Strongly recommended.
-   */
-  PHOENIX_RELAY_URL?: string;
-  /** Shared secret authenticating the Worker to the OTLP relay. */
-  PHOENIX_RELAY_TOKEN?: string;
   /**
    * Proof telemetry JSON: { meta_atlas_revision, mathlib_revision,
    * theorem_inventory_summary: { total_imported, total_extended, by_facet } }.
@@ -333,6 +317,8 @@ export interface Env {
   MANIFOLD_AGENT: DurableObjectNamespace;
   CAUSAL_AGENT: DurableObjectNamespace;
   THEORIST_AGENT: DurableObjectNamespace;
+  LITERATURIST_AGENT: DurableObjectNamespace;
+  CORPUS_INDEX?: VectorizeIndex;
   EXPERIMENT_AGENT: DurableObjectNamespace;
   FLEET_ORCHESTRATOR: DurableObjectNamespace;
   DASHBOARD: DurableObjectNamespace;

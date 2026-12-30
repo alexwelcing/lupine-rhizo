@@ -24,7 +24,9 @@
  */
 
 import { trace, SpanStatusCode, type Span } from "@opentelemetry/api";
+import { LiteratureRetry, queuedSearch } from "../literature/queueRetry";
 import { getNamedAgentStub } from "../agents/named-stub";
+import type { ManifoldResult } from "../agents/manifold";
 import type { Env } from "../types";
 import { traceEnv } from "../telemetry/storage";
 import { withTaskPipeline } from "../telemetry/pipeline";
@@ -102,7 +104,7 @@ export interface ClaimImageTask extends ResearchTaskBase {
 
 /**
  * Async TTS narration for a claim. ~5-15s latency at speech-02-hd, so
- * fire-and-forget like claim-image. Plays back as MP3 from R2.
+ * fire-and-forget like claim-image. Plays back as WAV from R2.
  */
 export interface ClaimAudioTask extends ResearchTaskBase {
   kind: "claim-audio";
@@ -121,6 +123,7 @@ export interface ManifoldAnalysisTask extends ResearchTaskBase {
   element: string;
   family?: string;
   force?: boolean;
+  reuseUnchanged?: boolean;
 }
 
 /**
@@ -259,10 +262,11 @@ const KIND_INDEX = `
     ON research_jobs(kind, outcome, enqueued_at DESC)
 `;
 
+const initialized = new WeakSet<D1Database>();
 async function ensureSchema(env: Env): Promise<void> {
-  await env.LEDGER.prepare(TABLE_DDL).run();
-  await env.LEDGER.prepare(DEDUP_INDEX).run();
-  await env.LEDGER.prepare(KIND_INDEX).run();
+  if (initialized.has(env.LEDGER)) return;
+  await env.LEDGER.batch([TABLE_DDL, DEDUP_INDEX, KIND_INDEX].map(sql => env.LEDGER.prepare(sql)));
+  initialized.add(env.LEDGER);
 }
 
 function newJobId(kind: string): string {
@@ -281,13 +285,12 @@ export async function enqueueTask(
 ): Promise<{ job_id: string; status: "enqueued" | "duplicate"; existing_outcome?: string }> {
   await ensureSchema(env);
 
-  const existing = await env.LEDGER.prepare(
+  const lookup = env.LEDGER.prepare(
     `SELECT job_id, outcome FROM research_jobs
      WHERE dedup_key = ?1 AND outcome != 'failed'
      ORDER BY enqueued_at DESC LIMIT 1`,
-  )
-    .bind(task.dedup_key)
-    .first<{ job_id: string; outcome: string }>();
+  ).bind(task.dedup_key);
+  const existing = await lookup.first<{ job_id: string; outcome: string }>();
 
   if (existing) {
     const span = trace.getActiveSpan();
@@ -303,27 +306,24 @@ export async function enqueueTask(
   }
 
   const jobId = newJobId(task.kind);
-  await env.LEDGER.prepare(
+  // Multiple producers can pass the fast read together. Check the indexed
+  // key in the same SQLite write that reserves the job before publishing.
+  const inserted = await env.LEDGER.prepare(
     `INSERT INTO research_jobs (job_id, dedup_key, kind, payload, enqueued_at, outcome)
-     VALUES (?1, ?2, ?3, ?4, ?5, 'pending')`,
-  )
-    .bind(jobId, task.dedup_key, task.kind, JSON.stringify(task), task.enqueued_at)
-    .run();
+     SELECT ?1, ?2, ?3, ?4, ?5, 'pending'
+     WHERE NOT EXISTS (SELECT 1 FROM research_jobs WHERE dedup_key=?2 AND outcome!='failed')`,
+  ).bind(jobId, task.dedup_key, task.kind, JSON.stringify(task), task.enqueued_at).run();
+  if (inserted.meta.changes === 0) {
+    const winner = await lookup.first<{ job_id: string; outcome: string }>();
+    if (!winner) throw new Error("Concurrent research job reservation failed");
+    return { job_id: winner.job_id, status: "duplicate", existing_outcome: winner.outcome };
+  }
 
   try {
     await env.RESEARCH_QUEUE.send({ ...task, job_id: jobId });
   } catch (error) {
-    try {
-      await env.LEDGER.prepare(
-        "DELETE FROM research_jobs WHERE job_id = ?1 AND outcome = 'pending'",
-      ).bind(jobId).run();
-    } catch {
-      await env.LEDGER.prepare(
-        `UPDATE research_jobs
-           SET outcome = 'failed', finished_at = ?1, error = ?2
-         WHERE job_id = ?3 AND outcome = 'pending'`,
-      ).bind(new Date().toISOString(), `queue send failed: ${String(error)}`, jobId).run();
-    }
+    // Failed rows remain inspectable and do not block a fresh enqueue.
+    await markFinished(env, jobId, "failed", `queue send failed: ${jobError(error)}`);
     throw error;
   }
 
@@ -339,15 +339,21 @@ export async function enqueueTask(
 /**
  * Mark a job as started — increments attempt counter.
  */
-async function markStarted(env: Env, jobId: string): Promise<void> {
-  await env.LEDGER.prepare(
+async function markStarted(env: Env, jobId: string): Promise<boolean> {
+  const started = await env.LEDGER.prepare(
     `UPDATE research_jobs
        SET started_at = COALESCE(started_at, ?1),
            attempts = attempts + 1
-     WHERE job_id = ?2`,
+     WHERE job_id = ?2 AND outcome = 'pending'`,
   )
     .bind(new Date().toISOString(), jobId)
     .run();
+  if (started.meta.changes !== 0) return true;
+  // Already finished deliveries are idempotent, missing jobs need investigation.
+  const row = await env.LEDGER.prepare("SELECT outcome FROM research_jobs WHERE job_id = ?1")
+    .bind(jobId).first();
+  if (!row) throw new Error("Missing research job");
+  return false;
 }
 
 async function markFinished(
@@ -359,7 +365,7 @@ async function markFinished(
   await env.LEDGER.prepare(
     `UPDATE research_jobs
        SET finished_at = ?1, outcome = ?2, error = ?3
-     WHERE job_id = ?4`,
+     WHERE job_id = ?4 AND outcome = 'pending'`,
   )
     .bind(new Date().toISOString(), outcome, error ?? null, jobId)
     .run();
@@ -370,7 +376,7 @@ async function markFinished(
  * (retry), throws on non-recoverable error (will hit DLQ via queue retry
  * exhaustion).
  */
-async function runTask(env: Env, task: ResearchTask & { job_id?: string }): Promise<void> {
+async function runTask(env: Env, task: ResearchTask & { job_id?: string }, attempt: number): Promise<void> {
   const tracer = trace.getTracer("glim-think.queue");
   const start = Date.now();
   return tracer.startActiveSpan(`queue.task.${task.kind}`, async (span) => {
@@ -378,7 +384,7 @@ async function runTask(env: Env, task: ResearchTask & { job_id?: string }): Prom
     span.setAttribute("queue.task.dedup_key", task.dedup_key);
     let success = false;
     try {
-      await runTaskInner(env, task);
+      await runTaskInner(env, task, attempt);
       success = true;
       span.setStatus({ code: SpanStatusCode.OK });
     } catch (err) {
@@ -648,7 +654,7 @@ async function recordModelGeometryDispatchEval(
   });
 }
 
-async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }): Promise<void> {
+async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }, attempt: number): Promise<void> {
   if (task.kind === "broadcast") {
     await createLabBroadcast(env, task.source);
     return;
@@ -663,11 +669,13 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     // return in milliseconds. Faithful to analysis_types; the heavy work
     // runs as the already-optimised sub-tasks, not a blocking self-call.
     const at = task.analysis_types ?? ["manifold", "causal"];
+    // A retry after partial fan-out must not recreate successful children.
     const stamp = new Date().toISOString();
+    const parent = task.job_id ?? task.dedup_key;
     if (at.includes("manifold")) {
       await enqueueTask(env, {
         kind: "manifold_analysis",
-        dedup_key: `round-manifold:${task.element}:${stamp}`,
+        dedup_key: `round-manifold:${task.element}:${parent}`,
         enqueued_at: stamp,
         element: task.element,
         force: true,
@@ -676,7 +684,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     if (at.includes("causal")) {
       await enqueueTask(env, {
         kind: "causal_screen",
-        dedup_key: `round-causal:element:${stamp}`,
+        dedup_key: `round-causal:element:${parent}`,
         enqueued_at: stamp,
         grouping: "element",
       });
@@ -685,27 +693,15 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   }
 
   if (task.kind === "literature") {
-    const url = "https://glim-think-v1.aw-ab5.workers.dev/literature/search";
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Internal-Token": env.INTERNAL_TASK_TOKEN ?? "",
-      },
-      body: JSON.stringify({
-        query: task.query,
-        max: task.max ?? 10,
-        sources: task.sources,
-      }),
-    });
-    if (!res.ok) {
-      throw new Error(`/literature/search returned ${res.status}`);
-    }
-    return;
+    return queuedSearch(env, task, attempt, attempt + 1 >= MAX_DELIVERIES);
   }
 
   if (task.kind === "evaluate") {
-    await evaluateHypothesis(env, task.hypothesis_id);
+    const result = await evaluateHypothesis(env, task.hypothesis_id);
+    if (result.verdict !== "measured") {
+      const reason = "reason" in result ? result.reason : "No measurement";
+      throw new PermanentTaskError(`Hypothesis evaluation abstained (${result.verdict}): ${reason}`);
+    }
     return;
   }
 
@@ -838,10 +834,16 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     // routeAgentRequest; the queue path must do it explicitly.
     const stub = await getNamedAgentStub(env.MANIFOLD_AGENT, `manifold-${task.element}`);
     const result = (await (stub as unknown as {
-      runAnalysis: (opts: { element: string; family?: string; force?: boolean }) => Promise<{ ok: boolean; error?: string }>;
-    }).runAnalysis({ element: task.element, family: task.family, force: task.force }));
+      runAnalysis: (opts: Pick<ManifoldAnalysisTask, "element" | "family" | "force" | "reuseUnchanged">) => Promise<ManifoldResult>;
+    }).runAnalysis({
+      element: task.element, family: task.family, force: task.force,
+      ...(task.reuseUnchanged === true && task.dedup_key.startsWith("auto-manifold:") ? { reuseUnchanged: true } : {}),
+    }));
     if (!result.ok) {
-      throw new Error(`Manifold.runAnalysis failed: ${result.error ?? "unknown"}`);
+      const rows = result.matrix
+        ? ` (complete rows ${result.matrix.complete_row_count}, minimum ${result.matrix.minimum_complete_rows})`
+        : "";
+      throw new PermanentTaskError(`Manifold.runAnalysis failed: ${result.error ?? "unknown"}${rows}`);
     }
     return;
   }
@@ -925,7 +927,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   }
 
   if (task.kind === "claim-audio") {
-    const storageKey = `claim-audio/${task.claim_id}.mp3`;
+    const storageKey = `claim-audio/${task.claim_id}.wav`;
     const result = await generateAndStoreAudio(env, {
       text: task.text,
       storageKey,
@@ -936,6 +938,7 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
     }
     await patchClaimData(env, task.claim_id, {
       audio_key: storageKey,
+      audio_disclosure: "AI-generated narration",
       audio_bytes: result.bytes ?? null,
     });
     return;
@@ -945,48 +948,37 @@ async function runTaskInner(env: Env, task: ResearchTask & { job_id?: string }):
   throw new Error(`Unknown task kind: ${(task as ResearchTask).kind}`);
 }
 
-/**
- * Merge keys into a claim row's claim_data JSON. No-op if the row is
- * missing or claim_data isn't valid JSON. Used by claim-image and
- * claim-audio to attach asset keys.
- */
+/** Merge asset keys atomically so concurrent image and narration jobs cannot
+ * overwrite each other's additions. A missing or corrupt claim is a failed job. */
 async function patchClaimData(
   env: Env,
   claimId: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  try {
-    const row = await env.LEDGER
-      .prepare(`SELECT claim_data FROM claims WHERE claim_id = ?1`)
-      .bind(claimId)
-      .first<{ claim_data: string }>();
-    if (!row) return;
-    const data = (() => {
-      try { return JSON.parse(row.claim_data); } catch { return {}; }
-    })();
-    Object.assign(data, patch);
-    await env.LEDGER
-      .prepare(`UPDATE claims SET claim_data = ?1 WHERE claim_id = ?2`)
-      .bind(JSON.stringify(data), claimId)
-      .run();
-  } catch (e) {
-    console.error(`patchClaimData: failed for ${claimId}:`, e);
-  }
+  const result = await env.LEDGER
+    .prepare(`UPDATE claims SET claim_data = json_patch(claim_data, ?1)
+              WHERE claim_id = ?2 AND CASE WHEN json_valid(claim_data)
+                THEN json_type(claim_data) = 'object' ELSE 0 END`)
+    .bind(JSON.stringify(patch), claimId)
+    .run();
+  if (!result.meta.changes) throw new PermanentTaskError("Missing or invalid claim for media attachment");
 }
 
-/**
- * Queue consumer. Wired from the `queue` export in server.ts.
- *
- * Per-message error handling:
- *   - Transient (network, 5xx)  → message.retry() to re-enqueue
- *   - Permanent (4xx, type)     → message.ack() and mark failed
- *   - Unknown                   → throw, queue runtime retries up to 3 then DLQ
- */
-/**
- * Deterministic failures that will NOT succeed within the 3-retry window —
- * retrying just wastes compute + floods telemetry. Ack + mark failed (→DLQ)
- * instead of bubbling to the queue retry policy.
- */
+// Cloudflare's message.attempts counts the original delivery plus the
+// max_retries = 3 configured in wrangler.toml. Retain a failed final attempt
+// in D1 before asking Queues to route the exhausted message to its DLQ.
+const MAX_DELIVERIES = 4;
+
+class PermanentTaskError extends Error {}
+
+// Job errors are visible to readers. Never persist auth headers or signed URLs.
+function jobError(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error))
+    .replace(/(https?:\/\/[^?\s]+)\?[^\s]+/gi, "$1?[redacted]")
+    .replace(/(bearer|api[-_ ]?key|token|authorization)[:=\s]+(?:bearer\s+)?[^\s]+/gi, "$1 [redacted]")
+    .slice(0, 1000);
+}
+
 function isPermanentTaskError(msg: string): boolean {
   const m = msg.toLowerCase();
   return (
@@ -994,7 +986,7 @@ function isPermanentTaskError(msg: string): boolean {
     /\b(400|401|403|404)\b/.test(m) ||
     m.includes("usage limit") || m.includes("quota") ||
     m.includes("insufficient balance") || m.includes("no resource package") ||
-    m.includes("2056") || m.includes("1113") ||           // MiniMax / ZAI caps
+    m.includes("1113") || // ZAI cap
     m.includes("invalid api key") || m.includes("invalid token") ||
     m.includes("not found on this server")
   );
@@ -1011,6 +1003,7 @@ export async function consumeBatch(
     try {
       await ensureSchema(env);
 
+      let failed = false;
       for (const message of batch.messages) {
         const task = message.body;
         const jobId = task.job_id;
@@ -1018,35 +1011,47 @@ export async function consumeBatch(
           msgSpan.setAttribute("queue.message.job_id", jobId);
           msgSpan.setAttribute("queue.message.kind", task.kind);
           try {
-            await markStarted(env, jobId);
-            await withTaskPipeline(task.kind, task.dedup_key, async () => runTask(env, task));
+            if (!await markStarted(env, jobId)) {
+              message.ack();
+              return;
+            }
+            await withTaskPipeline(task.kind, task.dedup_key, async () => runTask(env, task, message.attempts));
             await markFinished(env, jobId, "success");
             message.ack();
             msgSpan.setStatus({ code: SpanStatusCode.OK });
           } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
+            failed = true;
+            const msg = jobError(e);
             console.error(`research queue: job ${jobId} failed:`, msg);
-            msgSpan.recordException(e as Error);
+            msgSpan.recordException(new Error(msg));
             msgSpan.setStatus({ code: SpanStatusCode.ERROR, message: msg });
-            // Permanent (won't succeed within the 3-retry/minutes window):
-            // shape errors, 4xx auth/not-found, and DETERMINISTIC external
-            // quota/rate caps (e.g. MiniMax 2056 "5-hour usage limit",
-            // ZAI 1113 "insufficient balance"). Phoenix showed these were
-            // burning 3 retries + cascading 5× error spans each. Fail fast
-            // to DLQ instead. Transient (network/5xx/timeout) still retries.
-            if (isPermanentTaskError(msg)) {
+            const permanent = e instanceof LiteratureRetry
+              ? e.delaySeconds === 0
+              : e instanceof PermanentTaskError || isPermanentTaskError(msg);
+            if (permanent) {
               await markFinished(env, jobId, "failed", msg);
               message.ack();
             } else {
-              // Bubble up so queue runtime applies retry / DLQ policy
-              throw e;
+              if (message.attempts >= MAX_DELIVERIES) {
+                await markFinished(env, jobId, "failed", msg);
+              } else {
+                // Keep the dedup key active during the retry window.
+                await env.LEDGER.prepare(
+                  "UPDATE research_jobs SET error = ?1 WHERE job_id = ?2 AND outcome = 'pending'",
+                ).bind(msg, jobId).run();
+              }
+              if (e instanceof LiteratureRetry && message.attempts < MAX_DELIVERIES) {
+                message.retry({ delaySeconds: e.delaySeconds });
+              } else {
+                message.retry();
+              }
             }
           } finally {
             msgSpan.end();
           }
         });
       }
-      batchSpan.setStatus({ code: SpanStatusCode.OK });
+      batchSpan.setStatus({ code: failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
     } catch (err) {
       batchSpan.recordException(err as Error);
       batchSpan.setStatus({ code: SpanStatusCode.ERROR, message: String(err) });

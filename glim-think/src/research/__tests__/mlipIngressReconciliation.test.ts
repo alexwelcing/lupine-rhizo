@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error Node 24 provides node:sqlite; the Worker test tsconfig intentionally excludes Node types.
 import { DatabaseSync } from "node:sqlite";
 import { handleBeatsPost } from "../../feed/beats";
@@ -11,6 +11,7 @@ import {
   type MlipBaselineRunRecord,
 } from "../mlipBaselineGrid";
 import {
+  createMlipCampaign,
   ensureMlipCampaignSchema,
   recordMlipCampaignBeat,
   type MlipCampaignCell,
@@ -172,6 +173,36 @@ describe("MLIP beat ingress reconciliation", () => {
     );
   }
 
+  it.each([undefined, null, "", 42])("ingests campaign_id %s without a routing lookup", async (campaign_id) => {
+    const runId = `direct-${String(campaign_id)}`;
+    const metrics = { ...cellMetrics(runId, "forces", "chgnet", "completed", 0.8), campaign_id };
+    const prepare = vi.spyOn(env.LEDGER, "prepare");
+    try {
+      await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+      const sql = prepare.mock.calls.map(([statement]) => statement.trim());
+      expect(sql.some(q => /^SELECT .* FROM mlip_(baseline_runs|campaigns)/i.test(q))).toBe(false);
+      expect(sql.filter(q => /^CREATE TABLE IF NOT EXISTS mlip_baseline_runs/i.test(q))).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
+    await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+    await recordMlipBaselineBeat(env, { ...metrics, accuracy: { score: 0.1 } }, "2026-07-13T10:00:00.000Z");
+    expect(db.prepare("SELECT accuracy_score FROM mlip_baseline_cells WHERE run_id = ?").all(runId))
+      .toEqual([{ accuracy_score: 0.8 }]);
+  });
+
+  it("skips campaign results unless a baseline run already owns the cell", async () => {
+    const id = "shared-run";
+    seedCampaign(db, id);
+    const metrics = cellMetrics(id, "elastic_constants", "sevennet", "completed", 0.8);
+    await recordMlipBaselineBeat(env, metrics);
+    expect(db.prepare("SELECT run_id FROM mlip_baseline_runs WHERE run_id = ?").get(id)).toBeUndefined();
+    seedBaselineRun(db, id);
+    await recordMlipBaselineBeat(env, metrics, "2026-07-13T10:01:00.000Z");
+    expect(db.prepare("SELECT accuracy_score FROM mlip_baseline_cells WHERE cell_id = ?").get(metrics.cell_id))
+      .toEqual({ accuracy_score: 0.8 });
+  });
+
   it("recovers the July six-cell parent and replays duplicate beats idempotently", async () => {
     const runId = "mlip-cloud-20260713-cand-r1";
     const baseTs = 1_752_400_000;
@@ -258,6 +289,29 @@ describe("MLIP beat ingress reconciliation", () => {
     expect(parent).toMatchObject({ status: "completed", profile: "lab-gcp-gpu", fixture_id: "canonical-structures-v2" });
     expect(parent.workflow_instance_id).toBe("workflow-1");
     expect(parent.finished_at).toBe("2026-07-13T10:02:00.000Z");
+  });
+
+  it("acknowledges a Z1 completion and its replay without a comparison verdict", async () => {
+    const id = "z1-barrier";
+    await createMlipCampaign(env, {
+      campaign_id: id, hypothesis_id: "h", workflow_profile: "z1_barrier", variant_scope: "baseline",
+      rows: [{ id: "barrier", label: "Migration barrier MAE" }],
+      mlips: [{ id: "chgnet", label: "CHGNet" }],
+    });
+    const ts = Math.floor(Date.now() / 1000) + 1;
+    const metrics = cellMetrics(id, "barrier", "chgnet", "completed", 0.81);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await postBeat(id, ts, metrics);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, beat_id: id });
+    }
+    expect(db.prepare("SELECT beat_id FROM lab_beats WHERE beat_id = ?").all(id)).toHaveLength(1);
+    expect(db.prepare("SELECT status FROM mlip_campaigns WHERE campaign_id = ?").get(id))
+      .toEqual({ status: "completed" });
+    expect(db.prepare("SELECT status, accuracy_score FROM mlip_campaign_cells WHERE campaign_id = ?").all(id))
+      .toEqual([{ status: "completed", accuracy_score: 0.81 }]);
+    expect(db.prepare("SELECT verdict FROM mlip_campaign_triplet_evals WHERE campaign_id = ?").all(id))
+      .toEqual([]);
   });
 
   it("rolls campaign parents up from terminal cells and rejects stale metric retries", async () => {

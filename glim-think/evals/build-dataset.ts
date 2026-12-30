@@ -1,18 +1,18 @@
 /**
- * Build Phoenix datasets from glim-think benchmark data.
+ * Build local datasets from glim-think benchmark data.
  *
  * Reads `nist_benchmark.csv` from the repo root and creates
  * structured datasets for experiments and evaluation.
  *
  * Usage:
- *   PHOENIX_API_KEY=xxx npx tsx build-dataset.ts
+ *   npx tsx build-dataset.ts
  */
 
 import { config } from "dotenv";
 config({ path: "../.env" });
 import * as fs from "fs";
 import * as path from "path";
-import { uploadDataset as restUploadDataset } from "./phoenixRest.js";
+import { fileURLToPath } from "node:url";
 
 // ─── CSV Parser ───
 
@@ -55,7 +55,7 @@ function parseCSV(content: string): BenchmarkRow[] {
 }
 
 function loadBenchmarkData(): BenchmarkRow[] {
-  const csvPath = path.resolve("..", "..", "nist_benchmark.csv");
+  const csvPath = fileURLToPath(new URL("../../nist_benchmark.csv", import.meta.url));
   if (!fs.existsSync(csvPath)) {
     throw new Error(`nist_benchmark.csv not found at ${csvPath}`);
   }
@@ -222,24 +222,8 @@ function buildExperimentDataset(rows: BenchmarkRow[]): DatasetExample[] {
   return examples;
 }
 
-// ─── Upload / Save ───
-
-async function uploadDataset(name: string, examples: DatasetExample[]) {
-  console.log(`[dataset] Uploading "${name}" with ${examples.length} examples via REST...`);
-  await restUploadDataset(
-    name,
-    `GLIM benchmark dataset generated from NIST IPR data. ${examples.length} examples.`,
-    examples.map((ex) => ({
-      input: ex.input as Record<string, unknown>,
-      output: ex.output as Record<string, unknown>,
-      metadata: (ex.metadata ?? {}) as Record<string, unknown>,
-    })),
-  );
-  console.log(`[dataset] "${name}" upload complete.`);
-}
-
 function saveDatasetLocal(name: string, examples: DatasetExample[]) {
-  const outDir = path.resolve(process.cwd(), "__datasets__");
+  const outDir = fileURLToPath(new URL("./__datasets__/", import.meta.url));
   const outPath = path.join(outDir, `${name}.json`);
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify({ name, count: examples.length, examples }, null, 2));
@@ -263,15 +247,6 @@ async function main() {
     const examples = builder(rows);
     saveDatasetLocal(name, examples);
 
-    if (process.env.PHOENIX_API_KEY?.trim()) {
-      try {
-        await uploadDataset(name, examples);
-      } catch (e) {
-        console.warn(`[dataset] Upload failed for "${name}": ${(e as Error).message}`);
-      }
-    } else {
-      console.log(`[dataset] PHOENIX_API_KEY not set — saved "${name}" locally only.`);
-    }
   }
 
   console.log("[dataset] All datasets built.");

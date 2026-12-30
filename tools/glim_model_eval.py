@@ -1,7 +1,7 @@
-"""glim_model_eval — MiniMax M2.7 vs M3 hypothesis-quality harness.
+"""glim_model_eval — Claude vs GPT hypothesis-quality harness.
 
 Drives the glim-think worker to generate Theorist hypotheses for the
-`glim-ribbon-theorems` dataset under a pinned MiniMax model id, then pairs the
+`glim-ribbon-theorems` dataset under a pinned Claude or GPT model id, then pairs the
 two runs for the **local Opus agent** to score on a ribbon-specific rubric, then
 aggregates a deterministic adopt/reject verdict (mirroring evals/ab-oracle.ts).
 
@@ -9,12 +9,12 @@ Three stages, one per subcommand — generation (worker), evaluation (local Opus
 aggregation (pure code):
 
     # 1. GENERATE — worker produces outputs pinned to a model id (needs token)
-    python tools/glim_model_eval.py generate --model MiniMax-M2.7 --out runs/m27.json
-    python tools/glim_model_eval.py generate --model MiniMax-M3   --out runs/m3.json
+    python tools/glim_model_eval.py generate --model claude-sonnet-5-5 --out runs/claude.json
+    python tools/glim_model_eval.py generate --model gpt-6.1-sol   --out runs/gpt.json
 
     # 2. COMPARE — pair them into a scaffold the local Opus agent fills in
-    python tools/glim_model_eval.py compare --baseline runs/m27.json \
-        --candidate runs/m3.json --out runs/comparison.json
+    python tools/glim_model_eval.py compare --baseline runs/claude.json \
+        --candidate runs/gpt.json --out runs/comparison.json
 
     #    -> local Opus agent reads comparison.json, fills rubric scores,
     #       writes runs/scored.json (schema printed by `rubric --schema`)
@@ -320,7 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     g = sub.add_parser("generate", help="Worker generates outputs for one model id.")
-    g.add_argument("--model", required=True, help="MiniMax id, e.g. MiniMax-M2.7 or MiniMax-M3")
+    g.add_argument("--model", required=True, help="Model id, e.g. claude-sonnet-5-5 or gpt-6.1-sol")
     g.add_argument("--agent", default=DEFAULT_AGENT)
     g.add_argument("--out", required=True)
     g.add_argument("--offline", action="store_true", help="Emit prompt scaffold, no worker call.")

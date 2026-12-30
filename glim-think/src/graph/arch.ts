@@ -52,15 +52,16 @@ const DO_CLASSES = [
 ];
 
 const CRONS = [
-  { id: "cron:5min", label: "*/5 * * * *  (smoketest + vignette poll)" },
+  { id: "cron:5min", label: "*/5 * * * *  (smoketest + reconciliation)" },
   { id: "cron:hourly", label: "0 * * * *  (lab broadcast)" },
-  { id: "cron:daily-6am", label: "0 6 * * *  (deploy status sync)" },
-  { id: "cron:daily-7am", label: "0 7 * * *  (daily Hailuo vignette)" },
-  { id: "cron:weekly-mon-9am", label: "0 9 * * MON  (weekly autoresearch)" },
+  { id: "cron:daily-6am", label: "0 6 * * *  (daily illustration)" },
+  { id: "cron:daily-7am", label: "0 7 * * *  (nightly fleet dispatch)" },
+  { id: "cron:weekly-mon-9am", label: "0 9 * * MON  (weekly critique drain)" },
 ];
 
 const EXTERNAL_APIS = [
-  { id: "api:minimax", label: "MiniMax" },
+  { id: "api:anthropic", label: "Anthropic" },
+  { id: "api:openai", label: "OpenAI" },
   { id: "api:arxiv", label: "arXiv" },
   { id: "api:semanticscholar", label: "Semantic Scholar" },
   { id: "api:openalex", label: "OpenAlex" },
@@ -97,15 +98,16 @@ const STATIC_EDGES: Array<{ source: string; target: string; kind: ArchEdgeKind }
   // cron writes
   { source: "cron:5min", target: "t:smoketest_runs", kind: "writes" },
   { source: "cron:5min", target: "t:cron_runs", kind: "writes" },
-  { source: "cron:5min", target: "t:daily_vignettes", kind: "writes" },
   { source: "cron:hourly", target: "t:lab_broadcasts", kind: "writes" },
   { source: "cron:hourly", target: "t:cron_runs", kind: "writes" },
-  { source: "cron:daily-6am", target: "t:deployments", kind: "writes" },
-  { source: "cron:daily-6am", target: "api:github-actions", kind: "calls" },
-  { source: "cron:daily-7am", target: "t:daily_vignettes", kind: "writes" },
-  { source: "cron:daily-7am", target: "api:minimax", kind: "calls" },
-  { source: "cron:weekly-mon-9am", target: "t:records", kind: "writes" },
-  { source: "cron:weekly-mon-9am", target: "t:claims", kind: "writes" },
+  { source: "cron:daily-7am", target: "t:deployments", kind: "writes" },
+  { source: "cron:daily-7am", target: "t:research_jobs", kind: "writes" },
+  { source: "cron:daily-6am", target: "t:daily_vignettes", kind: "writes" },
+  { source: "cron:daily-6am", target: "api:openai", kind: "calls" },
+  { source: "cron:weekly-mon-9am", target: "t:critiques", kind: "writes" },
+  { source: "cron:weekly-mon-9am", target: "t:claims", kind: "reads" },
+  { source: "cron:weekly-mon-9am", target: "api:openai", kind: "calls" },
+  { source: "cron:weekly-mon-9am", target: "api:anthropic", kind: "calls" },
 
   // endpoint groups: reads + writes
   { source: "ep:hypotheses", target: "t:hypotheses", kind: "reads" },
@@ -119,12 +121,12 @@ const STATIC_EDGES: Array<{ source: string; target: string; kind: ArchEdgeKind }
   { source: "ep:literature", target: "api:openalex", kind: "calls" },
   { source: "ep:research", target: "t:research_hits", kind: "reads" },
   { source: "ep:research", target: "t:daily_vignettes", kind: "writes" },
-  { source: "ep:research", target: "api:minimax", kind: "calls" },
+  { source: "ep:research", target: "api:openai", kind: "calls" },
   { source: "ep:admin", target: "t:literature_insights", kind: "writes" },
   { source: "ep:admin", target: "t:literature_papers", kind: "reads" },
   { source: "ep:admin", target: "t:research_hits", kind: "writes" },
   { source: "ep:admin", target: "t:claims", kind: "writes" },
-  { source: "ep:admin", target: "api:minimax", kind: "calls" },
+  { source: "ep:admin", target: "api:openai", kind: "calls" },
   { source: "ep:admin", target: "binding:ai", kind: "calls" },
   { source: "ep:feed", target: "t:claims", kind: "reads" },
   { source: "ep:feed", target: "t:hypotheses", kind: "reads" },

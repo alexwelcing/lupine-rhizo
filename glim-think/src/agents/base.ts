@@ -18,9 +18,10 @@ import type { TurnConfig } from "@cloudflare/think";
 import { generateText, type LanguageModel, type ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
 import type { Env } from "../types";
-import { recordMiniMaxSpend, miniMaxModel, hasMiniMaxBudget, selectDeepRoute, fastModel } from "./models";
+import { critiqueRefusal, type CritiqueRefusal } from "./providerRefusal";
+import { critiqueProviders, type CritiqueProvider } from "./modelProfiles";
+import { selectDeepRoute, fastModel } from "./models";
 import { getPrompt } from "../registry/promptRegistry";
-import { PhoenixApi } from "../phoenix/api";
 import { runHeuristics } from "../evals/heuristics";
 import { insertEval, getAgentQualityTrend } from "../evals/store";
 import { traceEnv } from "../telemetry/storage";
@@ -50,7 +51,7 @@ export abstract class GlimThinkAgent extends Think<Env> {
   }
 
   /**
-   * Deep specialists use the same eval-aware, budget-checked selector for
+   * Deep specialists use the same eval-aware selector for
    * synthesis and interactive Think turns. The synchronous getModel() is
    * only the initial fallback before the asynchronous turn hook resolves.
    */
@@ -281,22 +282,20 @@ export abstract class GlimThinkAgent extends Think<Env> {
    * consumer (DO methods are auto-exposed via stub since
    * compatibility_date >= 2024-04-03).
    *
-   * Routes through this.getModel() so subclasses inherit MiniMax-M2.7
-   * (Theorist/Causal/Orchestrator) or Workers AI (Manifold/Experiment/
-   * Literaturist) automatically. The wrapped model also runs through
-   * spendMiddleware so /budget ticks on each call.
-   *
-   * MiniMax now runs over the Anthropic Messages API, so thinking arrives as a
-   * structured field rather than an inline <think> prefix: `text` is the clean
-   * answer; `text_with_reasoning` carries the reasoning chain when present.
+   * Deep agents resolve their route once, including for any quality retry.
    */
   async synthesize(opts: {
+    diagnostic?: true;
+    provider?: CritiqueProvider;
     systemPrompt?: string;
     prompt: string;
     maxOutputTokens?: number;
   }): Promise<{
     text: string;
     text_with_reasoning: string;
+    refusal?: CritiqueRefusal;
+    provider?: string;
+    modelId?: string;
     usage?: {
       inputTokens?: number;
       outputTokens?: number;
@@ -311,38 +310,17 @@ export abstract class GlimThinkAgent extends Think<Env> {
       span.setAttribute("agent.class", this.constructor.name);
       const start = Date.now();
       try {
-        // ─── Eval-aware model escalation ───
-        // If this agent's recent pass rate is poor, escalate to MiniMax
-        // (if budget allows) or boost token budget for deeper reasoning.
-        let model: LanguageModel = this.getModel();
-        let spendProvider: string | null = null;
-        if (this.deepTier) {
-          // Eval-aware multi-provider deep tier (replaces MiniMax-only
-          // selectModel('deep')). Scorecard-steered; span carries the
-          // resolved provider/model so the model×agent scorecard is real.
-          const route = await selectDeepRoute(this.env);
-          model = route.model;
-          spendProvider = route.provider;
-          span.setAttribute("llm.provider", route.provider);
-          span.setAttribute("llm.model", route.modelId);
-        }
+        let route = this.deepTier || opts.provider ? await selectDeepRoute(this.env, { force: opts.provider }) : undefined;
         let maxOutputTokens = opts.maxOutputTokens ?? 768;
         try {
           const trend = await getAgentQualityTrend(this.env, this.constructor.name, 1);
           if (trend.count >= 3 && trend.pass_rate < 0.6) {
-            if (await hasMiniMaxBudget(this.env)) {
-              console.log(
-                `[agent] ${this.constructor.name} pass rate ${(trend.pass_rate * 100).toFixed(1)}% — escalating to MiniMax`
-              );
-              model = miniMaxModel(this.env);
-              spendProvider = "minimax";
+            if (!route && critiqueProviders(this.env).length > 0) {
+              route = await selectDeepRoute(this.env);
               span.setAttribute("agent.escalated", true);
               span.setAttribute("agent.escalation_reason", "low_pass_rate");
             } else {
-              maxOutputTokens = Math.min(Math.round(maxOutputTokens * 1.5), 2048);
-              console.log(
-                `[agent] ${this.constructor.name} pass rate ${(trend.pass_rate * 100).toFixed(1)}% — boosting tokens to ${maxOutputTokens}`
-              );
+              maxOutputTokens = Math.max(maxOutputTokens, Math.min(Math.round(maxOutputTokens * 1.5), 2048));
               span.setAttribute("agent.boosted_tokens", true);
             }
           }
@@ -350,135 +328,108 @@ export abstract class GlimThinkAgent extends Think<Env> {
           console.warn(`[agent] quality trend lookup failed for ${this.constructor.name}:`, e);
         }
 
+        const model: LanguageModel = route?.model ?? this.getModel();
+        if (route) {
+          span.setAttribute("llm.provider", route.provider);
+          span.setAttribute("llm.model", route.modelId);
+        }
         const result = await generateText({
           model,
           system: opts.systemPrompt ?? this.getSystemPrompt(),
           prompt: opts.prompt,
           maxOutputTokens,
+          // The cron owns fallback. Keep each pinned provider to one bounded
+          // request, even when the SDK considers a 429 or 5xx retryable.
+          ...(opts.provider ? { maxRetries: 0, abortSignal: AbortSignal.timeout(30_000) } : {}),
           experimental_telemetry: {
             isEnabled: true,
             functionId: `agent.${this.constructor.name}`,
-            metadata: { agent: this.constructor.name },
+            metadata: { agent: this.constructor.name, productionSample: !opts.diagnostic },
           },
+        }).catch((error: unknown) => {
+          const refusal = opts.provider && critiqueRefusal(error);
+          if (!refusal) throw error;
+          // Error properties can disappear over DO RPC. Return only a fixed
+          // category and never score a rejected request as an empty response.
+          return { refusal };
         });
+        if ("refusal" in result) {
+          span.setStatus({ code: SpanStatusCode.ERROR, message: result.refusal });
+          return { text: "", text_with_reasoning: "", refusal: result.refusal, latency_ms: Date.now() - start };
+        }
         // Anthropic Messages API: text is already clean; thinking is structured.
         const cleaned = (result.text ?? "").trim();
         const reasoningText = (result.reasoningText ?? "").trim();
         const raw = reasoningText ? `<think>${reasoningText}</think>\n${cleaned}` : cleaned;
 
-        // Direct spend recording — the spendMiddleware closure from
-        // selectModel() doesn't fire in DO context (silent KV write failure
-        // we haven't diagnosed yet). Recording here from the DO ensures
-        // /budget reflects every cron-driven agent invocation. Once the
-        // middleware bug is fixed in Fix A, this becomes a no-op double-
-        // count which we can drop.
-        const usage = result.usage as {
-          inputTokens?: number;
-          outputTokens?: number;
-          reasoningTokens?: number;
-          totalTokens?: number;
-        } | undefined;
-        const totalTokens =
-          (usage?.inputTokens ?? 0) +
-          (usage?.outputTokens ?? 0) +
-          (usage?.reasoningTokens ?? 0);
-        if (totalTokens > 0 && spendProvider === "minimax") {
-          await recordMiniMaxSpend(this.env, totalTokens);
+        // A diagnostic must neither change routing history nor trigger a quality retry.
+        if (opts.diagnostic) {
+          span.setStatus({ code: SpanStatusCode.OK });
+          return { text: cleaned, text_with_reasoning: raw, provider: route?.provider, modelId: route?.modelId,
+            usage: result.usage, finish_reason: result.finishReason, latency_ms: Date.now() - start };
         }
 
         // ─── Self-evaluation + feedback loop ───
-        const activeSpan = trace.getActiveSpan();
-        const traceId = activeSpan?.spanContext().traceId;
+        // A tracing outage must not change the retry policy or lose the D1 record.
+        const activeTrace = span.spanContext().traceId;
+        const traceId = activeTrace && !/^0+$/.test(activeTrace) ? activeTrace : crypto.randomUUID();
         const evalResult = runHeuristics(cleaned);
         let finalText = cleaned;
         let finalRaw = raw;
         let action = "accepted";
+        span.setAttribute("eval.score", evalResult.score);
+        span.setAttribute("eval.label", evalResult.label);
 
-        if (traceId) {
-          span.setAttribute("eval.score", evalResult.score);
-          span.setAttribute("eval.label", evalResult.label);
-
-          // Push eval annotation to Phoenix
+        // A pinned critique may correctly report missing evidence.
+        if (!opts.provider && evalResult.score < 0.5) {
           try {
-            const phoenix = new PhoenixApi(
-              this.env.PHOENIX_COLLECTOR_ENDPOINT ?? "",
-              this.env.PHOENIX_API_KEY ?? "",
-              "glim-think"
-            );
-            await phoenix.annotateTraces([{
-              trace_id: traceId,
-              name: "self-eval.completeness",
-              annotator_kind: "CODE",
-              result: {
-                score: evalResult.score,
-                label: evalResult.label,
-                explanation: evalResult.explanation,
+            const retryResult = await generateText({
+              model,
+              system: `${opts.systemPrompt ?? this.getSystemPrompt()}\n\nIMPORTANT: Your previous response was flagged as incomplete. Be more thorough, specific, and quantitative. Include units, numerical values, and detailed reasoning.`,
+              prompt: opts.prompt,
+              maxOutputTokens: Math.min(maxOutputTokens * 2, 2048),
+              experimental_telemetry: {
+                isEnabled: true,
+                functionId: `agent.${this.constructor.name}.retry`,
+                metadata: { agent: this.constructor.name, productionSample: true, retry_reason: evalResult.explanation },
               },
-              identifier: `self-eval-${traceId}`,
-            }]);
-
-            // Retry on low quality
-            if (evalResult.score < 0.5) {
-              action = "retried";
-              const retryResult = await generateText({
-                model,
-                system: `${opts.systemPrompt ?? this.getSystemPrompt()}\n\nIMPORTANT: Your previous response was flagged as incomplete. Be more thorough, specific, and quantitative. Include units, numerical values, and detailed reasoning.`,
-                prompt: opts.prompt,
-                maxOutputTokens: Math.min(maxOutputTokens * 2, 2048),
-                experimental_telemetry: {
-                  isEnabled: true,
-                  functionId: `agent.${this.constructor.name}.retry`,
-                  metadata: { agent: this.constructor.name, retry_reason: evalResult.explanation },
-                },
-              });
-              finalText = (retryResult.text ?? "").trim();
-              const retryReasoning = (retryResult.reasoningText ?? "").trim();
-              finalRaw = retryReasoning ? `<think>${retryReasoning}</think>\n${finalText}` : finalText;
-
-              const retryEval = runHeuristics(finalText);
-              await phoenix.annotateTraces([{
-                trace_id: traceId,
-                name: "self-eval.completeness.retry",
-                annotator_kind: "CODE",
-                result: {
-                  score: retryEval.score,
-                  label: retryEval.label,
-                  explanation: retryEval.explanation,
-                },
-                identifier: `self-eval-retry-${traceId}`,
-              }]);
-
-              if (retryEval.score < 0.5) {
-                action = "failed";
-              }
-              span.setAttribute("eval.retry_score", retryEval.score);
-              span.setAttribute("eval.retry_label", retryEval.label);
-            }
-          } catch (annotErr) {
-            console.warn("Phoenix annotation failed:", annotErr);
-          }
-
-          // Store eval history in D1
-          try {
-            await insertEval(this.env, {
-              trace_id: traceId,
-              agent_class: this.constructor.name,
-              evaluator_name: "self-eval.completeness",
-              score: evalResult.score,
-              label: evalResult.label,
-              explanation: evalResult.explanation,
-              action_taken: action,
-              retry_count: action === "retried" ? 1 : action === "failed" ? 1 : 0,
-              created_at: new Date().toISOString(),
             });
-          } catch (storeErr) {
-            console.warn("Eval storage failed:", storeErr);
+            finalText = (retryResult.text ?? "").trim();
+            const retryReasoning = (retryResult.reasoningText ?? "").trim();
+            finalRaw = retryReasoning ? `<think>${retryReasoning}</think>\n${finalText}` : finalText;
+
+            const retryEval = runHeuristics(finalText);
+            action = retryEval.score < 0.5 ? "failed" : "retried";
+            span.setAttribute("eval.retry_score", retryEval.score);
+            span.setAttribute("eval.retry_label", retryEval.label);
+          } catch {
+            action = "failed";
+            console.warn("Quality retry failed, keeping the first response.");
           }
+        }
+
+        // Store eval history in D1
+        try {
+          await insertEval(this.env, {
+            trace_id: traceId,
+            agent_class: this.constructor.name,
+            evaluator_name: "self-eval.completeness",
+            score: evalResult.score,
+            label: evalResult.label,
+            explanation: evalResult.explanation,
+            action_taken: action,
+            retry_count: action === "retried" ? 1 : action === "failed" ? 1 : 0,
+            created_at: new Date().toISOString(),
+          });
+        } catch (storeErr) {
+          console.warn("Eval storage failed:", storeErr);
         }
 
         span.setStatus({ code: SpanStatusCode.OK });
         return {
           text: finalText,
+          provider: route?.provider,
+          modelId: route?.modelId,
           text_with_reasoning: finalRaw,
           usage: result.usage,
           finish_reason: result.finishReason,

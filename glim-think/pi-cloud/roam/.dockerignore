@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!checkpoint.mjs
+!supervisor.mjs
+!policy.json
+!models.json
+!google.json

@@ -11,15 +11,55 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
-import type { Claim } from "../types";
-import { buildObservedManifoldMatrix, MANIFOLD_MATRIX_CONTRACT, type ManifoldRecord, type ManifoldSelection } from "../research/observedManifoldMatrix";
+import {
+  ELASTIC_PROPERTY_FILTER, MANIFOLD_MATRIX_CONTRACT, MANIFOLD_PROPERTIES, MIN_COMPLETE_ROWS,
+  type ManifoldRecord, type ManifoldSelection,
+} from "../research/observedManifoldMatrix";
+import { analyzeElasticMatrix, type NoiseBaseline } from "../research/elasticManifold";
 import { compactEvidenceIds, recordEvidenceId } from "../research/evidenceIds";
 import { cleanRecordSqlPredicate } from "../research/recordValidation";
 import {
   canonicalRecurringClaimId,
   latestEvidenceRecordTimestamp,
+  recurringPayload,
+  retireManifoldClaim,
+  type RecurringClaimInput,
   upsertRecurringClaim,
 } from "../research/recurringClaims";
+
+export interface ManifoldResult {
+  ok: boolean;
+  cached?: boolean;
+  claim_id?: string;
+  pr?: number;
+  log_spacing_r2?: number;
+  eigenvalues?: number[];
+  hyper_ribbon?: boolean;
+  noise_baseline?: NoiseBaseline;
+  potential_count?: number;
+  property_count?: number;
+  matrix?: ManifoldSelection;
+  descriptive_only?: boolean;
+  error?: string;
+}
+
+type AnalysisOptions = { element: string; family?: string; force?: boolean; reuseUnchanged?: boolean };
+type Observation = ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null };
+type StoredClaim = ReturnType<typeof recurringPayload>;
+
+// The proof is private to this element's Durable Object. No row data or
+// fingerprint is added to published claims. Use explicit order for D1 objects.
+async function reuseProof(revision: string, records: Observation[], row: StoredClaim) {
+  const bytes = new TextEncoder().encode(JSON.stringify([
+    revision, MANIFOLD_MATRIX_CONTRACT,
+    records.map(r => [r.record_id, r.element, r.potential_id, r.potential_label, r.property,
+      r.reference, r.predicted, r.unit, r.pair_style, r.timestamp]),
+    row.claim_id, row.agent_id, row.claim_type, row.claim_data, row.evidence_ids,
+    row.confidence, row.description, row.timestamp,
+  ]));
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+}
 
 export class Manifold extends GlimThinkAgent {
   getSystemPrompt(): string {
@@ -29,8 +69,10 @@ Your specialty: Principal Component Analysis of interatomic potential prediction
 
 Core mission:
 1. Query the D1 ledger for benchmark records by element and potential family
-2. Compute eigenvalue spectra and participation ratios (PR)
-3. Describe sample covariance concentration; PR < 2.0 is a numerical flag, not universality
+2. Require at least ${MIN_COMPLETE_ROWS} complete C11/C12/C44 rows before computing spectra and PR
+3. Report PR against the matched independent-column permutation baseline. Hyper-ribbon flags
+   require PR < 2 and a lower-tail result below the noise threshold. This screen does
+   not account for physical coupling or establish universality.
 4. Keep missingness, sample size, model/reference identity and scale limits explicit
 5. Emit descriptive claims; legacy confidence scores are not calibrated probabilities
 
@@ -66,7 +108,7 @@ Be quantitative. Cite specific numbers.`;
         }),
         execute: async ({ element, family }) => {
           return this.queryLedger(
-            `SELECT element, potential_id, potential_label, property, reference, predicted, unit FROM records WHERE (element = ?1 OR ?1 = 'all') AND pair_style = ?2`,
+            `SELECT element, potential_id, potential_label, property, reference, predicted, unit FROM records WHERE (element = ?1 OR ?1 = 'all') AND pair_style = ?2 AND ${ELASTIC_PROPERTY_FILTER} AND ${cleanRecordSqlPredicate()}`,
             element, family
           );
         },
@@ -86,52 +128,18 @@ Be quantitative. Cite specific numbers.`;
           })).describe("Benchmark records to analyze"),
         }),
         execute: async ({ records }) => {
-          const observed = buildObservedManifoldMatrix(records);
+          const observed = analyzeElasticMatrix(records);
           if (!observed.ok) return { error: observed.error, matrix: observed.selection };
-          const errorMatrix = observed.errors;
-          const properties = observed.selection.properties;
-
-          // Compute covariance matrix
-          const n = errorMatrix.length;
-          const d = properties.length;
-          const means = new Array(d).fill(0);
-          for (const row of errorMatrix) {
-            for (let j = 0; j < d; j++) means[j] += row[j] / n;
-          }
-
-          const cov: number[][] = Array.from({ length: d }, () => new Array(d).fill(0));
-          for (const row of errorMatrix) {
-            for (let i = 0; i < d; i++) {
-              for (let j = 0; j < d; j++) {
-                cov[i][j] += (row[i] - means[i]) * (row[j] - means[j]) / (n - 1);
-              }
-            }
-          }
-
-          // Power iteration for top eigenvalues (simple, edge-compatible)
-          const eigenvalues = await this.powerIterationEigenvalues(cov, Math.min(d, 5));
-
-          // Participation ratio
-          const sumSq = eigenvalues.reduce((s, v) => s + v * v, 0);
-          const sumLin = eigenvalues.reduce((s, v) => s + v, 0);
-          if (!Number.isFinite(sumSq) || !Number.isFinite(sumLin) || sumSq <= 0 || sumLin <= 0) {
-            return { error: "invalid_observed_spectrum", matrix: observed.selection };
-          }
-          const pr = (sumLin * sumLin) / sumSq;
-
-          // Log-spacing R² (geometric decay test)
-          const logEigs = eigenvalues.filter((v) => v > 0).map((v) => Math.log(v));
-          const logSpacingR2 = logEigs.length > 2 ? this.computeR2(logEigs) : 0;
-
           return {
-            eigenvalues: eigenvalues.map((v) => Math.round(v * 1e6) / 1e6),
-            participationRatio: Math.round(pr * 1000) / 1000,
-            logSpacingR2: Math.round(logSpacingR2 * 1000) / 1000,
-            potentialCount: n,
+            eigenvalues: observed.eigenvalues,
+            participationRatio: observed.pr,
+            logSpacingR2: this.logSpacingR2(observed.eigenvalues),
+            potentialCount: observed.selection.complete_row_count,
             matrix: observed.selection,
             descriptiveOnly: true,
-            propertyCount: properties.length,
-            hyperRibbon: pr < 2.0,
+            propertyCount: observed.selection.properties.length,
+            noiseBaseline: observed.noiseBaseline,
+            hyperRibbon: observed.hyperRibbon,
           };
         },
       }),
@@ -143,32 +151,17 @@ Be quantitative. Cite specific numbers.`;
           element: z.string(),
         }),
         execute: async ({ family, element }) => {
-          const rows = await this.sql`
-            SELECT claim_id, pr FROM manifold_runs WHERE family = ${family} AND element = ${element}
-          `;
-          if (rows.length > 0) {
-            return { cached: true, claimId: rows[0].claim_id, pr: rows[0].pr, matrixContractVerified: false };
-          }
-          return { cached: false };
+          return await this.readCachedAnalysis(family, element) ?? { cached: false };
         },
       }),
 
       save_claim: tool({
-        description: "Persist a manifold analysis claim to the local cache",
+        description: "Recompute the selected ledger analysis and save a claim only if the data qualify.",
         inputSchema: z.object({
           family: z.string(),
           element: z.string(),
-          claimId: z.string(),
-          pr: z.number(),
         }),
-        execute: async ({ family, element, claimId, pr }) => {
-          await this.sql`
-            INSERT INTO manifold_runs (family, element, claim_id, pr)
-            VALUES (${family}, ${element}, ${claimId}, ${pr})
-            ON CONFLICT DO NOTHING
-          `;
-          return { saved: true };
-        },
+        execute: async ({ family, element }) => this.runAnalysis({ family, element, force: true }),
       }),
     };
   }
@@ -196,24 +189,7 @@ Be quantitative. Cite specific numbers.`;
    *
    * Called by the queue consumer for `manifold_analysis` task kind.
    */
-  async runAnalysis(opts: {
-    element: string;
-    family?: string;
-    force?: boolean;
-  }): Promise<{
-    ok: boolean;
-    cached?: boolean;
-    claim_id?: string;
-    pr?: number;
-    log_spacing_r2?: number;
-    eigenvalues?: number[];
-    hyper_ribbon?: boolean;
-    potential_count?: number;
-    property_count?: number;
-    matrix?: ManifoldSelection;
-    descriptive_only?: boolean;
-    error?: string;
-  }> {
+  async runAnalysis(opts: AnalysisOptions): Promise<ManifoldResult> {
     const tracer = trace.getTracer("glim-think.agent");
     return tracer.startActiveSpan("Manifold.runAnalysis", async (span) => {
       span.setAttribute("agent.class", "Manifold");
@@ -221,23 +197,32 @@ Be quantitative. Cite specific numbers.`;
       span.setAttribute("manifold.family", opts.family ?? "all");
       try {
         const result = await this._runAnalysisInner(opts);
+        span.setAttribute("output.value", JSON.stringify(result));
+        if (!result.ok) {
+          span.setAttribute("eval.code.data_sufficient", false);
+          span.setStatus({ code: SpanStatusCode.ERROR, message: result.error });
+          return result;
+        }
         span.setAttribute("manifold.pr", result.pr ?? 0);
         span.setAttribute("manifold.hyper_ribbon", result.hyper_ribbon ?? false);
         span.setAttribute("manifold.potential_count", result.potential_count ?? 0);
         span.setAttribute("manifold.property_count", result.property_count ?? 0);
-        span.setAttribute("output.value", JSON.stringify(result));
+        if (result.noise_baseline) {
+          span.setAttribute("manifold.noise_p_value", result.noise_baseline.p_value);
+          span.setAttribute("manifold.below_noise", result.noise_baseline.below_noise);
+        }
 
         // Code-eval: manifold geometry checks
         const eigenvalues = result.eigenvalues ?? [];
         const pr = result.pr ?? 0;
         const logR2 = result.log_spacing_r2 ?? 0;
         const dim = result.property_count ?? 0;
-        const allPositive = eigenvalues.every(v => v > 0);
-        const sorted = eigenvalues.every((v, i) => i === 0 || v <= eigenvalues[i - 1]);
-        span.setAttribute("eval.code.eigenvalues_positive", allPositive);
+        const psd = eigenvalues.length === dim && dim > 0 && eigenvalues[0] > 0 && eigenvalues.every(v => v >= 0);
+        const sorted = eigenvalues.length === dim && dim > 0 && eigenvalues.every((v, i) => i === 0 || v <= eigenvalues[i - 1]);
+        span.setAttribute("eval.code.spectrum_psd", psd);
         span.setAttribute("eval.code.eigenvalues_sorted", sorted);
         span.setAttribute("eval.code.pr_in_range", dim > 0 && pr >= 1 && pr <= dim);
-        span.setAttribute("eval.code.data_sufficient", (result.potential_count ?? 0) >= 3 && dim >= 3);
+        span.setAttribute("eval.code.data_sufficient", (result.potential_count ?? 0) >= MIN_COMPLETE_ROWS && dim === MANIFOLD_PROPERTIES.length);
         span.setAttribute("eval.code.log_r2_valid", Math.abs(logR2) <= 1);
 
         span.setStatus({ code: SpanStatusCode.OK });
@@ -252,167 +237,153 @@ Be quantitative. Cite specific numbers.`;
     });
   }
 
-  private async _runAnalysisInner(opts: {
-    element: string;
-    family?: string;
-    force?: boolean;
-  }): Promise<{
-    ok: boolean;
-    cached?: boolean;
-    claim_id?: string;
-    pr?: number;
-    log_spacing_r2?: number;
-    eigenvalues?: number[];
-    hyper_ribbon?: boolean;
-    potential_count?: number;
-    property_count?: number;
-    matrix?: ManifoldSelection;
-    descriptive_only?: boolean;
-    error?: string;
-  }> {
+  private async readCachedAnalysis(family: string, element: string): Promise<ManifoldResult | null> {
+    const cached = await this.sql`
+      SELECT claim_id, pr FROM manifold_runs WHERE family = ${family} AND element = ${element}
+    `;
+    if (!cached.length) return null;
+    const claimId = String(cached[0].claim_id ?? "");
+    const row = await this.env.LEDGER.prepare("SELECT claim_data FROM claims WHERE claim_id = ?1")
+      .bind(claimId).first<{ claim_data: string }>();
+    return this.cachedResult(family, element, claimId, row);
+  }
+
+  private cachedResult(family: string, element: string, claimId: string, row: { claim_data: string } | null) {
+    const invalid = { ok: false, cached: true, claim_id: claimId, error: "unverifiable_cached_analysis: explicit force required" };
+    if (!row?.claim_data) return invalid;
+    let data: ManifoldResult & { element: string; family: string };
+    try {
+      data = JSON.parse(row.claim_data);
+    } catch {
+      return invalid;
+    }
+    const matrix = data?.matrix;
+    if (matrix?.contract !== MANIFOLD_MATRIX_CONTRACT) {
+      return { ...invalid, error: "legacy_matrix_contract: explicit force required" };
+    }
+    if (data.element !== element || data.family !== family ||
+        !Array.isArray(matrix.properties) || matrix.properties.join() !== MANIFOLD_PROPERTIES.join() ||
+        !Number.isSafeInteger(matrix.complete_row_count) || matrix.complete_row_count < MIN_COMPLETE_ROWS ||
+        data.potential_count !== matrix.complete_row_count || data.property_count !== MANIFOLD_PROPERTIES.length ||
+        !Number.isFinite(data.pr) || !Array.isArray(data.eigenvalues) || data.eigenvalues.length !== data.property_count ||
+        !data.eigenvalues.every(Number.isFinite) || typeof data.hyper_ribbon !== "boolean" ||
+        !data.noise_baseline || !Number.isFinite(data.noise_baseline.p_value) || !Number.isFinite(data.noise_baseline.pr_p05)) {
+      return invalid;
+    }
+    return {
+      ok: true, cached: true, claim_id: claimId, matrix, descriptive_only: true,
+      pr: data.pr, log_spacing_r2: data.log_spacing_r2, eigenvalues: data.eigenvalues,
+      hyper_ribbon: data.hyper_ribbon, noise_baseline: data.noise_baseline,
+      potential_count: data.potential_count, property_count: data.property_count,
+    };
+  }
+
+  private async _runAnalysisInner(opts: AnalysisOptions): Promise<ManifoldResult> {
     await this.onStart(); // ensure schema
     const family = opts.family ?? "all";
 
-    // Idempotency: skip if (family, element) already screened — unless force=true,
-    // in which case we delete the cached row and recompute from current records.
-    if (opts.force) {
+    const revision = opts.force && opts.reuseUnchanged && family === "all" && opts.element !== "all" &&
+      /^[a-f0-9]{40}$/.test(this.env.COMMIT_SHA ?? "") ? this.env.COMMIT_SHA : undefined;
+    if (opts.force && !revision) {
       await this.sql`DELETE FROM manifold_runs WHERE family = ${family} AND element = ${opts.element}`;
-    } else {
-      const cached = await this.sql`
-        SELECT claim_id, pr FROM manifold_runs
-        WHERE family = ${family} AND element = ${opts.element}
-      `;
-      if (cached.length > 0) {
-        const claimId = String(cached[0].claim_id ?? "");
-        // Rehydrate the FULL scientific payload from the persisted claim.
-        // The manifold_runs row only stores claim_id+pr; returning just those
-        // strips eigenvalues / property_count / data-sufficiency, which both
-        // the combo evaluator and downstream causal/theorist reasoning need
-        // (an eval-surfaced research-quality defect — see PHOENIX_EVALS_CASE_STUDY).
-        try {
-          const row = await this.env.LEDGER
-            .prepare(`SELECT claim_data FROM claims WHERE claim_id = ?1`)
-            .bind(claimId)
-            .first<{ claim_data?: string }>();
-          if (row?.claim_data) {
-            const cd = JSON.parse(row.claim_data) as Record<string, unknown>;
-            const matrix = cd.matrix as ManifoldSelection | undefined;
-            if (matrix?.contract !== MANIFOLD_MATRIX_CONTRACT) {
-              return { ok: false, cached: true, claim_id: claimId, error: "legacy_matrix_contract: explicit force required" };
-            }
-            return {
-              ok: true,
-              cached: true,
-              claim_id: claimId,
-              matrix,
-              descriptive_only: true,
-              pr: Number(cd.pr ?? cached[0].pr ?? 0),
-              log_spacing_r2: typeof cd.log_spacing_r2 === "number" ? cd.log_spacing_r2 : undefined,
-              eigenvalues: Array.isArray(cd.eigenvalues) ? (cd.eigenvalues as number[]) : undefined,
-              hyper_ribbon: typeof cd.hyper_ribbon === "boolean" ? cd.hyper_ribbon : undefined,
-              potential_count: typeof cd.potential_count === "number" ? cd.potential_count : undefined,
-              property_count: typeof cd.property_count === "number" ? cd.property_count : undefined,
-            };
-          }
-        } catch (e) {
-          console.error("Manifold.runAnalysis: cache rehydrate failed:", e);
-        }
-        // A scalar cache entry cannot establish the observation contract.
-        return {
-          ok: false,
-          cached: true,
-          claim_id: claimId,
-          error: "unverifiable_cached_analysis: explicit force required",
-        };
-      }
+    } else if (!opts.force) {
+      const cached = await this.readCachedAnalysis(family, opts.element);
+      if (cached) return cached;
     }
 
-    // Load records (matching the get_families/load_records tool flow).
-    // Defense-in-depth contamination gate (research/recordValidation.ts,
-    // shared with the ingest door + Causal purge): property-aware ranges —
-    // PR/eigenvalues are extremely sensitive to unit-error outliers
-    // (Round B/C false-discovery cause), but legitimate negatives
-    // (ΔH_f, stacking-fault energy, B0′) must stay in the matrix.
+    // Apply the ledger's property-aware contamination gate before selection.
     const CLEAN = cleanRecordSqlPredicate();
-    const sql = family === "all"
-      ? `SELECT record_id, element, potential_id, potential_label, property, reference, predicted, unit, pair_style, timestamp FROM records WHERE (element = ?1 OR ?1 = 'all') AND ${CLEAN}`
-      : `SELECT record_id, element, potential_id, potential_label, property, reference, predicted, unit, pair_style, timestamp FROM records WHERE (element = ?1 OR ?1 = 'all') AND pair_style = ?2 AND ${CLEAN}`;
-    const records = family === "all"
-      ? await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(sql, opts.element)
-      : await this.queryLedger<ManifoldRecord & { record_id: string; pair_style: string; timestamp: string | null }>(sql, opts.element, family);
-
-    const observed = buildObservedManifoldMatrix(records);
-    if (!observed.ok) return { ok: false, error: observed.error, matrix: observed.selection };
-    const errorMatrix = observed.errors;
-    const properties = observed.selection.properties;
-    const includedRecords = observed.included_indices.map(index => records[index]);
-
-    const n = errorMatrix.length;
-    const d = properties.length;
-    const means = new Array(d).fill(0);
-    for (const row of errorMatrix) {
-      for (let j = 0; j < d; j++) means[j] += row[j] / n;
-    }
-    const cov: number[][] = Array.from({ length: d }, () => new Array(d).fill(0));
-    for (const row of errorMatrix) {
-      for (let i = 0; i < d; i++) {
-        for (let j = 0; j < d; j++) {
-          cov[i][j] += (row[i] - means[i]) * (row[j] - means[j]) / Math.max(1, n - 1);
-        }
-      }
-    }
-
-    const eigenvalues = await this.powerIterationEigenvalues(cov, Math.min(d, 5));
-    const sumSq = eigenvalues.reduce((s, v) => s + v * v, 0);
-    const sumLin = eigenvalues.reduce((s, v) => s + v, 0);
-    if (!Number.isFinite(sumSq) || !Number.isFinite(sumLin) || sumSq <= 0 || sumLin <= 0) {
-      return { ok: false, error: "invalid_observed_spectrum", matrix: observed.selection };
-    }
-    const pr = (sumLin * sumLin) / sumSq;
-    const logEigs = eigenvalues.filter(v => v > 0).map(v => Math.log(v));
-    const logSpacingR2 = logEigs.length > 2 ? this.computeR2(logEigs) : 0;
-    const hyperRibbon = pr < 2.0;
-
-    // Persist DO-local + emit claim to env.LEDGER.
+    // The wildcard OR forces a scan even for a single element. Preserve the
+    // scan's duplicate evidence order if SQLite uses the element/style index.
+    const bindings: string[] = [];
+    const filters = [ELASTIC_PROPERTY_FILTER, CLEAN];
+    if (opts.element !== "all") filters.push("element = ?" + bindings.push(opts.element));
+    if (family !== "all") filters.push("pair_style = ?" + bindings.push(family));
+    const sql = `SELECT record_id, element, potential_id, potential_label, property, reference,
+                        predicted, unit, pair_style, timestamp
+                   FROM records
+                  WHERE ${filters.join(" AND ")} ORDER BY rowid`;
     const dimensions = { element: opts.element, family };
     const claimId = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
-    const claimData = {
-      element: opts.element,
-      family,
-      pr: Math.round(pr * 1000) / 1000,
-      log_spacing_r2: Math.round(logSpacingR2 * 1000) / 1000,
-      eigenvalues: eigenvalues.map(v => Math.round(v * 1e6) / 1e6),
-      potential_count: n,
-      property_count: properties.length,
-      evidence_record_count: includedRecords.length,
-      matrix: observed.selection,
+    let records: Observation[];
+    let previous: StoredClaim | undefined;
+    let proof: unknown;
+    if (revision) {
+      // At most one proof per element DO. Reads of the observations and the
+      // proposed claim share one D1 batch. Missing or changed bytes miss.
+      this.sql`CREATE TABLE IF NOT EXISTS manifold_reuse (slot INTEGER PRIMARY KEY, digest TEXT NOT NULL)`;
+      const [marker] = this.sql`SELECT digest FROM manifold_reuse WHERE slot=1 AND EXISTS (
+        SELECT 1 FROM manifold_runs WHERE family=${family} AND element=${opts.element} AND claim_id=${claimId})`;
+      proof = marker?.digest;
+      const db = this.env.LEDGER;
+      const [inputs, current] = await db.batch([
+        db.prepare(sql).bind(...bindings),
+        db.prepare(`SELECT claim_id, agent_id, claim_type, claim_data, evidence_ids,
+                           confidence, description, timestamp FROM claims
+                    WHERE claim_id=? AND status='proposed'`).bind(claimId),
+      ]);
+      if (!inputs.success || !current.success) throw new Error("Manifold snapshot unavailable");
+      records = inputs.results as Observation[];
+      previous = current.results[0] as StoredClaim | undefined;
+    } else {
+      records = await this.queryLedger<Observation>(sql, ...bindings);
+    }
+    const reusable = records.length <= 2048 && records.every(r =>
+      Number.isFinite(r.reference) && Number.isFinite(r.predicted));
+    if (revision && reusable && previous && proof && proof === await reuseProof(revision, records, previous)) {
+      const cached = this.cachedResult(family, opts.element, claimId, previous);
+      if (cached.ok) return cached;
+    }
+    if (revision) {
+      await this.sql`DELETE FROM manifold_runs WHERE family = ${family} AND element = ${opts.element}`;
+    }
+    const observed = analyzeElasticMatrix(records);
+    if (!observed.ok) {
+      await retireManifoldClaim(this.env.LEDGER, dimensions, observed.error, observed.selection);
+      return { ok: false, error: observed.error, matrix: observed.selection };
+    }
+    const { pr, eigenvalues, hyperRibbon, noiseBaseline, selection } = observed;
+    const includedRecords = observed.included_indices.map(index => records[index]);
+
+    // Persist DO-local + emit claim to env.LEDGER.
+    const analysis = {
+      pr,
+      log_spacing_r2: this.logSpacingR2(eigenvalues),
+      eigenvalues,
+      potential_count: selection.complete_row_count,
+      property_count: selection.properties.length,
+      matrix: selection,
       descriptive_only: true,
-      confidence_basis: "legacy heuristic, not a calibrated probability",
       hyper_ribbon: hyperRibbon,
+      noise_baseline: noiseBaseline,
+    };
+    const claimData = {
+      ...dimensions,
+      ...analysis,
+      evidence_record_count: includedRecords.length,
+      confidence_basis: "legacy heuristic, not a calibrated probability",
     };
     const evidenceIds = compactEvidenceIds(
       includedRecords.map((record) => recordEvidenceId(record.record_id)),
       240,
       `manifold:${opts.element}:${family}`,
     );
-    const description = `Sample relative-error covariance ${opts.element}/${family}: PR=${claimData.pr}, PR<2=${hyperRibbon}, n=${n} complete element/model rows × ${properties.length} properties; descriptive only`;
-    const now = new Date().toISOString();
-
-    try {
-      await upsertRecurringClaim(this.env.LEDGER, {
-        agentId: "agent_alpha_manifold",
-        claimType: "ManifoldAnalysis",
-        dimensions,
-        claimData,
-        evidenceIds,
-        confidence: hyperRibbon ? 0.85 : 0.6,
-        description,
-        evidenceRecordTimestamp: latestEvidenceRecordTimestamp(includedRecords.map((record) => record.timestamp)),
-        recomputedAt: now,
-      });
-    } catch (e) {
-      console.error("Manifold.runAnalysis: current claim upsert failed:", e);
-    }
+    const description = `Sample relative-error covariance ${opts.element}/${family}: PR=${analysis.pr.toFixed(4)}, ` +
+      `shuffled PR 5th percentile=${noiseBaseline.pr_p05.toFixed(3)}, p=${noiseBaseline.p_value.toPrecision(3)}, ` +
+      `n=${analysis.potential_count} complete C11/C12/C44 rows. Descriptive only. Physical coupling is uncontrolled.`;
+    // A local cache marker must never outlive a failed ledger write.
+    const input: RecurringClaimInput = {
+      recomputedAt: new Date().toISOString(),
+      agentId: "agent_alpha_manifold",
+      claimType: "ManifoldAnalysis",
+      dimensions,
+      claimData,
+      evidenceIds,
+      confidence: hyperRibbon ? 0.85 : 0.6,
+      description,
+      evidenceRecordTimestamp: latestEvidenceRecordTimestamp(includedRecords.map((record) => record.timestamp)),
+    };
+    await upsertRecurringClaim(this.env.LEDGER, input);
 
     await this.sql`
       INSERT INTO manifold_runs (family, element, claim_id, pr)
@@ -420,19 +391,13 @@ Be quantitative. Cite specific numbers.`;
       ON CONFLICT DO NOTHING
     `;
 
-    return {
-      ok: true,
-      cached: false,
-      claim_id: claimId,
-      matrix: observed.selection,
-      descriptive_only: true,
-      pr: Math.round(pr * 1000) / 1000,
-      log_spacing_r2: Math.round(logSpacingR2 * 1000) / 1000,
-      eigenvalues: eigenvalues.map(v => Math.round(v * 1e6) / 1e6),
-      hyper_ribbon: hyperRibbon,
-      potential_count: n,
-      property_count: properties.length,
-    };
+    if (revision && reusable) {
+      // Bind the exact bytes we wrote. A concurrent overwrite cannot certify
+      // a different calculation even if it wins between D1 and local storage.
+      const digest = await reuseProof(revision, records, recurringPayload(input));
+      this.sql`INSERT OR REPLACE INTO manifold_reuse (slot,digest) VALUES (1,${digest})`;
+    }
+    return { ok: true, cached: false, claim_id: claimId, ...analysis };
   }
 
   /**
@@ -444,44 +409,9 @@ Be quantitative. Cite specific numbers.`;
     return { manifold_runs: Number(rows[0]?.n ?? 0) };
   }
 
-  // ─── Numerical Helpers (edge-safe, no BLAS needed) ─────────────
-
-  private async powerIterationEigenvalues(cov: number[][], k: number): Promise<number[]> {
-    const d = cov.length;
-    const eigenvalues: number[] = [];
-    const deflated = cov.map((row) => [...row]);
-
-    for (let eig = 0; eig < k; eig++) {
-      let v = new Array(d).fill(0).map(() => Math.random());
-      let norm = Math.sqrt(v.reduce((s, x) => s + x * x, 0));
-      v = v.map((x) => x / norm);
-
-      for (let iter = 0; iter < 100; iter++) {
-        const Av = new Array(d).fill(0);
-        for (let i = 0; i < d; i++) {
-          for (let j = 0; j < d; j++) {
-            Av[i] += deflated[i][j] * v[j];
-          }
-        }
-        norm = Math.sqrt(Av.reduce((s, x) => s + x * x, 0));
-        if (norm < 1e-12) break;
-        v = Av.map((x) => x / norm);
-      }
-
-      eigenvalues.push(norm);
-
-      // Deflate
-      for (let i = 0; i < d; i++) {
-        for (let j = 0; j < d; j++) {
-          deflated[i][j] -= norm * v[i] * v[j];
-        }
-      }
-    }
-
-    return eigenvalues;
-  }
-
-  private computeR2(values: number[]): number {
+  private logSpacingR2(eigenvalues: number[]): number {
+    const values = eigenvalues.filter(v => v > 0).map(v => Math.log(v));
+    if (values.length < 3) return 0;
     const n = values.length;
     const xs = values.map((_, i) => i);
     const meanX = xs.reduce((s, x) => s + x, 0) / n;
@@ -495,6 +425,6 @@ Be quantitative. Cite specific numbers.`;
     }
 
     if (ssXX === 0 || ssYY === 0) return 0;
-    return (ssXY * ssXY) / (ssXX * ssYY);
+    return +((ssXY * ssXY) / (ssXX * ssYY)).toFixed(3);
   }
 }

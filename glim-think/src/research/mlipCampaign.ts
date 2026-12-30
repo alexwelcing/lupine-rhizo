@@ -1,7 +1,6 @@
 import type { Env } from "../types";
 import { ensureAgendaSchema } from "../agenda";
 import { insertEval } from "../evals/store";
-import { PhoenixApi } from "../phoenix/api";
 import {
   annotateHypothesisVerdict,
   traceHypothesisStage,
@@ -283,19 +282,24 @@ function validateAxis<T extends MlipAxisItem>(
   });
 }
 
-export function campaignVariantIds(campaign: Pick<MlipCampaignRecord, "variants_json">): string[] {
+function parseCampaignVariants(campaign: Pick<MlipCampaignRecord, "variants_json">) {
   try {
     const parsed = JSON.parse(campaign.variants_json) as unknown;
     if (Array.isArray(parsed)) {
       const ids = parsed
         .map((item) => item && typeof item === "object" && "id" in item ? String((item as { id?: unknown }).id) : "")
         .filter((id) => id.trim());
-      if (ids.length) return ids;
+      // Filtering missing or blank IDs must not turn a malformed list into a baseline-only campaign.
+      if (ids.length) return { ids, baselineOnly: parsed.length === 1 && parsed[0]?.id === "baseline" };
     }
   } catch {
     // Fall back to the canonical full triplet below.
   }
-  return DEFAULT_CAMPAIGN_VARIANTS.map((variant) => variant.id);
+  return { ids: DEFAULT_CAMPAIGN_VARIANTS.map((variant) => variant.id), baselineOnly: false };
+}
+
+export function campaignVariantIds(campaign: Pick<MlipCampaignRecord, "variants_json">): string[] {
+  return parseCampaignVariants(campaign).ids;
 }
 
 export function renderFixtureUrl(
@@ -671,18 +675,20 @@ export async function getMlipCampaign(
     `SELECT * FROM mlip_campaigns WHERE campaign_id = ?1`,
   ).bind(campaignId).first<MlipCampaignRecord>();
   if (!campaign) return null;
-  const rows = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_campaign_cells
-      WHERE campaign_id = ?1
-      ORDER BY variant_id, row_id, mlip_id`,
-  ).bind(campaignId).all<MlipCampaignCell>();
-  const cells = (rows.results ?? []) as MlipCampaignCell[];
-  const evalRows = await env.LEDGER.prepare(
-    `SELECT * FROM mlip_campaign_triplet_evals
-      WHERE campaign_id = ?1
-      ORDER BY updated_at DESC`,
-  ).bind(campaignId).all<MlipTripletEvaluationRecord>();
-  const evaluations = (evalRows.results ?? []) as MlipTripletEvaluationRecord[];
+  const [rows, evalRows] = await env.LEDGER.batch([
+    env.LEDGER.prepare(
+      `SELECT * FROM mlip_campaign_cells
+        WHERE campaign_id = ?1
+        ORDER BY variant_id, row_id, mlip_id`,
+    ).bind(campaignId),
+    env.LEDGER.prepare(
+      `SELECT * FROM mlip_campaign_triplet_evals
+        WHERE campaign_id = ?1
+        ORDER BY updated_at DESC`,
+    ).bind(campaignId),
+  ]) as [D1Result<MlipCampaignCell>, D1Result<MlipTripletEvaluationRecord>];
+  const cells = rows.results ?? [];
+  const evaluations = evalRows.results ?? [];
   const evaluationsByTriplet = new Map(evaluations.map((evaluation) => [evaluation.triplet_id, evaluation]));
   const requiredVariants = campaignVariantIds(campaign);
   const triplets = groupMlipCampaignTriplets(cells, requiredVariants).map((triplet) => ({
@@ -902,35 +908,6 @@ async function persistTripletEvaluation(
   ).run();
 }
 
-async function maybeAnnotatePhoenixTrace(
-  env: Env,
-  traceId: string,
-  evaluation: MlipTripletEvaluation,
-): Promise<void> {
-  const endpoint = env.PHOENIX_COLLECTOR_ENDPOINT?.trim().replace(/^['"]|['"]$/g, "");
-  const apiKey = env.PHOENIX_API_KEY?.trim().replace(/^['"]|['"]$/g, "");
-  if (!endpoint || !apiKey) return;
-  const project = env.PHOENIX_PROJECT_NAME?.trim().replace(/^['"]|['"]$/g, "") || "glim-think";
-  const phoenix = new PhoenixApi(endpoint, apiKey, project);
-  await phoenix.annotateTraces([
-    {
-      trace_id: traceId,
-      name: "mlip_triplet.delta_verdict",
-      annotator_kind: "CODE",
-      result: {
-        score: evaluation.score,
-        label: evaluation.verdict,
-        explanation: evaluation.explanation,
-      },
-      identifier: evaluation.triplet_id,
-      metadata: {
-        campaign_id: evaluation.campaign_id,
-        row_id: evaluation.row_id,
-        mlip_id: evaluation.mlip_id,
-      },
-    },
-  ]);
-}
 
 export async function traceMlipTripletEvaluation(
   env: Env,
@@ -992,6 +969,7 @@ export async function traceMlipTripletEvaluation(
           status: evaluation.verdict === "win" ? "confirmed" : "testing",
           confidence: evaluation.score,
           attributes: {
+            test_name: "mlip_triplet.delta_verdict",
             "mlip.verdict": evaluation.verdict,
             "mlip.delta_accuracy_distill": evaluation.distill_accuracy_delta ?? 0,
             "mlip.delta_accuracy_accelerate": evaluation.accelerate_accuracy_delta ?? 0,
@@ -1008,7 +986,7 @@ export async function traceMlipTripletEvaluation(
                 : evaluation.verdict === "regression"
                   ? "refuted"
                   : "inconclusive",
-            confidenceDelta: evaluation.score,
+            // The triplet score is not a change in hypothesis confidence.
             discriminativePropertyTested: `${triplet.row_id}:${triplet.mlip_id}`,
           });
           const ctx = span.spanContext();
@@ -1026,11 +1004,6 @@ export async function traceMlipTripletEvaluation(
             created_at: new Date().toISOString(),
           });
           await persistTripletEvaluation(env, evaluation, ctx.traceId, ctx.spanId);
-          try {
-            await maybeAnnotatePhoenixTrace(env, ctx.traceId, evaluation);
-          } catch (e) {
-            console.error("Phoenix triplet annotation failed:", e);
-          }
           return evaluation;
         },
       );
@@ -1058,15 +1031,27 @@ async function evaluateCompletedTripletForCell(
   cellId: string,
   source: MlipTripletEvaluationSource,
 ): Promise<void> {
-  const campaign = await getMlipCampaign(env, campaignId);
+  // The result writer has already ensured the schema. Evaluation needs only
+  // this cell's sibling variants and never consumes a previous verdict.
+  const campaign = await env.LEDGER.prepare(
+    `SELECT * FROM mlip_campaigns WHERE campaign_id = ?1`,
+  ).bind(campaignId).first<MlipCampaignRecord>();
   if (!campaign) return;
-  const cell = campaign.cells.find((candidate) => candidate.cell_id === cellId);
-  if (!cell) return;
-  const triplet = campaign.triplets.find(
-    (candidate) => candidate.row_id === cell.row_id && candidate.mlip_id === cell.mlip_id,
-  );
+  const variants = parseCampaignVariants(campaign);
+  // Baseline-only campaigns such as Z1 have no Distill result to compare.
+  if (variants.baselineOnly) return;
+  const cells = await env.LEDGER.prepare(
+    `SELECT sibling.* FROM mlip_campaign_cells AS target
+       JOIN mlip_campaign_cells AS sibling
+         ON sibling.campaign_id = target.campaign_id
+        AND sibling.row_id = target.row_id
+        AND sibling.mlip_id = target.mlip_id
+      WHERE target.campaign_id = ?1 AND target.cell_id = ?2
+      ORDER BY sibling.variant_id, sibling.row_id, sibling.mlip_id`,
+  ).bind(campaignId, cellId).all<MlipCampaignCell>();
+  const [triplet] = groupMlipCampaignTriplets(cells.results, variants.ids);
   if (!triplet || triplet.status !== "completed") return;
-  await traceMlipTripletEvaluation(env, campaign.campaign, triplet, source);
+  await traceMlipTripletEvaluation(env, campaign, triplet, source);
 }
 
 export async function recordMlipCampaignBeat(

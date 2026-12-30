@@ -4486,6 +4486,15 @@ export async function rebuildDurableExperimentView(
   env: Pick<Env, "LEDGER" | "ARTIFACTS">,
   runId: string,
 ): Promise<RebuiltDurableExperimentView> {
+  return (await rebuildDurableSnapshot(env, runId)).view;
+}
+
+// Export needs the same rows and verified input used to rebuild the view.
+// Keep them private so the inspection response never gains raw part fields.
+async function rebuildDurableSnapshot(
+  env: Pick<Env, "LEDGER" | "ARTIFACTS">,
+  runId: string,
+) {
   await ensureDurableSessionSchema(env);
   const run = await env.LEDGER.prepare(
     `SELECT * FROM durable_experiment_runs WHERE run_id = ?1`,
@@ -4660,7 +4669,7 @@ export async function rebuildDurableExperimentView(
     }
   }
 
-  return {
+  const view: RebuiltDurableExperimentView = {
     run,
     is_complete_and_verified: allVerified,
     can_claim_success: canClaimSuccess,
@@ -4672,6 +4681,7 @@ export async function rebuildDurableExperimentView(
     combined_byte_length: combinedByteLength,
     combined_sha256: combinedSha256,
   };
+  return { view, parts, pinnedInputBytes };
 }
 
 export interface ExportedDurableDeviceProvenance {
@@ -4804,12 +4814,9 @@ export async function exportDurableExperimentBundle(
   env: Pick<Env, "LEDGER" | "ARTIFACTS">,
   runId: string,
 ): Promise<OfflineDurableRunExportBundle> {
-  const view = await rebuildDurableExperimentView(env, runId);
-  const rawPartsRows = await env.LEDGER.prepare(
-    `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
-  ).bind(runId).all<DurablePartRecord>();
+  const { view, parts, pinnedInputBytes } = await rebuildDurableSnapshot(env, runId);
   const rawPartMap = new Map<string, DurablePartRecord>();
-  for (const row of rawPartsRows.results ?? []) {
+  for (const row of parts) {
     rawPartMap.set(row.part_id, row);
   }
   const parsedSpec = JSON.parse(view.run.spec_json) as Partial<DurableExperimentSpecInput>;
@@ -4822,16 +4829,17 @@ export async function exportDurableExperimentBundle(
   const outsideMlipReleaseGate =
     allowlisted?.outside_mlip_release_gate ?? (category === "pipeline_check");
 
+  // Other tasks do not need the input during rebuild. Also retry if it was
+  // missing or failed verification, without changing the part verdicts.
+  const inputObj = pinnedInputBytes ? null : await env.ARTIFACTS.get(view.run.input_r2_key);
+  const inputBytes = pinnedInputBytes ?? (inputObj && new Uint8Array(await inputObj.arrayBuffer()));
   let verifiedInputBase64: string | null = null;
-  const inputObj = await env.ARTIFACTS.get(view.run.input_r2_key);
-  if (inputObj) {
-    const inputBytes = new Uint8Array(await inputObj.arrayBuffer());
-    if (
-      inputBytes.byteLength <= 1_048_576 &&
-      (await sha256HexBytes(inputBytes)) === view.run.input_sha256
-    ) {
-      verifiedInputBase64 = bytesToBase64(inputBytes);
-    }
+  if (
+    inputBytes &&
+    inputBytes.byteLength <= 1_048_576 &&
+    (pinnedInputBytes !== null || (await sha256HexBytes(inputBytes)) === view.run.input_sha256)
+  ) {
+    verifiedInputBase64 = bytesToBase64(inputBytes);
   }
 
   return {
@@ -5550,6 +5558,42 @@ export function isDurableSessionTokenRoute(pathname: string, method: string): bo
   );
 }
 
+type RunListRow = Pick<DurableRunRecord,
+  | "run_id" | "task_id" | "entrypoint" | "category" | "status" | "expected_runner_revision"
+  | "total_parts_count" | "rollback_active" | "created_at" | "updated_at" | "finished_at"
+>;
+type RunListPart = Pick<DurablePartRecord,
+  | "run_id" | "part_id" | "status" | "accepted_output_sha256"
+  | "replacement_authorized_generation" | "attempt_count"
+>;
+
+async function* readRunListParts(ledger: D1Database, runs: RunListRow[]) {
+  // The owner's page caps bindings at 50. Bound part rows separately so a
+  // large run is still read alone, without retaining other runs' part rows.
+  const targetParts = 1000;
+  for (let start = 0; start < runs.length;) {
+    let end = start + 1;
+    let count = runs[start].total_parts_count;
+    while (end < runs.length && count + runs[end].total_parts_count <= targetParts) {
+      count += runs[end].total_parts_count;
+      end++;
+    }
+    const batch = runs.slice(start, end);
+    const rows = await ledger.prepare(
+      `SELECT run_id, part_id, status, accepted_output_sha256,
+              replacement_authorized_generation, attempt_count
+         FROM durable_experiment_parts
+        WHERE run_id IN (${batch.map(() => "?").join(",")})
+        ORDER BY run_id, part_index`,
+    ).bind(...batch.map(r => r.run_id)).all<RunListPart>();
+    const byRun = Map.groupBy(rows.results ?? [], part => part.run_id);
+    for (const run of batch) {
+      yield { run, parts: byRun.get(run.run_id) ?? [] };
+    }
+    start = end;
+  }
+}
+
 export async function handleDurableSessionRoute(
   env: Env,
   url: URL,
@@ -5594,10 +5638,12 @@ export async function handleDurableSessionRoute(
 
       await ensureDurableSessionSchema(env);
       const runsRes = await env.LEDGER.prepare(
-        `SELECT * FROM durable_experiment_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
+        `SELECT run_id, task_id, entrypoint, category, status, expected_runner_revision,
+                total_parts_count, rollback_active, created_at, updated_at, finished_at
+           FROM durable_experiment_runs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2`,
       )
         .bind(ownerId, limit)
-        .all<DurableRunRecord>();
+        .all<RunListRow>();
       const runs = runsRes.results ?? [];
 
       const items: Array<{
@@ -5615,13 +5661,7 @@ export async function handleDurableSessionRoute(
         finished_at: string | null;
       }> = [];
 
-      for (const r of runs) {
-        const partsRes = await env.LEDGER.prepare(
-          `SELECT * FROM durable_experiment_parts WHERE run_id = ?1 ORDER BY part_index ASC`,
-        )
-          .bind(r.run_id)
-          .all<DurablePartRecord>();
-        const parts = partsRes.results ?? [];
+      for await (const { run: r, parts } of readRunListParts(env.LEDGER, runs)) {
         const completedCount = parts.filter(
           (p) => p.status === "completed" && Boolean(p.accepted_output_sha256),
         ).length;

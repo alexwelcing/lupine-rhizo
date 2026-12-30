@@ -16,7 +16,7 @@ import {
   maintainMlipWorkflowCampaign,
   MLIP_WORKFLOW_DESCRIPTOR,
 } from "./mlipWorkflowOps";
-import { buildMlip5x5x3PhoenixPacket, phoenixProjectName, syncMlipPhoenixPacket } from "./mlipPhoenix";
+import { buildMlip5x5x3PhoenixPacket, phoenixProjectName } from "./mlipPhoenix";
 import { distillProfileForVariant, enqueueTask, type MlipCellRunTask } from "./queue";
 import {
   isLupineCampaignDispatch,
@@ -339,20 +339,6 @@ export const mlipWorkflowAdapter: ResearchWorkflowAdapter = {
     });
   },
 
-  async syncPhoenix(env, campaignId, bodyText) {
-    try {
-      const campaign = await loadCampaign(env, campaignId);
-      if (campaign instanceof Response) return campaign;
-      const body = JSON.parse(bodyText || "{}") as { reuse_experiments?: boolean };
-      const packet = buildMlip5x5x3PhoenixPacket(campaign, phoenixProjectName(env));
-      const result = await syncMlipPhoenixPacket(env, packet, {
-        reuse_experiments: body.reuse_experiments ?? true,
-      });
-      return workflowJson({ workflow_id: WORKFLOW_ID, campaign_id: campaignId, ...result });
-    } catch (e) {
-      return workflowError(e instanceof Error ? e.message : String(e), 502);
-    }
-  },
 
   async handleLegacyRoute(env, url, method, bodyText) {
     if (url.pathname === "/research/mlip-campaign" && method === "POST") {

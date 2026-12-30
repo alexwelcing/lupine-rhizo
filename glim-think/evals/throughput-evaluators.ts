@@ -1,38 +1,7 @@
-/**
- * Layer-2 of the locked hypothesis-loop architecture.
- *
- * The scorecard's fitness function is **resolved-science throughput**, not
- * output polish. Layer-1 (a sibling module) instruments hypothesis-lifecycle
- * spans with `hypothesis.*` attributes (stage, status, confidence, resolved,
- * outcome, confidence_delta, resolution_latency_ms, discriminative_property).
- * This module turns those spans into eval scores answering ONE question:
- *
- *   "Is the swarm resolving real science faster?"
- *
- * Falsifiability + discriminative power gate the *front* of the loop (good
- * hypotheses are testable and separable). Resolution latency, refutation
- * health, and information gain measure the *back* of the loop (the swarm
- * actually closes hypotheses, decisively, with movement). High aggregate
- * scores ⇒ the swarm is doing science, not just emitting polished prose.
- *
- * STRUCTURE MIRRORS `combo-evaluators.ts` EXACTLY so the coordinator can
- * register `THROUGHPUT_EVALUATORS` in run-evals.ts the same way it registers
- * `COMBO_EVALUATORS`:
- *   - same `SpanInput` shape
- *   - each evaluator is `async (span) => ComboEvalResult | null`
- *   - code-heuristic primary, optional gpt-4o-mini LLM-judge secondary with
- *     weighted blend (code-only fallback when OPENAI_API_KEY is absent)
- *   - returns null when the span is out of scope (wrong stage / not a
- *     lifecycle span) so the runner skips it cleanly
- *
- * Every `evaluate` defensively handles missing attributes and NEVER throws.
- *
- * Designed to run in the Node.js eval runner (outside the Worker), same as
- * combo-evaluators.
- */
-
-import { generateText } from "ai";
-import { openai } from "@ai-sdk/openai";
+/** Evaluate only named, observable stages. Each metric can independently
+ * abstain when its source measurement is missing. */
+import { measuredLifecycleStage } from "./evidence.js";
+import { scientificScore } from "./piJudge.js";
 
 // ─── Shared types (identical shape to combo-evaluators) ───
 
@@ -59,69 +28,10 @@ function attrStr(span: SpanInput, key: string): string {
   return v == null ? "" : String(v);
 }
 
-function attrNum(span: SpanInput, key: string): number | null {
-  const v = span.attributes[key];
-  if (v == null || v === "") return null;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
-function attrBool(span: SpanInput, key: string): boolean {
-  const v = span.attributes[key];
-  return v === true || v === "true" || v === 1 || v === "1";
-}
-
-/** True only when the span carries ANY hypothesis.* lifecycle attribute. */
-function hasHypothesisAttrs(span: SpanInput): boolean {
-  return Object.keys(span.attributes).some((k) => k.startsWith("hypothesis."));
-}
-
-/** Uniform "not a lifecycle span" result — neutral-low, never throws. */
-function notLifecycle(name: string): ComboEvalResult {
-  return {
-    name,
-    score: 0,
-    label: "n/a",
-    explanation: "no hypothesis.* attributes — not a lifecycle span",
-    codeScore: 0,
-    llmScore: 0,
-    checks: ["not_lifecycle_span"],
-  };
-}
-
-// ─── LLM judge (same pattern + degradation as combo-evaluators) ───
-
-/**
- * Returns `null` (not a thrown error) when no OPENAI_API_KEY is configured or
- * the call fails, so callers fall back to a pure code score — exactly the
- * "code-only fallback if no key" contract combo-evaluators relies on.
- */
-async function llmJudge(
-  prompt: string,
-): Promise<{ score: number; explanation: string } | null> {
-  if (!process.env.OPENAI_API_KEY) return null;
-  try {
-    const result = await generateText({
-      model: openai("gpt-4o-mini"),
-      system: `You are a rigorous scientific reviewer scoring research-process quality.
-Respond in EXACTLY this format (no extra text):
-SCORE: <number 0.0-1.0>
-EXPLANATION: <one sentence>`,
-      prompt,
-    });
-    const text = result.text.trim();
-    const scoreMatch = text.match(/SCORE:\s*([0-9]*\.?[0-9]+)/);
-    const explanationMatch = text.match(/EXPLANATION:\s*(.+)/);
-    const score = scoreMatch
-      ? Math.max(0, Math.min(1, parseFloat(scoreMatch[1])))
-      : 0.5;
-    const explanation = explanationMatch
-      ? explanationMatch[1].trim()
-      : text.slice(0, 200);
-    return { score, explanation };
-  } catch {
-    return null;
-  }
+// Offline checks can omit the model. A configured judge failure aborts the batch.
+async function llmJudge(prompt: string) {
+  if (!process.env.RHIZO_PI_API_KEY) return null;
+  return scientificScore("research process quality", prompt);
 }
 
 /** Blend code + (optional) LLM score with combo-evaluators' weighting style. */
@@ -163,22 +73,12 @@ const GENERIC_PROPERTY =
 export async function evalFalsifiability(
   span: SpanInput,
 ): Promise<ComboEvalResult | null> {
-  if (!hasHypothesisAttrs(span)) {
-    return span.name.toLowerCase().includes("hypothesis")
-      ? notLifecycle("falsifiability")
-      : null;
-  }
-  if (attrStr(span, "hypothesis.stage") !== "formation") return null;
+  if (measuredLifecycleStage(span.name, span.attributes) !== "formation") return null;
 
   const checks: string[] = [];
   let codeScore = 0;
 
-  // Hypothesis prose is carried in standard IO; fall back across conventions.
-  const text =
-    attrStr(span, "hypothesis.text") ||
-    attrStr(span, "output.value") ||
-    attrStr(span, "ai.text") ||
-    attrStr(span, "input.value");
+  const text = attrStr(span, "hypothesis.text");
   const prop = attrStr(span, "hypothesis.discriminative_property").trim();
 
   // Check 1: a concrete, directional prediction is stated.
@@ -250,22 +150,13 @@ const SEPARATION_CUES =
 export async function evalDiscriminativePower(
   span: SpanInput,
 ): Promise<ComboEvalResult | null> {
-  if (!hasHypothesisAttrs(span)) {
-    return span.name.toLowerCase().includes("hypothesis")
-      ? notLifecycle("discriminative_power")
-      : null;
-  }
-  if (attrStr(span, "hypothesis.stage") !== "experiment_design") return null;
+  if (measuredLifecycleStage(span.name, span.attributes) !== "experiment_design") return null;
 
   const checks: string[] = [];
   let codeScore = 0;
 
   const prop = attrStr(span, "hypothesis.discriminative_property").trim();
-  const design =
-    attrStr(span, "hypothesis.design") ||
-    attrStr(span, "output.value") ||
-    attrStr(span, "ai.text") ||
-    attrStr(span, "input.value");
+  const design = attrStr(span, "hypothesis.design");
 
   // Check 1: a discriminative property is named at all.
   if (prop) {
@@ -333,30 +224,11 @@ const HOUR_MS = 3_600_000;
 export async function evalResolutionLatency(
   span: SpanInput,
 ): Promise<ComboEvalResult | null> {
-  if (!hasHypothesisAttrs(span)) {
-    return span.name.toLowerCase().includes("hypothesis")
-      ? notLifecycle("resolution_latency")
-      : null;
-  }
-  if (attrStr(span, "hypothesis.stage") !== "verdict") return null;
+  if (measuredLifecycleStage(span.name, span.attributes) !== "verdict") return null;
 
   const checks: string[] = [];
-  const resolved = attrBool(span, "hypothesis.resolved");
-  const latency = attrNum(span, "hypothesis.resolution_latency_ms");
-
-  // Unresolved or no latency recorded ⇒ stalled, zero throughput credit.
-  if (!resolved || latency == null || latency <= 0) {
-    checks.push(resolved ? "latency_absent" : "unresolved");
-    return {
-      name: "resolution_latency",
-      score: 0,
-      label: "stalled",
-      explanation: `code=0.00(${checks.join(",")}) — hypothesis not resolved with a recorded latency`,
-      codeScore: 0,
-      llmScore: 0,
-      checks,
-    };
-  }
+  const latency = span.attributes["hypothesis.resolution_latency_ms"];
+  if (typeof latency !== "number" || !Number.isFinite(latency) || latency <= 0) return null;
 
   // Graded inverse curve: ≤6h excellent → 1.0; degrades to 0 by ~72h.
   const hours = latency / HOUR_MS;
@@ -404,49 +276,18 @@ export async function evalResolutionLatency(
 export async function evalRefutationHealth(
   span: SpanInput,
 ): Promise<ComboEvalResult | null> {
-  if (!hasHypothesisAttrs(span)) {
-    return span.name.toLowerCase().includes("hypothesis")
-      ? notLifecycle("refutation_health")
-      : null;
-  }
-  if (attrStr(span, "hypothesis.stage") !== "verdict") return null;
+  if (measuredLifecycleStage(span.name, span.attributes) !== "verdict") return null;
 
-  const checks: string[] = [];
-  const outcome = attrStr(span, "hypothesis.outcome").toLowerCase();
-  const status = attrStr(span, "hypothesis.status").toLowerCase();
-
-  let codeScore: number;
-  let label: string;
-
-  if (outcome === "refuted" || status === "refuted") {
-    // Refutation is the highest-information, hardest-to-fake outcome.
-    codeScore = 1.0;
-    label = "decisive";
-    checks.push("refuted");
-  } else if (outcome === "confirmed" || status === "confirmed") {
-    // Decisive and useful, but confirmation bias is the cheaper path.
-    codeScore = 0.8;
-    label = "decisive";
-    checks.push("confirmed");
-  } else if (outcome === "inconclusive") {
-    codeScore = 0.2;
-    label = "inconclusive";
-    checks.push("inconclusive");
-  } else {
-    // Verdict span with no decisive outcome recorded.
-    codeScore = 0.1;
-    label = "inconclusive";
-    checks.push("no_outcome");
-  }
-
+  const outcome = attrStr(span, "hypothesis.outcome");
+  const score = outcome === "refuted" ? 1 : 0.8;
   return {
     name: "refutation_health",
-    score: codeScore,
-    label,
-    explanation: `code=${codeScore.toFixed(2)}(${checks.join(",")}) | outcome=${outcome || "(none)"}`,
-    codeScore,
+    score,
+    label: "decisive",
+    explanation: `code=${score.toFixed(2)}(${outcome})`,
+    codeScore: score,
     llmScore: 0,
-    checks,
+    checks: [outcome],
   };
 }
 
@@ -459,31 +300,13 @@ export async function evalRefutationHealth(
 export async function evalInformationGain(
   span: SpanInput,
 ): Promise<ComboEvalResult | null> {
-  if (!hasHypothesisAttrs(span)) {
-    return span.name.toLowerCase().includes("hypothesis")
-      ? notLifecycle("information_gain")
-      : null;
-  }
-  if (attrStr(span, "hypothesis.stage") !== "verdict") return null;
+  if (measuredLifecycleStage(span.name, span.attributes) !== "verdict") return null;
 
   const checks: string[] = [];
-  const delta = attrNum(span, "hypothesis.confidence_delta");
-
-  if (delta == null) {
-    checks.push("no_confidence_delta");
-    return {
-      name: "information_gain",
-      score: 0,
-      label: "low",
-      explanation: "code=0.00(no_confidence_delta) — no confidence movement recorded",
-      codeScore: 0,
-      llmScore: 0,
-      checks,
-    };
-  }
-
-  // confidence is 0..1, so |delta| is 0..1; grade the belief swing.
-  const mag = Math.min(1, Math.abs(delta));
+  const delta = span.attributes["hypothesis.confidence_delta"];
+  if (typeof delta !== "number" || !Number.isFinite(delta) || Math.abs(delta) > 1) return null;
+  // An explicitly recorded zero delta remains a real measurement.
+  const mag = Math.abs(delta);
   let codeScore: number;
   let label: string;
   if (mag >= 0.4) {

@@ -122,8 +122,8 @@ export async function handleResearchWorkflowRoute(
     if (action === "maintain" && method === "POST" && adapter.maintainCampaign) {
       return adapter.maintainCampaign(env, campaignId, bodyText);
     }
-    if (action === "phoenix-sync" && method === "POST" && adapter.syncPhoenix) {
-      return adapter.syncPhoenix(env, campaignId, bodyText);
+    if (action === "phoenix-sync" && method === "POST") {
+      return Response.json({ error: "Remote dataset sync retired. Use the local report." }, { status: 410 });
     }
     return workflowError("Unsupported workflow campaign action", 405);
   }

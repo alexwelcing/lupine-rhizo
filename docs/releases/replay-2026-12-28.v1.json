@@ -1,0 +1,111 @@
+{
+  "attribution": "Lupine Science. See replay-2026-12-28.md for original sources, licenses and limitations.",
+  "desktop_v1_0_0_SHA256SUMS_sha256": "53364901bdfa1528a6c43130ceb5bd493b6dc618d6d6ea7227e73e91b0a5b234",
+  "halides": {
+    "pairs": 1238,
+    "retained_subset_unused": 963,
+    "round_first": {
+      "above": 174,
+      "erased_frame_reference_meV": [
+        [
+          24,
+          277,
+          1.179749554
+        ]
+      ]
+    },
+    "subtract_first": {
+      "above": 0,
+      "erased_frame_reference_meV": []
+    },
+    "threshold_meV": 1.5
+  },
+  "input_sha256": {
+    "data/candidates/z1-union-anchor-economics.json": "22c0ba51d0c798c282076cdb10c416222ff504b8120d2e0d974a4efa2a662491",
+    "data/candidates/z1-union-campaign.json": "c9520814b44bbd13b9c09742c4afb6d95203af38bcd2c3888a2a4e7b9943f074",
+    "data/candidates/z1_nebdft2k_barriers.lock.json": "192fe54a5579cc421f6644d5d76fb442c6dfb985f014dc4741549e29052efb68",
+    "data/candidates/z3/delta-correction-report.json": "95c4fd245fa3e14ca80ff85fff235ce8f58f43dffce996fbf9bd3254adbf838f",
+    "data/candidates/z3_catbench_bm_adsorption.lock.json": "b434de005e5da46e33e3275ffc8bec2d251b8a52438c1cfe7d6f4f3d8dbb41f4",
+    "data/candidates/z3_catbench_bm_delta_splits.lock.json": "00f3b4c80378f271021e2f2c44b93e8b856aeb2b93980cba0490e6d08afe4dbc",
+    "desktop/research/halides.csv": "89f8483b44ee3d34fb1d0eecf53efc71ad9bceff766646ff8fa8ba68dfce953e"
+  },
+  "schema": "lupine.public-replay.v1",
+  "scope": "Archived arithmetic only. No new inference, DFT, timing or cost measurements.",
+  "source_commit": "fea2af7c89a5ea77d8c067414ae96be1f3949e47",
+  "z1": {
+    "amended_pilot": {
+      "active": 23,
+      "deferred": 7,
+      "mae": {
+        "chgnet": {
+          "guided": 22,
+          "vs_VASP_meV": 692.9984,
+          "vs_dense_GPAW_meV": 0.0
+        },
+        "mace-mp-medium": {
+          "guided": 22,
+          "vs_VASP_meV": 692.9984,
+          "vs_dense_GPAW_meV": 0.0
+        },
+        "mace-mp-small": {
+          "guided": 21,
+          "vs_VASP_meV": 705.7245,
+          "vs_dense_GPAW_meV": 6.7618
+        },
+        "mace-mpa-0-medium": {
+          "guided": 21,
+          "vs_VASP_meV": 705.7245,
+          "vs_dense_GPAW_meV": 6.7618
+        }
+      },
+      "recorded_anchor_evaluations": 129
+    },
+    "panel_paths": 30,
+    "projected_evaluation_counts": {
+      "all_four": {
+        "available_images": 148,
+        "model_path_pairs": 104,
+        "paths": 26,
+        "projected_reduction_percent": 73.8462,
+        "separate": 520,
+        "shared": 136
+      },
+      "available": {
+        "available_images": 167,
+        "model_path_pairs": 111,
+        "paths": 29,
+        "projected_reduction_percent": 72.4014,
+        "separate": 558,
+        "shared": 154
+      }
+    }
+  },
+  "z3": {
+    "gate_eV": 0.1,
+    "holdout": 20,
+    "mae_vs_DFT": {
+      "chgnet": {
+        "corrected_eV": 2.271905,
+        "passed": false,
+        "raw_eV": 0.687084
+      },
+      "mace-mp-medium": {
+        "corrected_eV": 5.00733,
+        "passed": false,
+        "raw_eV": 2.114116
+      },
+      "mace-mp-small": {
+        "corrected_eV": 4.997755,
+        "passed": false,
+        "raw_eV": 3.235097
+      },
+      "mace-mpa-0-medium": {
+        "corrected_eV": 5.910473,
+        "passed": false,
+        "raw_eV": 4.274189
+      }
+    },
+    "train": 6,
+    "validation": 6
+  }
+}

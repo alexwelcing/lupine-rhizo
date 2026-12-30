@@ -1,23 +1,24 @@
 /**
  * Literature insights — bridge between harvested papers and our active
- * hypotheses. Each insight row is one M2.7-extracted finding from one
+ * hypotheses. Each insight row is one model-extracted finding from one
  * paper, scored for relevance to one hypothesis.
  *
  * The point of this layer: turn a flat "we have papers" table into a
  * directed graph (paper → hypothesis with structured judgment), so when
- * we ask M2.7 to reason about a hypothesis, we can pull only the papers
+ * we ask the model to reason about a hypothesis, we can pull only the papers
  * with high relevance + cited findings instead of dumping every abstract.
  *
  * Manual flow:
  *   POST /admin/harvest    → fans out arXiv/SS/OpenAlex, persists papers
  *   POST /admin/comprehend → for one (paper_doi, hypothesis_id) pair,
- *                            run M2.7 read pass + persist insight
+ *                            run a model read pass + persist insight
  *   POST /admin/reason     → for one hypothesis, gather top insights +
- *                            run M2.7 narrative + persist claim
+ *                            run a model narrative + persist claim
  *   GET  /admin/insights   → list recent insights for human review
  */
 import type { Env } from "../types";
-import { selectDeepRoute, extractMiniMaxTokens } from "../agents/models";
+import { selectDeepRoute, extractUsageTokens } from "../agents/models";
+import { latestHypothesisTest, hypothesisTest } from "./hypothesisTests";
 import { generateText } from "ai";
 import { searchLiterature } from "../literature";
 import { parseHitlistBlock, persistHits } from "./hits";
@@ -72,7 +73,7 @@ interface HypothesisRow {
  * connected to the published paper's central narrative.
  */
 const FOUNDATION_CLAIMS = [
-  "Interatomic potential prediction errors live on a low-dimensional manifold (PR < 2.0 confirms hyper-ribbon structure).",
+  "Interatomic potential prediction errors live on a low-dimensional manifold (PR < 2.0 is descriptive and requires comparison to a matched noise baseline).",
   "Pooled benchmark scores hide Simpson's-paradox-style attenuation: within-group correlations differ in magnitude (and sometimes sign) from pooled correlations.",
   "PC1 alignment splits elements into intrinsic vs form-intrinsic groups — Au/Ta/Nb/Ag/Cr/Pb/Pt align ≥0.85 across pair_styles, while Al/W/Fe/Ni align <0.7.",
   "Random-effects meta-analysis on relative errors gives a defensible single number when reporting potential quality across heterogeneous test sets.",
@@ -83,7 +84,7 @@ function newId(prefix: string): string {
 }
 
 /**
- * For one (paper, hypothesis) pair, ask M2.7 to extract the key finding
+ * For one (paper, hypothesis) pair, ask the model to extract the key finding
  * + relevance + agrees-or-refutes verdict. Persists one row in
  * literature_insights.
  */
@@ -104,26 +105,38 @@ export async function comprehendPaper(
   await ensureSchema(env);
   const start = Date.now();
 
+  type InputRow = PaperRow & (
+    | { hypothesis_id: null }
+    | { hypothesis_id: string; hypothesis_title: string; status: string; confidence: number | null }
+  );
+  const paperSql = `SELECT doi, arxiv_id, title, abstract, authors_json, year, venue, source
+                      FROM literature_papers WHERE doi = ?1`;
   const paper = await env.LEDGER
     .prepare(
-      `SELECT doi, arxiv_id, title, abstract, authors_json, year, venue, source
-         FROM literature_papers WHERE doi = ?1`,
+      `SELECT p.*, h.id AS hypothesis_id, h.title AS hypothesis_title, h.status, NULL AS confidence
+         FROM (${paperSql}) AS p
+         LEFT JOIN hypotheses h ON h.id = ?2`,
     )
-    .bind(opts.paper_doi)
-    .first<PaperRow>()
-    .catch(() => null);
+    .bind(opts.paper_doi, opts.hypothesis_id)
+    .first<InputRow>()
+    .catch(async (error: unknown) => {
+      // A broken hypotheses table can mask a missing paper. Probe only for that
+      // schema error, and never use a diagnostic read to generate an insight.
+      if (!/no such (?:table:\s*hypotheses\b|column:\s*h\.)/i.test(String(error))) return null;
+      const row = await env.LEDGER.prepare(paperSql).bind(opts.paper_doi).first<PaperRow>().catch(() => null);
+      return row && { ...row, hypothesis_id: null };
+    });
   if (!paper) {
     return { ok: false, error: `paper not found: ${opts.paper_doi}`, latency_ms: Date.now() - start, tokens_spent: 0 };
   }
-
-  const hyp = await env.LEDGER
-    .prepare(`SELECT id, title, status, confidence FROM hypotheses WHERE id = ?1`)
-    .bind(opts.hypothesis_id)
-    .first<HypothesisRow>()
-    .catch(() => null);
-  if (!hyp) {
+  if (paper.hypothesis_id === null) {
     return { ok: false, error: `hypothesis not found: ${opts.hypothesis_id}`, latency_ms: Date.now() - start, tokens_spent: 0 };
   }
+  const hyp = {
+    id: paper.hypothesis_id,
+    title: paper.hypothesis_title,
+    status: paper.status,
+  };
 
   const prompt = [
     "You are a materials-science research assistant comprehending a paper.",
@@ -133,7 +146,7 @@ export async function comprehendPaper(
     `Abstract: ${paper.abstract.slice(0, 2500)}`,
     "",
     `Active hypothesis under test: "${hyp.title}"`,
-    `Current status: ${hyp.status}, confidence: ${hyp.confidence ?? "n/a"}`,
+    `Current status: ${hyp.status}`,
     "",
     "Your task — output EXACTLY these three lines, RELEVANCE first, in this order:",
     "RELEVANCE: <single number 0.0 to 1.0, no extra text>",
@@ -177,14 +190,15 @@ export async function comprehendPaper(
       model,
       prompt,
       maxOutputTokens: 2048,
-      experimental_telemetry: { isEnabled: true, functionId: "research.comprehend-paper" },
+      experimental_telemetry: { isEnabled: true, functionId: "research.comprehend-paper", metadata: { productionSample: true } },
     });
-    tokens_spent = extractMiniMaxTokens(result.usage);
+    tokens_spent = extractUsageTokens(result.usage);
     raw = (result.text ?? "").trim();
+    if (!raw) throw new Error("empty response");
   } catch (e) {
     return {
       ok: false,
-      error: `M2.7 generateText failed: ${e instanceof Error ? e.message : String(e)}`,
+      error: `${route.provider}/${route.modelId} generateText failed: ${e instanceof Error ? e.message : String(e)}`,
       latency_ms: Date.now() - start,
       tokens_spent: 0,
     };
@@ -219,8 +233,7 @@ export async function comprehendPaper(
       route.modelId,
       raw.slice(0, 4000),
     )
-    .run()
-    .catch((e) => console.error("literature_insights insert failed:", e));
+    .run();
 
   return {
     ok: true,
@@ -258,7 +271,7 @@ export async function topInsightsForHypothesis(
 ): Promise<InsightRow[]> {
   await ensureSchema(env);
   // Filter out relevance=0 noise. Pre-PR-#52 extracts hit 0.0 due to
-  // truncation; we want only insights M2.7 actually judged as having
+  // truncation; we want only insights the model judged as having
   // some bearing on the hypothesis. Threshold 0.15 (just above the
   // noise floor of "different field entirely").
   const rows = await env.LEDGER
@@ -279,9 +292,7 @@ export async function topInsightsForHypothesis(
 }
 
 /**
- * Run M2.7 reasoning on one hypothesis with literature insights + the
- * IMMI foundation as context. Persists a Claim row tagged
- * "theorist+minimax-m2.7+literature-grounded".
+ * Parse a literature assessment separately from the deterministic test.
  *
  * Returns the narrative + the insights it cited, so the human reviewer
  * can judge quality.
@@ -293,7 +304,6 @@ function parseReasonOutput(raw: string): {
   follow_up_queries: string[];
 } {
   const verdictMatch = raw.match(/VERDICT:\s*(supports|refutes|open)/i);
-  const confidenceMatch = raw.match(/CONFIDENCE:\s*([0-9.]+)/);
   // Narrative ends at the first of HITLIST:, FOLLOW_UP_QUERIES:, or EOF.
   const narrativeMatch = raw.match(/NARRATIVE:\s*([\s\S]*?)(?=\n(?:HITLIST|FOLLOW_UP_QUERIES):|$)/i);
   const followUpMatch = raw.match(/FOLLOW_UP_QUERIES:\s*([\s\S]*)$/i);
@@ -306,7 +316,7 @@ function parseReasonOutput(raw: string): {
   }
   return {
     verdict: (verdictMatch?.[1].toLowerCase() ?? "unknown") as "supports" | "refutes" | "open" | "unknown",
-    confidence: confidenceMatch ? Math.max(0, Math.min(1, parseFloat(confidenceMatch[1]))) : null,
+    confidence: null,
     narrative: narrativeMatch?.[1].trim() ?? raw,
     follow_up_queries: queries.slice(0, 5),
   };
@@ -325,6 +335,7 @@ export async function reasonOnHypothesis(
   follow_up_queries?: string[];
   raw?: string;
   claim_id?: string;
+  test_claim_id?: string;
   hits_inserted?: string[];
   hits_skipped_duplicate?: number;
   latency_ms: number;
@@ -335,7 +346,7 @@ export async function reasonOnHypothesis(
   const start = Date.now();
 
   const hyp = await env.LEDGER
-    .prepare(`SELECT id, title, status, confidence FROM hypotheses WHERE id = ?1`)
+    .prepare(`SELECT id, title, status, NULL AS confidence FROM hypotheses WHERE id = ?1`)
     .bind(opts.hypothesis_id)
     .first<HypothesisRow>()
     .catch(() => null);
@@ -344,6 +355,8 @@ export async function reasonOnHypothesis(
   }
 
   const insights = await topInsightsForHypothesis(env, hyp.id, opts.insight_limit ?? 5);
+  const test = await latestHypothesisTest(env.LEDGER, hyp);
+  const testName = hypothesisTest(hyp)?.name;
 
   const insightLines = insights.length === 0
     ? "(no literature insights yet — reasoning from foundation only)"
@@ -358,26 +371,27 @@ export async function reasonOnHypothesis(
     "You are the Theorist agent. Reason carefully about one hypothesis using",
     "the IMMI paper foundation and the cited literature insights below.",
     "",
-    "## Foundation (from the IMMI paper, fixed):",
+    "## Historical IMMI background. Do not report these as measurements of current records.",
     ...FOUNDATION_CLAIMS.map((c, i) => `F${i + 1}. ${c}`),
     "",
     "## Hypothesis under reasoning:",
     `H: "${hyp.title}"`,
-    `Current status: ${hyp.status}, confidence: ${hyp.confidence ?? "n/a"}`,
+    `Current status: ${hyp.status}`,
     "",
+    test ? `Latest descriptive test (${testName}): ${JSON.stringify(test)}` : "No named measurement available.",
+    "A literature recommendation cannot confirm a hypothesis. Do not give a confidence score.",
     "## Literature insights (ranked by relevance):",
     insightLines,
     "",
     "## Output exactly these sections in order:",
     "",
     "VERDICT: <one word: supports | refutes | open>",
-    "CONFIDENCE: <single number 0.0-1.0>",
     "",
     "NARRATIVE:",
     "Write 4-7 sentences that:",
-    "  - Cite at least 2 of the foundation claims (F1..F4) by number",
-    "  - Cite at least 2 of the literature insights ([1], [2], ...) by number",
-    "  - State the verdict and the reasoning behind the confidence number",
+    "  - Cite relevant background (F1..F4) separately from current observations",
+    "  - Cite available literature insights by number. If fewer than two are available, flag the gap.",
+    "  - Explain the recommendation and its limitations",
     "  - Quote specific numerical values when the literature provides them",
     "",
     "HITLIST:",
@@ -411,7 +425,8 @@ export async function reasonOnHypothesis(
     "  - Be precise about epistemic state — uncertainty is fine if warranted",
   ].join("\n");
 
-  const model = (await selectDeepRoute(env)).model;
+  const route = await selectDeepRoute(env);
+  const model = route.model;
   let raw = "";
   let tokens_spent = 0;
   try {
@@ -421,21 +436,23 @@ export async function reasonOnHypothesis(
       model,
       prompt,
       maxOutputTokens: opts.max_tokens ?? 3000,
-      experimental_telemetry: { isEnabled: true, functionId: "research.reason-on-hypothesis" },
+      experimental_telemetry: { isEnabled: true, functionId: "research.reason-on-hypothesis", metadata: { productionSample: true } },
     });
-    tokens_spent = extractMiniMaxTokens(result.usage);
+    tokens_spent = extractUsageTokens(result.usage);
     raw = (result.text ?? "").trim();
+    if (!raw) throw new Error("empty response");
   } catch (e) {
     return {
       ok: false,
       hypothesis_title: hyp.title,
       insights_used: insights,
-      error: `M2.7 generateText failed: ${e instanceof Error ? e.message : String(e)}`,
+      error: `${route.provider}/${route.modelId} generateText failed: ${e instanceof Error ? e.message : String(e)}`,
       latency_ms: Date.now() - start,
       tokens_spent: 0,
     };
   }
 
+  const parsed = parseReasonOutput(raw);
   // Persist as a Claim row so it shows up in /feed/recent-claims
   const claimId = `lit_grounded_${hyp.id.slice(0, 24)}_${Date.now()}`;
   const claimData = {
@@ -443,6 +460,10 @@ export async function reasonOnHypothesis(
     insight_ids: insights.map((i) => i.insight_id),
     paper_dois: insights.map((i) => i.paper_doi),
     foundation_anchored: true,
+    provider: route.provider,
+    model_id: route.modelId,
+    test_claim_id: test?.claim_id,
+    recommendation_only: true,
   };
   try {
     await env.LEDGER
@@ -454,23 +475,24 @@ export async function reasonOnHypothesis(
       )
       .bind(
         claimId,
-        "theorist+minimax-m2.7+literature-grounded",
+        `theorist+${route.modelId}+literature-grounded`,
         "LiteratureGroundedReasoning",
         JSON.stringify(claimData),
         JSON.stringify(insights.map((i) => i.insight_id)),
-        hyp.confidence ?? 0.5,
+        null,
         "proposed",
-        raw.slice(0, 600),
+        parsed.narrative.slice(0, 600),
         new Date().toISOString(),
       )
       .run();
   } catch (e) {
-    console.error("reasonOnHypothesis: claim insert failed:", e);
+    return {
+      ok: false, hypothesis_title: hyp.title, insights_used: insights, tokens_spent,
+      latency_ms: Date.now() - start, error: `claim insert failed: ${String(e)}`,
+    };
   }
 
-  const parsed = parseReasonOutput(raw);
-
-  // Extract structured hits from the HITLIST: block (if M2.7 emitted one)
+  // Extract structured hits from the HITLIST: block (if present)
   // and persist them with dedup. Hits surface actionable findings — missing
   // experiments, contradictions, reinforcements, surprises — that humans can
   // triage via /admin/hitlist.
@@ -502,6 +524,7 @@ export async function reasonOnHypothesis(
     follow_up_queries: parsed.follow_up_queries,
     raw,
     claim_id: claimId,
+    test_claim_id: test?.verdict === "measured" ? test.claim_id : undefined,
     hits_inserted: hitsInserted,
     hits_skipped_duplicate: hitsSkipped,
     latency_ms: Date.now() - start,
@@ -522,6 +545,7 @@ export interface IterateRoundResult {
   tokens_spent_this_round: number;
   narrative: string;
   claim_id?: string;
+  test_claim_id?: string;
 }
 
 export interface IterateResult {
@@ -541,7 +565,7 @@ export interface LeanReadiness {
   ready: boolean;
   reasons: string[];
   checklist: {
-    confidence_gte_0_85: boolean;
+    named_test_measured: boolean;
     verdict_stable_3_rounds: boolean;
     high_relevance_insights_gte_5: boolean;
     no_recent_refutations: boolean;
@@ -550,16 +574,18 @@ export interface LeanReadiness {
 }
 
 // Threshold for what counts as "high-relevance" in the Lean gate.
-// Empirically M2.7 lands most on-topic papers at 0.4-0.5; raised to 0.5
+// Historically the model lands most on-topic papers at 0.4-0.5; raised to 0.5
 // was too strict (zero papers cleared it after 3 iterations on a
 // well-targeted hypothesis). 0.4 = "provides methodology / scale
 // evidence", which is the floor below which a paper isn't really
 // load-bearing for a Lean attempt.
 const HIGH_RELEVANCE_THRESHOLD = 0.4;
 
-function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number): LeanReadiness {
+function assessLeanReadiness(
+  rounds: IterateRoundResult[], highRelCount: number,
+  test: Awaited<ReturnType<typeof latestHypothesisTest>> = null,
+): LeanReadiness {
   const last = rounds[rounds.length - 1];
-  const confidenceOk = (last?.confidence ?? 0) >= 0.85;
   const recent = rounds.slice(-3);
   const stableVerdict =
     recent.length >= 3 &&
@@ -568,19 +594,20 @@ function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number)
   const insightsOk = highRelCount >= 5;
   const noRecentRefutations =
     recent.length === 0 || !recent.some((r) => r.verdict === "refutes");
-  // Require ≥3 distinct numeric anchors (e.g. "0.85", "346.7", "0.019")
-  // in the narrative before formalization is allowed. Round 3 narrowly
-  // passed the old single-number check on one quote — that bar was too soft.
+  // A newly arrived test cannot retroactively ground earlier rounds. Numbers
+  // invented in a narrative or copied from historical context count for nothing.
+  const measured = test?.verdict === "measured" && recent.length > 0 &&
+    recent.every(round => round.test_claim_id === test.claim_id);
   const MIN_NUMERIC_ANCHORS = 3;
-  const numericAnchors = new Set(
-    (last?.narrative ?? "").match(/\b\d+\.\d+\b/g) ?? [],
-  );
+  const numericAnchors = new Set(measured ? Object.entries(test.metrics)
+    .filter(([key, value]) => !key.endsWith("_n") && Number.isFinite(value))
+    .map(([, value]) => value) : []);
   const formalizable =
     (last?.verdict === "supports" || last?.verdict === "refutes") &&
     numericAnchors.size >= MIN_NUMERIC_ANCHORS;
 
   const checklist = {
-    confidence_gte_0_85: confidenceOk,
+    named_test_measured: measured,
     verdict_stable_3_rounds: stableVerdict,
     high_relevance_insights_gte_5: insightsOk,
     no_recent_refutations: noRecentRefutations,
@@ -589,12 +616,12 @@ function assessLeanReadiness(rounds: IterateRoundResult[], highRelCount: number)
 
   const ready = Object.values(checklist).every(Boolean);
   const reasons: string[] = [];
-  if (!confidenceOk) reasons.push(`confidence ${last?.confidence ?? 0} < 0.85`);
+  if (!measured) reasons.push("recent rounds lack a shared current measurement from a named hypothesis test");
   if (!stableVerdict) reasons.push(`verdict not stable across 3 rounds`);
   if (!insightsOk) reasons.push(`only ${highRelCount} high-relevance insights (need >= 5)`);
   if (!noRecentRefutations) reasons.push(`recent round produced refutation`);
   if (!formalizable) reasons.push(`verdict open OR only ${numericAnchors.size} numeric anchors (need >= ${MIN_NUMERIC_ANCHORS})`);
-  if (ready) reasons.push("all gates passed — Lean formalization can begin");
+  if (ready) reasons.push("ready for operator review of a potential Lean statement");
 
   return { ready, reasons, checklist };
 }
@@ -616,7 +643,7 @@ function queryFingerprint(q: string): string {
 }
 
 /**
- * Strip M2.7's framing prefixes so the search engines receive a tight
+ * Strip the model's framing prefixes so the search engines receive a tight
  * keyword query rather than a research-request sentence.
  */
 function cleanQuery(q: string): string {
@@ -630,7 +657,7 @@ function cleanQuery(q: string): string {
 }
 
 /**
- * Manually override an insight's relevance + verdict. Use when M2.7
+ * Manually override an insight's relevance + verdict. Use when the model
  * underrated a paper that a human reader judges directly relevant.
  * The original `raw_response` is preserved in a note for audit.
  */
@@ -700,62 +727,90 @@ interface LeanStatusEntry {
   recent_claim_id: string | null;
 }
 
+async function latestClaims(env: Env, ids: string[]): Promise<Map<string, string | null>> {
+  // On small agendas, indexed lookups beat sorting every matching claim.
+  // Larger batches rank in one pass instead of rescanning claims for each ID.
+  const sql = ids.length <= 8
+    ? `WITH active(hypothesis_id) AS (VALUES ${ids.map(() => "(?)").join(", ")})
+       SELECT hypothesis_id, (
+         SELECT claim_id FROM claims
+          WHERE claim_type = 'LiteratureGroundedReasoning'
+            AND json_extract(claim_data, '$.hypothesis_id') = active.hypothesis_id
+          ORDER BY created_at DESC, rowid ASC LIMIT 1
+       ) AS claim_id FROM active`
+    : `SELECT hypothesis_id, claim_id FROM (
+         SELECT json_extract(claim_data, '$.hypothesis_id') AS hypothesis_id, claim_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY json_extract(claim_data, '$.hypothesis_id')
+                  ORDER BY created_at DESC, rowid ASC
+                ) AS rank
+           FROM claims
+          WHERE claim_type = 'LiteratureGroundedReasoning'
+            AND json_extract(claim_data, '$.hypothesis_id') IN (${ids.map(() => "?").join(", ")})
+       ) WHERE rank = 1`;
+  const rows = await env.LEDGER.prepare(sql).bind(...ids)
+    .all<{ hypothesis_id: string; claim_id: string | null }>()
+    .catch(() => ({ results: [] }));
+  return new Map(rows.results.map(row => [row.hypothesis_id, row.claim_id]));
+}
+
 /**
  * Cross-hypothesis snapshot for the lean-readiness gate. Doesn't run
  * iterate (cheap read-only DB query). Useful for spotting which
- * hypotheses are closest to the gate without paying the M2.7 cost.
+ * hypotheses are closest to the gate without a model call.
  */
 export async function leanStatusOverview(env: Env): Promise<LeanStatusEntry[]> {
   await ensureSchema(env);
   const hypotheses = await env.LEDGER
     .prepare(
-      `SELECT id, title, status, confidence FROM hypotheses
+      `SELECT id, title, status, NULL AS confidence FROM hypotheses
         WHERE status IN ('proposed', 'testing')
         ORDER BY updated_at DESC`,
     )
     .all<HypothesisRow>()
     .catch(() => ({ results: [] as HypothesisRow[] }));
 
+  // Reserve one of D1's 100 bind parameters for the relevance threshold.
+  // Keep the reads independent so a missing claims table cannot erase counts.
+  const batchSize = 99;
+  const active = hypotheses.results ?? [];
   const out: LeanStatusEntry[] = [];
-  for (const h of hypotheses.results ?? []) {
+  for (let start = 0; start < active.length; start += batchSize) {
+    const batch = active.slice(start, start + batchSize);
+    const ids = batch.map(h => h.id);
+    const slots = ids.map(() => "?").join(", ");
     const counts = await env.LEDGER
       .prepare(
-        `SELECT COUNT(*) AS total,
-                SUM(CASE WHEN relevance_score >= ?2 THEN 1 ELSE 0 END) AS high_rel
+        `SELECT hypothesis_id, COUNT(*) AS total,
+                SUM(CASE WHEN relevance_score >= ? THEN 1 ELSE 0 END) AS high_rel
            FROM literature_insights
-          WHERE hypothesis_id = ?1 AND relevance_score >= 0.15`,
+          WHERE hypothesis_id IN (${slots}) AND relevance_score >= 0.15
+          GROUP BY hypothesis_id`,
       )
-      .bind(h.id, HIGH_RELEVANCE_THRESHOLD)
-      .first<{ total: number; high_rel: number }>()
-      .catch(() => ({ total: 0, high_rel: 0 }));
-
-    const recentClaim = await env.LEDGER
-      .prepare(
-        `SELECT claim_id FROM claims
-          WHERE claim_type = 'LiteratureGroundedReasoning'
-            AND json_extract(claim_data, '$.hypothesis_id') = ?1
-          ORDER BY created_at DESC LIMIT 1`,
-      )
-      .bind(h.id)
-      .first<{ claim_id: string }>()
-      .catch(() => null);
-
-    out.push({
-      hypothesis_id: h.id,
-      hypothesis_title: h.title,
-      status: h.status,
-      confidence: h.confidence,
-      insight_count: counts?.total ?? 0,
-      high_relevance_count: counts?.high_rel ?? 0,
-      recent_claim_id: recentClaim?.claim_id ?? null,
-    });
+      .bind(HIGH_RELEVANCE_THRESHOLD, ...ids)
+      .all<{ hypothesis_id: string; total: number; high_rel: number }>()
+      .catch(() => ({ results: [] }));
+    const claimById = await latestClaims(env, ids);
+    const countsById = new Map(counts.results.map(row => [row.hypothesis_id, row]));
+    for (const h of batch) {
+      const count = countsById.get(h.id);
+      out.push({
+        hypothesis_id: h.id,
+        hypothesis_title: h.title,
+        status: h.status,
+        confidence: h.confidence,
+        insight_count: count?.total ?? 0,
+        high_relevance_count: count?.high_rel ?? 0,
+        recent_claim_id: claimById.get(h.id) ?? null,
+      });
+    }
   }
   return out;
 }
 
 /**
  * Iterative deepening loop: reason → harvest follow-ups → comprehend →
- * reason again. Stops when verdict + confidence stabilize OR when the
+ * reason again. Stops when verdicts stabilize OR when the
  * round budget is exhausted OR when no new follow-up queries surface.
  *
  * NOT a Lean-proof generator — this is the gate that decides whether a
@@ -779,7 +834,7 @@ export async function iterateOnHypothesis(
   >;
 
   const hyp = await env.LEDGER
-    .prepare(`SELECT id, title, status, confidence FROM hypotheses WHERE id = ?1`)
+    .prepare(`SELECT id, title, status, NULL AS confidence FROM hypotheses WHERE id = ?1`)
     .bind(opts.hypothesis_id)
     .first<HypothesisRow>()
     .catch(() => null);
@@ -871,6 +926,7 @@ export async function iterateOnHypothesis(
       tokens_spent_this_round: roundTokens,
       narrative: reasoned.narrative ?? "",
       claim_id: reasoned.claim_id,
+      test_claim_id: reasoned.test_claim_id,
     });
     
     totalTokensSpent += roundTokens;
@@ -881,10 +937,9 @@ export async function iterateOnHypothesis(
       if (
         curr.verdict === prev.verdict &&
         curr.verdict !== "unknown" &&
-        Math.abs((curr.confidence ?? 0) - (prev.confidence ?? 0)) < 0.05 &&
         followUps.length === 0
       ) {
-        convergenceReason = `verdict + confidence stable at round ${round}, no new queries`;
+        convergenceReason = `literature verdict stable at round ${round}, no new queries`;
         break;
       }
     }
@@ -901,12 +956,12 @@ export async function iterateOnHypothesis(
     hypothesis_id: hyp.id,
     hypothesis_title: hyp.title,
     rounds,
-    converged: rounds.length < maxRounds,
+    converged: rounds.length < maxRounds && !convergenceReason.startsWith("reason failed"),
     convergence_reason: convergenceReason,
     total_papers_added: totalPapersAdded,
     total_insights_added: totalInsightsAdded,
     total_tokens_spent: totalTokensSpent,
     duration_ms: Date.now() - start,
-    lean_readiness: assessLeanReadiness(rounds, finalHighRel),
+    lean_readiness: assessLeanReadiness(rounds, finalHighRel, await latestHypothesisTest(env.LEDGER, hyp)),
   };
 }

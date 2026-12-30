@@ -1,0 +1,25 @@
+{
+  "name": "rhizo-pi-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "test:roam": "docker build -t rhizo-pi-roam:local roam && node test/roam-container.mjs",
+    "test:storage": "node --test roam/checkpoint.test.mjs",
+    "build": "wrangler deploy --dry-run --outdir .wrangler/dry"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261223.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.177.0"
+  }
+}

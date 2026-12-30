@@ -13,11 +13,7 @@ import { z } from "zod";
 import type { ToolSet } from "ai";
 
 export class Theorist extends GlimThinkAgent {
-  /**
-   * Theorist uses the deep tier (MiniMax-M2 when available) for hypothesis
-   * generation. Falls back to Workers AI when MINIMAX_API_KEY is unset.
-   * synthesize() routes through the eval-aware multi-provider deep tier.
-   */
+  /** Use the shared, scorecard-aware research route. */
   protected override deepTier = true;
   getModel() {
     return selectModel(this.env, "deep");

@@ -1,6 +1,6 @@
 // Curated catalog. Order here = order on the shelf.
 // Restructured 2026-06-26 per docs/plans/library-restructure-2026-06-26.md
-// 8 categories, 70 entries, journeys, featured roles, and group ribbons.
+// Categories, entries, journeys, featured roles, and group ribbons.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -415,7 +415,7 @@ export const CATALOG = {
       "id": "hyp-cross-mlip-orthogonal-errors",
       "source": "docs/conjectures/cross-mlip-orthogonal-errors.md",
       "title": "Cross-MLIP Orthogonal Error Modes",
-      "subtitle": "MACE and CHGNet fail in orthogonal directions — the precondition for ensembling.",
+      "subtitle": "A replay of silver, niobium and palladium corrects the original orthogonality claim.",
       "category": "conjectures",
       "tags": [
         "mlip",
@@ -423,7 +423,7 @@ export const CATALOG = {
         "error-geometry"
       ],
       "group": "hypotheses",
-      "status": "supported"
+      "status": "self-corrected"
     },
     {
       "id": "hyp-au-mlip-escape",
@@ -925,6 +925,19 @@ export const CATALOG = {
         "changelog",
         "progress",
         "narrative"
+      ]
+    },
+    {
+      "id": "public-replay-2026-12-28",
+      "source": "docs/releases/replay-2026-12-28.md",
+      "title": "Three checks on Lupine’s public evidence",
+      "subtitle": "Replay a hidden energy gap, projected evaluation counts and a failed adsorption correction. Check the desktop downloads against their source revision.",
+      "category": "changelog",
+      "tags": [
+        "reproducibility",
+        "validation",
+        "precision",
+        "desktop"
       ]
     },
     {

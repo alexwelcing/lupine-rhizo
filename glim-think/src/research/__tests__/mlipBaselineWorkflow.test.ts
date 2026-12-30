@@ -13,11 +13,17 @@ import { handleResearchWorkflowRoute } from "../workflows";
 import { MlipBaselineGridWorkflow } from "../mlipBaselineCloudflareWorkflow";
 import {
   buildMlipBaselineGrid,
+  dispatchQueuedMlipBaselineCells,
   ensureMlipBaselineSchema,
   estimateMlipBaselineCost,
+  finalizeMlipBaselineRun,
   getMlipBaselineRun,
+  getMlipBaselinePollState,
+  getMlipBaselineSummary,
   MLIP_BASELINE_WORKFLOW_ID,
+  preflightMlipBaselineRun,
   recordMlipBaselineBeat,
+  writeMlipBaselineReportArtifacts,
   type MlipBaselineCellRecord,
   type MlipBaselineRunRecord,
 } from "../mlipBaselineGrid";
@@ -93,6 +99,7 @@ function envWithBaseline(
   records: { run?: MlipBaselineRunRecord; cells?: MlipBaselineCellRecord[] } = {},
   overrides: Partial<Env> = {},
 ) {
+  const runRow = (records.run ?? run()) as unknown as Record<string, unknown>;
   return buildStubEnv({
     TASKS_CONSUMER_URL: "https://tasks.example.run.app",
     MLIP_BASELINE_GRID: {
@@ -103,7 +110,7 @@ function envWithBaseline(
     LEDGER: stubLedger({
       onPrepare,
       queries: [
-        { match: "FROM mlip_baseline_runs", first: (records.run ?? run()) as unknown as Record<string, unknown> },
+        { match: "FROM mlip_baseline_runs", first: runRow, all: [runRow] },
         { match: "FROM mlip_baseline_cells", all: (records.cells ?? [cell()]) as unknown as Record<string, unknown>[] },
       ],
     }),
@@ -254,109 +261,19 @@ describe("mlip baseline grid workflow", () => {
     expect(body.release_gate.blockers[0]).toContain("missing V2 fixture");
   });
 
-  it("syncs Phoenix dataset examples, experiment runs, and evaluator rows in the configured project", async () => {
-    const requests: Array<{ url: string; method: string; body: unknown }> = [];
-    let uploadBody: Record<string, unknown> | null = null;
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      const rawBody = typeof init?.body === "string" ? JSON.parse(init.body) as unknown : init?.body;
-      requests.push({ url, method, body: rawBody });
-      if (url.includes("/v1/datasets/upload")) {
-        uploadBody = rawBody as Record<string, unknown>;
-        return Response.json({ data: { dataset_id: "dataset-1", version_id: "version-1" } });
-      }
-      if (url.includes("/v1/datasets/dataset-1/examples")) {
-        const exampleIds = (uploadBody?.metadata as Array<{ example_id: string }> | undefined)
-          ?.map((metadata) => metadata.example_id) ?? [];
-        return Response.json({
-          data: exampleIds.map((exampleId) => ({
-            id: exampleId,
-            input: {},
-            output: {},
-            metadata: { example_id: exampleId },
-          })),
-          next_cursor: null,
-        });
-      }
-      if (url.includes("/v1/datasets/dataset-1/experiments") && method === "GET") {
-        return Response.json({ data: [] });
-      }
-      if (url.includes("/v1/datasets/dataset-1/experiments") && method === "POST") {
-        return Response.json({
-          data: {
-            id: "experiment-1",
-            dataset_id: "dataset-1",
-            dataset_version_id: "version-1",
-            name: "baseline/baseline-run",
-            project_name: "glim-think",
-          },
-        });
-      }
-      if (url.includes("/v1/experiments/experiment-1/runs")) {
-        return Response.json({ data: { id: `run-${requests.length}` } });
-      }
-      if (url.includes("/v1/experiment_evaluations")) {
-        return Response.json({ data: { id: `eval-${requests.length}` } });
-      }
-      return Response.json({ data: [] });
-    }));
-
+  it("retires network sync even if a legacy Phoenix credential remains", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
     const response = await handleResearchWorkflowRoute(
-      envWithBaseline(undefined, {
-        cells: [
-          cell({
-            status: "completed",
-            accuracy_score: 0.82,
-            accuracy_unit: "row_native_physical_score",
-            speed_score: 12.5,
-            speed_unit: "structures_per_second",
-            artifact_uri: "gs://outputs/cell_result.json",
-            trace_id: "trace-1",
-            span_id: "span-1",
-            completed_at: "2026-05-22T00:01:00.000Z",
-            metrics_json: JSON.stringify({
-              profile: "lab-gcp-gpu",
-              fixture_id: "canonical-structures-v2",
-              manifest_url: "gs://inputs/canonical-structures-v2/manifest.json",
-              n_structures: 5,
-              fixture_contract: {
-                schema: "lupine.mlip.fixture_manifest.v2",
-                release_ready: true,
-                manifest_hash: "sha256:test",
-              },
-            }),
-          }),
-        ],
-      }, {
-        PHOENIX_COLLECTOR_ENDPOINT: "https://app.phoenix.arize.com/s/alexwelcing/v1/traces",
-        PHOENIX_API_KEY: "test-key",
-        PHOENIX_PROJECT_NAME: "glim-think",
+      Object.assign(envWithBaseline(undefined, { cells: [] }), {
+        PHOENIX_COLLECTOR_ENDPOINT: "https://legacy.example",
+        PHOENIX_API_KEY: "fixture",
       }),
       new URL(`https://worker.test/research/workflows/${MLIP_BASELINE_WORKFLOW_ID}/campaigns/baseline-run/phoenix-sync`),
-      "POST",
-      JSON.stringify({ reuse_experiments: true }),
+      "POST", "{}",
     );
-    const body = await response?.json() as {
-      project: { name: string; verified: boolean };
-      dataset: { examples_submitted: number; examples_resolved: number };
-      experiments: Array<{ evaluations_written: number }>;
-    };
-
-    expect(response?.status).toBe(200);
-    expect(body.project).toMatchObject({ name: "glim-think", verified: true });
-    expect(body.dataset.examples_submitted).toBe(25);
-    expect(body.dataset.examples_resolved).toBe(25);
-    expect(body.experiments[0].evaluations_written).toBeGreaterThan(0);
-    expect(uploadBody).not.toBeNull();
-    const uploaded = uploadBody as unknown as Record<string, unknown>;
-    expect((uploaded.metadata as Array<{ example_id?: string }>).map((metadata) => metadata.example_id))
-      .toContain("canonical-structures-v2:elastic_constants:mace-mp-0");
-    expect((uploaded.outputs as Array<{ metric_contract?: unknown }>)[0].metric_contract).toBeTruthy();
-    const createExperimentBody = requests.find((entry) =>
-      entry.url.includes("/v1/datasets/dataset-1/experiments") && entry.method === "POST"
-    )?.body as { metadata?: Record<string, unknown> } | undefined;
-    expect(createExperimentBody?.metadata?.phoenix_project_name).toBe("glim-think");
+    expect(response?.status).toBe(410);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("renders a public HTML baseline summary with verdict and evidence sections", async () => {
@@ -456,7 +373,7 @@ describe("mlip baseline grid workflow", () => {
     expect(isGatedRoute("/research/workflows/mlip-baseline-grid/campaigns/r/report", "GET")).toBe(false);
   });
 
-  it("allows the route-scoped Phoenix sync token without opening other workflow writes", async () => {
+  it("rejects the retired Phoenix token on both sync and other workflow writes", async () => {
     const syncRequest = new Request(
       "https://worker.test/research/workflows/mlip-baseline-grid/campaigns/r/phoenix-sync",
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
@@ -466,8 +383,9 @@ describe("mlip baseline grid workflow", () => {
       { method: "POST", headers: { "X-Phoenix-Sync-Token": "sync-secret" } },
     );
 
-    await expect(checkAccess(syncRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), [])).resolves.toBeNull();
-    const denial = await checkAccess(deniedRequest, buildStubEnv({ PHOENIX_SYNC_TOKEN: "sync-secret" }), []);
+    const legacy = Object.assign(buildStubEnv(), { PHOENIX_SYNC_TOKEN: "sync-secret" });
+    expect((await checkAccess(syncRequest, legacy, []))?.status).toBe(403);
+    const denial = await checkAccess(deniedRequest, legacy, []);
     expect(denial?.status).toBe(403);
   });
 
@@ -711,6 +629,36 @@ async function buildInitializedSqliteBaselineFixture(options: SqliteBaselineFixt
     assertZeroMutationsAndCalls,
   };
 }
+
+describe("MLIP baseline report reads", () => {
+  it.each(["completed", "partial"])("finalizes a %s grid with one state read", async (status) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T12:00:00.000Z"));
+    const runId = "baseline-run";
+    const cells = buildMlipBaselineGrid(runId, run().manifest_url, "lab-gcp-gpu")
+      .map((entry, i) => cell({ ...entry, status: status === "partial" && i === 0 ? "failed" : "completed" }));
+    const { d1, env, r2 } = await buildInitializedSqliteBaselineFixture({ cells });
+    const keys = await writeMlipBaselineReportArtifacts(env, runId);
+    const artifacts = () => [keys.report_r2_key, keys.json_r2_key].map(key => r2.objects.get(key)?.etag);
+    const expected = artifacts();
+    expect(d1.readQueries()).toHaveLength(2);
+
+    d1.resetQueryLog();
+    r2.resetCallLog();
+    const result = await finalizeMlipBaselineRun(env, runId);
+    expect(result).toEqual({ status, report_r2_key: keys.report_r2_key });
+    expect(r2.puts.map(put => put.key)).toEqual([keys.report_r2_key, keys.json_r2_key]);
+    expect(artifacts()).toEqual(expected);
+    expect(d1.readQueries()).toHaveLength(2);
+  });
+
+  it("rejects missing runs before writing any artifacts", async () => {
+    const { env, r2 } = await buildInitializedSqliteBaselineFixture();
+    await expect(finalizeMlipBaselineRun(env, "missing")).rejects.toThrow("not found");
+    await expect(writeMlipBaselineReportArtifacts(env, "missing")).rejects.toThrow("not found");
+    expect(r2.puts).toEqual([]);
+  });
+});
 
 describe("mlip baseline read-only preview invariants", () => {
   it("case 1: campaign preview with two eligible cells and capacity one matches real selection with zero mutations", async () => {
@@ -1191,5 +1139,107 @@ describe("mlip baseline read-only preview invariants", () => {
 
     expect(fixture.snapshotLedger()).toEqual(before);
     expect(() => fixture.assertZeroMutationsAndCalls(before)).toThrow();
+  });
+});
+
+describe("MLIP baseline dispatch reads", () => {
+  const runId = "baseline-run";
+
+  it("batches narrow preflight and dispatch reads and rechecks capacity on each wave", async () => {
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_active_gpu_cells: 1 },
+      cells: [cell({ cell_id: "b", row_id: "forces" }), cell({ cell_id: "a" })],
+    });
+    const { d1, env } = fixture;
+    const batch = vi.spyOn(d1.db, "batch");
+    const before = fixture.snapshotLedger();
+    expect(await preflightMlipBaselineRun(env, runId)).toMatchObject({ ok: true });
+    const preview = await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true });
+    expect(preview.dispatched).toEqual([{ cell_id: "a", target_job: "mlip-cell-mace", dry_run: true }]);
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(d1.readQueries()).toHaveLength(4);
+    for (const { sql } of d1.readQueries()) {
+      expect(sql).not.toMatch(/SELECT \*|metrics_json|cost_estimate_json/i);
+    }
+    fixture.assertZeroMutationsAndCalls(before);
+
+    d1.exec("UPDATE mlip_baseline_cells SET status = 'running' WHERE cell_id = 'a'");
+    const next = await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true });
+    expect(next).toMatchObject({ active: 1, capacity: 0, dispatched: [] });
+    expect(batch).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps missing-table handling and propagates other failures before dispatch", async () => {
+    const { d1, env, fetchSpy, devDispatchLogs } = await buildInitializedSqliteBaselineFixture();
+    vi.spyOn(d1.db, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
+    await expect(dispatchQueuedMlipBaselineCells(env, runId)).rejects.toThrow("D1 unavailable");
+    await expect(dispatchQueuedMlipBaselineCells(env, "absent")).rejects.toThrow("not found");
+    d1.exec("DROP TABLE mlip_baseline_cells");
+    expect(await dispatchQueuedMlipBaselineCells(env, runId, { dryRun: true })).toMatchObject({ dispatched: [] });
+    d1.exec("DROP TABLE mlip_baseline_runs");
+    await expect(preflightMlipBaselineRun(env, runId)).rejects.toThrow("not found");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(devDispatchLogs).toEqual([]);
+    expect(d1.businessWrites()).toEqual([]);
+  });
+});
+
+describe("MLIP baseline workflow polling", () => {
+  const runId = "baseline-run";
+
+  it("loads only the wave limit and batches the partial grid summary without changing scores", async () => {
+    const statuses = ["completed", "failed", "running", "enqueued", "queued", "retired"] as const;
+    const cells = buildMlipBaselineGrid(runId, run().manifest_url, "lab-gcp-gpu")
+      .map((entry, i) => cell({
+        ...entry,
+        status: statuses[i % statuses.length],
+        accuracy_score: i === 0 ? null : i / 25,
+        speed_score: i === 6 ? null : i + 1,
+      }));
+    const fixture = await buildInitializedSqliteBaselineFixture({
+      run: { max_poll_waves: 3, started_at: run().started_at, finished_at: "2026-05-22T00:01:00.000Z" },
+      cells,
+    });
+    const { d1, env } = fixture;
+    const before = fixture.snapshotLedger();
+    const full = await getMlipBaselineRun(env, runId);
+    const batch = vi.spyOn(d1.db, "batch");
+    d1.resetQueryLog();
+
+    const initial = await getMlipBaselinePollState(env, runId);
+    expect(initial).toEqual({ run: { max_poll_waves: 3 } });
+    expect(d1.readQueries()).toHaveLength(1);
+    expect(batch).not.toHaveBeenCalled();
+    d1.resetQueryLog();
+
+    const summary = await getMlipBaselineSummary(env, runId);
+    expect(summary).toEqual(full?.summary);
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(d1.readQueries()).toHaveLength(2);
+    expect(d1.readQueries()[0].sql).toContain("SELECT cost_estimate_json, started_at, finished_at FROM");
+    expect(d1.readQueries()[1].sql).toContain("SELECT status, accuracy_score, speed_score FROM");
+    expect(d1.readQueries()[1].sql).toContain("ORDER BY row_id, mlip_id");
+    fixture.assertZeroMutationsAndCalls(before);
+  });
+
+  it("preserves empty grids, absent runs and missing-table behavior", async () => {
+    const { d1, env } = await buildInitializedSqliteBaselineFixture({ cells: [] });
+    const empty = await getMlipBaselineRun(env, runId);
+    expect(await getMlipBaselineSummary(env, runId)).toEqual(empty?.summary);
+    expect(await getMlipBaselineSummary(env, "absent")).toBeNull();
+    expect(await getMlipBaselinePollState(env, "absent")).toBeNull();
+
+    d1.exec("DROP TABLE mlip_baseline_cells");
+    expect(await getMlipBaselineSummary(env, runId)).toEqual(empty?.summary);
+    d1.exec("DROP TABLE mlip_baseline_runs");
+    expect(await getMlipBaselineSummary(env, runId)).toBeNull();
+    expect(await getMlipBaselinePollState(env, runId)).toBeNull();
+  });
+
+  it("propagates other D1 failures to workflow retry handling", async () => {
+    const { d1, env } = await buildInitializedSqliteBaselineFixture();
+    vi.spyOn(d1.db, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
+    await expect(getMlipBaselineSummary(env, runId)).rejects.toThrow("D1 unavailable");
+    expect(d1.readQueries()).toHaveLength(0);
   });
 });

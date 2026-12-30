@@ -1,21 +1,28 @@
 name: Deploy Glim Eval Cloud Run Job
 
-# Why this exists: the hourly Phoenix eval pass used to run on a GitHub
-# Actions cron (6h job ceiling, CI flakiness, no heavier eval budget).
-# This migrates it to a Cloud Run Job triggered by Cloud Scheduler.
-# Everything here is committed IaC — a deleted job/scheduler/secret is one
-# push away from restored, not a hand-run gcloud artifact. Mirrors the
-# deploy-otlp-relay.yml pattern (Workload Identity, reproducible).
-#
-# Reconciliation: .github/workflows/glim-think-evals.yml has its `schedule:`
-# disabled in the same PR so the eval pass does not double-run. That
-# workflow stays as a manual (workflow_dispatch) escape hatch.
+# Ledger mode reads only the Worker service credential. Pi mode adds two dedicated bindings.
+# Provision secrets and accessor permissions separately from deploying code.
+# Leave scoring to the hourly scheduler so a deploy never charges twice for
+# the same hour or produces two overlapping scorecards.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Inspect existing configuration or explicitly deploy an evaluator
+        type: choice
+        options: [inspect, ledger, pi, managed]
+        default: inspect
+      check_ledger:
+        description: Run the read-only ledger once after deployment to check for current evidence
+        type: boolean
+        default: false
 
 jobs:
   deploy:
+    if: inputs.mode == 'inspect' || github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    concurrency: production-glim-eval
     runs-on: ubuntu-latest
     permissions:
       contents: 'read'
@@ -30,16 +37,30 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Validate Secrets Pre-flight
+      - name: Validate deployment configuration
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ secrets.GCP_REGION }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
-          for s in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT PHOENIX_API_KEY PHOENIX_COLLECTOR_ENDPOINT INTERNAL_TASK_TOKEN OPENAI_API_KEY; do :; done
-          miss=0
-          [ -z "${{ secrets.GCP_PROJECT_ID }}" ] && { echo "::error::MISSING SECRET GCP_PROJECT_ID"; miss=1; }
-          [ -z "${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}" ] && { echo "::error::MISSING SECRET GCP_WORKLOAD_IDENTITY_PROVIDER"; miss=1; }
-          [ -z "${{ secrets.PHOENIX_API_KEY }}" ] && { echo "::error::MISSING SECRET PHOENIX_API_KEY"; miss=1; }
-          [ -z "${{ secrets.INTERNAL_TASK_TOKEN }}" ] && { echo "::error::MISSING SECRET INTERNAL_TASK_TOKEN"; miss=1; }
-          [ -z "${{ secrets.OPENAI_API_KEY }}" ] && { echo "::error::MISSING SECRET OPENAI_API_KEY"; miss=1; }
-          exit $miss
+          set -euo pipefail
+          for key in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Missing deployment secret $key"
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Test the hourly runner before changing cloud resources
+        working-directory: glim-think/evals
+        run: |
+          npm ci --no-audit
+          node --import tsx --test evidence.test.ts pi.test.ts ledger-review.test.ts
 
       - name: Google Auth
         id: auth
@@ -51,62 +72,112 @@ jobs:
       - name: Set up gcloud
         uses: 'google-github-actions/setup-gcloud@v2'
 
-      - name: Upsert Secret Manager secrets (from repo secrets — single source)
+      - name: Inspect Worker and hourly configuration without inference
+        id: inspect
         env:
-          PHOENIX_API_KEY: ${{ secrets.PHOENIX_API_KEY }}
-          PHOENIX_COLLECTOR_ENDPOINT: ${{ secrets.PHOENIX_COLLECTOR_ENDPOINT }}
-          INTERNAL_TASK_TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ secrets.GCP_REGION }}
+          TOKEN: ${{ secrets.INTERNAL_TASK_TOKEN }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-          for name in PHOENIX_API_KEY PHOENIX_COLLECTOR_ENDPOINT INTERNAL_TASK_TOKEN OPENAI_API_KEY; do
-            val="${!name}"
-            if ! gcloud secrets describe "$name" --project="$PROJECT" >/dev/null 2>&1; then
-              gcloud secrets create "$name" --project="$PROJECT" --replication-policy=automatic
+          test -n "$TOKEN"
+          ready=$(curl --max-time 20 -fsS -H "X-Internal-Token: $TOKEN" "$WORKER_URL/admin/model-console-health")
+          jq -e 'select(.ok == true) | {revision,mode,capture}' <<< "$ready"
+          curl --max-time 20 -fsS -H "X-Internal-Token: $TOKEN" "$WORKER_URL/admin/evals/summary?days=1" |
+            jq -e '{daily_evaluations: ([.summary[].count] | add // 0)}'
+          job=$(gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json)
+          jq -e '.spec.template.spec.template.spec.containers[0].env as $vars |
+            {revision: ([$vars[] | select(.name=="GLIM_REVISION")|.value|select(test("^[0-9a-f]{40}$"))][0]),
+             mode: ([$vars[]|select(.name=="RHIZO_EVAL_MODE")|.value|select(.=="ledger" or .=="pi" or .=="managed")][0]),
+             legacy: any($vars[]; .name=="PHOENIX_COLLECTOR_ENDPOINT"),
+             ready: any(.status.conditions[]; .type=="Ready" and .status=="True"),
+             pi_bindings: ([$vars[]|select(.name=="RHIZO_PI_MODELS" or .name=="RHIZO_PI_API_KEY")]|length)}' <<< "$job"
+          scheduler=$(gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" --format=json)
+          jq -e --arg job "$JOB_NAME" '
+              select(.httpTarget.uri | endswith("/jobs/" + $job + ":run")) | {enabled:(.state=="ENABLED"),hourly:(.schedule=="0 * * * *" or .schedule=="5 * * * *")}' <<< "$scheduler"
+          if [[ "$MODE" != inspect ]]; then
+            # Preserve paused schedules and unexpected configuration for operator review.
+            jq -e '.state == "ENABLED" and (.schedule=="0 * * * *" or .schedule=="5 * * * *")' <<< "$scheduler"
+            jq -e '.spec.template.spec.template.spec.containers[0].env |
+              all(.[]; .name | IN("GLIM_REVISION","WORKER_URL","EVAL_REGRESSION_THRESHOLD","INTERNAL_TASK_TOKEN",
+                "RHIZO_EVAL_MODE","RHIZO_PI_API_KEY","RHIZO_PI_MODELS","PHOENIX_PROJECT_NAME",
+                "PHOENIX_API_KEY","PHOENIX_COLLECTOR_ENDPOINT","OPENAI_API_KEY","OPENAI_EVAL_MODEL"))' <<< "$job"
+            if [[ "$MODE" == pi ]]; then
+              jq -e '.mode=="pi" and .capture==true and .managed!=true' <<< "$ready"
+            elif [[ "$MODE" == managed ]]; then
+              jq -e '.mode=="pi" and .capture==true and .managed==true' <<< "$ready"
+            elif [[ "$MODE" == ledger ]]; then
+              jq -e '.capture==false' <<< "$ready"
+            else
+              exit 1
             fi
-            printf '%s' "$val" | gcloud secrets versions add "$name" --project="$PROJECT" --data-file=-
-            gcloud secrets add-iam-policy-binding "$name" --project="$PROJECT" \
-              --member="serviceAccount:${SA}" --role=roles/secretmanager.secretAccessor >/dev/null
+          fi
+          for name in RHIZO_PI_API_KEY RHIZO_PI_MODELS; do
+            if gcloud secrets describe "$name" --project="$PROJECT" >/dev/null 2>&1; then
+              echo "$name metadata present"
+            else
+              echo "$name metadata absent or inaccessible"
+              if [[ "$MODE" == pi ]]; then exit 1; fi
+            fi
           done
 
-      - name: Deploy Cloud Run Job
+      - name: Replace the hourly job without creating or rotating credentials
+        if: inputs.mode != 'inspect'
         env:
+          MODE: ${{ inputs.mode }}
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           REGION: ${{ secrets.GCP_REGION }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gcloud run jobs deploy "$JOB_NAME" \
-            --source glim-think/evals \
-            --project="$PROJECT" --region="$REGION" \
-            --tasks=1 --max-retries=1 --task-timeout=900 --memory=1Gi \
-            --set-secrets=PHOENIX_API_KEY=PHOENIX_API_KEY:latest,PHOENIX_COLLECTOR_ENDPOINT=PHOENIX_COLLECTOR_ENDPOINT:latest,INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest,OPENAI_API_KEY=OPENAI_API_KEY:latest \
-            --set-env-vars=PHOENIX_PROJECT_NAME=glim-think,WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10
-
-      - name: Upsert hourly Cloud Scheduler trigger
-        env:
-          PROJECT: ${{ secrets.GCP_PROJECT_ID }}
-          REGION: ${{ secrets.GCP_REGION }}
-          SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: |
-          set -euo pipefail
-          gcloud run jobs add-iam-policy-binding "$JOB_NAME" \
-            --project="$PROJECT" --region="$REGION" \
-            --member="serviceAccount:${SA}" --role=roles/run.invoker >/dev/null
-          URI="https://run.googleapis.com/v2/projects/${PROJECT}/locations/${REGION}/jobs/${JOB_NAME}:run"
-          if gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" >/dev/null 2>&1; then
-            gcloud scheduler jobs update http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="0 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
-          else
-            gcloud scheduler jobs create http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
-              --schedule="0 * * * *" --uri="$URI" --http-method=POST --oauth-service-account-email="$SA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          bindings=INTERNAL_TASK_TOKEN=INTERNAL_TASK_TOKEN:latest
+          if [[ "$MODE" == pi ]]; then
+            bindings+=,RHIZO_PI_MODELS=RHIZO_PI_MODELS:latest,RHIZO_PI_API_KEY=RHIZO_PI_API_KEY:latest
           fi
+          gcloud run jobs deploy "$JOB_NAME" --source glim-think/evals \
+            --project="$PROJECT" --region="$REGION" \
+            --tasks=1 --max-retries=0 --task-timeout=900 --memory=1Gi \
+            --set-secrets="$bindings" \
+            --set-env-vars="GLIM_REVISION=${GITHUB_SHA},RHIZO_EVAL_MODE=${MODE},WORKER_URL=${WORKER_URL},EVAL_REGRESSION_THRESHOLD=0.10"
+          gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json |
+            jq -e --arg sha "$GITHUB_SHA" --arg mode "$MODE" '
+              .spec.template.spec.template.spec.containers[0].env as $env |
+              (if $mode == "pi" then ["INTERNAL_TASK_TOKEN","RHIZO_PI_API_KEY","RHIZO_PI_MODELS"] else ["INTERNAL_TASK_TOKEN"] end) as $expected |
+              any(.status.conditions[]; .type == "Ready" and .status == "True") and
+              any($env[]; .name == "GLIM_REVISION" and .value == $sha) and
+              any($env[]; .name == "RHIZO_EVAL_MODE" and .value == $mode) and
+              ([$env[]|select(.valueFrom)|.name]|sort) == $expected and
+              all($env[] | select(.valueFrom); .valueFrom.secretKeyRef.name == .name and .valueFrom.secretKeyRef.key == "latest")'
+          # Keep the current invoker, URI, time zone and grants.
+          gcloud scheduler jobs update http "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" \
+            --schedule="5 * * * *" --quiet >/dev/null
+          gcloud scheduler jobs describe "$SCHEDULER_NAME" --project="$PROJECT" --location="$REGION" --format=json |
+            jq -e --arg job "$JOB_NAME" '
+              .state == "ENABLED" and .schedule == "5 * * * *" and
+              (.httpTarget.uri | endswith("/jobs/" + $job + ":run"))'
 
-      - name: Smoke (execute job once, async)
+      - name: Check the deployed ledger once without inference
+        if: inputs.mode == 'ledger' && inputs.check_ledger
         env:
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           REGION: ${{ secrets.GCP_REGION }}
         run: |
-          gcloud run jobs execute "$JOB_NAME" --project="$PROJECT" --region="$REGION" --async
-          echo "Execution started; check Cloud Run Job logs for the eval pass."
+          set -euo pipefail
+          # Never start the private judge as a deployment smoke test.
+          gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" --format=json |
+            jq -e '.spec.template.spec.template.spec.containers[0].env | any(.[]; .name=="RHIZO_EVAL_MODE" and .value=="ledger")'
+          execution=$(gcloud run jobs execute "$JOB_NAME" --project="$PROJECT" --region="$REGION" --async --format='value(metadata.name)')
+          [[ "$execution" == glim-eval-* ]]
+          for i in {1..30}; do
+            task=$(gcloud run jobs executions tasks list --execution="$execution" --project="$PROJECT" --region="$REGION" --format=json)
+            code=$(jq -r '.[0].status.lastAttemptResult.exitCode // "waiting"' <<< "$task")
+            case "$code" in
+              0) echo "Ledger regression gate passed"; exit 0 ;;
+              2) echo "::warning::Ledger read completed. Regression gate INCONCLUSIVE."; exit 2 ;;
+              waiting) sleep 5 ;;
+              *) echo "::error::Ledger execution failed"; exit 1 ;;
+            esac
+          done
+          exit 1

@@ -226,7 +226,7 @@ function aggregateCampaign(evaluations: MlipStateHypothesisEvaluation[]): MlipSt
   const nextActions = verdict === "refuted"
     ? ["revise_state_surface_hypothesis", "queue_support_manifest_revision"]
     : verdict === "confirmed"
-      ? ["sync_phoenix_state_hypothesis", "publish_state_lift_evidence"]
+      ? ["publish_state_lift_evidence"]
       : ["complete_campaign_pairs", "keep_state_hypothesis_in_testing"];
 
   return {

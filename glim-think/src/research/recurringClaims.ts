@@ -1,4 +1,5 @@
 import type { ClaimRecord } from "../types";
+import type { ManifoldSelection } from "./observedManifoldMatrix";
 
 export type RecurringClaimType =
   | "ManifoldAnalysis"
@@ -15,7 +16,7 @@ export interface RecurringClaimInput {
   dimensions?: Readonly<Record<string, string>>;
   claimData: Readonly<Record<string, unknown>>;
   evidenceIds: readonly string[];
-  confidence: number;
+  confidence: number | null;
   description: string;
   evidenceRecordTimestamp: string | null;
   recomputedAt?: string;
@@ -59,19 +60,54 @@ export function canonicalRecurringClaimId(
 export function latestEvidenceRecordTimestamp(
   timestamps: Iterable<string | null | undefined>,
 ): string | null {
-  let latest: string | null = null;
-  for (const timestamp of timestamps) {
-    if (typeof timestamp === "string" && timestamp.length > 0 && (latest === null || timestamp > latest)) {
-      latest = timestamp;
-    }
+  // The ledger mixes SQLite UTC strings and ISO timestamps with offsets.
+  // Lexical ordering can promote an earlier observation (or malformed text).
+  let latest = -Infinity;
+  for (const raw of timestamps) {
+    if (!raw) continue;
+    const timestamp = raw.trim().replace(" ", "T");
+    if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(timestamp)) continue;
+    const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp);
+    const time = Date.parse(!zoned && timestamp.includes("T") ? timestamp + "Z" : timestamp);
+    if (time > latest) latest = time;
   }
-  return latest;
+  return Number.isFinite(latest) ? new Date(latest).toISOString() : null;
 }
 
-export async function upsertRecurringClaim(
+/**
+ * A fresh, deterministic abstention supersedes a previous computation. Keep
+ * its prior measurement for audit, but remove its current PR, matrix and links.
+ * An initial abstention never creates a claim. An infrastructure error does
+ * not establish that an existing measurement is invalid.
+ */
+export async function retireManifoldClaim(
   ledger: Pick<D1Database, "prepare">,
-  input: RecurringClaimInput,
-): Promise<string> {
+  dimensions: { element: string; family: string },
+  error: string,
+  selection?: ManifoldSelection,
+): Promise<void> {
+  const id = canonicalRecurringClaimId("ManifoldAnalysis", dimensions);
+  const now = new Date().toISOString();
+  const unavailable = {
+    ...dimensions, error, selection,
+    current_state: { canonical: false, dimensions, recomputed_at: now },
+  };
+  await ledger.prepare(
+    `UPDATE claims SET
+       claim_data = json_set(?2, '$.previous_success', json_object(
+         'claim_data', json(claim_data), 'evidence_ids', json(evidence_ids),
+         'confidence', confidence, 'description', description, 'timestamp', timestamp)),
+       evidence_ids = '[]', confidence = NULL, description = ?3, timestamp = ?4
+     WHERE claim_id = ?1 AND claim_type = 'ManifoldAnalysis'
+       AND CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.current_state.canonical') END = 1
+     RETURNING claim_id`,
+  ).bind(id, JSON.stringify(unavailable),
+    `No current manifold estimate for ${dimensions.element}/${dimensions.family} (${error})`, now).first();
+}
+
+// Produce the exact payload used by the upsert. Scheduled reuse checks
+// these bytes against the current claim, never a later read after writing.
+export function recurringPayload(input: RecurringClaimInput) {
   const recomputedAt = input.recomputedAt ?? new Date().toISOString();
   const dimensions = Object.fromEntries(sortedDimensions(input.dimensions));
   const claimId = canonicalRecurringClaimId(input.claimType, dimensions);
@@ -92,6 +128,18 @@ export async function upsertRecurringClaim(
     },
   };
 
+  return {
+    claim_id: claimId, agent_id: input.agentId, claim_type: input.claimType,
+    claim_data: JSON.stringify(claimData), evidence_ids: JSON.stringify(input.evidenceIds),
+    confidence: input.confidence, description: input.description, timestamp: recomputedAt,
+  };
+}
+
+export async function upsertRecurringClaim(
+  ledger: Pick<D1Database, "prepare">,
+  input: RecurringClaimInput,
+): Promise<string> {
+  const row = recurringPayload(input);
   await ledger.prepare(
     `INSERT INTO claims
        (claim_id, agent_id, claim_type, claim_data, evidence_ids, confidence, status, description, created_at, timestamp)
@@ -105,17 +153,11 @@ export async function upsertRecurringClaim(
        description = excluded.description,
        timestamp = excluded.timestamp`,
   ).bind(
-    claimId,
-    input.agentId,
-    input.claimType,
-    JSON.stringify(claimData),
-    JSON.stringify(input.evidenceIds),
-    input.confidence,
-    input.description,
-    recomputedAt,
+    row.claim_id, row.agent_id, row.claim_type, row.claim_data,
+    row.evidence_ids, row.confidence, row.description, row.timestamp,
   ).run();
 
-  return claimId;
+  return row.claim_id;
 }
 
 export async function listRecurringCurrentClaims(
@@ -124,7 +166,7 @@ export async function listRecurringCurrentClaims(
 ): Promise<CurrentClaimRecord[]> {
   const where = [
     `claim_id LIKE 'current:%'`,
-    `json_extract(claim_data, '$.current_state.canonical') = 1`,
+    `CASE WHEN json_valid(claim_data) THEN json_extract(claim_data, '$.current_state.canonical') END = 1`,
   ];
   const bindings: unknown[] = [];
   if (filters.status) {

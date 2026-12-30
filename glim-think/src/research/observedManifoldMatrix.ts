@@ -1,5 +1,9 @@
 /** Observed rows for the existing manifold consumer; no missing-value imputation. */
-export const MANIFOLD_MATRIX_CONTRACT = "observed-complete-cases-v1" as const;
+export const MANIFOLD_MATRIX_CONTRACT = "elastic-complete-cases-v2" as const;
+export const MANIFOLD_PROPERTIES = ["C11", "C12", "C44"] as const;
+export const MIN_COMPLETE_ROWS = 12;
+// Static property names only. Both ledger paths should avoid transferring unrelated properties.
+export const ELASTIC_PROPERTY_FILTER = `property IN ('${MANIFOLD_PROPERTIES.join("','")}')`;
 
 export interface ManifoldRecord {
   element: string;
@@ -18,6 +22,7 @@ export interface ManifoldSelection {
   input_record_count: number;
   input_row_count: number;
   complete_row_count: number;
+  minimum_complete_rows: number;
   excluded_row_count: number;
   missing_cell_count: number;
   invalid_cell_count: number;
@@ -35,24 +40,23 @@ export type ObservedMatrix =
 /**
  * One row per element and supplied potential ID (label fallback is disclosed).
  * Identical repeated cells do not add samples. Conflicting cells exclude their row.
- * The property set is fixed before complete-case selection: supplied explicitly,
- * or derived from all input properties when no basis is supplied.
+ * Selection counts and evidence start after the fixed elastic filter. Indices
+ * refer to the original input. An explicit basis still requires matching inputs.
  * This establishes an observed matrix, not artifact independence or compatibility.
  */
 export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], requiredProperties?: readonly string[]): ObservedMatrix {
-  if (records.some(r => !r.element || !r.potential_label || !r.property)) {
-    return { ok: false, error: "missing_observation_identity" };
-  }
-  const properties = [...new Set(requiredProperties ?? records.map(r => r.property))].sort();
-  if (requiredProperties && (properties.length !== requiredProperties.length
-    || properties.some(p => !p) || records.some(r => !properties.includes(r.property)))) {
+  const properties: string[] = [...MANIFOLD_PROPERTIES];
+  if (requiredProperties && (requiredProperties.length !== properties.length
+    || !properties.every(p => requiredProperties.includes(p))
+    || records.some(r => !properties.includes(r.property)))) {
     return { ok: false, error: "invalid_required_properties" };
   }
-  if (properties.length < 2 || properties.length > 5) {
-    return { ok: false, error: "unsupported_property_count: require 2 to 5 for the complete spectrum" };
-  }
   const groups = new Map<string, { cells: Map<string, number[]>; labelIdentity: boolean }>();
-  records.forEach((r, index) => {
+  let recordCount = 0;
+  for (const [index, r] of records.entries()) {
+    if (!properties.includes(r.property)) continue;
+    if (!r.element || !r.potential_label) return { ok: false, error: "missing_observation_identity" };
+    recordCount++;
     const id = r.potential_id || r.potential_label;
     const key = JSON.stringify([r.element, r.potential_id ? "id" : "label", id]);
     if (!groups.has(key)) groups.set(key, { cells: new Map(), labelIdentity: !r.potential_id });
@@ -60,14 +64,15 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
     const cell = group.cells.get(r.property) ?? [];
     cell.push(index);
     group.cells.set(r.property, cell);
-  });
+  }
   const selection: ManifoldSelection = {
     contract: MANIFOLD_MATRIX_CONTRACT,
     row_unit: "element-and-potential-identity",
     scaling: "relative-error-by-reference",
-    input_record_count: records.length,
+    input_record_count: recordCount,
     input_row_count: groups.size,
     complete_row_count: 0,
+    minimum_complete_rows: MIN_COMPLETE_ROWS,
     excluded_row_count: 0,
     missing_cell_count: 0,
     invalid_cell_count: 0,
@@ -121,7 +126,7 @@ export function buildObservedManifoldMatrix(records: readonly ManifoldRecord[], 
   selection.complete_row_count = errors.length;
   selection.excluded_row_count = selection.input_row_count - errors.length;
   selection.centered_rank_ceiling = Math.min(properties.length, Math.max(0, errors.length - 1));
-  if (errors.length < 2) {
+  if (errors.length < MIN_COMPLETE_ROWS) {
     return { ok: false, error: "insufficient_complete_observations", selection };
   }
   if (!properties.some((_, j) => errors.some(row => row[j] !== errors[0][j]))) {
@@ -148,5 +153,7 @@ export function covarianceParticipationRatio(cov: readonly (readonly number[])[]
     for (let j = 0; j < dim; j++) frobeniusSquared += (cov[i][j] / scale) ** 2;
   }
   const pr = trace ** 2 / frobeniusSquared;
-  return trace > 0 && Number.isFinite(pr) && pr > 0 ? pr : null;
+  // Remove last-bit summation noise at exact rank boundaries (especially
+  // the strict PR < 2 comparison) before reporting or thresholding.
+  return trace > 0 && Number.isFinite(pr) && pr > 0 ? Number(pr.toPrecision(15)) : null;
 }

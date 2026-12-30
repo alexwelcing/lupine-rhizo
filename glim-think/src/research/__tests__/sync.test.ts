@@ -17,16 +17,25 @@
  *   2. On a dedup hit (existing pending job), the function returns
  *      `status: "duplicate"` without sending a queue message.
  *   3. Retry semantics: if `RESEARCH_QUEUE.send` rejects, the pending
- *      dedup row is removed before the error escapes, so a caller retry
- *      can insert a fresh row and send the task instead of losing work.
+ *      dedup row becomes failed, so a caller retry can insert a fresh
+ *      job without losing the original failure.
  */
 import { describe, it, expect, vi } from "vitest";
 import {
   buildModelGeometryPayload,
+  consumeBatch,
   enqueueTask,
   type ResearchTask,
 } from "../queue";
 import { buildStubEnv, stubLedger, stubQueue } from "../../testing/envStub";
+import { createSqliteD1 } from "../../testing/sqliteD1";
+
+const { runAnalysis, evaluate, generateImage } = vi.hoisted(() => ({
+  runAnalysis: vi.fn(), evaluate: vi.fn(), generateImage: vi.fn(),
+}));
+vi.mock("../evaluate", () => ({ evaluateHypothesis: evaluate }));
+vi.mock("../../agents/image", () => ({ generateAndStoreImage: generateImage }));
+vi.mock("../../agents/named-stub", () => ({ getNamedAgentStub: async () => ({ runAnalysis }) }));
 
 const NOW = "2026-05-11T12:00:00.000Z";
 
@@ -91,62 +100,22 @@ describe("enqueueTask — research sync lane", () => {
     expect(queue.sent).toHaveLength(0);
   });
 
-  it("removes the pending dedup row when queue.send rejects so retry can enqueue", async () => {
-    let attempts = 0;
-    let pendingJobId: string | null = null;
-    let cleanupCalls = 0;
-    const sentBodies: unknown[] = [];
-    const flakyQueue = {
-      send: vi.fn(async (msg: unknown) => {
-        attempts += 1;
-        if (attempts === 1) throw new Error("transient: queue offline");
-        sentBodies.push(msg);
-      }),
-      sendBatch: vi.fn(async () => undefined),
-    } as unknown as Queue<unknown>;
-
-    const dynamicLedger = {
-      prepare: (sql: string) => {
-        let bindings: unknown[] = [];
-        const stmt: Partial<D1PreparedStatement> = {
-          bind: (...values: unknown[]) => {
-            bindings = values;
-            return stmt as D1PreparedStatement;
-          },
-          first: async () => {
-            if (sql.includes("FROM research_jobs") && sql.includes("WHERE dedup_key")) {
-              return pendingJobId
-                ? { job_id: pendingJobId, outcome: "pending" } as never
-                : null as never;
-            }
-            return null as never;
-          },
-          all: async () => ({ results: [], success: true, meta: {} }) as never,
-          run: async () => {
-            if (sql.includes("INSERT INTO research_jobs")) pendingJobId = String(bindings[0]);
-            if (sql.includes("DELETE FROM research_jobs")) {
-              cleanupCalls += 1;
-              pendingJobId = null;
-            }
-            return { results: [], success: true, meta: {} } as never;
-          },
-        };
-        return stmt as D1PreparedStatement;
-      },
-    } as unknown as D1Database;
-
-    const env = buildStubEnv({
-      RESEARCH_QUEUE: flakyQueue,
-      LEDGER: dynamicLedger,
-    });
-
-    await expect(enqueueTask(env, makeTask())).rejects.toThrow(/transient/);
-    const second = await enqueueTask(env, makeTask());
-
-    expect(second.status).toBe("enqueued");
-    expect(attempts).toBe(2);
-    expect(sentBodies).toHaveLength(1);
-    expect(cleanupCalls).toBe(1);
+  it("keeps a failed send inspectable while letting a new enqueue proceed", async () => {
+    const ledger = createSqliteD1();
+    try {
+      const queue = stubQueue();
+      vi.spyOn(queue, "send").mockRejectedValueOnce(new Error("transient: queue offline"));
+      const env = buildStubEnv({ RESEARCH_QUEUE: queue, LEDGER: ledger.db });
+      await expect(enqueueTask(env, makeTask())).rejects.toThrow(/transient/);
+      expect(await enqueueTask(env, makeTask())).toMatchObject({ status: "enqueued" });
+      expect(queue.sent).toHaveLength(1);
+      expect(ledger.raw.prepare("SELECT * FROM research_jobs ORDER BY rowid").all()).toMatchObject([
+        { outcome: "failed", error: "queue send failed: transient: queue offline", finished_at: expect.any(String) },
+        { outcome: "pending", error: null },
+      ]);
+    } finally {
+      ledger.close();
+    }
   });
 
   it("builds the distill model-geometry task payload without duplicating transport args", () => {
@@ -183,5 +152,130 @@ describe("enqueueTask — research sync lane", () => {
     expect(payload.args).toContain("campaign-1:baseline:elastic:mace");
     expect(payload.args).not.toContain("--fixture-url");
     expect(payload.args).not.toContain("--beat-emit-url");
+  });
+});
+
+describe("queue delivery outcomes", () => {
+  async function setup(task: ResearchTask = {
+    kind: "manifold_analysis", dedup_key: "manifold:Cu", enqueued_at: NOW, element: "Cu",
+  }) {
+    const ledger = createSqliteD1();
+    const queue = stubQueue();
+    const env = buildStubEnv({ RESEARCH_QUEUE: queue, LEDGER: ledger.db });
+    await enqueueTask(env, task);
+    const read = () => ledger.raw.prepare("SELECT * FROM research_jobs").get();
+    const deliver = async (attempts: number) => {
+      const message = { body: queue.sent[0], attempts, ack: vi.fn(), retry: vi.fn() };
+      await consumeBatch({ messages: [message] } as unknown as Parameters<typeof consumeBatch>[0], env);
+      return message;
+    };
+    runAnalysis.mockReset();
+    return { ledger, read, deliver };
+  }
+
+  it.each(["auto-manifold:Cu:fixture", "recovery:Cu"])("restricts reuse to opted-in fleet jobs (%s)", async key => {
+    const { ledger, deliver, read } = await setup({
+      kind: "manifold_analysis", element: "Cu", force: true, reuseUnchanged: true, dedup_key: key, enqueued_at: NOW,
+    });
+    try {
+      runAnalysis.mockResolvedValueOnce({ ok: true, cached: true });
+      await deliver(1);
+      expect(read()?.outcome).toBe("success");
+      expect(runAnalysis.mock.calls[0][0].reuseUnchanged === true).toBe(key.startsWith("auto-manifold:"));
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("records a deterministic abstention once and ignores terminal redeliveries", async () => {
+    const { ledger, read, deliver } = await setup();
+    try {
+      runAnalysis.mockResolvedValue({
+        ok: false, error: "insufficient_complete_observations",
+        matrix: { complete_row_count: 11, minimum_complete_rows: 12 },
+      });
+      const first = await deliver(1);
+      expect(first.ack).toHaveBeenCalledOnce();
+      expect(first.retry).not.toHaveBeenCalled();
+      expect(read()).toMatchObject({
+        attempts: 1, outcome: "failed", finished_at: expect.any(String),
+        error: expect.stringContaining("insufficient_complete_observations (complete rows 11, minimum 12)"),
+      });
+      expect((await deliver(2)).ack).toHaveBeenCalledOnce();
+      expect(runAnalysis).toHaveBeenCalledOnce();
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it.each(["no_test", "insufficient_data"])("retains %s hypothesis abstentions without retry", async verdict => {
+    const { ledger, read, deliver } = await setup({
+      kind: "evaluate", dedup_key: "evaluate:h1", enqueued_at: NOW, hypothesis_id: "h1",
+    });
+    try {
+      evaluate.mockResolvedValueOnce({ verdict, reason: "Unmeasurable" });
+      const message = await deliver(1);
+      expect(message.ack).toHaveBeenCalledOnce();
+      expect(message.retry).not.toHaveBeenCalled();
+      expect(read()).toMatchObject({
+        outcome: "failed", error: `Hypothesis evaluation abstained (${verdict}): Unmeasurable`,
+      });
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it.each(["{}", "malformed"])("reports media attachment outcome for claim JSON %s", async data => {
+    const { ledger, read, deliver } = await setup({
+      kind: "claim-image", dedup_key: "image:c1", enqueued_at: NOW, claim_id: "c1", prompt: "test",
+    });
+    try {
+      ledger.exec("CREATE TABLE claims (claim_id TEXT PRIMARY KEY, claim_data TEXT)");
+      ledger.raw.prepare("INSERT INTO claims VALUES ('c1', ?)").run(data);
+      generateImage.mockResolvedValueOnce({ ok: true });
+      const message = await deliver(1);
+      expect(message.ack).toHaveBeenCalledOnce();
+      expect(message.retry).not.toHaveBeenCalled();
+      const stored = ledger.raw.prepare("SELECT claim_data FROM claims").get()?.claim_data;
+      if (data === "{}") {
+        expect(read()).toMatchObject({ outcome: "success" });
+        expect(JSON.parse(String(stored))).toMatchObject({ image_key: "claim-images/c1.png" });
+      } else {
+        expect(read()).toMatchObject({ outcome: "failed", error: "Missing or invalid claim for media attachment" });
+        expect(stored).toBe(data);
+      }
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("retains transient errors through the retry window and fails exhausted jobs before DLQ", async () => {
+    const { ledger, read, deliver } = await setup();
+    try {
+      runAnalysis.mockRejectedValue(new Error("503 upstream unavailable"));
+      for (const attempt of [1, 2, 3, 4]) {
+        const message = await deliver(attempt);
+        expect(message.ack).not.toHaveBeenCalled();
+        expect(message.retry).toHaveBeenCalledOnce();
+        expect(read()).toMatchObject({
+          attempts: attempt, outcome: attempt === 4 ? "failed" : "pending",
+          error: "503 upstream unavailable", finished_at: attempt === 4 ? expect.any(String) : null,
+        });
+      }
+    } finally {
+      ledger.close();
+    }
+  });
+
+  it("clears the prior error after a successful retry", async () => {
+    const { ledger, read, deliver } = await setup();
+    try {
+      runAnalysis.mockRejectedValueOnce(new Error("timeout")).mockResolvedValue({ ok: true });
+      await deliver(1);
+      expect((await deliver(2)).ack).toHaveBeenCalledOnce();
+      expect(read()).toMatchObject({ outcome: "success", attempts: 2, error: null, finished_at: expect.any(String) });
+    } finally {
+      ledger.close();
+    }
   });
 });

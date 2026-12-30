@@ -20,7 +20,7 @@ import {
   maintainMlipBaselineCampaign,
   MLIP_BASELINE_DESCRIPTOR,
 } from "./mlipBaselineWorkflowOps";
-import { buildMlipPhoenixExperimentPacket, phoenixProjectName, syncMlipPhoenixPacket } from "./mlipPhoenix";
+import { buildMlipPhoenixExperimentPacket, phoenixProjectName } from "./mlipPhoenix";
 import {
   workflowError,
   workflowJson,
@@ -246,18 +246,4 @@ export const mlipBaselineWorkflowAdapter: ResearchWorkflowAdapter = {
     });
   },
 
-  async syncPhoenix(env, runId, bodyText) {
-    try {
-      const state = await loadRun(env, runId);
-      if (state instanceof Response) return state;
-      const body = JSON.parse(bodyText || "{}") as { reuse_experiments?: boolean };
-      const packet = buildMlipPhoenixExperimentPacket(state, phoenixProjectName(env));
-      const result = await syncMlipPhoenixPacket(env, packet, {
-        reuse_experiments: body.reuse_experiments ?? true,
-      });
-      return workflowJson({ workflow_id: MLIP_BASELINE_WORKFLOW_ID, run_id: runId, ...result });
-    } catch (e) {
-      return workflowError(e instanceof Error ? e.message : String(e), 502);
-    }
-  },
 };

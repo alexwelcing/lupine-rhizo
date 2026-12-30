@@ -17,6 +17,7 @@
  * lands).
  */
 import type { Env } from "../types";
+import { CLAIM_CONFIDENCE_SQL, publicHypothesis } from "../research/hypothesisTests";
 import { latestVignette } from "../research/vignette";
 
 const FEED_CORS = {
@@ -86,35 +87,33 @@ function withinWindow(iso: string | null | undefined): boolean {
 async function buildSwarmStatus(env: Env): Promise<Record<string, SwarmAgentState>> {
   const fallback = new Date().toISOString();
 
-  const lastOrchestrator = await env.LEDGER
-    .prepare(
+  const statements = [
+    env.LEDGER.prepare(
       `SELECT started_at, outcome FROM cron_runs
         WHERE cron_name = 'research-orchestrator'
         ORDER BY started_at DESC LIMIT 1`,
-    )
-    .first<{ started_at: string; outcome: string }>()
-    .catch(() => null);
-
-  const lastTheoristClaim = await env.LEDGER
-    .prepare(
-      `SELECT created_at, claim_data FROM claims
-        WHERE agent_id = 'theorist+minimax-m2.7'
+    ),
+    env.LEDGER.prepare(
+      `SELECT agent_id, created_at FROM claims
+        WHERE agent_id GLOB 'theorist+*'
         ORDER BY created_at DESC LIMIT 1`,
-    )
-    .first<{ created_at: string; claim_data: string }>()
-    .catch(() => null);
-
-  const lastRecord = await env.LEDGER
-    .prepare(
-      `SELECT timestamp, element FROM records ORDER BY timestamp DESC LIMIT 1`,
-    )
-    .first<{ timestamp: string; element: string }>()
-    .catch(() => null);
-
-  const pendingCountRow = await env.LEDGER
-    .prepare("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'")
-    .first<{ n: number }>()
-    .catch(() => null);
+    ),
+    env.LEDGER.prepare("SELECT timestamp, element FROM records ORDER BY timestamp DESC LIMIT 1"),
+    env.LEDGER.prepare("SELECT COUNT(*) AS n FROM pending_experiments WHERE status = 'pending'"),
+  ];
+  type SwarmRow = {
+    started_at?: string; outcome?: string; created_at?: string;
+    timestamp?: string; element?: string; n?: number; agent_id?: string;
+  };
+  let rows: (SwarmRow | null)[];
+  try {
+    const batch = await env.LEDGER.batch<SwarmRow>(statements);
+    rows = batch.map(result => result.results[0] ?? null);
+  } catch {
+    // D1 rejects the entire batch if one table is missing on a fresh ledger.
+    rows = await Promise.all(statements.map(stmt => stmt.first<SwarmRow>().catch(() => null)));
+  }
+  const [lastOrchestrator, lastTheoristClaim, lastRecord, pendingCountRow] = rows;
   const pending = pendingCountRow?.n ?? 0;
 
   const orchestratorActive = withinWindow(lastOrchestrator?.started_at ?? null);
@@ -147,7 +146,7 @@ async function buildSwarmStatus(env: Env): Promise<Record<string, SwarmAgentStat
         ? "Synthesizing eval narrative"
         : "Awaiting evaluation enqueue",
       last_seen: lastTheoristClaim?.created_at ?? fallback,
-      model: theoristActive ? "MiniMax-M3" : undefined,
+      model: theoristActive ? lastTheoristClaim?.agent_id?.split("+")[1] : undefined,
     },
     experiment: {
       status: pending > 0 ? "active" : "idle",
@@ -164,7 +163,7 @@ interface RecentClaim {
   description: string;
   confidence: number | null;
   created_at: string;
-  is_minimax: boolean;
+  model: string | null;
   image_url: string | null;
   audio_url: string | null;
 }
@@ -172,7 +171,7 @@ interface RecentClaim {
 async function buildRecentClaims(env: Env): Promise<RecentClaim[]> {
   const rows = await env.LEDGER
     .prepare(
-      `SELECT claim_id, agent_id, claim_type, claim_data, description, confidence, created_at
+      `SELECT claim_id, agent_id, claim_type, claim_data, description, ${CLAIM_CONFIDENCE_SQL}, created_at
          FROM claims
          ORDER BY created_at DESC
          LIMIT 6`,
@@ -209,7 +208,7 @@ async function buildRecentClaims(env: Env): Promise<RecentClaim[]> {
       description: c.description,
       confidence: c.confidence,
       created_at: c.created_at,
-      is_minimax: typeof c.agent_id === "string" && c.agent_id.includes("minimax"),
+      model: c.agent_id?.startsWith("theorist+") ? c.agent_id.split("+")[1] : null,
       image_url: imageUrl,
       audio_url: audioUrl,
     };
@@ -285,7 +284,7 @@ async function buildHypotheses(env: Env): Promise<HypothesisRow[]> {
   // (testing → confirmed/refuted). Display logic separates them.
   const rows = await env.LEDGER
     .prepare(
-      `SELECT id, title, status, confidence, evidence_ids, agent_id,
+      `SELECT id, title, status, NULL AS confidence, evidence_ids, agent_id,
               created_at, updated_at
          FROM hypotheses
          WHERE status IN ('proposed', 'testing', 'confirmed', 'refuted')
@@ -293,7 +292,7 @@ async function buildHypotheses(env: Env): Promise<HypothesisRow[]> {
          LIMIT 30`,
     )
     .all<HypothesisRow>();
-  return rows.results ?? [];
+  return (rows.results ?? []).map(publicHypothesis);
 }
 
 /**

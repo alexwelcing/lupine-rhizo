@@ -66,7 +66,6 @@ export const MLIP_WORKFLOW_DESCRIPTOR: ResearchWorkflowDescriptor = {
       "GET /research/workflows/mlip-5x5x3/campaigns/:campaign_id/ops",
       "POST /research/workflows/mlip-5x5x3/campaigns/:campaign_id/maintain",
       "GET /research/workflows/mlip-5x5x3/campaigns/:campaign_id/report?format=phoenix",
-      "POST /research/workflows/mlip-5x5x3/campaigns/:campaign_id/phoenix-sync",
       "GET /research/workflows/mlip-5x5x3/campaigns/:campaign_id/units/next",
       "POST /research/workflows/mlip-5x5x3/campaigns/:campaign_id/units/:unit_id/enqueue",
       "POST /research/workflows/mlip-5x5x3/campaigns/:campaign_id/units/:unit_id/evaluate",
@@ -174,7 +173,7 @@ export async function inspectMlipWorkflowCampaign(
         path: workflowActionPath(WORKFLOW_ID, campaignId, id, "evaluate"),
       },
       can_auto_execute: true,
-      surfaces: ["cloudflare", "phoenix", "ledger", "agenda"],
+      surfaces: ["cloudflare", "ledger", "agenda"],
     });
   }
 
@@ -226,25 +225,11 @@ export async function inspectMlipWorkflowCampaign(
       priority: 1,
       unit_id: id,
       can_auto_execute: false,
-      surfaces: ["git", "cloudflare", "phoenix", "ledger"],
+      surfaces: ["git", "cloudflare", "ledger"],
     });
   }
 
   if (actions.length === 0) {
-    actions.push({
-      action_id: "phoenix-5x5x3-sync",
-      kind: "sync_phoenix",
-      label: "Sync MLIP 5x5x3 campaign to Phoenix",
-      reason: "Phoenix should hold the stable held-out dataset, three variant experiments, and deterministic evaluator rows for future model upgrades.",
-      priority: 2,
-      route: {
-        method: "POST",
-        path: `/research/workflows/${WORKFLOW_ID}/campaigns/${encodeURIComponent(campaignId)}/phoenix-sync`,
-        body: { reuse_experiments: true },
-      },
-      can_auto_execute: campaign.summary.completed === campaign.summary.cells,
-      surfaces: ["cloudflare", "phoenix", "ledger", "agenda"],
-    });
     actions.push({
       action_id: "summarize-campaign",
       kind: "summarize_campaign",
@@ -252,7 +237,7 @@ export async function inspectMlipWorkflowCampaign(
       reason: "No immediate dispatch or evaluation action is pending.",
       priority: 3,
       can_auto_execute: true,
-      surfaces: ["phoenix", "ledger", "agenda"],
+      surfaces: ["ledger", "agenda"],
     });
   }
 
@@ -269,7 +254,7 @@ export async function inspectMlipWorkflowCampaign(
         path: `/research/workflows/${WORKFLOW_ID}/campaigns/${encodeURIComponent(campaignId)}/report?format=phoenix`,
       },
       can_auto_execute: false,
-      surfaces: ["git", "cloudflare", "phoenix", "ledger", "agenda"],
+      surfaces: ["git", "cloudflare", "ledger", "agenda"],
     });
   } else if (campaignStateHypothesis?.verdict === "testing") {
     actions.push({
@@ -284,7 +269,7 @@ export async function inspectMlipWorkflowCampaign(
         path: `/research/workflows/${WORKFLOW_ID}/campaigns/${encodeURIComponent(campaignId)}/report?format=phoenix`,
       },
       can_auto_execute: true,
-      surfaces: ["cloudflare", "phoenix", "ledger", "agenda"],
+      surfaces: ["cloudflare", "ledger", "agenda"],
     });
   }
 

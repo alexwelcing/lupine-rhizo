@@ -29,7 +29,7 @@ const DOMAIN_NAME_PATTERNS = [
   "Experiment",
 ] as const;
 
-const DOMAIN_NAME_PREFIXES = ["queue.task"] as const;
+const DOMAIN_NAME_PREFIXES = ["queue.task", "hypothesis."] as const;
 const DOMAIN_NAME_CONTAINS = ["gateway.complete"] as const;
 
 /** Legacy LLM span name fragments, for spans recorded before projection. */
@@ -98,7 +98,8 @@ export function extractLLMMeta(attrs: Attrs): {
 } {
   const num = (v: unknown) => (typeof v === "number" ? v : v != null ? Number(v) || null : null);
   return {
-    model: coerceString(attrs[SemanticConventions.LLM_MODEL_NAME]),
+    model: coerceString(attrs[SemanticConventions.LLM_MODEL_NAME])
+      ?? coerceString(attrs["ai.response.model"]) ?? coerceString(attrs["ai.model.id"]),
     tokensPrompt: num(attrs[SemanticConventions.LLM_TOKEN_COUNT_PROMPT]),
     tokensCompletion: num(attrs[SemanticConventions.LLM_TOKEN_COUNT_COMPLETION]),
     tokensTotal: num(attrs[SemanticConventions.LLM_TOKEN_COUNT_TOTAL]),

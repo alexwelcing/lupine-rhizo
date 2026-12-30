@@ -11,6 +11,8 @@ import { tool } from "ai";
 import { z } from "zod";
 import type { ToolSet } from "ai";
 import { trace, SpanStatusCode } from "@opentelemetry/api";
+import { axisMean, describeScreen, round4 as r4, screenColumns, screenIssues, ticks, type ScreenRow } from "../research/elasticScreens";
+import { ELASTIC_PROPERTY_FILTER } from "../research/observedManifoldMatrix";
 import { compactEvidenceIds, recordEvidenceId } from "../research/evidenceIds";
 import { corruptRecordSqlPredicate, isContaminatedRecord, RANGE_GATE_CRITERION } from "../research/recordValidation";
 import {
@@ -38,13 +40,7 @@ function groupKeyExpr(grouping: string): string {
 }
 
 export class Causal extends GlimThinkAgent {
-  /**
-   * Causal uses the deep tier (MiniMax-M2 when available) — paradox
-   * detection requires inferring confounders from numeric stratification,
-   * which Llama 4 Scout struggles with. Falls back to Workers AI when
-   * MINIMAX_API_KEY is unset. synthesize() routes through the eval-aware
-   * multi-provider deep tier.
-   */
+  /** Use the shared, scorecard-aware research route. */
   protected override deepTier = true;
   getModel() {
     return selectModel(this.env, "deep");
@@ -368,16 +364,9 @@ export class Causal extends GlimThinkAgent {
     };
   }
 
-  /**
-   * Multi-property seed — de-myopization step 1. The corpus is ~99.5%
-   * elastic constants; the hyper-ribbon is therefore a single-property
-   * result. The ingested MLIP records (MACE/CHGNet/Orb) already carry
-   * `a0_optimized` in their provenance JSON — recover it as a genuine
-   * SECOND property (lattice constant) paired with authoritative
-   * experimental a0, so the joint error manifold spans Cij + a0 and we can
-   * test whether PR<2 survives a heterogeneous property space. Real data
-   * only (no fabricated predictions). Idempotent (deterministic recordId).
-   */
+  /** Recover the ASE lattice constant carried by the elastic records.
+   * Repeated C11/C12/C44 rows are sources for one value per potential.
+   * These observations do not enter the fixed three-axis manifold. */
   async runMultiPropertySeed(): Promise<{
     ok: boolean;
     claim_id?: string;
@@ -395,81 +384,123 @@ export class Causal extends GlimThinkAgent {
           Pd: 3.891, Pb: 4.951, Fe: 2.866, Cr: 2.884, Mo: 3.147, W: 3.165,
           V: 3.024, Nb: 3.301, Ta: 3.306,
         };
-        const [rows, evidenceTimestampRows] = await Promise.all([
-          this.queryLedger<{
-            element: string; potential_label: string; potential_id: string;
-            pair_style: string; a0pred: number;
-          }>(
-            `SELECT DISTINCT element, potential_label, potential_id, pair_style,
-                    CAST(json_extract(provenance, '$.a0_optimized') AS REAL) as a0pred
-               FROM records
-              WHERE json_extract(provenance, '$.a0_optimized') IS NOT NULL`,
-          ),
-          this.queryLedger<{ evidence_record_timestamp: string | null }>(
-            `SELECT MAX(timestamp) AS evidence_record_timestamp
-               FROM records
-              WHERE json_extract(provenance, '$.a0_optimized') IS NOT NULL`,
-          ),
-        ]);
-
-        let inserted = 0, skipped = 0;
-        const byElement: Record<string, number> = {};
-        for (const r of rows) {
-          const ref = A0[r.element];
-          const pred = Number(r.a0pred);
-          // Same property-aware contamination gate as the rest of the corpus.
-          if (
-            !ref ||
-            isContaminatedRecord({ property: "a0", unit: "angstrom", predicted: pred, reference: ref })
-          ) { skipped++; continue; }
-          const recordId = `a0::${r.potential_label}::${r.element}`;
-          try {
-            await this.env.LEDGER
-              .prepare(
-                `INSERT INTO records
-                  (record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit, provenance, agent_id, timestamp)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'a0', ?6, ?7, 'angstrom', ?8, 'agent_delta_causal', ?9)
-                 ON CONFLICT(record_id) DO UPDATE SET predicted=excluded.predicted, reference=excluded.reference`,
-              )
-              .bind(
-                recordId, r.element, r.potential_id || r.potential_label, r.potential_label,
-                r.pair_style || "mlip", ref, pred,
-                JSON.stringify({ type: "RecoveredFromProvenance", source_field: "a0_optimized", reference_basis: "experimental_a0_kittel_crc" }),
-                new Date().toISOString(),
-              )
-              .run();
-            inserted++;
-            byElement[r.element] = (byElement[r.element] || 0) + 1;
-          } catch (e) {
-            console.error("multiPropertySeed insert failed:", e);
-            skipped++;
-          }
-        }
-
-        const claimId = canonicalRecurringClaimId("MultiPropertySeed");
-        const claimData = {
-          analysis: "multiproperty_seed", new_property: "a0",
-          candidates: rows.length, inserted, skipped, by_element: byElement,
-          note: "a0 predicted recovered from MLIP provenance; reference = experimental. E_coh/B0 still need predicted values from the distill/MLIP compute pipeline (property-agnostic /ingest/batch).",
+        // Legacy provenance can be plain text. Pass only valid JSON to
+        // SQLite's JSON functions. ASE reports lengths in angstroms. Do
+        // not coerce booleans, text (including numeric prefixes) or other units.
+        type Source = {
+          record_id: string; element: string; potential_id: string; potential_label: string;
+          pair_style: string; predicted: number | null; timestamp: string | null; malformed: number;
         };
-        const description = `Multi-property seed — recovered ${inserted} real a0 records (lattice constant) across ${Object.keys(byElement).length} elements from MLIP provenance; ${skipped} skipped. Joint error manifold now spans Cij + a0.`;
-        const now = new Date().toISOString();
-        try {
-          await upsertRecurringClaim(this.env.LEDGER, {
-            agentId: "agent_delta_causal",
-            claimType: "MultiPropertySeed",
-            claimData,
-            evidenceIds: [],
-            confidence: 0.8,
-            description,
-            evidenceRecordTimestamp: evidenceTimestampRows[0]?.evidence_record_timestamp ?? null,
-            recomputedAt: now,
-          });
-        } catch (e) {
-          console.error("Causal.runMultiPropertySeed: current claim upsert failed:", e);
+        const rows = await this.queryLedger<Source>(
+          `WITH elastic AS (
+             SELECT record_id, element, potential_id, potential_label, pair_style, timestamp,
+                    CASE WHEN json_valid(provenance) THEN provenance END AS data
+             FROM records WHERE ${ELASTIC_PROPERTY_FILTER}
+               AND lower(trim(unit)) = 'gpa' AND provenance IS NOT NULL
+           )
+           SELECT record_id, element, potential_id, potential_label, pair_style, timestamp,
+                  0 AS malformed,
+                  CASE WHEN json_type(data, '$.a0_optimized') IN ('integer','real')
+                        AND lower(trim(coalesce(json_extract(data,'$.a0_unit'),'angstrom'))) IN ('angstrom','Å','å')
+                        AND lower(trim(coalesce(json_extract(data,'$.a0_optimized_unit'),'angstrom'))) IN ('angstrom','Å','å')
+                       THEN json_extract(data, '$.a0_optimized') END AS predicted
+           FROM elastic WHERE json_type(data, '$.a0_optimized') IS NOT NULL
+           UNION ALL
+           SELECT NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*), NULL
+           FROM elastic WHERE data IS NULL HAVING COUNT(*) > 0
+           ORDER BY record_id`,
+        );
+        const grouped = new Map<string, Source[]>();
+        const modelLabels = new Map<string, Set<string>>();
+        let malformed = 0, missingIdentity = 0, invalid = 0;
+        for (const row of rows) {
+          if (row.malformed) { malformed = row.malformed; continue; }
+          if (!Object.hasOwn(A0, row.element) || !row.record_id || !row.potential_label || !row.potential_id) {
+            missingIdentity++;
+            continue;
+          }
+          const id = `a0::${row.potential_label}::${row.element}`;
+          const model = `${row.element}:${row.potential_id}`;
+          if (!grouped.has(id)) grouped.set(id, []);
+          grouped.get(id)!.push(row);
+          if (!modelLabels.has(model)) modelLabels.set(model, new Set());
+          modelLabels.get(model)!.add(row.potential_label);
         }
+        const existing = await this.queryLedger<Omit<Source, "malformed" | "timestamp"> & {
+          reference: number; unit: string; property: string;
+        }>(
+          `SELECT record_id, element, potential_id, potential_label, pair_style, property, unit, predicted, reference
+             FROM records WHERE property='a0' OR record_id GLOB 'a0::*'`,
+        );
+        const writes: D1PreparedStatement[] = [];
+        const evidence: Source[] = [];
+        const byElement: Record<string, number> = {};
+        let conflicts = 0, alreadyPresent = 0;
+        const now = new Date().toISOString();
+        for (const [id, sources] of grouped) {
+          const r = sources[0];
+          const reference = A0[r.element];
+          if (sources.some(s => s.predicted === null || isContaminatedRecord({
+            property: "a0", unit: "angstrom", predicted: s.predicted, reference,
+          }))) { invalid++; continue; }
+          // A label collision or more than one value for this identity
+          // cannot be resolved by insertion order. Keep existing rows intact.
+          if (modelLabels.get(`${r.element}:${r.potential_id}`)!.size !== 1 ||
+              sources.some(s => s.potential_id !== r.potential_id || s.pair_style !== r.pair_style ||
+                s.predicted !== r.predicted)) { conflicts++; continue; }
+          const prior = existing.filter(s => s.record_id === id ||
+            (s.element === r.element && s.potential_id === r.potential_id));
+          if (prior.length) {
+            const p = prior[0];
+            if (prior.length !== 1 || p.property !== "a0" || p.unit !== "angstrom" ||
+                p.element !== r.element || p.potential_id !== r.potential_id ||
+                p.potential_label !== r.potential_label || p.pair_style !== r.pair_style ||
+                p.reference !== reference || p.predicted !== r.predicted) { conflicts++; continue; }
+            alreadyPresent++;
+          } else {
+            writes.push(this.env.LEDGER.prepare(
+              `INSERT INTO records
+                 (record_id, element, potential_id, potential_label, pair_style, property, reference, predicted, unit, provenance, agent_id, timestamp)
+               VALUES (?, ?, ?, ?, ?, 'a0', ?, ?, 'angstrom', ?, 'agent_delta_causal', ?)`,
+            ).bind(id, r.element, r.potential_id, r.potential_label, r.pair_style, reference, r.predicted,
+              JSON.stringify({ type: "RecoveredFromProvenance", source_field: "a0_optimized",
+                source_record_ids: sources.map(s => s.record_id), reference_basis: "experimental_a0_kittel_crc" }),
+              now));
+          }
+          evidence.push(...sources);
+          byElement[r.element] = (byElement[r.element] ?? 0) + 1;
+        }
+        // A D1 batch rolls back on a failed write. A subsequent claim
+        // failure must also reach the queue. A retry recognizes existing rows.
+        const changes = writes.length ? await this.env.LEDGER.batch(writes) : [];
+        if (changes.length !== writes.length || changes.some(r => !r.success || r.meta.changes !== 1)) {
+          throw new Error("Incomplete lattice constant write");
+        }
+        const inserted = changes.length;
+        const eligible = inserted + alreadyPresent;
+        const claimData = {
+          analysis: "multiproperty_seed", new_property: "a0", unit: "angstrom",
+          candidates: grouped.size, inserted, already_present: alreadyPresent, conflicts,
+          invalid, skipped: grouped.size - eligible, malformed_provenance_rows: malformed,
+          unsupported_identity_rows: missingIdentity, by_element: byElement,
+          confidence_basis: "descriptive inventory only",
+          outcome: eligible ? "observed" : "insufficient_data",
+        };
+        const claimId = await upsertRecurringClaim(this.env.LEDGER, {
+          agentId: "agent_delta_causal", claimType: "MultiPropertySeed", claimData,
+          evidenceIds: compactEvidenceIds(evidence.map(s => recordEvidenceId(s.record_id))),
+          confidence: 0,
+          description: `Lattice constant recovery from elastic provenance. ${inserted} inserted, ${alreadyPresent} already present, ${conflicts} conflicts. Fixed elastic manifold unchanged.`,
+          evidenceRecordTimestamp: latestEvidenceRecordTimestamp(evidence.map(s => s.timestamp)),
+          recomputedAt: now,
+        });
         span.setAttribute("causal.multiseed.inserted", inserted);
         span.setAttribute("output.value", JSON.stringify(claimData));
+        if (!eligible) {
+          const error = "No unambiguous lattice constants in elastic provenance";
+          span.setStatus({ code: SpanStatusCode.ERROR, message: error });
+          return { ok: false, error, claim_id: claimId, summary: claimData };
+        }
         span.setStatus({ code: SpanStatusCode.OK });
         return { ok: true, claim_id: claimId, summary: claimData };
       } catch (err) {
@@ -707,15 +738,7 @@ export class Causal extends GlimThinkAgent {
     });
   }
 
-  /**
-   * Round C4 — data-integrity remediation. C3′ exposed physically impossible
-   * FCC predicted elastic constants (MAE ~3000 GPa, RMSE ~50000 GPa on ~150
-   * GPa quantities). Metallic Cij are < ~1500 GPa; anything beyond is corrupt
-   * (unit error / non-converged sentinel). This quantifies the contamination,
-   * quarantines it by a hard physical bound (|predicted| ≤ 1500 GPa, kept as
-   * a documented predicate — non-destructive), and re-runs the structure×
-   * property screen CLEAN vs DIRTY to recover the true residual effect.
-   */
+  // C4 compares the mean BCC and FCC correlations after a non-destructive 1500 GPa bound.
   async runDataIntegrityScreen(): Promise<{
     ok: boolean;
     claim_id?: string;
@@ -727,20 +750,18 @@ export class Causal extends GlimThinkAgent {
       try {
         await this.onStart();
         const BOUND = 1500; // GPa — conservative ceiling (W C11 ≈ 520; diamond ≈ 1080)
-        const r4 = (x: number) => (Number.isFinite(x) ? Math.round(x * 10000) / 10000 : null);
+        const issues = new Set<string>();
         const structExpr = groupKeyExpr("structure");
         const props = ["C11", "C12", "C44"];
         const perProp: Array<Record<string, unknown>> = [];
-        const sources: Record<string, number> = {};
         const evidenceSourceIds = new Set<string>();
         const evidenceRecordTimestamps: Array<string | null> = [];
 
         for (const p of props) {
-          const rows = await this.queryLedger<{
-            record_id: string; struct: string; reference: number; predicted: number; provenance: string; potential_label: string; timestamp: string | null;
-          }>(
-            `SELECT record_id, ${structExpr} as struct, reference, predicted, provenance, potential_label, timestamp FROM records WHERE property = '${p}'`,
+          const rows = await this.queryLedger<ScreenRow>(
+            `SELECT ${screenColumns}, ${structExpr} as struct FROM records WHERE property = '${p}'`,
           );
+          screenIssues(rows, issues);
           for (const row of rows) {
             evidenceSourceIds.add(row.record_id);
             evidenceRecordTimestamps.push(row.timestamp);
@@ -748,12 +769,7 @@ export class Causal extends GlimThinkAgent {
           const stat = (sel: typeof rows) => {
             const clean = sel.filter((x) => Math.abs(x.predicted) <= BOUND);
             const cont = sel.filter((x) => Math.abs(x.predicted) > BOUND);
-            for (const c of cont) {
-              const k = `${c.provenance || "?"}|${c.potential_label || "?"}`;
-              sources[k] = (sources[k] || 0) + 1;
-            }
-            const r = (a: typeof clean) =>
-              a.length >= 3 ? this.pearsonR(a.map((x) => x.reference), a.map((x) => x.predicted)) : NaN;
+            const r = (a: typeof clean) => screenCorrelation(a.map(x => x.reference), a.map(x => x.predicted));
             const relMae = (a: typeof clean) => {
               if (!a.length) return NaN;
               const num = a.reduce((s, x) => s + Math.abs(x.predicted - x.reference), 0) / a.length;
@@ -762,8 +778,8 @@ export class Causal extends GlimThinkAgent {
             };
             return {
               n: sel.length, contaminated: cont.length,
-              contam_rate: r4(sel.length ? cont.length / sel.length : 0),
-              clean_r: r4(r(clean)), clean_rel_mae: r4(relMae(clean)),
+              contam_rate: sel.length ? r4(cont.length / sel.length) : null,
+              clean_r: r(clean), clean_rel_mae: r4(relMae(clean)),
               max_abs_pred: r4(Math.max(0, ...sel.map((x) => Math.abs(x.predicted)))),
             };
           };
@@ -774,40 +790,32 @@ export class Causal extends GlimThinkAgent {
           });
         }
 
-        const avg = (s: "bcc" | "fcc", k: string) => {
-          const v = perProp.map((x) => (x[s] as Record<string, number>)?.[k]).filter((n): n is number => typeof n === "number");
-          return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN;
-        };
+        const avg = (s: "bcc" | "fcc", k: string) =>
+          axisMean(perProp.map(x => (x[s] as Record<string, unknown>)[k]));
         const fccCleanR = avg("fcc", "clean_r"), bccCleanR = avg("bcc", "clean_r");
         const fccContam = avg("fcc", "contam_rate"), bccContam = avg("bcc", "contam_rate");
-        // Did the BCC/FCC shield survive decontamination?
-        const shieldSurvives =
-          Number.isFinite(fccCleanR) && Number.isFinite(bccCleanR) &&
-          bccCleanR - fccCleanR >= 0.3;
-        const verdict = shieldSurvives
-          ? `RESIDUAL STRUCTURE EFFECT IS REAL: after quarantining contaminated rows, BCC clean r=${r4(bccCleanR)} still exceeds FCC clean r=${r4(fccCleanR)} by ≥0.3 — a genuine (smaller) BCC/FCC predictive-skill gap remains.`
-          : `SHIELD WAS LARGELY ARTIFACT: once contaminated rows are removed, FCC clean r=${r4(fccCleanR)} ≈ BCC clean r=${r4(bccCleanR)}. The Round B "causal shield" was dominated by FCC data contamination, not structure physics.`;
-
-        const topSources = Object.entries(sources).sort((a, b) => b[1] - a[1]).slice(0, 8)
-          .map(([k, v]) => ({ source: k, contaminated: v }));
+        const { met: shieldSurvives, report } = describeScreen(issues, {
+          bcc_minus_fcc_clean_r_at_least_0_30: bccCleanR === null || fccCleanR === null ? null
+            : ticks(bccCleanR) - ticks(fccCleanR) >= 3000,
+        });
         const claimId = canonicalRecurringClaimId("DataIntegrityScreen");
         const claimData = {
           analysis: "data_integrity_remediation", bound_gpa: BOUND,
           per_property: perProp,
-          fcc_contam_rate: r4(fccContam), bcc_contam_rate: r4(bccContam),
-          fcc_clean_r: r4(fccCleanR), bcc_clean_r: r4(bccCleanR),
-          top_contamination_sources: topSources,
+          fcc_contam_rate: fccContam, bcc_contam_rate: bccContam,
+          fcc_clean_r: fccCleanR, bcc_clean_r: bccCleanR,
+          top_contamination_sources: [], source_details_redacted: true,
           evidence_record_count: evidenceSourceIds.size,
-          shield_survives_cleaning: shieldSurvives, verdict,
+          shield_survives_cleaning: shieldSurvives, ...report,
         };
         const evidenceIds = compactEvidenceIds(
           [...evidenceSourceIds].map((id) => recordEvidenceId(id)),
           240,
           "causal:data_integrity",
         );
-        const description =
-          `Round C4 data-integrity — FCC contamination rate=${r4(fccContam)} (BCC=${r4(bccContam)}); ` +
-          `after quarantine |pred|>${BOUND}GPa: FCC clean r=${r4(fccCleanR)}, BCC clean r=${r4(bccCleanR)}. ${verdict}`;
+        const description = report.screen_result === "insufficient_data" ? report.verdict :
+          `Round C4 data-integrity — FCC contamination rate=${fccContam} (BCC=${bccContam}); ` +
+          `after quarantine |pred|>${BOUND}GPa: FCC clean r=${fccCleanR}, BCC clean r=${bccCleanR}. ${report.verdict}`;
         const now = new Date().toISOString();
         try {
           await upsertRecurringClaim(this.env.LEDGER, {
@@ -815,7 +823,7 @@ export class Causal extends GlimThinkAgent {
             claimType: "DataIntegrityScreen",
             claimData,
             evidenceIds,
-            confidence: 0.85,
+            confidence: null,
             description,
             evidenceRecordTimestamp: latestEvidenceRecordTimestamp(evidenceRecordTimestamps),
             recomputedAt: now,
@@ -824,8 +832,8 @@ export class Causal extends GlimThinkAgent {
           console.error("Causal.runDataIntegrityScreen: current claim upsert failed:", e);
         }
 
-        span.setAttribute("causal.dataintegrity.fcc_contam_rate", Number(r4(fccContam) ?? 0));
-        span.setAttribute("causal.dataintegrity.shield_survives", shieldSurvives);
+        if (fccContam !== null) span.setAttribute("causal.dataintegrity.fcc_contam_rate", fccContam);
+        if (shieldSurvives !== null) span.setAttribute("causal.dataintegrity.shield_survives", shieldSurvives);
         span.setAttribute("output.value", JSON.stringify(claimData));
         span.setStatus({ code: SpanStatusCode.OK });
         return { ok: true, claim_id: claimId, summary: claimData };
@@ -839,15 +847,7 @@ export class Causal extends GlimThinkAgent {
     });
   }
 
-  /**
-   * Round C3′ — scale-free BCC/FCC screen. C2 refuted the Cauchy mechanism
-   * (FCC dead uniformly across C11/C12/C44). This tests the range-restriction
-   * hypothesis: is FCC's near-zero Pearson r an artifact of small reference
-   * variance + small ABSOLUTE error (potentials accurate, correlation blind →
-   * aggregate leaderboards doubly wrong for close-packed metals), or genuine
-   * large error? Reports per structure×property: reference mean/std, absolute
-   * MAE/RMSE, relative MAE (scale-free), and r. → ScaleFreeStructureScreen.
-   */
+  // C3′ checks the joint spread, relative error and correlation thresholds.
   async runStructureScaleFreeScreen(): Promise<{
     ok: boolean;
     claim_id?: string;
@@ -858,7 +858,7 @@ export class Causal extends GlimThinkAgent {
     return tracer.startActiveSpan("Causal.runStructureScaleFreeScreen", async (span) => {
       try {
         await this.onStart();
-        const r4 = (x: number) => (Number.isFinite(x) ? Math.round(x * 10000) / 10000 : null);
+        const issues = new Set<string>();
         const structExpr = groupKeyExpr("structure");
         const props = ["C11", "C12", "C44"];
         const cells: Array<Record<string, unknown>> = [];
@@ -866,9 +866,10 @@ export class Causal extends GlimThinkAgent {
         const evidenceRecordTimestamps: Array<string | null> = [];
 
         for (const p of props) {
-          const rows = await this.queryLedger<{ record_id: string; struct: string; reference: number; predicted: number; timestamp: string | null }>(
-            `SELECT record_id, ${structExpr} as struct, reference, predicted, timestamp FROM records WHERE property = '${p}'`,
+          const rows = await this.queryLedger<ScreenRow>(
+            `SELECT ${screenColumns}, ${structExpr} as struct FROM records WHERE property = '${p}'`,
           );
+          screenIssues(rows, issues);
           for (const row of rows) {
             evidenceSourceIds.add(row.record_id);
             evidenceRecordTimestamps.push(row.timestamp);
@@ -894,39 +895,34 @@ export class Causal extends GlimThinkAgent {
               mae: r4(mae), rmse: r4(rmse),
               rel_mae: r4(meanAbsRef > 0 ? mae / meanAbsRef : NaN), // scale-free
               nrmse_std: r4(refStd > 0 ? rmse / refStd : NaN),       // error vs signal spread
-              pearson_r: r4(this.pearsonR(g.ref, g.pred)),
+              pearson_r: screenCorrelation(g.ref, g.pred),
             });
           }
         }
 
-        const get = (p: string, s: string) => cells.find((c) => c.property === p && c.structure === s) as Record<string, number> | undefined;
-        const avg = (s: string, k: string) => {
-          const v = props.map((p) => get(p, s)?.[k]).filter((x): x is number => typeof x === "number");
-          return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN;
-        };
+        const avg = (s: string, k: string) => axisMean(cells.filter(c => c.structure === s).map(c => c[k]));
         const fccRelMae = avg("fcc", "rel_mae"), bccRelMae = avg("bcc", "rel_mae");
         const fccStd = avg("fcc", "ref_std"), bccStd = avg("bcc", "ref_std");
         const fccR = avg("fcc", "pearson_r");
-        // Range-restriction: FCC reference variance much smaller than BCC,
-        // FCC absolute relative error modest (<0.25), yet FCC r near zero.
-        const rangeRestricted =
-          Number.isFinite(fccStd) && Number.isFinite(bccStd) && fccStd < 0.6 * bccStd &&
-          Number.isFinite(fccRelMae) && fccRelMae < 0.25 &&
-          Number.isFinite(fccR) && Math.abs(fccR) < 0.25;
-        const verdict = rangeRestricted
-          ? "RANGE-RESTRICTION CONFIRMED: FCC potentials are absolutely accurate (low relative error) over a narrow reference range; near-zero Pearson r is a variance-normalized-metric artifact. Aggregate correlation/RMSE leaderboards are DOUBLY misleading for close-packed metals (masked by aggregation AND by metric choice)."
-          : "RANGE-RESTRICTION NOT SUPPORTED: FCC shows genuinely large relative error — potentials really do under-predict close-packed elastic constants; aggregation still masks a real differential-accuracy failure.";
-
+        const { met: rangeRestricted, report } = describeScreen(issues, {
+          fcc_ref_std_below_0_60_bcc: fccStd === null || bccStd === null ? null : ticks(fccStd) * 5 < 3 * ticks(bccStd),
+          fcc_rel_mae_below_0_25: fccRelMae === null ? null : fccRelMae < 0.25,
+          abs_fcc_mean_r_below_0_25: fccR === null ? null : Math.abs(fccR) < 0.25,
+        });
         const claimId = canonicalRecurringClaimId("ScaleFreeStructureScreen");
         const evidenceIds = compactEvidenceIds(
           [...evidenceSourceIds].map((id) => recordEvidenceId(id)),
           240,
           "causal:scale_free",
         );
-        const claimData = { analysis: "structure_scale_free", cells, fcc_rel_mae: r4(fccRelMae), bcc_rel_mae: r4(bccRelMae), fcc_ref_std: r4(fccStd), bcc_ref_std: r4(bccStd), fcc_pearson_r: r4(fccR), evidence_record_count: evidenceSourceIds.size, range_restricted: rangeRestricted, verdict };
-        const description =
-          `Round C3′ scale-free BCC/FCC — FCC rel_MAE=${r4(fccRelMae)} (ref_std=${r4(fccStd)}, r=${r4(fccR)}) vs ` +
-          `BCC rel_MAE=${r4(bccRelMae)} (ref_std=${r4(bccStd)}). ${verdict}`;
+        const claimData = {
+          analysis: "structure_scale_free", cells, fcc_rel_mae: fccRelMae, bcc_rel_mae: bccRelMae,
+          fcc_ref_std: fccStd, bcc_ref_std: bccStd, fcc_pearson_r: fccR,
+          evidence_record_count: evidenceSourceIds.size, range_restricted: rangeRestricted, ...report,
+        };
+        const description = report.screen_result === "insufficient_data" ? report.verdict :
+          `Round C3′ scale-free BCC/FCC — FCC rel_MAE=${fccRelMae} (ref_std=${fccStd}, r=${fccR}) vs ` +
+          `BCC rel_MAE=${bccRelMae} (ref_std=${bccStd}). ${report.verdict}`;
         const now = new Date().toISOString();
         try {
           await upsertRecurringClaim(this.env.LEDGER, {
@@ -934,7 +930,7 @@ export class Causal extends GlimThinkAgent {
             claimType: "ScaleFreeStructureScreen",
             claimData,
             evidenceIds,
-            confidence: rangeRestricted ? 0.8 : 0.6,
+            confidence: null,
             description,
             evidenceRecordTimestamp: latestEvidenceRecordTimestamp(evidenceRecordTimestamps),
             recomputedAt: now,
@@ -943,7 +939,7 @@ export class Causal extends GlimThinkAgent {
           console.error("Causal.runStructureScaleFreeScreen: current claim upsert failed:", e);
         }
 
-        span.setAttribute("causal.scalefree.range_restricted", rangeRestricted);
+        if (rangeRestricted !== null) span.setAttribute("causal.scalefree.range_restricted", rangeRestricted);
         span.setAttribute("output.value", JSON.stringify(claimData));
         span.setStatus({ code: SpanStatusCode.OK });
         return { ok: true, claim_id: claimId, summary: claimData };
@@ -957,14 +953,7 @@ export class Causal extends GlimThinkAgent {
     });
   }
 
-  /**
-   * Round C2 — property-resolved BCC/FCC screen. Tests whether the within-FCC
-   * predictive collapse (Round B: fcc r≈0.06 vs bcc r≈0.90) is concentrated in
-   * the Cauchy pair (C12/C44) versus C11. The EAM lineage is constrained near
-   * the Cauchy relation C12=C44; FCC noble metals have anomalous Cauchy
-   * pressure, so the mechanism predicts FCC skill survives in C11 but collapses
-   * in C12/C44. Deterministic stats → StructurePropertyScreen claim.
-   */
+  // C2 compares the absolute FCC correlations of C11 and the C12/C44 pair.
   async runStructurePropertyScreen(): Promise<{
     ok: boolean;
     claim_id?: string;
@@ -975,7 +964,7 @@ export class Causal extends GlimThinkAgent {
     return tracer.startActiveSpan("Causal.runStructurePropertyScreen", async (span) => {
       try {
         await this.onStart();
-        const r4 = (x: number) => (Number.isFinite(x) ? Math.round(x * 10000) / 10000 : null);
+        const issues = new Set<string>();
         const structExpr = groupKeyExpr("structure");
         const props = ["C11", "C12", "C44"];
         const perProperty: Array<Record<string, unknown>> = [];
@@ -983,9 +972,10 @@ export class Causal extends GlimThinkAgent {
         const evidenceRecordTimestamps: Array<string | null> = [];
 
         for (const p of props) {
-          const rows = await this.queryLedger<{ record_id: string; struct: string; reference: number; predicted: number; timestamp: string | null }>(
-            `SELECT record_id, ${structExpr} as struct, reference, predicted, timestamp FROM records WHERE property = '${p}'`,
+          const rows = await this.queryLedger<ScreenRow>(
+            `SELECT ${screenColumns}, ${structExpr} as struct FROM records WHERE property = '${p}'`,
           );
+          screenIssues(rows, issues);
           for (const row of rows) {
             evidenceSourceIds.add(row.record_id);
             evidenceRecordTimestamps.push(row.timestamp);
@@ -994,50 +984,43 @@ export class Causal extends GlimThinkAgent {
             perProperty.push({ property: p, error: "insufficient", n: rows.length });
             continue;
           }
-          const pooled = this.pearsonR(rows.map((x) => x.reference), rows.map((x) => x.predicted));
+          const pooled = screenCorrelation(rows.map((x) => x.reference), rows.map((x) => x.predicted));
           const byS: Record<string, { ref: number[]; pred: number[] }> = {};
           for (const x of rows) {
             (byS[x.struct] ||= { ref: [], pred: [] }).ref.push(x.reference);
             byS[x.struct].pred.push(x.predicted);
           }
           const w = (k: string) =>
-            byS[k] && byS[k].ref.length >= 3 ? this.pearsonR(byS[k].ref, byS[k].pred) : NaN;
+            byS[k] ? screenCorrelation(byS[k].ref, byS[k].pred) : null;
           perProperty.push({
             property: p,
-            pooled_r: r4(pooled),
-            bcc_r: r4(w("bcc")),
+            pooled_r: pooled,
+            bcc_r: w("bcc"),
             bcc_n: byS.bcc?.ref.length ?? 0,
-            fcc_r: r4(w("fcc")),
+            fcc_r: w("fcc"),
             fcc_n: byS.fcc?.ref.length ?? 0,
           });
         }
 
         const byP = Object.fromEntries(perProperty.map((x) => [x.property as string, x]));
-        const num = (v: unknown) => (typeof v === "number" ? v : NaN);
-        const fccC11 = Math.abs(num(byP.C11?.fcc_r));
-        const fccC12 = Math.abs(num(byP.C12?.fcc_r));
-        const fccC44 = Math.abs(num(byP.C44?.fcc_r));
-        // Cauchy-localized: FCC keeps materially more skill in C11 than in the
-        // C12/C44 Cauchy pair (≥0.25 Pearson-r gap).
-        const cauchyLocalized =
-          Number.isFinite(fccC11) &&
-          Number.isFinite(fccC12) &&
-          Number.isFinite(fccC44) &&
-          fccC11 - Math.max(fccC12, fccC44) >= 0.25;
-        const verdict = cauchyLocalized
-          ? "SUPPORTS C2: within-FCC predictive collapse is concentrated in the Cauchy pair (C12/C44); C11 retains skill — consistent with the EAM Cauchy-relation limitation."
-          : "OPEN/REFUTES C2: within-FCC skill is not specifically localized to C12/C44 — Cauchy-relation mechanism not confirmed by this stratification.";
-
+        const fcc = props.map(p => byP[p]?.fcc_r);
+        const { met: cauchyLocalized, report } = describeScreen(issues, {
+          fcc_abs_r_c11_gap_at_least_0_25: fcc.every((x): x is number => typeof x === "number")
+            ? ticks(Math.abs(fcc[0])) - Math.max(ticks(Math.abs(fcc[1])), ticks(Math.abs(fcc[2]))) >= 2500 : null,
+        });
         const claimId = canonicalRecurringClaimId("StructurePropertyScreen");
         const evidenceIds = compactEvidenceIds(
           [...evidenceSourceIds].map((id) => recordEvidenceId(id)),
           240,
           "causal:structure_property",
         );
-        const claimData = { analysis: "structure_x_property", per_property: perProperty, evidence_record_count: evidenceSourceIds.size, cauchy_localized: cauchyLocalized, verdict };
-        const description =
+        const claimData = {
+          analysis: "structure_x_property", per_property: perProperty,
+          evidence_record_count: evidenceSourceIds.size, cauchy_localized: cauchyLocalized, ...report,
+        };
+        const description = report.screen_result === "insufficient_data" ? report.verdict :
           `Round C2 structure×property screen — FCC r [C11=${byP.C11?.fcc_r}, C12=${byP.C12?.fcc_r}, C44=${byP.C44?.fcc_r}] ` +
-          `vs BCC r [C11=${byP.C11?.bcc_r}, C12=${byP.C12?.bcc_r}, C44=${byP.C44?.bcc_r}]. ${verdict}`;
+          `vs BCC r [C11=${byP.C11?.bcc_r}, C12=${byP.C12?.bcc_r}, C44=${byP.C44?.bcc_r}]. ${report.verdict}`;
         const now = new Date().toISOString();
         try {
           await upsertRecurringClaim(this.env.LEDGER, {
@@ -1045,7 +1028,7 @@ export class Causal extends GlimThinkAgent {
             claimType: "StructurePropertyScreen",
             claimData,
             evidenceIds,
-            confidence: cauchyLocalized ? 0.8 : 0.5,
+            confidence: null,
             description,
             evidenceRecordTimestamp: latestEvidenceRecordTimestamp(evidenceRecordTimestamps),
             recomputedAt: now,
@@ -1054,7 +1037,7 @@ export class Causal extends GlimThinkAgent {
           console.error("Causal.runStructurePropertyScreen: current claim upsert failed:", e);
         }
 
-        span.setAttribute("causal.structprop.cauchy_localized", cauchyLocalized);
+        if (cauchyLocalized !== null) span.setAttribute("causal.structprop.cauchy_localized", cauchyLocalized);
         span.setAttribute("output.value", JSON.stringify(claimData));
         span.setStatus({ code: SpanStatusCode.OK });
         return { ok: true, claim_id: claimId, summary: claimData };
@@ -1386,6 +1369,13 @@ function rankVector(xs: number[]): number[] {
     i = j + 1;
   }
   return ranks;
+}
+
+// Other consumers use zero as a sentinel. Here zero is a meaningful input
+// to the range restriction test, so return an explicit unavailable value.
+function screenCorrelation(x: number[], y: number[]) {
+  if (x.length < 3 || !x.some(v => v !== x[0]) || !y.some(v => v !== y[0])) return null;
+  return r4(pearsonRStandalone(x, y));
 }
 
 function pearsonRStandalone(x: number[], y: number[]): number {

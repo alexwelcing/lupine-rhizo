@@ -1,20 +1,6 @@
-/**
- * Daily research vignette — orchestrates the Hailuo video generation
- * lifecycle. Submit happens once a day from the cron handler; polling
- * happens on the 5-min (asterisk-slash-5) smoketest cron so we don't need a separate cron
- * just for video status checks.
- *
- * State machine:
- *   submitted → processing → complete
- *                          ↘ failed (max poll attempts exceeded)
- */
+import { renderLatticeGif } from "./lattice-gif";
 import type { Env } from "../types";
-import {
-  submitHailuoVideo,
-  queryHailuoTask,
-  retrieveAndStoreHailuoFile,
-  dailyVignettePrompt,
-} from "../agents/hailuo";
+import { generateAndStoreImage } from "../agents/image";
 
 const TABLE_DDL = `
   CREATE TABLE IF NOT EXISTS daily_vignettes (
@@ -43,335 +29,166 @@ const STATUS_INDEX = `
     ON daily_vignettes(status, created_at DESC)
 `;
 
-const MAX_POLL_ATTEMPTS = 30; // ~30 polls × 5min cron = 2.5h max
-
-let schemaReady = false;
-async function ensureSchema(env: Env): Promise<void> {
-  if (schemaReady) return;
-  await env.LEDGER.prepare(TABLE_DDL).run();
-  await env.LEDGER.prepare(DATE_INDEX).run();
-  await env.LEDGER.prepare(STATUS_INDEX).run();
-  schemaReady = true;
+const initialized = new WeakSet<D1Database>();
+async function ensureSchema(env: Env) {
+  if (initialized.has(env.LEDGER)) return;
+  await env.LEDGER.batch([TABLE_DDL, DATE_INDEX, STATUS_INDEX].map(sql => env.LEDGER.prepare(sql)));
+  initialized.add(env.LEDGER);
 }
 
-function dateKey(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-interface DailyClaim {
-  claim_id: string;
-  description: string;
-  confidence: number | null;
-  claim_data: string;
-}
-
-/**
- * Aggregate yesterday's top claims and build a vignette prompt from
- * their verdicts.
- */
-async function buildVignetteContext(env: Env): Promise<{
-  date: string;
+interface VignetteOptions {
   prompt: string;
-  claim_ids: string[];
-  total_claims: number;
-}> {
-  const now = new Date();
-  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-
-  const rows = await env.LEDGER
-    .prepare(
-      `SELECT claim_id, description, confidence, claim_data
-         FROM claims
-        WHERE created_at >= ?1 AND claim_type = 'AutoHypothesisEvaluation'
-        ORDER BY confidence DESC, created_at DESC
-        LIMIT 3`,
-    )
-    .bind(since)
-    .all<DailyClaim>()
-    .catch(() => ({ results: [] as DailyClaim[] }));
-
-  const top = rows.results ?? [];
-  const verdicts = top
-    .map((c) => {
-      try {
-        const data = JSON.parse(c.claim_data) as { verdict?: string };
-        return data.verdict ?? "weak";
-      } catch {
-        return "weak";
-      }
-    })
-    .filter(Boolean);
-
-  const totalCountRow = await env.LEDGER
-    .prepare(
-      `SELECT COUNT(*) AS n FROM claims
-        WHERE created_at >= ?1 AND claim_type = 'AutoHypothesisEvaluation'`,
-    )
-    .bind(since)
-    .first<{ n: number }>()
-    .catch(() => null);
-
-  const date = dateKey(yesterday);
-  const prompt = dailyVignettePrompt({
-    date,
-    topVerdicts: verdicts,
-    totalClaims: totalCountRow?.n ?? top.length,
-  });
-
-  return {
-    date,
-    prompt,
-    claim_ids: top.map((c) => c.claim_id),
-    total_claims: totalCountRow?.n ?? top.length,
-  };
+  claim_ids?: string[];
+  first_frame_image?: string;
+  model?: string;
+  duration?: number;
 }
 
-/**
- * Submit a daily vignette. Idempotent: if a row already exists for the
- * target date, returns the existing one.
- */
-export async function submitDailyVignette(
-  env: Env,
-): Promise<{
-  ok: boolean;
-  vignette_id?: string;
-  task_id?: string;
-  date?: string;
-  status?: string;
-  error?: string;
-}> {
+function recordedStatus(row: { status: string; stored: number | null }) {
+  if (row.status === "complete" && !row.stored) return "missing_artifact";
+  return ["complete", "processing", "submitted", "failed"].includes(row.status) ? row.status : "unknown";
+}
+
+export function dailyRenderer(env: Env) {
+  const choice = env.DAILY_VIGNETTE_RENDERER?.trim() || "lattice";
+  return choice === "lattice" || choice === "gpt-image" ? choice : "invalid";
+}
+
+// The date varies the illustration. No experimental results are encoded in the scene.
+async function storeLattice(env: Env, date: string, key: string) {
+  let error = "Lattice render failed";
+  try {
+    const bytes = renderLatticeGif(Number(date.replaceAll("-", "")));
+    error = "storage unavailable";
+    const object = await env.ARTIFACTS.put(key, bytes, {
+      httpMetadata: { contentType: "image/gif", cacheControl: "public, max-age=31536000, immutable" },
+      customMetadata: { renderer: "lattice-v1", date },
+    });
+    if (!object || object.size !== bytes.length) throw new Error(error);
+    return { ok: true, renderer: "lattice", r2_key: key, r2_url: "/artifacts/" + key };
+  } catch {
+    return { ok: false, renderer: "lattice", error };
+  }
+}
+
+async function generate(env: Env, date: string, opts: VignetteOptions, daily: boolean) {
   await ensureSchema(env);
-  const ctx = await buildVignetteContext(env);
-
-  const existing = await env.LEDGER
-    .prepare(
-      `SELECT vignette_id, task_id, status FROM daily_vignettes
-        WHERE date_key = ?1
-        ORDER BY created_at DESC LIMIT 1`,
-    )
-    .bind(ctx.date)
-    .first<{ vignette_id: string; task_id: string | null; status: string }>();
-  if (existing && existing.status !== "failed") {
-    return {
-      ok: true,
-      vignette_id: existing.vignette_id,
-      task_id: existing.task_id ?? undefined,
-      date: ctx.date,
-      status: `already-${existing.status}`,
-    };
-  }
-
-  const submission = await submitHailuoVideo(env, { prompt: ctx.prompt });
-  if (!submission.ok || !submission.task_id) {
-    return { ok: false, error: submission.error ?? "submit failed", date: ctx.date };
-  }
-
-  const vignetteId = `vignette-${ctx.date}-${Date.now().toString(36)}`;
+  const duration = opts.duration ?? 6;
+  if (!Number.isFinite(duration) || duration < 1 || duration > 30) throw new Error("Invalid vignette duration");
   const now = new Date().toISOString();
-  await env.LEDGER
-    .prepare(
-      `INSERT INTO daily_vignettes
-         (vignette_id, date_key, task_id, prompt, status, claim_ids, created_at)
-       VALUES (?1, ?2, ?3, ?4, 'submitted', ?5, ?6)`,
-    )
-    .bind(
-      vignetteId,
-      ctx.date,
-      submission.task_id,
-      ctx.prompt,
-      JSON.stringify(ctx.claim_ids),
-      now,
-    )
-    .run();
-
-  return { ok: true, vignette_id: vignetteId, task_id: submission.task_id, date: ctx.date, status: "submitted" };
-}
-
-/**
- * Submit a one-off vignette with a custom prompt. Bypasses the
- * daily-claim aggregation (use when a research round has a stronger
- * narrative than the cron-time auto-aggregation would produce). The
- * resulting row reuses the daily_vignettes table so the existing
- * 5-min poll cron picks it up and so /feed/vignette surfaces it
- * once Hailuo finishes — no separate plumbing needed.
- *
- * date_key is suffixed with the round_label so it cannot collide with
- * the cron-emitted daily row for the same calendar day.
- */
-export async function submitCustomVignette(
-  env: Env,
-  opts: {
-    prompt: string;
-    round_label: string;
-    claim_ids?: string[];
-    first_frame_image?: string;
-    model?: string;
-    duration?: number;
-  },
-): Promise<{
-  ok: boolean;
-  vignette_id?: string;
-  task_id?: string;
-  date_key?: string;
-  status?: string;
-  error?: string;
-}> {
-  await ensureSchema(env);
-  const today = dateKey(new Date());
-  const labelSlug = opts.round_label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
-  const dateKeySuffixed = `${today}-${labelSlug || "custom"}`;
-
-  const submission = await submitHailuoVideo(env, {
-    prompt: opts.prompt,
-    first_frame_image: opts.first_frame_image,
-    model: opts.model,
-    duration: opts.duration,
-  });
-  if (!submission.ok || !submission.task_id) {
-    return { ok: false, error: submission.error ?? "submit failed", date_key: dateKeySuffixed };
+  const renderer = daily ? dailyRenderer(env) : "gpt-image";
+  const id = `vignette-${date}-${renderer === "lattice" ? "lattice-" : ""}${crypto.randomUUID()}`;
+  // A legacy task has no remaining provider. A new request cannot still be
+  // running after 15 minutes. Leave terminal attempts untouched.
+  await env.LEDGER.prepare(
+    `UPDATE daily_vignettes SET status='failed', error='provider retired or generation interrupted', completed_at=?1
+       WHERE status IN ('submitted','processing')
+         AND (task_id IS NOT NULL OR datetime(created_at) < datetime(?1, '-15 minutes'))`,
+  ).bind(now).run();
+  const insert = await env.LEDGER.prepare(
+    `INSERT INTO daily_vignettes (vignette_id, date_key, prompt, status, claim_ids, created_at)
+     SELECT ?1, ?2, ?3, 'processing', ?4, ?5
+      WHERE ?6 = 0 OR NOT EXISTS (
+        SELECT 1 FROM daily_vignettes WHERE date_key = ?2 AND status IN ('processing','complete')
+      )`,
+  ).bind(id, date, opts.prompt, JSON.stringify(opts.claim_ids ?? []), now, daily ? 1 : 0).run();
+  if (!insert.meta.changes) {
+    const existing = await env.LEDGER.prepare(
+      `SELECT vignette_id, status, r2_key, length(trim(r2_key)) AS stored FROM daily_vignettes
+       WHERE date_key=?1 AND status IN ('processing','complete') ORDER BY rowid DESC LIMIT 1`,
+    ).bind(date).first<{ vignette_id: string; status: string; r2_key: string; stored: number | null }>();
+    if (!existing) throw new Error("Vignette reservation lost");
+    let status = recordedStatus(existing);
+    if (status === "complete" && !(await env.ARTIFACTS.head(existing.r2_key))?.size) status = "missing_artifact";
+    const error = status === "processing" ? "Generation in progress" : status === "missing_artifact" ? "Missing artifact" : undefined;
+    return { ok: status === "complete", status, vignette_id: existing.vignette_id, date, date_key: date, error };
   }
-
-  const vignetteId = `vignette-${dateKeySuffixed}-${Date.now().toString(36)}`;
-  const now = new Date().toISOString();
-  await env.LEDGER
-    .prepare(
-      `INSERT INTO daily_vignettes
-         (vignette_id, date_key, task_id, prompt, status, claim_ids, created_at)
-       VALUES (?1, ?2, ?3, ?4, 'submitted', ?5, ?6)`,
-    )
-    .bind(
-      vignetteId,
-      dateKeySuffixed,
-      submission.task_id,
-      opts.prompt,
-      JSON.stringify(opts.claim_ids ?? []),
-      now,
-    )
-    .run();
-
-  return { ok: true, vignette_id: vignetteId, task_id: submission.task_id, date_key: dateKeySuffixed, status: "submitted" };
+  const storageKey = `vignettes/${id}.gif`;
+  const result = renderer === "lattice" ? await storeLattice(env, date, storageKey)
+    : renderer === "invalid" ? { ok: false, error: "Invalid daily renderer", r2_key: undefined }
+    : await generateAndStoreImage(env, {
+      prompt: opts.prompt,
+      model: opts.model,
+      animation: { duration, firstFrame: opts.first_frame_image },
+      storageKey,
+    });
+  const status = result.ok ? "complete" : "failed";
+  await env.LEDGER.prepare(
+    `UPDATE daily_vignettes SET status=?1, r2_key=?2, error=?3, completed_at=?4 WHERE vignette_id=?5`,
+  ).bind(status, result.r2_key ?? null, result.error ?? null, new Date().toISOString(), id).run();
+  return { ...result, vignette_id: id, date, date_key: date, status };
 }
 
-interface PendingVignette {
-  vignette_id: string;
-  task_id: string | null;
-  date_key: string;
-  poll_attempts: number;
-}
-
-/**
- * Poll all pending vignettes. Called from the smoketest cron every
- * 5 minutes. Each pending row gets one query. When a row reaches
- * Success, we retrieve + mirror to R2 and mark complete.
- */
-export async function pollPendingVignettes(env: Env): Promise<{
-  checked: number;
-  completed: number;
-  still_processing: number;
-  failed: number;
-}> {
-  await ensureSchema(env);
-  const rows = await env.LEDGER
-    .prepare(
-      `SELECT vignette_id, task_id, date_key, poll_attempts
-         FROM daily_vignettes
-        WHERE status IN ('submitted', 'processing')
-        ORDER BY created_at ASC
-        LIMIT 5`,
-    )
-    .all<PendingVignette>()
-    .catch(() => ({ results: [] as PendingVignette[] }));
-
-  const pending = rows.results ?? [];
-  let completed = 0;
-  let stillProcessing = 0;
-  let failed = 0;
-
-  for (const v of pending) {
-    if (!v.task_id) {
-      await env.LEDGER
-        .prepare(`UPDATE daily_vignettes SET status = 'failed', error = ?1 WHERE vignette_id = ?2`)
-        .bind("missing task_id", v.vignette_id)
-        .run();
-      failed += 1;
-      continue;
-    }
-
-    const newAttempts = v.poll_attempts + 1;
-    const query = await queryHailuoTask(env, v.task_id);
-    if (!query.ok) {
-      if (newAttempts >= MAX_POLL_ATTEMPTS) {
-        await env.LEDGER
-          .prepare(`UPDATE daily_vignettes SET status = 'failed', error = ?1, poll_attempts = ?2 WHERE vignette_id = ?3`)
-          .bind(query.error ?? "query error", newAttempts, v.vignette_id)
-          .run();
-        failed += 1;
-      } else {
-        await env.LEDGER
-          .prepare(`UPDATE daily_vignettes SET poll_attempts = ?1 WHERE vignette_id = ?2`)
-          .bind(newAttempts, v.vignette_id)
-          .run();
-        stillProcessing += 1;
-      }
-      continue;
-    }
-
-    if (query.status === "Success" && query.file_id) {
-      const storageKey = `vignettes/${v.date_key}.mp4`;
-      const retrieved = await retrieveAndStoreHailuoFile(env, {
-        file_id: query.file_id,
-        storageKey,
-      });
-      if (retrieved.ok) {
-        await env.LEDGER
-          .prepare(
-            `UPDATE daily_vignettes
-                SET status = 'complete', file_id = ?1, r2_key = ?2,
-                    completed_at = ?3, poll_attempts = ?4
-              WHERE vignette_id = ?5`,
-          )
-          .bind(query.file_id, storageKey, new Date().toISOString(), newAttempts, v.vignette_id)
-          .run();
-        completed += 1;
-      } else {
-        if (newAttempts >= MAX_POLL_ATTEMPTS) {
-          await env.LEDGER
-            .prepare(`UPDATE daily_vignettes SET status = 'failed', error = ?1, poll_attempts = ?2 WHERE vignette_id = ?3`)
-            .bind(retrieved.error ?? "retrieve failed", newAttempts, v.vignette_id)
-            .run();
-          failed += 1;
-        } else {
-          await env.LEDGER
-            .prepare(`UPDATE daily_vignettes SET poll_attempts = ?1 WHERE vignette_id = ?2`)
-            .bind(newAttempts, v.vignette_id)
-            .run();
-          stillProcessing += 1;
-        }
-      }
-    } else if (query.status === "Fail") {
-      await env.LEDGER
-        .prepare(`UPDATE daily_vignettes SET status = 'failed', error = 'Hailuo returned Fail', poll_attempts = ?1 WHERE vignette_id = ?2`)
-        .bind(newAttempts, v.vignette_id)
-        .run();
-      failed += 1;
-    } else {
-      // Still Queueing/Preparing/Processing
-      await env.LEDGER
-        .prepare(`UPDATE daily_vignettes SET status = 'processing', poll_attempts = ?1 WHERE vignette_id = ?2`)
-        .bind(newAttempts, v.vignette_id)
-        .run();
-      stillProcessing += 1;
-    }
+export async function submitDailyVignette(env: Env, scheduledAt = Date.now()) {
+  const date = new Date(scheduledAt - 86_400_000).toISOString().slice(0, 10);
+  if (dailyRenderer(env) !== "gpt-image") {
+    return generate(env, date, { prompt: "Decorative rotating lattice. No measured values." }, true);
   }
+  const rows = await env.LEDGER.prepare(
+    `SELECT claim_id, json_extract(claim_data, '$.test_name') AS test_name
+       FROM claims
+      WHERE created_at >= ?1 AND created_at < date(?1, '+1 day')
+        AND claim_type='AutoHypothesisEvaluation' AND json_valid(claim_data)
+        AND json_extract(claim_data, '$.verdict')='measured'
+        AND json_extract(claim_data, '$.test_name') IS NOT NULL
+      ORDER BY created_at DESC LIMIT 3`,
+  ).bind(date).all<{ claim_id: string; test_name: string }>();
+  const tests = rows.results.map(c => c.test_name).join(", ").slice(0, 300);
+  return generate(env, date, {
+    prompt: [
+      "Create a seamless six-second looping scientific illustration in 16:9, cyan on deep navy.",
+      "An abstract crystal lattice slowly rotates, light pulsing through its elastic modes.",
+      tests ? "Context for the illustration: " + tests : "Quiet lab interlude.",
+      "No human figures, text, plots, numerical results or implication of scientific validation.",
+    ].join(" "),
+    claim_ids: rows.results.map(c => c.claim_id),
+  }, true);
+}
 
-  return { checked: pending.length, completed, still_processing: stillProcessing, failed };
+export async function submitCustomVignette(env: Env, opts: VignetteOptions & { round_label: string }) {
+  const slug = opts.round_label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32);
+  return generate(env, new Date().toISOString().slice(0, 10) + "-" + (slug || "custom"), opts, false);
+}
+
+// Only return known labels. Historical errors can include raw provider output.
+function failureReason(error: string | null) {
+  switch (error) {
+    case "OpenAI image billing": case "OpenAI image HTTP 402": return "billing";
+    case "OpenAI image access": case "OpenAI image HTTP 401": case "OpenAI image HTTP 403": return "access";
+    case "OpenAI image HTTP 429": return "rate_limit_or_quota";
+    case "OpenAI image HTTP 404": return "model_unavailable";
+    case "Invalid daily renderer": case "OPENAI_API_KEY unset": case "Expected a GPT Image model": return "configuration";
+    case "Invalid gif output": case "Missing OpenAI image output": return "invalid_output";
+    case "storage unavailable": return "storage";
+    case "Image timeout": return "timeout";
+    case "provider retired or generation interrupted": return "interrupted";
+    default: return "generation";
+  }
+}
+
+/** The console must not create media tables or confuse custom renders with the daily job. */
+export async function dailyVignetteStatus(env: Env) {
+  try {
+    const row = await env.LEDGER.prepare(
+      `SELECT date_key, status, error, length(trim(r2_key)) AS stored
+       FROM daily_vignettes WHERE date(date_key) = date_key
+       ORDER BY date_key DESC, rowid DESC LIMIT 1`,
+    ).first<{ date_key: string; status: string; error: string | null; stored: number | null }>();
+    if (!row) return null;
+    const status = recordedStatus(row);
+    return { date: row.date_key, status, reason: status === "failed" ? failureReason(row.error) : null };
+  } catch (error) {
+    if (error instanceof Error && /no such table: daily_vignettes/i.test(error.message)) return null;
+    return { status: "unavailable" };
+  }
 }
 
 export interface VignetteSummary {
+  renderer?: "lattice";
   vignette_id: string;
   date_key: string;
   status: string;
+  error: string | null;
   r2_url: string | null;
   claim_ids: string[];
   created_at: string;
@@ -382,26 +199,28 @@ export async function latestVignette(env: Env): Promise<VignetteSummary | null> 
   await ensureSchema(env);
   const row = await env.LEDGER
     .prepare(
-      `SELECT vignette_id, date_key, status, r2_key, claim_ids,
+      `SELECT vignette_id, date_key, status, error, r2_key, claim_ids,
               created_at, completed_at
          FROM daily_vignettes
-        ORDER BY created_at DESC LIMIT 1`,
+        ORDER BY created_at DESC, rowid DESC LIMIT 1`,
     )
     .first<{
       vignette_id: string;
       date_key: string;
       status: string;
+      error: string | null;
       r2_key: string | null;
       claim_ids: string;
       created_at: string;
       completed_at: string | null;
-    }>()
-    .catch(() => null);
+    }>();
   if (!row) return null;
   return {
+    renderer: row.vignette_id.startsWith(`vignette-${row.date_key}-lattice-`) ? "lattice" : undefined,
     vignette_id: row.vignette_id,
     date_key: row.date_key,
     status: row.status,
+    error: row.error,
     r2_url: row.r2_key
       ? `https://glim-think-v1.aw-ab5.workers.dev/artifacts/${row.r2_key}`
       : null,

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { analyzeRunManifold } from "../runManifold";
 
 type Row = { element: string; potential_id: string; potential_label: string; property: string; reference: number; predicted: number; unit: string; pair_style: string };
-const common: Row[] = [-0.1, 0, 0.1].flatMap((error, i) =>
+const common: Row[] = Array.from({ length: 12 }, (_, i) => (i - 6) / 100).flatMap((error, i) =>
   ["C11", "C12", "C44"].map(property => ({
     element: "Cu", potential_id: "p" + i, potential_label: "p" + i,
     property, reference: 100, predicted: 100 * (1 + error), unit: "GPa", pair_style: "fixture",
@@ -27,35 +27,49 @@ describe("POST /run manifold calculation with actual SQLite queries", () => {
   it("reports one mode for perfectly correlated observations", async () => {
     insert(common);
     expect(await analyzeRunManifold(ledger)).toMatchObject({
-      vectorCount: 3, participationRatio: 1, descriptiveOnly: true,
-      matrix: { complete_row_count: 3, properties: ["C11", "C12", "C44"] },
+      vectorCount: 12, participationRatio: 1, descriptiveOnly: true, hyperRibbon: true,
+      noiseBaseline: { method: "independent-column-permutation", permutations: 5000, below_noise: true },
+      matrix: { complete_row_count: 12, properties: ["C11", "C12", "C44"] },
     });
+  });
+  it("does not label low PR from unequal marginal variances as a signal", async () => {
+    insert(common.map(r => r.property === "C11" ? r : { ...r, predicted: 100 }));
+    expect(await analyzeRunManifold(ledger)).toMatchObject({
+      vectorCount: 12, participationRatio: 1, hyperRibbon: false,
+      noiseBaseline: { pr_p05: 1, p_value: 1, below_noise: false },
+    });
+  });
+  it("filters additional properties before calculating the baseline", async () => {
+    insert(common);
+    const baseline = await analyzeRunManifold(ledger);
+    insert(["a0", "E_coh", "C66", "B0"].map(property => ({ ...common[0], property })));
+    expect(await analyzeRunManifold(ledger)).toEqual(baseline);
   });
   it("does not assemble one tensor from different elements sharing an ID", async () => {
     insert(common.map(r => ({ ...r, element: r.property === "C11" ? "Cu" : r.property === "C12" ? "Al" : "Fe" })));
     expect(await analyzeRunManifold(ledger)).toMatchObject({
       error: "insufficient_complete_observations", vectorCount: 0,
-      matrix: { input_row_count: 9, complete_row_count: 0 },
+      matrix: { input_row_count: 36, complete_row_count: 0 },
     });
   });
   it("keeps the full declared elastic basis when C44 is absent", async () => {
     insert(common.filter(r => r.property !== "C44"));
     expect(await analyzeRunManifold(ledger)).toMatchObject({
       error: "insufficient_complete_observations",
-      matrix: { complete_row_count: 0, missing_cell_count: 3, properties: ["C11", "C12", "C44"] },
+      matrix: { complete_row_count: 0, missing_cell_count: 12, properties: ["C11", "C12", "C44"] },
     });
   });
   it("does not add a sample for an identical repeated cell", async () => {
     insert([...common, common[0]]);
     expect(await analyzeRunManifold(ledger)).toMatchObject({
-      vectorCount: 3, participationRatio: 1,
-      matrix: { duplicate_record_count: 1, complete_row_count: 3 },
+      vectorCount: 12, participationRatio: 1,
+      matrix: { duplicate_record_count: 1, complete_row_count: 12 },
     });
   });
-  it("excludes a conflicting cell and retains the route's three-row minimum", async () => {
+  it("excludes a conflicting cell and retains the route's twelve-row minimum", async () => {
     insert([...common, { ...common[0], predicted: 105 }]);
     expect(await analyzeRunManifold(ledger)).toMatchObject({
-      error: "Insufficient complete vectors", vectorCount: 2,
+      error: "insufficient_complete_observations", vectorCount: 11,
       matrix: { conflicting_cell_count: 1, excluded_row_count: 1 },
     });
   });
@@ -69,19 +83,34 @@ describe("POST /run manifold calculation with actual SQLite queries", () => {
       error: "insufficient_complete_observations", matrix: { input_record_count: 0 },
     });
   });
-  it("does not manufacture a principal direction when the legacy seed is orthogonal to the observed mode", async () => {
+  it("recovers the leading direction even when it is orthogonal to the all-ones vector", async () => {
     insert(common.map(r => ({
       ...r,
       predicted: r.property === "C12" ? 200 - r.predicted : r.property === "C44" ? 100 : r.predicted,
     })));
-    expect(await analyzeRunManifold(ledger)).toMatchObject({
-      participationRatio: 1, topEigenvalue: null, principalDirection: null,
-    });
+    const result = await analyzeRunManifold(ledger);
+    expect(result.participationRatio).toBeCloseTo(1, 12);
+    expect(result.topEigenvalue).toBeGreaterThan(0);
+    const [x, y, z] = result.principalDirection!;
+    expect(Math.abs(x)).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(y).toBeCloseTo(-x, 12);
+    expect(z).toBeCloseTo(0, 12);
   });
-  it("retains finite signed observations without imposing a stability filter", async () => {
+  it("reports the leading eigenvalue without inventing a unique axis when two modes tie", async () => {
+    insert(common.map(r => {
+      const i = Number(r.potential_id.slice(1));
+      const sign = r.property === "C11" ? i % 2 : Math.floor(i / 2) % 2;
+      return { ...r, predicted: r.property === "C44" ? 100 : sign ? 101 : 99 };
+    }));
+    const result = await analyzeRunManifold(ledger);
+    expect(result.participationRatio).toBeCloseTo(2, 12);
+    expect(result.topEigenvalue).toBeCloseTo(result.traceCovariance! / 2, 12);
+    expect(result.principalDirection).toBeNull();
+  });
+  it("applies the ledger contamination filter to sign-fixed elastic constants", async () => {
     insert(common.map(r => r.property === "C44" ? { ...r, reference: -r.reference, predicted: -r.predicted } : r));
     expect(await analyzeRunManifold(ledger)).toMatchObject({
-      participationRatio: 1, matrix: { complete_row_count: 3, excluded_row_count: 0 },
+      error: "insufficient_complete_observations", matrix: { complete_row_count: 0, excluded_row_count: 12 },
     });
   });
 });

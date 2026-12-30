@@ -13,12 +13,6 @@ interface DOStub {
   fetch(request: Request): Promise<Response>;
 }
 
-/** Cap span input/output payloads so a long reasoning chain can't bloat the
- *  OTLP batch (Phoenix/relay reject oversized spans). */
-function clip(value: string, max = 8192): string {
-  return value.length > max ? `${value.slice(0, max)}…[${value.length} chars]` : value;
-}
-
 /**
  * Trace a Durable Object `stub.fetch()` call.
  *
@@ -54,42 +48,16 @@ export async function traceDOFetch<T extends DOStub>(
   });
 }
 
-/**
- * Trace a sub-agent reasoning cycle as a first-class OpenInference AGENT span.
- *
- * This is the seam that makes hypothesis-generation visible in Phoenix: it
- * wraps the dispatch of a specialist agent (Manifold/Causal/Theorist/Experiment)
- * with `openinference.span.kind=AGENT` plus `input.value` (the task prompt) and
- * `output.value` (the agent's reply), so Phoenix classifies and scores the
- * cycle — not just the individual LLM calls the Vercel SDK already traces.
- *
- * Takes a runner thunk rather than a `chat` signature because glim-think's
- * agents stream over a relay callback (`chat(prompt, {onEvent,onDone,onError})`),
- * not a request/response `chat(prompt, opts)`.
- *
- * Example:
- *   const reply = await traceAgentCycle("theorist", prompt, async () => runIt());
- */
-export async function traceAgentCycle<T>(
-  agentClass: string,
-  prompt: string,
-  run: () => Promise<T>,
-  toOutput: (result: T) => string = (r) => (typeof r === "string" ? r : JSON.stringify(r)),
-): Promise<T> {
+/** Record timing and status only. Prompts and replies stay off the RPC span. */
+export async function traceAgentCycle<T>(agentClass: string, run: () => Promise<T>): Promise<T> {
   const tracer = trace.getTracer(RPC_TRACER_NAME);
   return tracer.startActiveSpan(`agent.cycle.${agentClass}`, async (span: Span) => {
-    // OpenInference conventions — make Phoenix treat this as an AGENT span.
-    span.setAttribute("openinference.span.kind", "AGENT");
-    span.setAttribute("input.value", clip(prompt));
-    span.setAttribute("input.mime_type", "text/plain");
     span.setAttribute("rpc.system", "durable_object");
     span.setAttribute("rpc.method", "chat");
     span.setAttribute("rpc.target", agentClass);
     const start = performance.now();
     try {
       const result = await run();
-      span.setAttribute("output.value", clip(toOutput(result)));
-      span.setAttribute("output.mime_type", "text/plain");
       span.setStatus({ code: SpanStatusCode.OK });
       return result;
     } catch (err) {

@@ -148,28 +148,28 @@ describe("raceStrategy", () => {
 
   it("returns the first confident provider as the winner (success)", async () => {
     const env = buildStubEnv();
-    const providers: ProviderId[] = ["workers-ai", "minimax", "zai"];
+    const providers: ProviderId[] = ["workers-ai", "anthropic", "zai"];
     const call = fakeCallProvider({
       "workers-ai": { text: WEAK, latencyMs: 30 },
-      minimax: { text: STRONG, latencyMs: 200, tokens: 250 },
+      anthropic: { text: STRONG, latencyMs: 200, tokens: 250 },
       zai: { text: STRONG, latencyMs: 400, tokens: 220 },
     });
     const result = await raceStrategy(env, { ...baseReq, confidenceThreshold: 0.8 }, providers, call);
     expect(result.strategy).toBe("race");
     expect(result.outcome).toBe("success");
-    // Only STRONG clears 0.8; minimax (200ms) is faster than zai (400ms), and
+    // Only STRONG clears 0.8; anthropic (200ms) is faster than zai (400ms), and
     // the fast-but-weak workers-ai (WEAK ≈ 0.58) is correctly NOT the winner.
-    expect(result.provider).toBe("minimax");
+    expect(result.provider).toBe("anthropic");
     expect(result.attempts).toHaveLength(3);
     expect(result.attempts.filter((a) => a.outcome === "succeeded")).toHaveLength(3);
   });
 
   it("degrades to partial when no draft clears the threshold", async () => {
     const env = buildStubEnv();
-    const providers: ProviderId[] = ["workers-ai", "minimax"];
+    const providers: ProviderId[] = ["workers-ai", "anthropic"];
     const call = fakeCallProvider({
       "workers-ai": { text: WEAK },
-      minimax: { text: WEAK },
+      anthropic: { text: WEAK },
     });
     const result = await raceStrategy(env, { ...baseReq, confidenceThreshold: 0.95 }, providers, call);
     expect(result.outcome).toBe("partial");
@@ -178,14 +178,14 @@ describe("raceStrategy", () => {
 
   it("records timed_out outcomes for failing providers", async () => {
     const env = buildStubEnv();
-    const providers: ProviderId[] = ["workers-ai", "minimax"];
+    const providers: ProviderId[] = ["workers-ai", "anthropic"];
     const call = fakeCallProvider({
       "workers-ai": { text: STRONG },
-      minimax: { text: "", throws: true },
+      anthropic: { text: "", throws: true },
     });
     const result = await raceStrategy(env, { ...baseReq, confidenceThreshold: 0.5 }, providers, call);
-    const minimaxAttempt = result.attempts.find((a) => a.provider === "minimax");
-    expect(minimaxAttempt?.outcome).toBe("failed");
+    const anthropicAttempt = result.attempts.find((a) => a.provider === "anthropic");
+    expect(anthropicAttempt?.outcome).toBe("failed");
     expect(result.provider).toBe("workers-ai");
   });
 
@@ -208,9 +208,9 @@ describe("raceStrategy", () => {
 describe("fanOutMergeStrategy", () => {
   it("runs producers then the MergeJudge and returns success", async () => {
     const env = buildStubEnv({ OPENAI_API_KEY: "k" }); // openai becomes the strong judge
-    const providers: ProviderId[] = ["minimax", "zai"];
+    const providers: ProviderId[] = ["anthropic", "zai"];
     const call = fakeCallProvider({
-      minimax: { text: STRONG, tokens: 300 },
+      anthropic: { text: STRONG, tokens: 300 },
       zai: { text: STRONG, tokens: 280 },
       openai: { text: STRONG, tokens: 200 }, // the judge
     });
@@ -225,9 +225,9 @@ describe("fanOutMergeStrategy", () => {
 
   it("returns failed when every producer fails", async () => {
     const env = buildStubEnv({ OPENAI_API_KEY: "k" });
-    const providers: ProviderId[] = ["minimax", "zai"];
+    const providers: ProviderId[] = ["anthropic", "zai"];
     const call = fakeCallProvider({
-      minimax: { text: "", throws: true },
+      anthropic: { text: "", throws: true },
       zai: { text: "", throws: true },
       openai: { text: STRONG },
     });
@@ -238,30 +238,30 @@ describe("fanOutMergeStrategy", () => {
 
   it("degrades to the single usable draft when only one producer succeeds", async () => {
     const env = buildStubEnv({ OPENAI_API_KEY: "k" });
-    const providers: ProviderId[] = ["minimax", "zai"];
+    const providers: ProviderId[] = ["anthropic", "zai"];
     const call = fakeCallProvider({
-      minimax: { text: STRONG },
+      anthropic: { text: STRONG },
       zai: { text: "", throws: true },
       openai: { text: STRONG },
     });
     const result = await fanOutMergeStrategy(env, baseReq, providers, call);
     expect(result.outcome).toBe("success");
-    expect(result.provider).toBe("minimax");
+    expect(result.provider).toBe("anthropic");
   });
 });
 
 describe("waterfallStrategy", () => {
   it("short-circuits at the first provider above threshold and skips the rest", async () => {
     const env = buildStubEnv();
-    const providers: ProviderId[] = ["workers-ai", "minimax", "zai"];
+    const providers: ProviderId[] = ["workers-ai", "anthropic", "zai"];
     const call = fakeCallProvider({
       "workers-ai": { text: WEAK }, // below 0.8 → escalate
-      minimax: { text: STRONG }, // above 0.8 → accept, stop
+      anthropic: { text: STRONG }, // above 0.8 → accept, stop
       zai: { text: STRONG }, // never called
     });
     const result = await waterfallStrategy(env, baseReq, providers, call);
     expect(result.strategy).toBe("waterfall");
-    expect(result.provider).toBe("minimax");
+    expect(result.provider).toBe("anthropic");
     // zai was never attempted → recorded as skipped
     const zaiAttempt = result.attempts.find((a) => a.provider === "zai");
     expect(zaiAttempt?.outcome).toBe("skipped");
@@ -290,14 +290,14 @@ describe("coordinate (end-to-end)", () => {
     const env = buildStubEnv({
       CONFIG: config,
       LEDGER: stubLedger({}),
-      MINIMAX_API_KEY: "k",
+      ANTHROPIC_API_KEY: "k",
       ZAI_API_KEY: "k",
       OPENAI_API_KEY: "k",
     });
     await setStrategyRegistry(env, [{ when: { intent: ["reasoning"] }, strategy: "race" }]);
     const call = fakeCallProvider({
       "workers-ai": { text: WEAK, tokens: 50 },
-      minimax: { text: STRONG, tokens: 250 },
+      anthropic: { text: STRONG, tokens: 250 },
       zai: { text: STRONG, tokens: 220 },
       openai: { text: STRONG, tokens: 200 },
     });

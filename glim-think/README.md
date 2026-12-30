@@ -3,6 +3,14 @@
 Durable research control plane that owns the agenda, ledger, feed, evals,
 hypotheses, and agent workflows for the Lupine Science closed scientific loop.
 
+See [Hypothesis tests](docs/hypothesis-tests.md) for registered measurements and unscored outcomes.
+
+See [Model operations](docs/model-operations.md) for Pi and Pi Roam configuration,
+private evaluation and the operator console.
+
+See [Private agent reviews](docs/agent-notebook.md) for sharing evidence,
+claiming work and resuming another agent's handoff through Worker bindings.
+
 ## What lives inside
 
 | Path | Purpose |
@@ -75,7 +83,9 @@ avoid PowerShell process-tree hangs.
 
 The shared model catalog lives in `src/agents/modelProfiles.ts`. Interactive
 deep-agent turns and synthesis use the same asynchronous provider selector,
-with provider overrides, scorecard evidence, and MiniMax budget checks.
+with provider overrides and scorecard evidence. Automatic routing prefers
+Claude and GPT when configured. The weekly critique uses Claude by default
+and GPT when OpenAI is the only available key or the configured preference.
 
 The private `/workspace` adds named, persistent conversations, visible model
 selection, bounded research evidence tools, and a link to Lupine Library.
@@ -103,7 +113,7 @@ durable hypothesis loop:
 
 1. The request names a `hypothesis_id` plus a `fixture_url` for a tidy
    model dump.
-2. `glim-think` enqueues `model_geometry_distill`, records a Phoenix
+2. `glim-think` enqueues `model_geometry_distill`, records a local
    `hypothesis.compute_dispatch` span, and writes a dispatch evaluator row.
 3. The task dispatches `distill model-geometry` through the same
    Cloud Tasks/tasks-consumer path as other heavy work.
@@ -151,7 +161,7 @@ Each result cell records `accuracy_score` and `speed_score`. Beats emitted by
 `distill model-geometry` automatically project back into the campaign
 when they carry `campaign_id` and `cell_id`.
 
-Phoenix evaluation cadence runs by triplet: one observable row, one MLIP
+Rhizo evaluates a triplet covering one observable row, one MLIP
 column, and the three variants needed for a durable verdict.
 
 ```bash
@@ -165,9 +175,7 @@ curl -X POST "$WORKER_URL/research/workflows/mlip-5x5x3/campaigns/mlip-5x5x3-YYY
 ```
 
 The triplet evaluator emits `experiment_design`, `compute_dispatch`,
-`evidence`, and `verdict` hypothesis spans, writes a local evaluator row, and
-adds a Phoenix trace annotation when `PHOENIX_COLLECTOR_ENDPOINT` and
-`PHOENIX_API_KEY` are configured.
+`evidence`, and `verdict` hypothesis spans and records the evaluation in D1.
 
 The old `/research/mlip-campaign/...` URLs remain as compatibility aliases,
 but new problem families should register adapters under `/research/workflows`.
@@ -176,7 +184,7 @@ but new problem families should register adapters under `/research/workflows`.
 
 `mlip-baseline-grid` is the real baseline lane for committee-facing MLIP
 evidence. Cloudflare remains the research control plane: D1 run state, Workflow
-progress, Phoenix evaluator rows, R2 report artifacts, ops actions, and public
+progress, evaluator rows, R2 report artifacts, ops actions, and public
 report routes. GCP is the governed compute instrument: Cloud Tasks reaches the
 allowlisted `tasks-consumer`, which starts one MLIP-specific Cloud Run Job per
 cell.
@@ -225,7 +233,7 @@ curl -X POST "$WORKER_URL/research/workflows/mlip-5x5x3/campaigns/mlip-5x5x3-YYY
   -d '{"mode": "agenda", "limit": 5}'
 ```
 
-`/ops` returns the git files, Cloudflare routes/bindings, Phoenix evaluators,
+`/ops` returns the git files, Cloudflare routes/bindings, local evaluators,
 campaign counters, and next executable actions. `/maintain` turns those
 actions into durable `intelligence_tasks`, so the control plane can continue
 the fight without waiting for a human to read the dashboard first.
@@ -238,20 +246,94 @@ npm install
 npx wrangler dev
 ```
 
-Fast verification is intentionally split from the broad TypeScript graph:
+Run `npm test` after `npm ci`. It bundles the workspace, checks the Worker,
+browser client and their two test projects with the globals each uses,
+then runs every Vitest case once. `npm run lint:full` runs just the build and
+four strict type checks. `npm run lint:fast` checks the Worker application.
+`npm run test:bundle` starts the built Worker in local workerd with temporary
+D1, R2, KV, queue and Durable Object bindings. It intercepts outbound requests
+so these checks need no credentials or paid calls.
 
-```bash
-npm run lint          # fast core graph + server syntax check
-npm run lint:app      # broader app graph, slower diagnostic tier
-npm run lint:profile  # writes target/lint-profile.json with timing evidence
-npm test
-```
+## Research outcomes
+
+- [Private job status](docs/job-status.md) separates a reservation, a recorded
+  handler outcome, downstream work and the artifacts available for review.
+  An authorized operator can [save and compare bounded inspections](docs/job-status.md#compare-private-inspections)
+  without pulling messages or triggering recovery.
+- The nightly fleet records dispatch separately from execution. Check
+  `/fleet/status` for individual queue outcomes and errors.
+- Manifold analysis uses complete C11, C12 and C44 rows. It requires at least
+  12 observations and compares the participation ratio against 5,000
+  independent column permutations. An insufficient sample yields a reason.
+  Run `npx vitest run src/agents/__tests__/manifoldObservations.test.ts` to
+  replay [Distill's elastic benchmark](../distill/benchmarks/nist_populated_all.csv)
+  through the fleet query in local SQLite. Each model uses its full KIM identifier.
+  Live ledger coverage can differ.
+- [Hypothesis tests](docs/hypothesis-tests.md) report descriptive measurements
+  or abstentions. Unsupported hypotheses have no score. The weekly reply
+  uses current evidence and stores failures for operator review.
+- [Eval regression checks](docs/PHOENIX_EVALS_CASE_STUDY.md) require two
+  comparable production scorecards within 24 hours. Exit codes are 0 for
+  pass, 1 for regression and 2 for inconclusive.
+
+### Literature availability
+
+Scheduled searches use complete terms from the hypothesis title. Manual
+queries keep their syntax. A valid reply from any requested source can
+complete the job, including an empty result. Empty searches are cached
+for 15 minutes. Failed replies never populate that cache.
+
+`POST /literature/search` reports errors by source and includes
+`retryAfterSeconds` for temporary failures. On a total outage the queue
+records eligible retry times in the pending job, skips permanent failures
+and waits for the earliest available source. The final delivery waits
+for every remaining cooldown, up to the 12-hour queue delay limit.
+`GET /ops/rate-limits` shows the latest known per-source clocks.
+Cloudflare KV propagation can lag across locations.
+
+### Recovering research jobs
+
+**Deploy Glim Think Worker** defaults to `deploy`. Its other operations
+run on main and leave the deployed code unchanged.
+
+- Run `inspect-coverage` to preview the OpenKIM import against live D1.
+  Two pinned [Distill](../distill/benchmarks/) Tier 2 files supply the
+  measurements and references for 11 elements. Cross-check the counts.
+  Only complete C11, C12 and C44 tensors in GPa that meet the existing
+  contamination checks are eligible. Matching live identifiers, legacy
+  aliases and repeated predicted triples are excluded.
+- On the deployed revision, `restore-coverage` checks the preview again,
+  appends missing triplets with their source hashes and line numbers,
+  verifies the inserts and requests fresh all-family queue jobs.
+  The record timestamp dates ingestion. This is historical benchmark
+  data, not a new experiment. Distinct model IDs can still share lineages.
+  A numerical result remains descriptive. Inspect the current claims
+  separately from the immutable history of failed jobs.
+- `recover-seed` enqueues only the lattice constant recovery job. Its
+  measurements stay outside the three-column manifold. Both queue
+  operations track their own job IDs through completion.
+- `recover-daily` verifies the last due [daily illustration](docs/model-operations.md#recover-from-provider-outages).
+  It makes no paid model calls.
 
 ## Deploy
 
-```bash
-npx wrangler deploy
-```
+1. Verify the [Worker and workflow secrets](docs/secrets.md) and model access.
+2. Run **Deploy Glim Think Worker** on the reviewed commit. It applies the
+   additive `0026_critique_outcomes.sql` migration before deploying, sets
+   `COMMIT_SHA`, checks `/health` and sends an authenticated report.
+   Verify `commit_sha` against the intended revision and check `/ops/deployments`.
+   A missing revision appears as null. Reporting can fail after a successful deploy.
+3. Run **Deploy Glim Eval Cloud Run Job** separately to update the hourly
+   harness. Expect an inconclusive result until two recent runs contain
+   observations for the same model and metric.
+4. Before Monday at 09:00 UTC, verify the selected provider with the
+   authenticated `GET /ops/llm-selftest` if a paid check is authorized.
+   Review failures under `/critiques`. Failed attempts can be answered
+   manually and are never automatically billed again.
+
+For a direct deployment from a clean checkout, apply the migrations first,
+then run `npm run deploy -- --var "COMMIT_SHA:$(git rev-parse HEAD)"`.
+Direct deployments do not send the GitHub Actions report.
 
 ## How it connects to the rest of the repo
 

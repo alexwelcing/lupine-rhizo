@@ -3,7 +3,8 @@
 Wraps the worker's HTTP routes (analysis, hypotheses, critiques, research
 questions, literature, fleet) so research work can be dispatched from a
 terminal without hand-crafted curl. Reads the worker URL from
-GLIM_API_URL (default: the deployed production URL).
+GLIM_API_URL (default: the deployed production URL). Set INTERNAL_TASK_TOKEN
+for authenticated critique writes and analysis or fleet dispatch.
 
 Usage:
     glim ask "Why does Cu LJ overestimate C44?"
@@ -91,8 +92,17 @@ class GlimClient:
 
     def _request(self, method: str, path: str, **kw: Any) -> httpx.Response:
         url = f"{self.base_url.rstrip('/')}{path}"
+        if method == "POST" and (
+            path in {"/critiques", "/run", "/fleet/run"}
+            or re.fullmatch(r"/critiques/[^/]+/respond", path)
+        ):
+            token = os.environ.get("INTERNAL_TASK_TOKEN", "").strip()
+            if token:
+                if httpx.URL(url).scheme != "https":
+                    raise click.ClickException("Use HTTPS when sending INTERNAL_TASK_TOKEN.")
+                kw["headers"] = {**kw.get("headers", {}), "X-Internal-Token": token}
         try:
-            with httpx.Client(timeout=self.timeout) as c:
+            with httpx.Client(timeout=self.timeout, follow_redirects=False) as c:
                 return c.request(method, url, **kw)
         except httpx.RequestError as e:
             raise click.ClickException(f"Worker unreachable at {url}: {e}") from e
@@ -108,7 +118,7 @@ class GlimClient:
 
 
 def _decode(resp: httpx.Response) -> Any:
-    if resp.status_code >= 400:
+    if resp.status_code >= 300:
         raise click.ClickException(
             f"{resp.request.method} {resp.request.url} → {resp.status_code}: {resp.text[:300]}"
         )
@@ -294,13 +304,13 @@ def hypothesis_list(ctx: click.Context) -> None:
     if not rows:
         click.echo("(no hypotheses)")
         return
-    headers = ["id", "title", "status", "confidence"]
+    headers = ["id", "title", "status", "test_name"]
     table_rows = [
         (
             r.get("id", ""),
             _excerpt(r.get("title", ""), 60),
             r.get("status", ""),
-            r.get("confidence", ""),
+            r.get("test_name") or "unregistered",
         )
         for r in rows
     ]
@@ -310,7 +320,7 @@ def hypothesis_list(ctx: click.Context) -> None:
 @hypothesis.command("update")
 @click.argument("hypothesis_id")
 @click.option("--status", "new_status", default=None)
-@click.option("--confidence", default=None, type=float)
+@click.option("--confidence", default=None, type=float, help="Legacy annotation, hidden from public results.")
 @click.option("--evidence-ids", default=None, help="JSON array string.")
 @click.pass_context
 def hypothesis_update(
