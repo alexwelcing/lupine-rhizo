@@ -46,6 +46,10 @@ def integrity():
             "experiments/pipeline/data/sequential.npz",
             "experiments/pipeline/data/packed.npz",
             "experiments/pipeline/data/trials.json",
+            *(f"experiments/pipeline/return/{name}" for name in (
+                "PROTOCOL.md", "MATCHING.md", "README.md", "verify.py", "direct.py", "audit.py",
+                "Cu7.npz", "certificate/alternate.json", "path/verify.py", "data/seal.json",
+                "data/trials.json", "comparison/reference.npz", "matched/scores.json", "Copper.pdf")),
             "experiments/coded/data/observations.json",
             "experiments/coded/flip/data/results.json",
             "experiments/spectral/records/replay.json",

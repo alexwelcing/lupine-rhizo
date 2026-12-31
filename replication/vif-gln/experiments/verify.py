@@ -283,6 +283,35 @@ def main():
         if name == "coded":
             obs["flip"] = run("coded/flip")
         decisions[name] = evaluate(name, obs)
+        if name == "pipeline":
+            followup = run("pipeline/return", *flags)
+            require(
+                set(followup["cases"]) == {"Cu6", "Cu7"} and followup["direct_calls"] == 26808,
+                "Incomplete direct comparison",
+            )
+            verdict = True
+            for case in followup["cases"].values():
+                accuracy = (
+                    case["physical_checks"]
+                    and case["max_force"] <= 1e-8
+                    and case["max_raw"] <= 1e-5
+                    and case["max_log"] <= 1e-6
+                    and case["max_relative"] <= 1e-7
+                )
+                cost = (
+                    5 * case["calls"][1] <= 4 * case["calls"][0]
+                    and case["wall"]["ratio"] >= 1.2
+                    and case["wall"]["wins"] >= 6
+                )
+                require(
+                    case["decision"] == dict(accuracy=accuracy, cost=cost, met=accuracy and cost),
+                    "Disagreement on direct comparison",
+                )
+                verdict = verdict and accuracy and cost
+            require(followup["primary_met"] is verdict, "Transfer decision mismatch")
+            decisions[name]["direct_followup_met"] = verdict
+            decisions[name]["untimed_matching_met"] = followup["matching"]["met"]
+            obs["direct_followup"] = followup
         evidence[name] = obs
     print(
         json.dumps(

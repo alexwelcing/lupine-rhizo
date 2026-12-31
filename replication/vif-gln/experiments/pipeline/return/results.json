@@ -1,0 +1,304 @@
+{
+  "passed": true,
+  "primary_met": true,
+  "cases": {
+    "Cu6": {
+      "reference": {
+        "logs": [
+          4601.5012392168,
+          4599.927729272466
+        ],
+        "thz": 4.307150167646305,
+        "gaps": [
+          0.2816677479665199,
+          0.2772501381277033
+        ],
+        "negative": [
+          0,
+          1
+        ]
+      },
+      "physical_checks": true,
+      "max_force": 1.7616984260282464e-14,
+      "max_raw": 1.319655495990446e-11,
+      "max_log": 6.020854925736785e-10,
+      "max_relative": 5.015898807414487e-11,
+      "calls": [
+        924,
+        477
+      ],
+      "wall": {
+        "seconds": [
+          4.563574785999663,
+          2.8363276580021193
+        ],
+        "ratio": 1.6089730582164823,
+        "wins": 8,
+        "paired": [
+          2.0761351502694927,
+          1.764061810804722,
+          1.4728495287854277,
+          1.5836158692080278,
+          1.575826837370543,
+          1.4176901543760145,
+          1.913657050065227,
+          1.3795725767000162
+        ]
+      },
+      "cpu": {
+        "seconds": [
+          4.512741480999992,
+          2.7718022755000007
+        ],
+        "ratio": 1.6280892475225153,
+        "wins": 8,
+        "paired": [
+          2.0750593998609794,
+          1.7639401695848345,
+          1.4752768838980768,
+          1.563038891585967,
+          1.583616542543902,
+          1.4008927073794797,
+          1.8714056675310593,
+          1.3965784726021653
+        ]
+      },
+      "grid": {
+        "thz": 4.307150638387402,
+        "relative_to_direct": 1.0929293803307871e-07,
+        "relative_to_sequential": 1.0934309702115286e-07,
+        "old_mismatches": 0
+      },
+      "decision": {
+        "accuracy": true,
+        "cost": true,
+        "met": true
+      }
+    },
+    "Cu7": {
+      "reference": {
+        "logs": [
+          7309.11596356921,
+          7307.536634912464
+        ],
+        "thz": 4.319699448030902,
+        "gaps": [
+          0.21019863316424955,
+          0.20750683480975604
+        ],
+        "negative": [
+          0,
+          1
+        ]
+      },
+      "physical_checks": true,
+      "max_force": 1.669064192411085e-14,
+      "max_raw": 1.5443646361745778e-11,
+      "max_log": 1.8444552551954985e-09,
+      "max_relative": 2.7116620060496643e-10,
+      "calls": [
+        1428,
+        772
+      ],
+      "wall": {
+        "seconds": [
+          11.722416448999866,
+          7.821949838998989
+        ],
+        "ratio": 1.498656561379846,
+        "wins": 8,
+        "paired": [
+          1.6105474574152534,
+          1.28858134802359,
+          1.585506446481806,
+          1.7438441525441755,
+          1.4277873171745776,
+          1.5959328180210361,
+          1.921766698056749,
+          1.5225755781007317
+        ]
+      },
+      "cpu": {
+        "seconds": [
+          11.564763965500001,
+          7.719366108999999
+        ],
+        "ratio": 1.4981494338008736,
+        "wins": 8,
+        "paired": [
+          1.6100136397315052,
+          1.2875565063090388,
+          1.6101837861984178,
+          1.719059880695568,
+          1.4276625203987152,
+          1.6017670381742803,
+          1.8686323990801628,
+          1.5287250142168844
+        ]
+      },
+      "grid": {
+        "thz": 4.319699323386989,
+        "relative_to_direct": 2.8854765132813043e-08,
+        "relative_to_sequential": 2.8583598932208076e-08,
+        "old_mismatches": null
+      },
+      "decision": {
+        "accuracy": true,
+        "cost": true,
+        "met": true
+      }
+    }
+  },
+  "matching": {
+    "schedule": "a9f70e29be1902a050c92d4c328ebf245e7511f92001151bb986a0fda2d8b2e0",
+    "calls": 716,
+    "states": [
+      {
+        "digest": "d7f9b36857ea9bf9b45b2f838d8d7c56cc7c618be51a4731d9f85f04d7fc3637",
+        "force": 1.608782551620891e-14,
+        "raw_error": 1.4420464822251233e-11,
+        "calls": 127,
+        "log_positive": 7309.1159635691965,
+        "eigen_residual": 0.0,
+        "discarded_norm": 2.8197609957149334e-11,
+        "acoustic": 1.4387348449759751e-08,
+        "asymmetry": 4.039118169929523e-07
+      },
+      {
+        "digest": "e714084384583397b90c7319192fda822cb58ce13a9c29453cc148f8a937439f",
+        "force": 1.640181046536071e-14,
+        "raw_error": 1.518074554951454e-11,
+        "calls": 589,
+        "log_positive": 7307.536634912176,
+        "eigen_residual": 1.5322682418635432e-12,
+        "discarded_norm": 1.84619031783633e-11,
+        "acoustic": 4.385823726416049e-08,
+        "asymmetry": 7.546341020819858e-06
+      }
+    ],
+    "frequency_thz": 4.319699448623552,
+    "relative": 1.3719692049107834e-10,
+    "log_abs": 2.8830982046201825e-10,
+    "met": true
+  },
+  "connectivity": {
+    "passed": true,
+    "connectivity_met": true,
+    "minimum_sha256": "b8f986a7a9eea39ad59a7bb6c2f7bdb363f787e439ecbf146cd6705727bb17a7",
+    "midpoint_sha256": "aae3f3916ae9d8de639788f00d06f36f49138236ecf32ac02ee4f72a206670a0",
+    "midpoint_inversion_A": 8.702335715267317e-15,
+    "partner_disagreement_A": 1.0658141036401503e-14,
+    "barrier_eV": 0.6885701779556257,
+    "max_reference_force_eV_per_A": 4.743410769815493e-06,
+    "branches": {
+      "plus": {
+        "met": true,
+        "energy_change_eV": -0.029898698098804743,
+        "outward_eV_per_A": 0.2912717317646077,
+        "endpoint_error_eV": 3.092281986027956e-11,
+        "max_force_eV_per_A": 1.1289779628942421e-06,
+        "max_site_error_A": 3.6390110426901597e-06,
+        "other_max_error_A": 2.4904094253531386,
+        "removed_translation_A": 0.0007863570437605247,
+        "expected_vacancy_half_cells": [
+          0,
+          0,
+          0
+        ],
+        "labels_match": true
+      },
+      "minus": {
+        "met": true,
+        "energy_change_eV": -0.02989869809789525,
+        "outward_eV_per_A": 0.2912717317646095,
+        "endpoint_error_eV": 4.547473508864641e-12,
+        "max_force_eV_per_A": 1.1289838217971245e-06,
+        "max_site_error_A": 3.6390023666927625e-06,
+        "other_max_error_A": 2.4904094253545748,
+        "removed_translation_A": 0.000786357043756408,
+        "expected_vacancy_half_cells": [
+          1,
+          1,
+          0
+        ],
+        "labels_match": true
+      }
+    }
+  },
+  "certificate": {
+    "passed": true,
+    "cases": {
+      "Cu6": {
+        "states": {
+          "x": {
+            "signed_seeds": 167,
+            "min_mask_sites": 307,
+            "compatible_site_pairs": 431,
+            "isolated_seeds": 1,
+            "lower": 84,
+            "candidate": 84,
+            "singles": 1,
+            "clearance_angstrom": 0.176862357161653,
+            "coordinates_sha256": "44e95a863e3e95dfed5583552655464dd14444b18b919b80bb54cfd551b9dabf",
+            "witness": 84
+          },
+          "y": {
+            "signed_seeds": 755,
+            "min_mask_sites": 307,
+            "compatible_site_pairs": 418,
+            "isolated_seeds": 27,
+            "lower": 391,
+            "candidate": 391,
+            "singles": 27,
+            "clearance_angstrom": 2.2360719690084352e-05,
+            "coordinates_sha256": "a7c2f7c2c2b72c9310185f4e17fd4ee09e8c6abe06f15cc7e5c6f9b8eb1ed023",
+            "witness": 391
+          }
+        },
+        "calls_including_references": {
+          "signed_seeds": 924,
+          "candidate": 477,
+          "lower": 477,
+          "witness": 477
+        }
+      },
+      "Cu7": {
+        "states": {
+          "x": {
+            "signed_seeds": 251,
+            "min_mask_sites": 307,
+            "compatible_site_pairs": 30140,
+            "isolated_seeds": 0,
+            "lower": 126,
+            "candidate": 136,
+            "singles": 21,
+            "clearance_angstrom": 0.17668338745949175,
+            "coordinates_sha256": "b8f986a7a9eea39ad59a7bb6c2f7bdb363f787e439ecbf146cd6705727bb17a7",
+            "witness": 126
+          },
+          "y": {
+            "signed_seeds": 1175,
+            "min_mask_sites": 307,
+            "compatible_site_pairs": 30030,
+            "isolated_seeds": 0,
+            "lower": 588,
+            "candidate": 634,
+            "singles": 93,
+            "clearance_angstrom": 0.00013583403444350495,
+            "coordinates_sha256": "aae3f3916ae9d8de639788f00d06f36f49138236ecf32ac02ee4f72a206670a0",
+            "witness": 588
+          }
+        },
+        "calls_including_references": {
+          "signed_seeds": 1428,
+          "candidate": 772,
+          "lower": 716,
+          "witness": 716
+        }
+      }
+    }
+  },
+  "direct_calls": 26808,
+  "diagonalized": false,
+  "repeated_analysis": false
+}

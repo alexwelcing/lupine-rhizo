@@ -1,0 +1,29 @@
+{
+  "schedule": "a9f70e29be1902a050c92d4c328ebf245e7511f92001151bb986a0fda2d8b2e0",
+  "calls": 716,
+  "states": [
+    {
+      "digest": "d7f9b36857ea9bf9b45b2f838d8d7c56cc7c618be51a4731d9f85f04d7fc3637",
+      "force": 1.608782551620891e-14,
+      "raw_error": 1.4420464822251233e-11,
+      "calls": 127,
+      "log_positive": 7309.1159635691965,
+      "eigen_residual": 0.0,
+      "discarded_norm": 2.8197609957149334e-11,
+      "acoustic": 1.4387348449759751e-08,
+      "asymmetry": 4.039118169929523e-07
+    },
+    {
+      "digest": "e714084384583397b90c7319192fda822cb58ce13a9c29453cc148f8a937439f",
+      "force": 1.640181046536071e-14,
+      "raw_error": 1.518074554951454e-11,
+      "calls": 589,
+      "log_positive": 7307.536634912176,
+      "eigen_residual": 1.5322682418635432e-12,
+      "discarded_norm": 1.84619031783633e-11,
+      "acoustic": 4.385823726416049e-08,
+      "asymmetry": 7.546341020819858e-06
+    }
+  ],
+  "frequency_thz": 4.319699448623552
+}

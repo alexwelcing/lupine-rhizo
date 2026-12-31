@@ -1,0 +1,129 @@
+{
+  "passed": true,
+  "raw_hessian_max_abs": {
+    "x": {
+      "archive": 4.9996543310930764e-09,
+      "packed": 1.1316281245399296e-11,
+      "sequential": 0.0
+    },
+    "y": {
+      "archive": 4.999960243686104e-09,
+      "packed": 1.0974332553814747e-11,
+      "sequential": 0.0
+    }
+  },
+  "source": "sequential",
+  "states": {
+    "archive": {
+      "frequency_thz": 4.307150638384073,
+      "x": {
+        "acoustic": 2.1499999800362853e-07,
+        "asymmetry": 3.2000000005361073e-07,
+        "gap": 0.28166774445884346,
+        "log_frequency_thz": 4042.4772166886937,
+        "log_positive": 4601.501239268852,
+        "lowest": 0.28166774445884346,
+        "negative": 0,
+        "positive": 2586
+      },
+      "y": {
+        "acoustic": 1.649999992322181e-07,
+        "asymmetry": 8.4250000000341e-06,
+        "gap": 0.27725013079610356,
+        "log_frequency_thz": 4041.0169401079875,
+        "log_positive": 4599.927729105935,
+        "lowest": -1.6849284191328966,
+        "negative": 1,
+        "positive": 2585
+      }
+    },
+    "packed": {
+      "frequency_thz": 4.307150167515075,
+      "x": {
+        "acoustic": 1.4098851206303942e-08,
+        "asymmetry": 3.2142935340283285e-07,
+        "gap": 0.2816677479664573,
+        "log_frequency_thz": 4042.4772166625476,
+        "log_positive": 4601.50123921656,
+        "lowest": 0.2816677479664573,
+        "negative": 0,
+        "positive": 2586
+      },
+      "y": {
+        "acoustic": 4.3678354981480094e-08,
+        "asymmetry": 8.424430821357687e-06,
+        "gap": 0.27725013812770005,
+        "log_frequency_thz": 4041.016940191164,
+        "log_positive": 4599.927729272288,
+        "lowest": -1.6849284188588722,
+        "negative": 1,
+        "positive": 2585
+      }
+    },
+    "sequential": {
+      "frequency_thz": 4.307150167426935,
+      "x": {
+        "acoustic": 1.4098824468143645e-08,
+        "asymmetry": 3.2142933713980026e-07,
+        "gap": 0.2816677479664307,
+        "log_frequency_thz": 4042.477216662366,
+        "log_positive": 4601.501239216197,
+        "lowest": 0.2816677479664307,
+        "negative": 0,
+        "positive": 2586
+      },
+      "y": {
+        "acoustic": 4.367842437041913e-08,
+        "asymmetry": 8.424430821357687e-06,
+        "gap": 0.2772501381276543,
+        "log_frequency_thz": 4041.016940191003,
+        "log_positive": 4599.927729271966,
+        "lowest": -1.6849284188588616,
+        "negative": 1,
+        "positive": 2585
+      }
+    }
+  },
+  "vs_archived": {
+    "archive": {
+      "max_log_abs": 9.094947017729282e-13,
+      "relative": 1.3677947663381929e-13
+    },
+    "packed": {
+      "max_log_abs": 1.663520379224792e-07,
+      "relative": 1.0932248450945536e-07
+    },
+    "sequential": {
+      "max_log_abs": 1.660300767980516e-07,
+      "relative": 1.0934294825126756e-07
+    }
+  },
+  "vs_saved": {
+    "archive": {
+      "max_log_abs": 9.094947017729282e-13,
+      "relative": 1.3677947663381929e-13
+    },
+    "packed": {
+      "max_log_abs": 8.185452315956354e-12,
+      "relative": 3.774980328330457e-12
+    },
+    "sequential": {
+      "max_log_abs": 2.7284841053187847e-12,
+      "relative": 1.6820989046095747e-12
+    }
+  },
+  "vs_source": {
+    "archive": {
+      "max_log_abs": 1.6603098629275337e-07,
+      "relative": 1.0934309702115286e-07
+    },
+    "packed": {
+      "max_log_abs": 3.6288838600739837e-10,
+      "relative": 2.0463630789890885e-11
+    },
+    "sequential": {
+      "max_log_abs": 0.0,
+      "relative": 0.0
+    }
+  }
+}

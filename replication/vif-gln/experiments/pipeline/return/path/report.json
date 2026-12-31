@@ -1,0 +1,44 @@
+{
+  "passed": true,
+  "connectivity_met": true,
+  "minimum_sha256": "b8f986a7a9eea39ad59a7bb6c2f7bdb363f787e439ecbf146cd6705727bb17a7",
+  "midpoint_sha256": "aae3f3916ae9d8de639788f00d06f36f49138236ecf32ac02ee4f72a206670a0",
+  "midpoint_inversion_A": 8.702335715267317e-15,
+  "partner_disagreement_A": 1.0658141036401503e-14,
+  "barrier_eV": 0.6885701779556257,
+  "max_reference_force_eV_per_A": 4.743410769815493e-06,
+  "branches": {
+    "plus": {
+      "met": true,
+      "energy_change_eV": -0.029898698098804743,
+      "outward_eV_per_A": 0.2912717317646077,
+      "endpoint_error_eV": 3.092281986027956e-11,
+      "max_force_eV_per_A": 1.1289779628942421e-06,
+      "max_site_error_A": 3.6390110426901597e-06,
+      "other_max_error_A": 2.4904094253531386,
+      "removed_translation_A": 0.0007863570437605247,
+      "expected_vacancy_half_cells": [
+        0,
+        0,
+        0
+      ],
+      "labels_match": true
+    },
+    "minus": {
+      "met": true,
+      "energy_change_eV": -0.02989869809789525,
+      "outward_eV_per_A": 0.2912717317646095,
+      "endpoint_error_eV": 4.547473508864641e-12,
+      "max_force_eV_per_A": 1.1289838217971245e-06,
+      "max_site_error_A": 3.6390023666927625e-06,
+      "other_max_error_A": 2.4904094253545748,
+      "removed_translation_A": 0.000786357043756408,
+      "expected_vacancy_half_cells": [
+        1,
+        1,
+        0
+      ],
+      "labels_match": true
+    }
+  }
+}

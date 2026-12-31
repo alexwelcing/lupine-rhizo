@@ -1,0 +1,37 @@
+{
+  "states": [
+    "minimum",
+    "midpoint",
+    "plus_start",
+    "plus_end",
+    "minus_start",
+    "minus_end"
+  ],
+  "a_A": 3.615,
+  "n": 7,
+  "mass_u": 63.546,
+  "atoms": 1371,
+  "step_A": 0.2,
+  "gtol": 1e-06,
+  "potential_sha256": "5e374260448eea5c26de59432d75e702c1778cc6999d2527a789e5387ce9dc9e",
+  "software": {
+    "lammps": "2025.7.22.4.0",
+    "scipy": "1.18.1",
+    "numpy": "2.6.0"
+  },
+  "relaxations": {
+    "plus": {
+      "success": true,
+      "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+      "iterations": 47,
+      "calls": 53
+    },
+    "minus": {
+      "success": true,
+      "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+      "iterations": 47,
+      "calls": 61
+    }
+  },
+  "sha256": "224017c4fbdfdf9e386c4ca8380d4db8bd6171b18f0f80fa88a998729122f4e6"
+}

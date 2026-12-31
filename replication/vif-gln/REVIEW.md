@@ -1,6 +1,8 @@
 # Questions for independent review
 
-**Start with the [GaN challenge](experiments/gan/).** Run `python -B experiments/verify.py --only gan --deep`. Try to invalidate the [omission bounds](experiments/gan/BOUND.md) separately from the [roundoff screen](experiments/gan/NUMERICS.md). A zero load residual can hide trouble in a determinant. Check how much the mirror changes the [response to an odd load](experiments/gan/equilibrium/) and compare the [matched timing arms](experiments/gan/ablation/).
+**Start with the [copper methods paper](experiments/pipeline/return/Copper.pdf).** Check the [schedule lower bound](experiments/pipeline/return/certificate/) independently of the timings. The [replay](experiments/pipeline/return/REPLAY.md) gives a second route from all direct columns through complete spectra. Only the 772-call Cu7 schedule has a measured speedup. The 716-call schedule has independent numerical validation.
+
+**For a more difficult precision test, see the [GaN challenge](experiments/gan/).** Run `python -B experiments/verify.py --only gan --deep`. Try to invalidate the [omission bounds](experiments/gan/BOUND.md) separately from the [roundoff screen](experiments/gan/NUMERICS.md). A zero load residual can hide trouble in a determinant. Check how much the mirror changes the [response to an odd load](experiments/gan/equilibrium/) and compare the [matched timing arms](experiments/gan/ablation/).
 
 **Then check the [joint copper calculation](experiments/pipeline/).** Run `python -B verify.py --only experiments`. In `experiments.decisions.pipeline` confirm the cost requirement passed and the overall test failed. Compare the unrounded product and the old storage grid in [the precision record](experiments/pipeline/data/storage.json). Try to invalidate the gap assumption before using the proposed bound. The [experiment guide](experiments/METHOD.md) gives the remaining questions, follow-up tests and replay conventions.
 

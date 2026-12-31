@@ -1,5 +1,9 @@
 # The faster copper calculation that missed its accuracy target
 
+**[New independent comparison and four-page paper](return/)** · [Full Cartesian replay](return/REPLAY.md) · [Proof of the call-count minima](return/certificate/)
+
+The original outcome below is unchanged. The later two-size study evaluated every Cartesian displacement in full precision and verified the frequency factors for both sizes.
+
 [Experiment index](../) · [Original rules](PROTOCOL.md) · [Aborted attempt](RESTART.md) · [Timing records](data/trials.json) · [Precision experiment](STORAGE.md) · [Spectra and storage results](data/storage.json)
 
 **The cost test passed. The joint test failed.** For a copper vacancy in a cell with 863 atoms, the median time from two stationary structures to a harmonic frequency factor fell from **4.546 s to 2.647 s**. The new calculation agreed closely with a fresh full eigenspectrum. Its relative difference from the original archive narrowly exceeded the required $10^{-7}$. Even the sequential control missed. Reapplying the archive’s rounding rule to fresh sequential forces reproduces the discrepancy.

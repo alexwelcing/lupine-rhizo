@@ -56,7 +56,10 @@
     "locks": {
       "PROTOCOL.md": "44e2a469c441f8e2926e65bbb25f7602f67c10dfd64e439794feda532647aa18",
       "RESTART.md": "ccaadcc4bdeea013d89983c931858d7bd5ba4961f4bc03b118886edbe66fcdff",
-      "STORAGE.md": "29b8cfc37a6d334285d3b6eb2ba6b8fefe7f5d40838c9ae571581a08717ca415"
+      "STORAGE.md": "29b8cfc37a6d334285d3b6eb2ba6b8fefe7f5d40838c9ae571581a08717ca415",
+      "return/PROTOCOL.md": "f21f2e0e75becb7383a42a430e62b703bdc99bb7b8820279a5e22abacac36b5b",
+      "return/MATCHING.md": "2bef657cfb3021ceb54d25a46ca8b40517c0575f5fff1c1caa0372b20bc23c90",
+      "return/data/seal.json": "bf93029639adbf1b112d89ea7077c10ab0d135bae11d97c3bbb18203071654ea"
     }
   },
   "gan": {

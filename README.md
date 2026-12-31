@@ -1,8 +1,10 @@
 > **[Seven materials experiments · Research correspondence for Sinan Gökmen](replication/vif-gln/experiments/)**
 >
+> **[Copper vacancy methods paper](replication/vif-gln/experiments/pipeline/return/Copper.pdf)** · [Two-size validation](replication/vif-gln/experiments/pipeline/return/) · [Direct matrices](replication/copper-direct/)
+>
 > [When can Rhizo exploit crystal symmetry?](replication/vif-gln/experiments/gan/) · [Reproduce the GaN results](replication/vif-gln/experiments/gan/REPLAY.md)
 >
-> [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the full review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+> [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 >
 > [Read the Lean proof and reproduce the matrix audit](replication/vif-gln/energy/vif/). [Study the finite models and mathematical background](replication/vif-gln/). [Reproduce the lab benchmarks](replication/vif-gln/benchmarks/reproduce.md). This branch is for independent review. The Lupine release documentation follows below.
 
