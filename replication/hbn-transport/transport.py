@@ -106,7 +106,7 @@ def analyze(table, panel):
     prof = {}
     for r in range(n):
         trial = {}
-        for arm in arms(panel, r) + (["matched", "tile"] if main else []):
+        for arm in arms(panel, r) + (["matched", "tile", "mosaic"] if main else []):
             x = load(table, panel, r, arm)
             param = settings(panel, r)
             m = measure(param, x[6:])
@@ -145,6 +145,8 @@ def analyze(table, panel):
             "matched_vs_random": contrast(y["matched"], y["random"]),
             "ordered_vs_tile": contrast(y["ordered"], y["tile"]),
             "tile_vs_random": contrast(y["tile"], y["random"]),
+            "mosaic_vs_random": contrast(y["mosaic"], y["random"]),
+            "mosaic_vs_parent": contrast(y["mosaic"], y["cycled"]),
         }
         # Leave one seed out. This is a stability check, not an extra sample.
         z = y["ordered"] - y["random"]
@@ -169,7 +171,7 @@ def analyze(table, panel):
         "primary_gate": all(
             abs(arm["imbalance_of_means"]) < 0.05 and arm["th"] > arm["tc"]
             for label, arm in diagnostics.items()
-            if label not in ("matched", "tile")
+            if label not in ("matched", "tile", "mosaic")
         ),
     }
     return out, data, y
@@ -186,6 +188,11 @@ def replay(table):
         paired[k] = {key: contrast(v[key][:n], w[key]) for key in ["ordered", "random"]}
         delta = (v["ordered"] - v["random"])[:n] - (w["ordered"] - w["random"])
         paired[k]["interaction"] = interval(delta)
+        # Exploratory paired ratio of improvements on the same seeds.
+        r_full = v["ordered"][:n] / v["random"][:n]
+        r_linear = w["ordered"] / w["random"]
+        paired[k]["full_pct_matched"] = contrast(v["ordered"][:n], v["random"][:n])["pct"]
+        paired[k]["ratio_of_ratios_pct"] = contrast(r_full, r_linear)["pct"]
     positive = all(
         groups[p]["checks"]["primary_gate"] and groups[p]["vs_random"]["delta"][1] > 0
         for p in ["short", "long"]

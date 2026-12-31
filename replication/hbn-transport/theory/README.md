@@ -25,7 +25,7 @@ $$
 \frac{(1-z)^j Z_m(z)}{Z_{m+j}(z)}[F_p(S)-F_q(S)].
 $$
 
-3. **Select a shell.** The theorem `fixed_shell` takes $z$ itself to be a polynomial indeterminate and extracts the coefficient for exactly $k$ exchanges. The raw difference is multiplied by $[z^k](1-z)^j Z_m(z)$. Divide by $\binom{n}{k}^2$ for a mean in that shell. For $j=m=4$, `hbn_coefficients` verifies the nine signed numerators $(1,12,-22,-36,90,-36,-22,12,1)$ in the Lean kernel. The theorem `hbn_mean_contrasts` checks the first two nontrivial fractions.
+3. **Select a shell.** The theorem `fixed_shell` takes $z$ itself to be a polynomial indeterminate and extracts the coefficient for exactly $k$ exchanges. The raw difference is multiplied by $[z^k]\,(1-z)^j Z_m(z)$. Divide by $\binom{n}{k}^2$ for a mean in that shell. For $j=m=4$, `hbn_coefficients` verifies the nine signed numerators $(1,12,-22,-36,90,-36,-22,12,1)$ in the Lean kernel. The theorem `hbn_mean_contrasts` checks the first two nontrivial fractions.
 4. **Allow nonlinear readouts.** If the matched counts cover *every* subset of the cell of size less than $j$, `radial_divides` proves divisibility by $(1-z)^j$ of any weighted sum of the context-summed differences over final sets of size $n$. Use the polynomial ring for a root-multiplicity statement. For a readout invariant under the context permutations, changing variables in each sum simply repeats the same value once per context. The normalization is nonzero at $z=1$. This explains at least fourth-order suppression near complete mixing for invariant readouts of these pairs. An arbitrary readout of one fixed, registered orientation need not be invariant.
 
 ## Which facts come from the hBN cells?
