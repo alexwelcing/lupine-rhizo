@@ -1,0 +1,7 @@
+{
+  "trials.json": "79692192df4314a1a4c54b099b535b4dff3065c1d1fbb8e71a8ad76f41654b0b",
+  "Cu6-sequential_dense.npz": "69f8ad671468a12ff957deda1a52326d5ec2c8dd969e8f7627434337bde5d240",
+  "Cu6-packed_orbit.npz": "ddf106580e37eff550f5058f1d0e7a53fe53cd29805939a1046d3842ed0885fe",
+  "Cu7-sequential_dense.npz": "e40e962342ff4b20b3b3b222acfdf9d8e9d37b045c5e4f0266d2b5c82957fc97",
+  "Cu7-packed_orbit.npz": "384f0b0cded0745282080a586598db2ff786203f4399a1651d33d75a0c004dac"
+}

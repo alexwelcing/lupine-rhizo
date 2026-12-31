@@ -1,0 +1,1066 @@
+{
+  "versions": {
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "lammps": "2025.7.22.4.0"
+  },
+  "seed": 719203,
+  "rounds": [
+    {
+      "cell": "Cu7",
+      "round": 3,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 7.318646149004053,
+          "cpu": 7.316163808999999,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 11.787026947000413,
+          "cpu": 11.779123523,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 6,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 11.453484985002433,
+          "cpu": 11.433167977,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 8.888445422999212,
+          "cpu": 8.879740749999996,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 7,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 10.923245215999486,
+          "cpu": 10.788146914999999,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 6.889436016004765,
+          "cpu": 6.699947551000001,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 5,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 11.657805950999318,
+          "cpu": 11.329687747000001,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 6.685119157002191,
+          "cpu": 6.590630073,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 8,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.7199180440002237,
+          "cpu": 2.7194823749999983,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 5.646917457001109,
+          "cpu": 5.643087465000008,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 4,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 7.7910963209942565,
+          "cpu": 7.787676700999995,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 11.124028514001111,
+          "cpu": 11.118174147000005,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 1,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.525996402000601,
+          "cpu": 2.525336512999999,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 4.456013786999392,
+          "cpu": 4.454542516999993,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 2,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 4.326380258004065,
+          "cpu": 4.3255090839999895,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.9374217619988485,
+          "cpu": 2.9319981430000013,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 5,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.9496646729967324,
+          "cpu": 2.924393288999994,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 4.671135784999933,
+          "cpu": 4.570940444999991,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 2,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 14.570361436002713,
+          "cpu": 14.062346544999997,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 9.12968345000263,
+          "cpu": 8.779270773999997,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 4,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 5.862742030003574,
+          "cpu": 5.662340521999994,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 3.7204227590045775,
+          "cpu": 3.5755755069999964,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 8,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 8.5911583470006,
+          "cpu": 8.474567588999975,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 16.51020200899802,
+          "cpu": 15.835851565000013,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 6,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 3.859401206995244,
+          "cpu": 3.757100725999976,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.7223164349998115,
+          "cpu": 2.681933246,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 3,
+      "results": [
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 5.271642097002768,
+          "cpu": 5.084227198000008,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        },
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.754747564002173,
+          "cpu": 2.7167958750000025,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    },
+    {
+      "cell": "Cu7",
+      "round": 1,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 772,
+          "frequency_thz": 4.31969944803424,
+          "wall": 7.852803357003722,
+          "cpu": 7.651055517000003,
+          "states": [
+            {
+              "log_positive": 7309.115963568574,
+              "eigen_residual": 0.0,
+              "discarded_norm": 2.548910908124352e-11,
+              "acoustic": 1.4389694262539887e-08,
+              "asymmetry": 4.0391250355487074e-07
+            },
+            {
+              "log_positive": 7307.536634911827,
+              "eigen_residual": 1.532396734528714e-12,
+              "discarded_norm": 1.608790168685162e-11,
+              "acoustic": 4.386336091566356e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "12a0f59324a4fe404575641974c2b7f12176fd87da5c21b5782970eab89a3bf4",
+            "74207082867334f56bc82d8f251c90a4b5716fa324c465952a209fa7a849abc2"
+          ],
+          "schedule_sha256": "1b70d48c9dcaaa2d79d30175aa8f409f798f6df60bf81b7ee944f12e8e8e1831"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 1428,
+          "frequency_thz": 4.319699446859546,
+          "wall": 11.95648661100131,
+          "cpu": 11.696359954000002,
+          "states": [
+            {
+              "log_positive": 7309.115963567366,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4389418177829238e-08,
+              "asymmetry": 4.0391075473156235e-07
+            },
+            {
+              "log_positive": 7307.536634911162,
+              "eigen_residual": 2.3461100384287566e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3863444015856956e-08,
+              "asymmetry": 7.5463409653087066e-06
+            }
+          ],
+          "digests": [
+            "fec37bc2a0270b4edaa347312cab479169f9a742b033cd7e830966b7373ba3a5",
+            "6a299a2f9ff759b26b2961d16c52c8cffc0bad374fcdde597a5799485d658c9d"
+          ],
+          "schedule_sha256": "56aaba1803454e4bec0718409f8df34b78c6f92a82318f50f7d7423b6f6468a0"
+        }
+      ],
+      "force_errors": [
+        1.656053766341259e-14,
+        1.669064192411085e-14
+      ]
+    },
+    {
+      "cell": "Cu6",
+      "round": 7,
+      "results": [
+        {
+          "method": "packed_orbit",
+          "calls": 477,
+          "frequency_thz": 4.30715016750665,
+          "wall": 2.9179077520020655,
+          "cpu": 2.824122176000003,
+          "states": [
+            {
+              "log_positive": 4601.501239216556,
+              "eigen_residual": 0.0,
+              "discarded_norm": 1.3460209113584659e-11,
+              "acoustic": 1.4098975672713341e-08,
+              "asymmetry": 3.2142935708912024e-07
+            },
+            {
+              "log_positive": 4599.927729272288,
+              "eigen_residual": 1.0277099890281314e-12,
+              "discarded_norm": 1.0917621450365103e-11,
+              "acoustic": 4.3678356084764225e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "03a1ebe05a8c0353a461327ffe2b9fec1a042f15665fec86eafc9348a46aa606",
+            "efe3c2d1693ab2923013dbf7e5cf6f72f898f2b00ac0730876998c10b9c66104"
+          ],
+          "schedule_sha256": "96b0a5997133572d85f7132580731c45d4b4093cdf5794117f63d037444306fc"
+        },
+        {
+          "method": "sequential_dense",
+          "calls": 924,
+          "frequency_thz": 4.307150167430263,
+          "wall": 4.025465516002441,
+          "cpu": 3.9441082349999874,
+          "states": [
+            {
+              "log_positive": 4601.501239216198,
+              "eigen_residual": 0.0,
+              "discarded_norm": 0.0,
+              "acoustic": 1.4098955522165446e-08,
+              "asymmetry": 3.214293605585672e-07
+            },
+            {
+              "log_positive": 4599.927729271965,
+              "eigen_residual": 1.356589813877358e-12,
+              "discarded_norm": 0.0,
+              "acoustic": 4.3678425473703264e-08,
+              "asymmetry": 8.424430821357687e-06
+            }
+          ],
+          "digests": [
+            "29985e7b61f02e4648af7b1fa947f99fd4b71b13b2a889596dc1dfc15f2c86b9",
+            "682438e941951c84b5a2611e704ad414423c882bd040fa2d5ba27e03ab68b664"
+          ],
+          "schedule_sha256": "e3261cc1b910340dacacf9ceb9dd13c2b5adb77b54a6f7d64a38509b50a7c3a3"
+        }
+      ],
+      "force_errors": [
+        1.7616984260282464e-14,
+        1.585884201737997e-14
+      ]
+    }
+  ]
+}
