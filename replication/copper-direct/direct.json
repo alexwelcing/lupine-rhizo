@@ -1,0 +1,22 @@
+{
+  "Cu6-x": {
+    "calls": 5178,
+    "coordinates": "44e95a863e3e95dfed5583552655464dd14444b18b919b80bb54cfd551b9dabf",
+    "raw": "7b0bcdaa6464d48b30a29d1b04a509b8cc7463e8c2af42242a18a07a5ab20bac"
+  },
+  "Cu6-y": {
+    "calls": 5178,
+    "coordinates": "a7c2f7c2c2b72c9310185f4e17fd4ee09e8c6abe06f15cc7e5c6f9b8eb1ed023",
+    "raw": "d053301f63f9aca7f0e944fb947d5550b59111f0081a476cbd7686f3f92a2ae9"
+  },
+  "Cu7-x": {
+    "calls": 8226,
+    "coordinates": "b8f986a7a9eea39ad59a7bb6c2f7bdb363f787e439ecbf146cd6705727bb17a7",
+    "raw": "f052a71eb0d8ac818bb54cb5a4699441395f648536125617d0d61637beff84aa"
+  },
+  "Cu7-y": {
+    "calls": 8226,
+    "coordinates": "aae3f3916ae9d8de639788f00d06f36f49138236ecf32ac02ee4f72a206670a0",
+    "raw": "52c7f6c91eba17bb3df09c63f24ef47e86a4e67c06e43abd21061d504fed9114"
+  }
+}
