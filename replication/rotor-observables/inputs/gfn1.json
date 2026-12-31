@@ -1,0 +1,20 @@
+{
+  "gfn1_a": {
+    "angle": 36.98369789978798,
+    "constraint": null,
+    "energy_eV": -1040.7945344599802,
+    "max_force": 4.2405770316732176e-07,
+    "free_gradient": 1.3833365844844857e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 51
+  },
+  "gfn1_b": {
+    "angle": -143.04276535868092,
+    "constraint": null,
+    "energy_eV": -1040.7949427756075,
+    "max_force": 8.560496964628448e-08,
+    "free_gradient": 6.785608521592482e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 49
+  }
+}

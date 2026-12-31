@@ -1,0 +1,81 @@
+{
+  "cap_A": 0.003,
+  "probe_radius_A": 0.00044048077988415735,
+  "cap_active": false,
+  "grids": [
+    {
+      "level": 1,
+      "gap_kcal_mol": -0.01428229660349314,
+      "linear_max_kcal_mol_A": 65.65679098513988,
+      "linear_tie_radius_A": 0.00021752961710732493,
+      "linear_probe_change_kcal_mol": {
+        "minimum": -0.014463200838121068,
+        "alternate": 0.014454978447038198
+      },
+      "linear_probe_gap_kcal_mol": 0.014635882681666126,
+      "predict_sign_change": true,
+      "matched_flattening_dgap_kcal_mol_A": 0.01820436260231162,
+      "matched_flattening_dE_kcal_mol_A": {
+        "minimum": 13.692122666377053,
+        "alternate": 13.710327028979364
+      },
+      "nonlinear_change_kcal_mol": {
+        "minimum": -0.014083954270908658,
+        "alternate": 0.01483559837218802
+      },
+      "contribution_to_gap_kcal_mol": {
+        "minimum": 0.014083954270908658,
+        "alternate": 0.01483559837218802
+      },
+      "observed_probe_gap_kcal_mol": 0.014637256039603539,
+      "two_case_minimax_error_kcal_mol": 0.01445977632154834,
+      "gap_error_actual_minus_linear_kcal_mol": 1.3733579374130417e-06,
+      "observed_sign_change": true,
+      "prediction_correct": true
+    },
+    {
+      "level": 2,
+      "gap_kcal_mol": -0.01459057984454386,
+      "linear_max_kcal_mol_A": 66.24842903874742,
+      "linear_tie_radius_A": 0.00022024038994207867,
+      "linear_probe_change_kcal_mol": {
+        "minimum": -0.01459527419664775,
+        "alternate": 0.014585885492439974
+      },
+      "linear_probe_gap_kcal_mol": 0.014590579844543863,
+      "predict_sign_change": true,
+      "matched_flattening_dgap_kcal_mol_A": 0.018265845060598807,
+      "matched_flattening_dE_kcal_mol_A": {
+        "minimum": 13.645052342202138,
+        "alternate": 13.663318187262737
+      },
+      "nonlinear_change_kcal_mol": {
+        "minimum": -0.014215524551578242,
+        "alternate": 0.014965816054653264
+      },
+      "contribution_to_gap_kcal_mol": {
+        "minimum": 0.014215524551578242,
+        "alternate": 0.014965816054653264
+      },
+      "observed_probe_gap_kcal_mol": 0.014590760761687646,
+      "two_case_minimax_error_kcal_mol": 0.014590670303115753,
+      "gap_error_actual_minus_linear_kcal_mol": 1.8091714378346002e-07,
+      "observed_sign_change": true,
+      "prediction_correct": true
+    }
+  ],
+  "NH_length_changes_A": {
+    "minimum": [
+      0.00042505000540105087,
+      0.00042353313681897653,
+      0.0004250500054008288,
+      0.0004235331368178663
+    ],
+    "alternate": [
+      -0.00042357375999135805,
+      -0.00042495991166036085,
+      -0.0004249578915649366,
+      -0.00042356985187330665
+    ]
+  }
+}

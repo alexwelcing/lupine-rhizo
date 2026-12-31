@@ -1,0 +1,191 @@
+{
+  "numerical_criteria_met": true,
+  "primary": {
+    "gradient_max_eV_A": 0.0,
+    "gradient_ok": true,
+    "covariance_max_e": 6.008704644955287e-11,
+    "neutral_translation_max_e": 1.7397050754125454e-05,
+    "initial": {
+      "even": {
+        "cm": 675.7560610862455,
+        "vector_e_per_sqrt_u": [
+          2.0877091105692818e-12,
+          3.8327884249227105e-12,
+          -0.1141005642519304
+        ],
+        "strength_e2_u": 0.013018938762608897,
+        "forbidden_norm": 4.364492689944101e-12,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "direction_vector": [
+          -7.398414384527033e-12,
+          -3.980511806048458e-12,
+          -0.11410057033365548
+        ],
+        "direction_error": 6.081737498914385e-09,
+        "direction_ok": true,
+        "strength_relative_to_peak": 0.02337648089474249,
+        "brightness_rank": 21,
+        "relative_strength_change": 8.601426898845063e-05,
+        "resolved_ok": true
+      },
+      "odd": {
+        "cm": 667.7938912982025,
+        "vector_e_per_sqrt_u": [
+          0.11289711147680687,
+          -0.0722423576851673,
+          -5.809831012103129e-13
+        ],
+        "strength_e2_u": 0.017964716023718207,
+        "forbidden_norm": 5.809831012103129e-13,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "direction_vector": [
+          0.1128972344105837,
+          -0.0722423077958762,
+          -1.167467031670238e-13
+        ],
+        "direction_error": 1.3267122843569066e-07,
+        "direction_ok": true,
+        "strength_relative_to_peak": 0.03225699487227388,
+        "brightness_rank": 17,
+        "relative_strength_change": 3.159319800598952e-05,
+        "resolved_ok": true
+      },
+      "full_max_error_cm": 5.5706550483591855e-12,
+      "full_sum_strength_e2_u": 2.754592729277406,
+      "sector_sum_strength_e2_u": 2.7545927292774057,
+      "sum_strength_disagreement": 4.440892098500626e-16,
+      "full_frequency_ok": true
+    },
+    "final": {
+      "even": {
+        "cm": 663.8543359988913,
+        "vector_e_per_sqrt_u": [
+          1.3854857708706049e-11,
+          4.303489285272494e-12,
+          -0.0742377059752929
+        ],
+        "strength_e2_u": 0.00551123698847404,
+        "forbidden_norm": 1.4507828995302728e-11,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "direction_vector": [
+          -1.1596452761917538e-11,
+          1.825753937081117e-12,
+          -0.07423773771359952
+        ],
+        "direction_error": 3.1738316923293445e-08,
+        "direction_ok": true,
+        "strength_relative_to_peak": 0.009582407260608676,
+        "brightness_rank": 26,
+        "relative_strength_change": 5.1928878942208154e-05,
+        "resolved_ok": true
+      },
+      "odd": {
+        "cm": 686.8186783816036,
+        "vector_e_per_sqrt_u": [
+          -0.04232821855234604,
+          0.018161291287814393,
+          5.244200491090031e-13
+        ],
+        "strength_e2_u": 0.002121510587056014,
+        "forbidden_norm": 5.244200491090031e-13,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "direction_vector": [
+          -0.04232826481893235,
+          0.018161293428494187,
+          2.4173787281905256e-13
+        ],
+        "direction_error": 4.631608272548755e-08,
+        "direction_ok": true,
+        "strength_relative_to_peak": 0.0036886779674652503,
+        "brightness_rank": 40,
+        "relative_strength_change": 0.0001493463129619455,
+        "resolved_ok": true
+      },
+      "full_max_error_cm": 3.3871572213683976e-11,
+      "full_sum_strength_e2_u": 2.72547254865379,
+      "sector_sum_strength_e2_u": 2.72547254865379,
+      "sum_strength_disagreement": 0.0,
+      "full_frequency_ok": true
+    }
+  },
+  "half": {
+    "gradient_max_eV_A": 0.0,
+    "gradient_ok": true,
+    "covariance_max_e": 1.9877122170441908e-10,
+    "neutral_translation_max_e": 4.718444128443133e-06,
+    "initial": {
+      "even": {
+        "cm": 675.7563788817037,
+        "vector_e_per_sqrt_u": [
+          5.45510206097872e-13,
+          4.742712635320331e-12,
+          -0.11410547170682868
+        ],
+        "strength_e2_u": 0.01302005867343788,
+        "forbidden_norm": 4.773982040831748e-12,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "strength_relative_to_peak": 0.023377908830837336,
+        "brightness_rank": 21
+      },
+      "odd": {
+        "cm": 667.7943226773139,
+        "vector_e_per_sqrt_u": [
+          0.11289901855502363,
+          -0.07224330566767267,
+          3.577034740259659e-12
+        ],
+        "strength_e2_u": 0.017965283604480357,
+        "forbidden_norm": 3.577034740259659e-12,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "strength_relative_to_peak": 0.032257209645490954,
+        "brightness_rank": 17
+      },
+      "full_max_error_cm": 5.137223979545524e-12,
+      "full_sum_strength_e2_u": 2.754592909338882,
+      "sector_sum_strength_e2_u": 2.7545929093388826,
+      "sum_strength_disagreement": 4.440892098500626e-16,
+      "full_frequency_ok": true
+    },
+    "final": {
+      "even": {
+        "cm": 663.85476482959,
+        "vector_e_per_sqrt_u": [
+          8.204936057834164e-12,
+          7.276094288993684e-12,
+          -0.07423963359079068
+        ],
+        "strength_e2_u": 0.005511523195694856,
+        "forbidden_norm": 1.0966427121696187e-11,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "strength_relative_to_peak": 0.009582689485509785,
+        "brightness_rank": 26
+      },
+      "odd": {
+        "cm": 686.8189847057378,
+        "vector_e_per_sqrt_u": [
+          -0.042331243151161005,
+          0.01816296582178436,
+          -3.965621194888521e-12
+        ],
+        "strength_e2_u": 0.002121827474166022,
+        "forbidden_norm": 3.965621194888521e-12,
+        "allowed_fraction_squared": 1.0,
+        "selection_ok": true,
+        "strength_relative_to_peak": 0.0036891460136897966,
+        "brightness_rank": 40
+      },
+      "full_max_error_cm": 4.924061158817494e-12,
+      "full_sum_strength_e2_u": 2.725472797287842,
+      "sector_sum_strength_e2_u": 2.7254727972878414,
+      "sum_strength_disagreement": 4.440892098500626e-16,
+      "full_frequency_ok": true
+    }
+  }
+}

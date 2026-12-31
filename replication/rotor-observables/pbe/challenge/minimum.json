@@ -1,0 +1,68 @@
+{
+  "pose": "minimum",
+  "geometry_sha256": "0d737b754f077739991a25111e2403ea9ef88a0692022c2188a40609561232d5",
+  "method": {
+    "model": "RKS",
+    "xc": "PBE",
+    "basis": "6-311g**",
+    "cart": false,
+    "auxbasis": "def2-universal-jfit",
+    "charge": 0,
+    "spin": 0,
+    "symmetry": false,
+    "conv_tol": 1e-09,
+    "conv_tol_grad": 1e-05,
+    "small_rho_cutoff": 0.0,
+    "max_cycle": 100
+  },
+  "versions": {
+    "python": "3.12.14",
+    "pyscf": "2.15.1",
+    "libxc": "7.1.2",
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "h5py": "3.16.0"
+  },
+  "nao": 324,
+  "naux": 818,
+  "bohr_angstrom": 0.52917721092,
+  "nelectrons": 98,
+  "runs": [
+    {
+      "level": 1,
+      "npts": 102064,
+      "cycles": 12,
+      "converged": true,
+      "last_regular_cycle": {
+        "energy_change_hartree": -2.1123014448676258e-10,
+        "orbital_gradient_norm": 4.526459464860888e-06
+      },
+      "total_hartree": -573.4263032968659,
+      "components_hartree": {
+        "nuc": 790.0159290820677,
+        "e1": -2343.24193779676,
+        "coul": 1062.7667349625167,
+        "exc": -82.96702954469039
+      },
+      "trace_dm_s": 98.00000000000001
+    },
+    {
+      "level": 2,
+      "npts": 220944,
+      "cycles": 5,
+      "converged": true,
+      "last_regular_cycle": {
+        "energy_change_hartree": -5.95719029661268e-11,
+        "orbital_gradient_norm": 4.2341929007568e-06
+      },
+      "total_hartree": -573.4264064565616,
+      "components_hartree": {
+        "nuc": 790.0159290820677,
+        "e1": -2343.241621863626,
+        "coul": 1062.7663692738138,
+        "exc": -82.96708294881725
+      },
+      "trace_dm_s": 97.99999999999999
+    }
+  ]
+}

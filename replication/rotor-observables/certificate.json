@@ -1,0 +1,76 @@
+{
+  "primary": {
+    "even": {
+      "endpoints": [
+        {
+          "leading_minor_signs": "+++---+++---+++-++++--++++-++++++---++-+",
+          "negative": 14
+        },
+        {
+          "leading_minor_signs": "+++---+++---+++-++++--++----+++++---+-+-",
+          "negative": 15
+        }
+      ],
+      "degree_limit": 6,
+      "initial_variations": 1,
+      "isolating_intervals": [
+        [
+          "1693722893/4294967296",
+          "846861447/2147483648"
+        ]
+      ]
+    },
+    "odd": {
+      "endpoints": [
+        {
+          "leading_minor_signs": "+++---+----++++-+-+++++++--++++--+++--+-",
+          "negative": 15
+        },
+        {
+          "leading_minor_signs": "+++---+----++++-+-+++++++------++---++-+",
+          "negative": 14
+        }
+      ],
+      "degree_limit": 6,
+      "initial_variations": 1,
+      "isolating_intervals": [
+        [
+          "513477919/4294967296",
+          "16046185/134217728"
+        ]
+      ]
+    }
+  },
+  "alternate": {
+    "even": {
+      "endpoints": [
+        {
+          "leading_minor_signs": "+++--++++---++---+----+++++--+++---+++-+",
+          "negative": 14
+        },
+        {
+          "leading_minor_signs": "+++--++++---++---+----++++++----+++--+-+",
+          "negative": 14
+        }
+      ],
+      "degree_limit": 6,
+      "initial_variations": 2,
+      "isolating_intervals": []
+    },
+    "odd": {
+      "endpoints": [
+        {
+          "leading_minor_signs": "++---++--+++--++----+++++-+++++-++++--+-",
+          "negative": 15
+        },
+        {
+          "leading_minor_signs": "++---++--+++--++----+++--++++++-++++--+-",
+          "negative": 15
+        }
+      ],
+      "degree_limit": 6,
+      "initial_variations": 0,
+      "isolating_intervals": []
+    }
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "routes": {
+    "paired": {
+      "parity_allowed": true,
+      "runs": [
+        [
+          0,
+          119,
+          29
+        ],
+        [
+          120,
+          394,
+          28
+        ],
+        [
+          395,
+          1000,
+          29
+        ]
+      ],
+      "min_full_abs": 24.36828420610001,
+      "min_reduced_abs": 113.0333301270461,
+      "removed": [
+        {
+          "size": 33,
+          "negative": 12,
+          "min_abs": 56046.51750552785
+        },
+        {
+          "size": 33,
+          "negative": 13,
+          "min_abs": 158774.37202542162
+        }
+      ]
+    },
+    "tag": {
+      "parity_allowed": false,
+      "runs": [
+        [
+          0,
+          127,
+          29
+        ],
+        [
+          128,
+          210,
+          28
+        ],
+        [
+          211,
+          1000,
+          29
+        ]
+      ],
+      "min_full_abs": 21.740328064478806,
+      "min_reduced_abs": 106.14261526893588,
+      "removed": [
+        {
+          "size": 66,
+          "negative": 25,
+          "min_abs": 45217.74389165972
+        }
+      ]
+    },
+    "force": {
+      "parity_allowed": true,
+      "runs": [
+        [
+          0,
+          127,
+          29
+        ],
+        [
+          128,
+          209,
+          28
+        ],
+        [
+          210,
+          1000,
+          29
+        ]
+      ],
+      "min_full_abs": 18.794265162135545,
+      "min_reduced_abs": 91.92294335785868,
+      "removed": [
+        {
+          "size": 33,
+          "negative": 12,
+          "min_abs": 44894.59208302377
+        },
+        {
+          "size": 33,
+          "negative": 13,
+          "min_abs": 160771.05737008917
+        }
+      ]
+    }
+  },
+  "wrong": 1,
+  "differences": [
+    [
+      0,
+      209,
+      0
+    ],
+    [
+      210,
+      210,
+      1
+    ],
+    [
+      211,
+      1000,
+      0
+    ]
+  ],
+  "timing": {
+    "seconds": {
+      "full": 0.4385420065082144,
+      "parity": 0.3341174974993919,
+      "eliminate": 0.008335343496582936
+    },
+    "full_over_reduced": 52.612349651576345,
+    "parity_over_reduced": 40.084430550026276,
+    "reduced_wins_both": 6
+  }
+}

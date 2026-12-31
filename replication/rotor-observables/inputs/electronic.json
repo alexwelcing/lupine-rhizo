@@ -1,0 +1,20 @@
+{
+  "cis": {
+    "angle": 39.255643798176884,
+    "constraint": null,
+    "energy_eV": -1024.2553472300765,
+    "max_force": 5.943171421510185e-07,
+    "free_gradient": 1.087681516220954e-06,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 50
+  },
+  "trans": {
+    "angle": -140.7855337725193,
+    "constraint": null,
+    "energy_eV": -1024.2560378044664,
+    "max_force": 1.1107760763865774e-06,
+    "free_gradient": 2.0269948450840376e-06,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 49
+  }
+}

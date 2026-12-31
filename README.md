@@ -1,3 +1,5 @@
+> **[What a total count conceals · Molecular crossings from Sinan Gökmen’s VIF results](replication/rotor-observables/)** · [Manuscript](replication/rotor-observables/HiddenCrossing.pdf) · [Proof and attribution](replication/rotor-observables/theory/SINAN.md) · [Carbon predictions](replication/rotor-observables/CARBON-RESULTS.md) · [Download study](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Rhizo-Hidden-Crossing.zip)
+>
 > **[Two rings, 72 modes · 4,4′-diaminobiphenyl](replication/molecular-rotors/)** · [Methods note](replication/molecular-rotors/Rotor.pdf) · [Download molecular study](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Rhizo-Diaminobiphenyl.zip)
 >
 > **[Seven materials experiments · Research correspondence for Sinan Gökmen](replication/vif-gln/experiments/)**

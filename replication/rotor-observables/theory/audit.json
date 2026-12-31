@@ -1,0 +1,136 @@
+{
+  "extensions": {
+    "FrequencySum.lean": {
+      "axioms": {
+        "Rhizo.FrequencySum.Modes.count_frequency": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.FrequencySum.Modes.frequency_sum": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.FrequencySum.Modes.zero_point_difference": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      "sha256": "e64c735e70cfd044b04eeeeea62839cfe3ae2d90ee5143cef123036b6e9a16f3"
+    },
+    "Parity.lean": {
+      "axioms": {
+        "Rhizo.Parity.characters": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.Parity.mass_gate": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.Parity.shifted_count": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.Parity.split_count": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      "sha256": "6adc71b6c5d847bd822cf3afee84fc0cbf1e0ea8c76491fe14fa79fc1ff09a5b"
+    },
+    "Reduction.lean": {
+      "axioms": {
+        "Rhizo.MassReduction.Blocks.counts": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.MassReduction.Blocks.nullity": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.MassReduction.coupled_query": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.MassReduction.sector_query": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      "sha256": "3a06e957fd623623d7d9cb36e18e34d4bcdba30486d3fd767a2732656c09a0c1"
+    },
+    "SectorTransfer.lean": {
+      "axioms": {
+        "Rhizo.SectorTransfer.balanced_transfer": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.distinguish": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.generalized_contact": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.mass_pencil": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.parity_degeneracy": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.path_contacts": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "Rhizo.SectorTransfer.rotor_672": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      "sha256": "613ed4f4495ca0ac0533dd6d675c8475d93f2713c9b8f346b43b819785335b16"
+    }
+  },
+  "lean_version": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+  "mathlib_revision": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+  "vif_revision": "7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd",
+  "vif_sha256": {
+    "LICENSE": "e80a0963f21ab0ff17bf1868dbd7d84c098cd92e59ca01dc51801f6c10353b0c",
+    "lean/VifGeneral/Algorithm.lean": "973f51c6f1ceb6089dc5218b8234685c146295f9da193ca973dc10044328398b",
+    "lean/VifGeneral/Competition.lean": "2f4f0ced2082194716e7de07878c634da2556e5e91e03a55723e51f1a0164110",
+    "lean/VifGeneral/Inertia.lean": "1c2d468a63d967e1169417f65f7c444c6df948612a6be78ef57db4360f6ba1da",
+    "lean/VifGeneral/Levels.lean": "34788e507ffc529a6add180410180c9db6fb6b0dac9dc368784e11ff85ff3b90",
+    "lean/VifGeneral/Metal.lean": "44180d06b5abe361321613dba2c510ce780c385412e388584a1f65fa5cb0750e",
+    "lean/VifGeneral/Pi.lean": "0db10277dcbab86014865aff61b0d8facd4e48bb0a02832864a3bcb7b7394182",
+    "lean/VifGeneral/Quaternion.lean": "be83a6f0a150aae4e5289e8cfcd449136bb58b11ab4a4ac783c118fdae5a41a3",
+    "lean/VifGeneral/RingBound.lean": "b1150c6f4c3b2366a7e387ed874af0371b2c8a6c2c854f58f0bd90b59881cd5e",
+    "lean/VifGeneral/Roads.lean": "89dcab3c7a9448a3184ebb9d1bf4d832f1cc0b63f4c74586793deb84440ae937",
+    "lean/VifGeneral/Rooms.lean": "e3901f2230b49c8b42f9b3273d5dbe873a8520675a8f7a480b2ca68e32556132",
+    "lean/VifGeneral/SpinOrbit.lean": "e44d2586bdd57476fb8673b4b9e073e9da7a98f754fc8066969e5180c523a4a1",
+    "lean/VifGeneral/Strong.lean": "a916b4076dbf21fbd65384711e7861bbb71ce5d84ca83ed9bd79f41ea6c536c3",
+    "lean/lake-manifest.json": "fcf8367233c882c773e271458b182305ca307f07bd4ad80eaa3ec5df46f4ffc9",
+    "lean/lakefile.toml": "70af4a2ce9efdde72e4baedcd6f360c53c0775ddb890098cffae756fd755bcbd",
+    "lean/lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c"
+  },
+  "vif_source": "https://github.com/SinanGokmen/vif-lean"
+}
