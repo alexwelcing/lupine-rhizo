@@ -1,0 +1,94 @@
+{
+  "all": {
+    "orbits": 845,
+    "history": [
+      {
+        "order": 1,
+        "ambiguous_groups": 13,
+        "ambiguous_orbits": 841,
+        "unseparated_pairs": 46220,
+        "max_multiplicity": 157,
+        "example": [
+          3,
+          5
+        ]
+      },
+      {
+        "order": 2,
+        "ambiguous_groups": 272,
+        "ambiguous_orbits": 694,
+        "unseparated_pairs": 722,
+        "max_multiplicity": 8,
+        "example": [
+          21,
+          81
+        ]
+      },
+      {
+        "order": 3,
+        "ambiguous_groups": 2,
+        "ambiguous_orbits": 4,
+        "unseparated_pairs": 2,
+        "max_multiplicity": 2,
+        "example": [
+          507,
+          2034
+        ]
+      },
+      {
+        "order": 4,
+        "ambiguous_groups": 0,
+        "ambiguous_orbits": 0,
+        "unseparated_pairs": 0,
+        "max_multiplicity": 1,
+        "example": null
+      }
+    ]
+  },
+  "half": {
+    "orbits": 157,
+    "history": [
+      {
+        "order": 1,
+        "ambiguous_groups": 1,
+        "ambiguous_orbits": 157,
+        "unseparated_pairs": 12246,
+        "max_multiplicity": 157,
+        "example": [
+          255,
+          383
+        ]
+      },
+      {
+        "order": 2,
+        "ambiguous_groups": 44,
+        "ambiguous_orbits": 148,
+        "unseparated_pairs": 258,
+        "max_multiplicity": 8,
+        "example": [
+          383,
+          3956
+        ]
+      },
+      {
+        "order": 3,
+        "ambiguous_groups": 2,
+        "ambiguous_orbits": 4,
+        "unseparated_pairs": 2,
+        "max_multiplicity": 2,
+        "example": [
+          507,
+          2034
+        ]
+      },
+      {
+        "order": 4,
+        "ambiguous_groups": 0,
+        "ambiguous_orbits": 0,
+        "unseparated_pairs": 0,
+        "max_multiplicity": 1,
+        "example": null
+      }
+    ]
+  }
+}
