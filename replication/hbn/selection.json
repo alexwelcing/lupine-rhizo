@@ -1,0 +1,101 @@
+{
+  "model": "tersoff",
+  "meta": {
+    "model": "tersoff",
+    "h": 0.001,
+    "stress_bar": -4404.729287665799,
+    "potential_hash": "5504ddf4c442688a590f9f0a927c78d97f5c684dc99378fbb74a7b0ab81a04b4",
+    "skew": 5.1003744756528135e-05,
+    "acoustic": 9.03983332634084e-10,
+    "mirror_fix": 5.982769835100044e-11,
+    "total_change": 2.5501885367873456e-05
+  },
+  "symmetric": 150,
+  "primitive": 136,
+  "space_orbits_represented": 34,
+  "pair_classes": 10,
+  "search": {
+    "distinct": {
+      "comparisons": 640,
+      "with_hit": 640,
+      "pair_threshold_hits": 13008,
+      "choice": {
+        "codes": [
+          7573,
+          15026
+        ],
+        "threshold": 1351,
+        "counts": [
+          [
+            16,
+            17
+          ],
+          [
+            17,
+            16
+          ]
+        ],
+        "clearance": 5.47482601500019,
+        "autocorrelation": [
+          8,
+          3,
+          4,
+          3,
+          5,
+          3,
+          4,
+          3,
+          6,
+          3,
+          4,
+          3,
+          5,
+          3,
+          4,
+          3
+        ]
+      }
+    },
+    "complements": {
+      "comparisons": 272,
+      "with_hit": 256,
+      "pair_threshold_hits": 5200,
+      "choice": {
+        "codes": [
+          5494,
+          27554
+        ],
+        "threshold": 1384,
+        "counts": [
+          [
+            20,
+            20
+          ],
+          [
+            21,
+            19
+          ]
+        ],
+        "clearance": 5.875739797493225,
+        "autocorrelation": [
+          8,
+          3,
+          4,
+          3,
+          5,
+          3,
+          5,
+          3,
+          4,
+          3,
+          4,
+          3,
+          5,
+          3,
+          5,
+          3
+        ]
+      }
+    }
+  }
+}
