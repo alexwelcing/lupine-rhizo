@@ -23,7 +23,7 @@ def minimum(gap, size):
             require(v.success, "local fit")
             options.append((v.fun, float(v.x)))
     g, t = min(options)
-    return dict(gap=g, t=t, boundary=t in (LEFT, RIGHT))
+    return {"gap": g, "t": t, "boundary": t in (LEFT, RIGHT)}
 
 
 def refined(gap):
@@ -86,8 +86,10 @@ def forecast(model):
         require(np.linalg.matrix_rank(cand) == 6, "dependent response")
         basis = np.linalg.qr(cand)[0] / np.sqrt(m)[:, None]
         linear = np.sqrt(center) * abs(double[:, 0] @ (tag * double[:, 1]))
-        sites.append(dict(site=i, linear=linear, two=project(double, tag), six=project(basis, tag)))
-    return dict(center=t0, nu=np.sqrt(center), sites=sites)
+        sites.append(
+            {"site": i, "linear": linear, "two": project(double, tag), "six": project(basis, tag)}
+        )
+    return {"center": t0, "nu": np.sqrt(center), "sites": sites}
 
 
 if __name__ == "__main__":

@@ -43,13 +43,13 @@ def check():
                 cand.append((v.fun, float(v.x)))
         delta, t = min(cand)
         w = window(t)
-        return dict(
-            t=t,
-            gap=delta,
-            neighbor=min(w[1] - w[0], w[3] - w[2]),
-            boundary=t in (LEFT, RIGHT),
-            sampled_minima=len(cand) - 2,
-        )
+        return {
+            "t": t,
+            "gap": delta,
+            "neighbor": min(w[1] - w[0], w[3] - w[2]),
+            "boundary": t in (LEFT, RIGHT),
+            "sampled_minima": len(cand) - 2,
+        }
 
     def restore(i):
         def diff(t):
@@ -77,35 +77,35 @@ def check():
         linear = forecast["gap"] * 0.001
         error = abs(small["gap"] - linear)
         rows.append(
-            dict(
-                site=i,
-                small=small,
-                small_relative_error=error / linear if linear else None,
-                limit_pass=bool(error <= (0.01 * linear if linear else 1e-6)),
-                full=true,
-                partner=peer,
-                paired_roots=restore(i),
-            )
+            {
+                "site": i,
+                "small": small,
+                "small_relative_error": error / linear if linear else None,
+                "limit_pass": bool(error <= (0.01 * linear if linear else 1e-6)),
+                "full": true,
+                "partner": peer,
+                "paired_roots": restore(i),
+            }
         )
     measured = np.array([r["full"]["gap"] for r in rows])
 
     def score(key):
         f = np.array([d[key] for d in expected])
-        return dict(
-            mae=float(np.mean(abs(f - measured))),
-            rho=float(spearmanr(f, measured).statistic),
-            largest=int(np.argmax(f)),
-        )
+        return {
+            "mae": float(np.mean(abs(f - measured))),
+            "rho": float(spearmanr(f, measured).statistic),
+            "largest": int(np.argmax(f)),
+        }
 
     dot, norm = score("gap"), score("motion")
     top = int(np.argmax(measured))
-    return dict(
-        rows=rows,
-        directional=dot,
-        motion=norm,
-        largest=top,
-        finite_pass=dot["largest"] == top and dot["mae"] < norm["mae"],
-    )
+    return {
+        "rows": rows,
+        "directional": dot,
+        "motion": norm,
+        "largest": top,
+        "finite_pass": dot["largest"] == top and dot["mae"] < norm["mae"],
+    }
 
 
 if __name__ == "__main__":

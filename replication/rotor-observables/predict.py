@@ -43,17 +43,21 @@ def forecast():
         a, b = modes[3 * i : 3 * i + 3].T
         baseline = np.linalg.norm(a) * np.linalg.norm(b)
         sites.append(
-            dict(
-                site=i,
-                gap=nu * DM * abs(a @ b),
-                motion=nu * DM * baseline,
-                abs_cosine=abs(a @ b) / baseline,
-                t=center + nu * DM / 2 * (a @ a - b @ b) / ds,
-            )
+            {
+                "site": i,
+                "gap": nu * DM * abs(a @ b),
+                "motion": nu * DM * baseline,
+                "abs_cosine": abs(a @ b) / baseline,
+                "t": center + nu * DM / 2 * (a @ a - b @ b) / ds,
+            }
         )
-    return dict(
-        t=center, frequency=nu, clearance=isolation, slopes=slope.diagonal().tolist(), sites=sites
-    )
+    return {
+        "t": center,
+        "frequency": nu,
+        "clearance": isolation,
+        "slopes": slope.diagonal().tolist(),
+        "sites": sites,
+    }
 
 
 if __name__ == "__main__":
