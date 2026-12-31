@@ -1,0 +1,8 @@
+# Two ways the pooled heat-flow result could mislead
+
+Post hoc design, before the new controls. The 4.0064 nm experiment gave a positive 1.35% difference for the mean of the four periodic sheets versus globally random 50:50 permutations. The individual A and B paired comparisons were unresolved. The long-path primary series is in progress. Two alternative explanations merit testing before treating this as evidence favoring these particular patterns.
+
+1. **Reservoir composition.** The repeat patterns each have half-heavy strips. The random assignments have fluctuations. In a new comparison keep every isotope in both Langevin strips identical to the parent and shuffle only the B sites between strips, preserving the total heavy count. Compare each control with its own parent, using the same cycling rule as for the 6.25% damaged arm. A common initial temperature, per-site mass convention, geometry and thermostat streams are retained. This changes which masses sit on the free side of the contact too. The comparison bounds an interpretation based solely on different atom identities inside the baths.
+2. **Ordinary periodicity.** Draw a uniform eight-of-sixteen mask and repeat it at the same phase and spacing. Compare the four-pattern average to this arbitrary patterned control, then compare the arbitrary control to the random baseline. Sample the labelled mask population including short-period and symmetry-related cases. Do not select the best candidate.
+
+Use the existing twelve seeds per primary length. Reusing controls is deliberate pairing. These are exploratory, dependent contrasts with interval estimates, separate from the original acceptance test. No new physical sample or claim of macroscopic conductivity follows.

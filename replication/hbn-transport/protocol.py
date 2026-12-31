@@ -59,7 +59,16 @@ def mass(panel, r, arm):
     j, i = np.indices((ny, nx))
     rng = np.random.default_rng(seed + 20000000)
     u, w = rng.integers(4, size=2)
-    if arm == "random":
+    if arm == "matched":
+        result = mass(panel, r, str(CODES[r % 4]))
+        col = ((2 * i - j + 4) % (2 * nx)) // 2
+        free = np.flatnonzero((col % (nx // 2) >= 4).ravel())
+        result[free] = rng.permutation(result[free])
+        return result
+    if arm == "tile":
+        tile = rng.permutation(np.arange(16)) < 8
+        b = tile[(4 * ((i + u) % 4) + (j + w) % 4).ravel()]
+    elif arm == "random":
         b = rng.permutation(np.arange(nx * ny)) < nx * ny // 2
     else:
         code = CODES[r % 4] if arm == "damaged" else int(arm)
@@ -101,6 +110,7 @@ if __name__ == "__main__":
     p.add_argument("exe", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("panels", nargs="*")
+    p.add_argument("--challenge", action="store_true")
     p.add_argument("--workers", type=int, default=1)
     a = p.parse_args()
     jobs = [
@@ -109,5 +119,12 @@ if __name__ == "__main__":
         for r in range(PANELS[panel][-1])
         for arm in arms(panel, r)
     ]
+    if a.challenge:
+        jobs = [
+            (a.exe.resolve(), a.output, panel, r, arm)
+            for panel in ("short", "long")
+            for r in range(12)
+            for arm in ("matched", "tile")
+        ]
     with ThreadPoolExecutor(a.workers) as pool:
         list(pool.map(lambda row: task(*row), jobs))
