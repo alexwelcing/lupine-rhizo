@@ -1,0 +1,22 @@
+{
+  "angstrom": 1.4779224708347154,
+  "basis": "6-31g",
+  "fields_ha": null,
+  "orbitals": 18,
+  "pair": "LiF",
+  "partner": {
+    "determinant_ha": -106.91734797789873,
+    "lower_ha": -107.16937802248276,
+    "objective_calls": 613,
+    "pair_residual": 2.179420952318951e-15,
+    "stop": "target",
+    "upper_ha": -107.16937492586072,
+    "usable": true,
+    "width_mev": 0.08426337865427148
+  },
+  "reference": "CCSD(T)",
+  "rhf_ha": -106.91734797789873,
+  "t1_norm": 0.06015593129159462,
+  "total_ha": -107.05388849904938,
+  "triples_ha": -0.0014299563120728923
+}

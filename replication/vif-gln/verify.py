@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CHECKS = {
+    "materials": "materials",
     "archive": "periodic/archive",
     "periodic": "periodic",
     "framework": "framework",
@@ -35,6 +36,14 @@ def integrity():
     if (
         not {
             "verify.py",
+            "materials/README.md",
+            "materials/inputs.json",
+            "materials/extra.json",
+            "materials/paths.csv",
+            "materials/paths.svg",
+            "materials/periodic/results.json",
+            "materials/molecular/replay.py",
+            "materials/independent/result.json",
             "energy/Endpoints.lean",
             "energy/PartnerFloor.lean",
             "energy/vif/Minimum.lean",

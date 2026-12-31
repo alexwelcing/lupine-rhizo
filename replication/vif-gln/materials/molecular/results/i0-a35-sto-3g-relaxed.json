@@ -1,0 +1,23 @@
+{
+  "angstrom": 2.0530653126742044,
+  "basis": "sto-3g",
+  "determinants": 44100,
+  "fields_ha": -105.2871555511554,
+  "orbitals": 10,
+  "pair": "LiF",
+  "partner": {
+    "determinant_ha": -105.28700710875975,
+    "lower_ha": -105.6169007631853,
+    "objective_calls": 1083,
+    "pair_residual": 9.742202017007256e-16,
+    "stop": "target",
+    "upper_ha": -105.61689765452714,
+    "usable": true,
+    "width_mev": 0.08459089830015883
+  },
+  "reference": "FCI",
+  "residual_ha": 1.4824937978038484e-07,
+  "rhf_ha": -105.28700710875975,
+  "spin_squared": 1.7322978875091028e-15,
+  "total_ha": -105.374729343435
+}

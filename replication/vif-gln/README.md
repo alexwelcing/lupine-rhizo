@@ -1,3 +1,17 @@
+# Which lithium path should Rhizo keep?
+
+**[Read the lithium migration study](materials/README.md)** · [Compare the 23 paths](materials/paths.csv) · [Reproduce the calculations](materials/reproduce.md) · [Questions for joint review](REVIEW.md)
+
+Sinan, two lithium paths compete for one place in a five-path calculation budget. On the initial coordinates, sampling the midpoint finds the peak on path 26 and misses a trough deep enough to change the choice. We tested the full paths, changed one group of atoms at a time on a third path and brought a Li–F contact from that material into your molecular comparison.
+
+[![Two lithium paths exchange order under sparse sampling.](materials/paths.svg)](materials/sampling.md)
+
+The [GLN phase calculation](materials/fourier.md) tracks periodic crowding but misses the contested path. The [VIF partner calculation](materials/molecular/) resolves the Müller energy of isolated LiF tightly at both geometries and still reverses the full CI order. Can we bound the change in approximation error across a displacement? This is the question that would help us decide when a cheaper calculation can safely rule out a candidate.
+
+## The mathematical background
+
+The original film and illustrated note introduce the finite models. The [new study](materials/) contains the subsequent material-specific calculations.
+
 [![Where the count changes. A two-minute film for Sinan Gökmen on crystal inertia and the two-row Müller bound.](media/cover.png)](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4)
 
 **[Download the complete review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)** · **[Lean proof and audit](energy/vif/)** · [Watch the film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the illustrated note](brief.pdf) · [Transcript and figure sources](media/transcript.md)
@@ -17,7 +31,7 @@ Below contact $L$ lies strictly below the ground energy. At contact they agree. 
 
 [Read the proof and reproduce the audit](energy/vif/) · [Inspect the checked statements](energy/vif/AuditRhizo.lean) · [Run the short integer test](energy/verify_two_rows.py)
 
-## What changed in this edition
+## The finite comparison
 
 We imported your [partner theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L91-L100) and used the reference density of 3/8 and zero penalty from your [comparison code](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/mueller_circles.py#L89-L106). The same density attains the minimum throughout the interval. The set of minimizers changes at unit repulsion.
 
@@ -27,7 +41,7 @@ We imported your [partner theorem](https://github.com/SinanGokmen/vif-lean/blob/
 | When does equality hold? | [Necessary and sufficient conditions](energy/vif/Equality.lean) separate the pair amplitudes from the site charges. | [Same occupations, different energies](energy/identity.md#a-test-with-identical-occupations) |
 | Does the comparison survive all 56 occupations? | [The full ordering](energy/vif/Fock.lean) applies to every complex state on the ordered triples. | [Integer inertia](energy/crosscheck.md) in a different orbital order |
 
-**A question for joint review.** If we let the two rows have slightly different hopping strengths, does the shared minimizing root persist? The fixed-state argument needs an affine energy difference. The proof of equality uses the equal hopping amplitudes. Separating those assumptions would tell us which part of the result might transfer.
+**A separate question for the finite model.** If we let the two rows have slightly different hopping strengths, does the shared minimizing root persist? The fixed-state argument needs an affine energy difference. The proof of equality uses the equal hopping amplitudes. Separating those assumptions would tell us which part of the result might transfer.
 
 This is an independent extension submitted here for review. The result concerns a finite Hamiltonian. We make no claim about the continuum problem or priority.
 
@@ -95,7 +109,7 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -B verify.py
 ```
 
-Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
+Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `materials`, `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
 
 ## Follow the evidence
 
@@ -113,4 +127,4 @@ Please cite Sinan Gökmen’s [vif-lean](https://github.com/SinanGokmen/vif-lean
 
 ## Edition and reuse
 
-Lupine Science · research correspondence · edition 1.1 · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.
+Lupine Science · research correspondence · edition 1.2 · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.

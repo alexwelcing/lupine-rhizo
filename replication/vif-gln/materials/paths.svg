@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="830" viewBox="0 0 1440 830" role="img" aria-labelledby="title desc">
+<title id="title">Two paths compete for one place</title>
+<desc id="desc">At initial coordinates omitting images one and three hides two low points for path 26. Relaxed profiles favor 26 on either grid.</desc>
+<rect x="0" y="0" width="1440" height="830" fill="#fbfaf5"/>
+<text x="64" y="51" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" fill="#475e68">LUPINE  SCIENCE     /     RHIZO     +     Z1</text>
+<text x="1376" y="51" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" fill="#475e68">Li MIGRATION      /      PERIODIC GFN1-xTB</text>
+<rect x="64" y="71" width="1312" height="2" fill="#162f3b"/>
+<text x="61" y="139" text-anchor="start" font-family="Georgia, DejaVu Serif, serif" font-size="49" font-weight="400" fill="#162f3b">Two paths compete for one place</text>
+<circle cx="1073" cy="124" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<text x="1095" y="132" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="23" font-weight="700" fill="#006f72">Path 16</text>
+<path d="M1250,114l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<text x="1272" y="132" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="23" font-weight="700" fill="#b34023">Path 26</text>
+<text x="64" y="187" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="400" fill="#475e68">Energy above each profile’s own minimum (meV). Open symbols mark images omitted by the three-point grid.</text>
+<text x="66" y="255" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="28" font-weight="700" fill="#162f3b">A     Initial coordinates</text>
+<rect x="243" y="285" width="42" height="300" fill="#efeee8"/>
+<rect x="511" y="285" width="42" height="300" fill="#efeee8"/>
+<rect x="121" y="285" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="109" y="292" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">300</text>
+<rect x="121" y="385" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="109" y="392" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">200</text>
+<rect x="121" y="485" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="109" y="492" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">100</text>
+<rect x="121" y="585" width="557" height="1.6" fill="#475e68"/>
+<text x="109" y="592" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">0</text>
+<text x="130" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">0</text>
+<text x="264" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">1</text>
+<text x="398" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">2</text>
+<text x="532" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">3</text>
+<text x="666" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">4</text>
+<polyline points="130,572.81 264,585.0 398,469.589 532,408.286 666,425.838" stroke="#006f72" fill="none" stroke-linejoin="round" stroke-width="4"/>
+<polyline points="130,391.145 264,584.424 398,298.546 532,585.0 666,391.222" stroke="#b34023" fill="none" stroke-linejoin="round" stroke-width="4"/>
+<path d="M130,381.145l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<path d="M264,574.424l10,10 -10,10 -10,-10Z" fill="#fbfaf5" stroke="#b34023" stroke-width="3.5"/>
+<path d="M398,288.546l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<path d="M532,575.0l10,10 -10,10 -10,-10Z" fill="#fbfaf5" stroke="#b34023" stroke-width="3.5"/>
+<path d="M666,381.222l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<circle cx="130" cy="572.81" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="264" cy="585.0" r="7.6" fill="#fbfaf5" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="398" cy="469.589" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="532" cy="408.286" r="7.6" fill="#fbfaf5" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="666" cy="425.838" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<text x="66" y="687" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="400" fill="#475e68">Images 0, 2, 4</text>
+<text x="677" y="687" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#b34023">Path 26 lower by 54.3 meV</text>
+<text x="66" y="733" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="400" fill="#475e68">All five images</text>
+<text x="677" y="733" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#006f72">Path 16 lower by 109.7 meV</text>
+<text x="741" y="255" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="28" font-weight="700" fill="#162f3b">B     Relaxed coordinates</text>
+<rect x="918" y="285" width="42" height="300" fill="#efeee8"/>
+<rect x="1186" y="285" width="42" height="300" fill="#efeee8"/>
+<rect x="796" y="285" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="784" y="292" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">300</text>
+<rect x="796" y="385" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="784" y="392" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">200</text>
+<rect x="796" y="485" width="557" height="1.6" fill="#cbd6d5"/>
+<text x="784" y="492" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">100</text>
+<rect x="796" y="585" width="557" height="1.6" fill="#475e68"/>
+<text x="784" y="592" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="400" fill="#475e68">0</text>
+<text x="805" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">0</text>
+<text x="939" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">1</text>
+<text x="1073" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">2</text>
+<text x="1207" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">3</text>
+<text x="1341" y="624" text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="400" fill="#475e68">4</text>
+<polyline points="805,493.091 939,579.469 1073,448.232 1207,484.477 1341,585.0" stroke="#006f72" fill="none" stroke-linejoin="round" stroke-width="4"/>
+<polyline points="805,583.685 939,562.612 1073,550.202 1207,562.943 1341,585.0" stroke="#b34023" fill="none" stroke-linejoin="round" stroke-width="4"/>
+<path d="M805,573.685l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<path d="M939,552.612l10,10 -10,10 -10,-10Z" fill="#fbfaf5" stroke="#b34023" stroke-width="3.5"/>
+<path d="M1073,540.202l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<path d="M1207,552.943l10,10 -10,10 -10,-10Z" fill="#fbfaf5" stroke="#b34023" stroke-width="3.5"/>
+<path d="M1341,575.0l10,10 -10,10 -10,-10Z" fill="#b34023" stroke="#b34023" stroke-width="3.5"/>
+<circle cx="805" cy="493.091" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="939" cy="579.469" r="7.6" fill="#fbfaf5" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="1073" cy="448.232" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="1207" cy="484.477" r="7.6" fill="#fbfaf5" stroke="#006f72" stroke-width="3.5"/>
+<circle cx="1341" cy="585.0" r="7.6" fill="#006f72" stroke="#006f72" stroke-width="3.5"/>
+<text x="741" y="687" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="400" fill="#475e68">Images 0, 2, 4</text>
+<text x="1352" y="687" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#b34023">Path 26 lower by 102.0 meV</text>
+<text x="741" y="733" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="400" fill="#475e68">All five images</text>
+<text x="1352" y="733" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="#b34023">Path 26 lower by 102.0 meV</text>
+<rect x="64" y="760" width="1312" height="1" fill="#cbd6d5"/>
+<text x="64" y="800" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-size="22" font-weight="400" fill="#475e68">Lower refers to the sampled maximum minus minimum. Lines connect fixed images in index order.</text>
+</svg>

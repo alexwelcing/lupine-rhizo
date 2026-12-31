@@ -2,6 +2,10 @@
 
 We reviewed Sinan Gökmen’s [vif-lean at 7ee4c9f](https://github.com/SinanGokmen/vif-lean/tree/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd). The repository’s citation file lists one unpublished Müller manuscript. Its PDF digest is `21f90cdb21d79b5597c299c764f9f2c63834251239b94e228e5060fbbddd5cb9`. The VIF material is a companion set of research notes, proofs and programs. We use GLN at [2e2c0bf](https://github.com/constantterm/gln/tree/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474). The Python replay and standalone Lean checks run independently. The matrix proof requires this pinned VIF checkout.
 
+## Lithium migration and the finite LiF comparison
+
+[The study record](materials/reproduce.md) identifies the campaign, LiTraj archive, source hashes, original Materials Project structures, calculation methods and reuse terms. [The protocol](materials/PROTOCOL.md) separates initial comparisons from post hoc tests. The [GLN application](materials/fourier.md) uses the phase rule for translations on a torus. The [molecular comparison](materials/molecular/) uses the spatial partner inequality. Both are numerical studies with scope separate from the Lean proof.
+
 ## Fit with Rhizo and suggested joint work
 
 ### Proof and data boundary

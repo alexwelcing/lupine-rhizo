@@ -1,13 +1,18 @@
 # Questions for independent review
 
-**A suggested first question for Gökmen.** In the [equality conditions](energy/identity.md), the coefficient of the symmetric same-column amplitude is 1 − w. Does this account for the whole change in the minimizing family at u = 1, including the admissibility constraints? Check [the spin and row mixtures](energy/identity.md#a-test-with-identical-occupations) before reading the implementation. The exact check is `python -B energy/identity.py`.
+**First question for Gökmen.** In [the LiF comparison](materials/molecular/), can we control the variation of the error between two geometries? Check the spin trace and spatial pair normalization against the molecular partner argument. Compare the saved lower and upper witnesses with [the independent tangent calculation](materials/independent/independent.md). A candidate bound on the change must accommodate 1.1695 eV or more in the primary finite-basis example.
+
+**For materials researchers.** Run `python -B verify.py --only materials` and inspect `materials.extensions.gaps_ev`. Distinguish missing samples from changing coordinates. What additional calculation would let us choose between 16 and 26 under a physically justified migration target? [Sampling and geometry](materials/sampling.md) and [source history](materials/reproduce.md) give the inputs and limits.
+
+**For the finite model.** In the [equality conditions](energy/identity.md), the coefficient of the symmetric same-column amplitude is 1 − w. Does this account for the whole change in the minimizing family at u = 1, including the admissibility constraints? Check [the spin and row mixtures](energy/identity.md#a-test-with-identical-occupations) before reading the implementation. The exact check is `python -B energy/identity.py`.
 
 **For the Lean review.** Follow [the pinned replay](energy/vif/). Check `Physical`, `minimum` and `minimizer_iff` against [the upstream matrix energy](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L20-L30). Verify that the fixed trial is independent of u. The full comparison uses increasing orbital triples with adjacent hopping partners. Check this convention against your exterior-product convention and the signed integer implementation.
 
-**For numerical reviewers.** Choose A, B or C. Each can run alone from this folder after [setup](README.md#run-the-evidence). If you need a blind test, reserve an unseen structure or parameter family and freeze the rule before opening the relevant outcomes here.
+**For numerical reviewers.** Choose the materials study or one of the three mathematical tracks. Each can run alone from this folder after [setup](README.md#run-the-evidence). If you need a blind test, reserve an unseen structure or parameter family and freeze the rule before opening the relevant outcomes here.
 
 | Track | Reproduce from this folder | Inspect in the JSON | First question to answer |
 |---|---|---|---|
+| Z1 · Lithium | `python -B verify.py --only materials` | `materials.shortlist`, `materials.molecular.pairs` | Which decision changes when the missing images return? |
 | A · Sampling | `python -B verify.py --only periodic` | `periodic.symmetry.model_witnesses` | Could we safely discard the reflected point? |
 | B · Reuse | `python -B verify.py --only framework` | `framework.stress.methods` | How many full solves remain after fallbacks? |
 | C · Bounds | `python -B verify.py --only energy` | `energy.full_inertia.counts` | Could the determinant stay positive while the bound fails? |

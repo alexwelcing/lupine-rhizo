@@ -1,0 +1,12 @@
+{
+  "angstrom": 1.4779224708347154,
+  "basis": "cc-pvdz",
+  "fields_ha": null,
+  "orbitals": 28,
+  "pair": "LiF",
+  "reference": "CCSD(T)",
+  "rhf_ha": -106.94104936537802,
+  "t1_norm": 0.05170597732998088,
+  "total_ha": -107.15248334988587,
+  "triples_ha": -0.0026610485222135485
+}

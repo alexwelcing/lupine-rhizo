@@ -1,0 +1,7 @@
+# Only needed to regenerate the electronic-structure calculations, Python 3.12
+numpy==2.6.0
+scipy==1.18.1
+pyscf==2.15.1
+h5py==3.16.0
+ase==3.30.0
+tblite==0.8.0
