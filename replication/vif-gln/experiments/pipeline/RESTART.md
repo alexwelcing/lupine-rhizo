@@ -1,0 +1,7 @@
+# Implementation failure and restart
+
+The first attempt stopped on the overlap guard, before a packed force evaluation could be used for the Cu6 minimum. The only completed Cu6 measurement was sequential with orbit rows, 924 calls and 4.300 s rounded, 4.307150167428304 THz. That aborted run is incomplete and has no timing decision. We preserve the failed pair in the regression test.
+
+In the minimum group the first operator is inversion. The planner assumed index zero meant identity when placing the first signed displacement. For the first affected minimum group, seed 0 should be at site 0, yet operator 0 sends it to 857. The second seed 163 is sent to 548. The proposed masks at 857 and 548 overlap. Resolve the unique identity by checking the entire permutation and all its signs. Leave the overlap guard active and repeat the full original design from the beginning under a new run identifier.
+
+The one completed number in the failed run is already just outside the relative tolerance against the archived result. Keep that criterion unchanged. The archive rounds forces. As a diagnostic after the restart, diagonalize the full, unrounded sequential and packed matrices and compare all four methods to these results and to the rounded reference. Compute the effect of rounding the new sequential forces to the archive grid and check the saved integer probes. A diagnostic match cannot repair a missed original threshold.
