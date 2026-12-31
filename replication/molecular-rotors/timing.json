@@ -1,0 +1,106 @@
+{
+  "python": "3.12.14",
+  "arch": "x86_64",
+  "os": "Linux",
+  "versions": {
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "tblite": "0.8.0",
+    "cffi": "2.1.1",
+    "pycparser": "3.12"
+  },
+  "threads": {
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "BLIS_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1"
+  },
+  "pinned": 1,
+  "trials": [
+    {
+      "pair": 0,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 13.358610391995171,
+      "cpu": 13.323374355
+    },
+    {
+      "pair": 0,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 23.962592486001085,
+      "cpu": 23.846343194000003
+    },
+    {
+      "pair": 1,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 12.472176125011174,
+      "cpu": 12.425625036999996
+    },
+    {
+      "pair": 1,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 30.474480037009926,
+      "cpu": 29.073529328999996
+    },
+    {
+      "pair": 2,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 30.445998105002218,
+      "cpu": 29.034005723000007
+    },
+    {
+      "pair": 2,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 13.684962101004203,
+      "cpu": 13.152322158999993
+    },
+    {
+      "pair": 3,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 13.576685210995493,
+      "cpu": 13.461669199999989
+    },
+    {
+      "pair": 3,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 31.036333291005576,
+      "cpu": 30.929186944999998
+    },
+    {
+      "pair": 4,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 28.58107383699098,
+      "cpu": 28.57492290799999
+    },
+    {
+      "pair": 4,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 11.748898873993312,
+      "cpu": 11.715875596999979
+    },
+    {
+      "pair": 5,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 33.784366456005955,
+      "cpu": 30.284957056000025
+    },
+    {
+      "pair": 5,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 27.354913318005856,
+      "cpu": 21.744718932000012
+    }
+  ]
+}

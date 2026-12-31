@@ -1,0 +1,363 @@
+{
+  "cis_None": {
+    "angle": 39.255643798176884,
+    "constraint": null,
+    "energy_eV": -1024.2553472300765,
+    "max_force": 5.943171421510185e-07,
+    "free_gradient": 1.087681516220954e-06,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 50
+  },
+  "cis_0": {
+    "angle": -3.3406925607519326e-16,
+    "constraint": 0,
+    "energy_eV": -1024.1657043503644,
+    "max_force": 2.63945869671426e-06,
+    "free_gradient": 1.7422895517165892e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 45
+  },
+  "cis_5": {
+    "angle": 4.999999999999997,
+    "constraint": 5,
+    "energy_eV": -1024.169822580202,
+    "max_force": 0.019426048039074856,
+    "free_gradient": 9.781807599930109e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "cis_10": {
+    "angle": 9.999999999999998,
+    "constraint": 10,
+    "energy_eV": -1024.1812315436466,
+    "max_force": 0.03445308965427833,
+    "free_gradient": 3.931650682956908e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 47
+  },
+  "cis_15": {
+    "angle": 15.000000000000002,
+    "constraint": 15,
+    "energy_eV": -1024.1974803056214,
+    "max_force": 0.042410110426513346,
+    "free_gradient": 1.8672019500184846e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "cis_20": {
+    "angle": 20.000000000000004,
+    "constraint": 20,
+    "energy_eV": -1024.2154598124725,
+    "max_force": 0.042774802894355195,
+    "free_gradient": 4.530574495520582e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_25": {
+    "angle": 24.999999999999996,
+    "constraint": 25,
+    "energy_eV": -1024.2321859366434,
+    "max_force": 0.036576186967035164,
+    "free_gradient": 2.7781879148650154e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_30": {
+    "angle": 29.999999999999996,
+    "constraint": 30,
+    "energy_eV": -1024.2452839997839,
+    "max_force": 0.025642920960179123,
+    "free_gradient": 2.01415341397328e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 48
+  },
+  "cis_35": {
+    "angle": 35.00000000000001,
+    "constraint": 35,
+    "energy_eV": -1024.2532071785645,
+    "max_force": 0.012076782059690667,
+    "free_gradient": 3.041976546678335e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 45
+  },
+  "cis_40": {
+    "angle": 40.0,
+    "constraint": 40,
+    "energy_eV": -1024.255282808279,
+    "max_force": 0.002068435634310661,
+    "free_gradient": 6.89980050278296e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_45": {
+    "angle": 45.000000000000014,
+    "constraint": 45,
+    "energy_eV": -1024.2516484038886,
+    "max_force": 0.015003301016977694,
+    "free_gradient": 6.924547167082886e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 47
+  },
+  "cis_50": {
+    "angle": 49.99999999999999,
+    "constraint": 50,
+    "energy_eV": -1024.2431077478766,
+    "max_force": 0.025363231855337454,
+    "free_gradient": 6.718261255000039e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_55": {
+    "angle": 55.00000000000001,
+    "constraint": 55,
+    "energy_eV": -1024.230930131395,
+    "max_force": 0.03230803969876419,
+    "free_gradient": 1.6850722211547722e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 47
+  },
+  "cis_60": {
+    "angle": 59.999999999999986,
+    "constraint": 60,
+    "energy_eV": -1024.2166241651917,
+    "max_force": 0.035535132452863556,
+    "free_gradient": 1.563126695671553e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_65": {
+    "angle": 65.0,
+    "constraint": 65,
+    "energy_eV": -1024.2017256289062,
+    "max_force": 0.035199875811082346,
+    "free_gradient": 1.5818489706211758e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 48
+  },
+  "cis_70": {
+    "angle": 70.00000000000001,
+    "constraint": 70,
+    "energy_eV": -1024.1876341027669,
+    "max_force": 0.03177113422799447,
+    "free_gradient": 5.346339958686798e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_75": {
+    "angle": 75.00000000000001,
+    "constraint": 75,
+    "energy_eV": -1024.1755145427264,
+    "max_force": 0.025876408355374966,
+    "free_gradient": 2.4719523893320534e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 44
+  },
+  "cis_80": {
+    "angle": 79.99999999999999,
+    "constraint": 80,
+    "energy_eV": -1024.1662578731623,
+    "max_force": 0.01818194745756454,
+    "free_gradient": 5.649429679887462e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_85": {
+    "angle": 85.00000000000003,
+    "constraint": 85,
+    "energy_eV": -1024.1604806779321,
+    "max_force": 0.009327088722726522,
+    "free_gradient": 7.279249853395188e-09,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "cis_90": {
+    "angle": 89.99999999999999,
+    "constraint": 90,
+    "energy_eV": -1024.1585417179986,
+    "max_force": 9.294523339333587e-05,
+    "free_gradient": 6.8770564381034e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "trans_None": {
+    "angle": -140.7855337725193,
+    "constraint": null,
+    "energy_eV": -1024.2560378044664,
+    "max_force": 1.1107760763865774e-06,
+    "free_gradient": 2.0269948450840376e-06,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 49
+  },
+  "trans_0": {
+    "angle": 180.0,
+    "constraint": 180,
+    "energy_eV": -1024.1665723963683,
+    "max_force": 3.726477095303816e-08,
+    "free_gradient": 1.607789343260756e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 47
+  },
+  "trans_5": {
+    "angle": -175.00000000000003,
+    "constraint": 185,
+    "energy_eV": -1024.1706883434395,
+    "max_force": 0.01941493546399963,
+    "free_gradient": 4.581450058997096e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "trans_10": {
+    "angle": -170.0,
+    "constraint": 190,
+    "energy_eV": -1024.182090162792,
+    "max_force": 0.03442953261860954,
+    "free_gradient": 8.765081406825e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "trans_15": {
+    "angle": -165.0,
+    "constraint": 195,
+    "energy_eV": -1024.198326226131,
+    "max_force": 0.04237230157743935,
+    "free_gradient": 6.406674121747015e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "trans_20": {
+    "angle": -160.0,
+    "constraint": 200,
+    "energy_eV": -1024.2162867627183,
+    "max_force": 0.04272127529888399,
+    "free_gradient": 3.4019855460739953e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 44
+  },
+  "trans_25": {
+    "angle": -155.0,
+    "constraint": 205,
+    "energy_eV": -1024.2329871595227,
+    "max_force": 0.0365061404173336,
+    "free_gradient": 7.923977518800609e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "trans_30": {
+    "angle": -149.99999999999997,
+    "constraint": 210,
+    "energy_eV": -1024.2460525634472,
+    "max_force": 0.025556364082059614,
+    "free_gradient": 7.7390316195273e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "trans_35": {
+    "angle": -145.0,
+    "constraint": 215,
+    "energy_eV": -1024.253936266646,
+    "max_force": 0.011974287819645707,
+    "free_gradient": 1.2497782505900992e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 44
+  },
+  "trans_40": {
+    "angle": -140.0,
+    "constraint": 220,
+    "energy_eV": -1024.2559659542446,
+    "max_force": 0.0021858336365601807,
+    "free_gradient": 1.836514716131226e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 44
+  },
+  "trans_45": {
+    "angle": -135.0,
+    "constraint": 225,
+    "energy_eV": -1024.2522796597361,
+    "max_force": 0.015134145337490832,
+    "free_gradient": 3.111448026799731e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 47
+  },
+  "trans_50": {
+    "angle": -130.00000000000003,
+    "constraint": 230,
+    "energy_eV": -1024.2436817851044,
+    "max_force": 0.02550600037222069,
+    "free_gradient": 1.902304251974478e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 48
+  },
+  "trans_55": {
+    "angle": -125.00000000000004,
+    "constraint": 235,
+    "energy_eV": -1024.231442279692,
+    "max_force": 0.03246113714391428,
+    "free_gradient": 1.45937262702163e-09,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "trans_60": {
+    "angle": -120.00000000000004,
+    "constraint": 240,
+    "energy_eV": -1024.2170704062312,
+    "max_force": 0.03569712841211311,
+    "free_gradient": 5.37659919366838e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "trans_65": {
+    "angle": -114.99999999999997,
+    "constraint": 245,
+    "energy_eV": -1024.202102570493,
+    "max_force": 0.03536927051285252,
+    "free_gradient": 4.4368302513624104e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 43
+  },
+  "trans_70": {
+    "angle": -109.99999999999999,
+    "constraint": 250,
+    "energy_eV": -1024.187938953215,
+    "max_force": 0.03194650657494426,
+    "free_gradient": 9.885870483373924e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 44
+  },
+  "trans_75": {
+    "angle": -105.00000000000001,
+    "constraint": 255,
+    "energy_eV": -1024.1757450918885,
+    "max_force": 0.026056389335749056,
+    "free_gradient": 3.31467186161847e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 45
+  },
+  "trans_80": {
+    "angle": -99.99999999999999,
+    "constraint": 260,
+    "energy_eV": -1024.1664124780934,
+    "max_force": 0.018365226291864562,
+    "free_gradient": 4.0644883721607204e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "trans_85": {
+    "angle": -95.0,
+    "constraint": 265,
+    "energy_eV": -1024.1605582510479,
+    "max_force": 0.00951230451842596,
+    "free_gradient": 1.0091096946547996e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "trans_90": {
+    "angle": -90.0,
+    "constraint": 270,
+    "energy_eV": -1024.158541717998,
+    "max_force": 9.294523339700138e-05,
+    "free_gradient": 6.428027695255646e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46
+  },
+  "independent": "Optimization terminated successfully."
+}

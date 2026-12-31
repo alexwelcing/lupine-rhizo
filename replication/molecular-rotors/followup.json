@@ -1,0 +1,213 @@
+{
+  "scan": {
+    "degrees": [
+      0,
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40,
+      45,
+      50,
+      55,
+      60,
+      65,
+      70,
+      75,
+      80,
+      85,
+      90
+    ],
+    "cis": {
+      "angle": 39.25564379817689,
+      "relative_kcal": 0.0,
+      "relative_profile": [
+        2.0672139152746944,
+        1.9722452791281868,
+        1.7091483319153453,
+        1.334442979207276,
+        0.9198257014957604,
+        0.5341121150324725,
+        0.2320636034940561,
+        0.04935076025280827,
+        0.0014856019439783374,
+        0.08529695822387631,
+        0.2822491646928578,
+        0.5630716720272988,
+        0.892975089924888,
+        1.2365434985428756,
+        1.5615018110842058,
+        1.8409855050829749,
+        2.054449376319016,
+        2.187674663251092,
+        2.232388141540795
+      ]
+    },
+    "trans": {
+      "angle": 39.2144662274807,
+      "relative_kcal": -0.015925023748063823,
+      "relative_profile": [
+        2.0471962988822145,
+        1.9522803045805028,
+        1.689348104043481,
+        1.3149355888343117,
+        0.9007557758010304,
+        0.5156354765009799,
+        0.21434010437532494,
+        0.032537589677317486,
+        -0.01426811827322736,
+        0.07073985255773126,
+        0.26901155174446056,
+        0.5512612517320957,
+        0.882684527088907,
+        1.2278510190496343,
+        1.5544717927429046,
+        1.835668915103121,
+        2.050884101909611,
+        2.185885784705387,
+        2.2323881415512816
+      ]
+    },
+    "independent": {
+      "angle": 39.21447435632799,
+      "residual": 9.560819302841805e-07,
+      "negative": 0,
+      "low_cm": 53.47957282487128,
+      "relative_kcal": -0.01592502349113911
+    },
+    "peak_free_gradient": 2.0269948450840376e-06,
+    "thermal_5": {
+      "mean": 40.42527870544092,
+      "cos2": 0.5737718008676056,
+      "effective": 40.7576992955065
+    },
+    "thermal_10": {
+      "mean": 40.423960070659156,
+      "cos2": 0.5737704571444344,
+      "effective": 40.757777137090585
+    }
+  },
+  "original": {
+    "planar": {
+      "angle": -3.3406925607519326e-16,
+      "residual": 2.63945869671426e-06,
+      "negative": 1,
+      "low_cm": -81.33962239239685,
+      "plus": {
+        "angle": -39.25563105534361,
+        "residual": 1.8916940825736443e-06,
+        "negative": 0,
+        "low_cm": 53.51097331076474,
+        "start_angle": -5.5631127622927385,
+        "start_change_kcal": -0.10023654174013179,
+        "end_relative_kcal": 2.0449109920130945e-10,
+        "drop_kcal": 2.0672139150702034,
+        "termination": "Optimization terminated successfully."
+      },
+      "minus": {
+        "angle": 39.255633882014294,
+        "residual": 2.1837875652209632e-06,
+        "negative": 0,
+        "low_cm": 53.51097241368512,
+        "start_angle": 5.563112762914035,
+        "start_change_kcal": -0.10023653437845222,
+        "end_relative_kcal": 1.0486723035964588e-10,
+        "drop_kcal": 2.067213915169827,
+        "termination": "Optimization terminated successfully."
+      },
+      "relative_kcal": 2.0672139152746944
+    },
+    "perpendicular": {
+      "angle": 89.99999999999999,
+      "residual": 9.294523339333587e-05,
+      "negative": 1,
+      "low_cm": -56.63464094950926,
+      "plus": {
+        "angle": 39.255614538354784,
+        "residual": 1.6471746808995546e-06,
+        "negative": 0,
+        "low_cm": 53.51097542892518,
+        "start_angle": 83.69221961318445,
+        "start_change_kcal": -0.050147183316029006,
+        "end_relative_kcal": 6.292033821578753e-11,
+        "drop_kcal": 2.2323881414778746,
+        "termination": "Optimization terminated successfully."
+      },
+      "minus": {
+        "angle": 140.78557015383777,
+        "residual": 2.2541790855444052e-06,
+        "negative": 0,
+        "low_cm": 53.479552498414705,
+        "start_angle": 96.30778147966532,
+        "start_change_kcal": -0.052405779992970414,
+        "end_relative_kcal": -0.015925023727090374,
+        "drop_kcal": 2.2483131652678856,
+        "termination": "Optimization terminated successfully."
+      },
+      "relative_kcal": 2.232388141540795
+    }
+  },
+  "refined": {
+    "planar": {
+      "angle": 2.6365694401484985e-10,
+      "residual": 1.6012912704673732e-10,
+      "negative": 1,
+      "low_cm": -81.33962275682603,
+      "plus": {
+        "angle": -39.25563105674858,
+        "residual": 1.7629520220541111e-06,
+        "negative": 0,
+        "low_cm": 53.51097531379044,
+        "start_angle": -5.563113003204059,
+        "start_change_kcal": -0.10023654602395815,
+        "end_relative_kcal": 6.816369973376982e-11,
+        "drop_kcal": 2.067213915211774,
+        "termination": "Optimization terminated successfully."
+      },
+      "minus": {
+        "angle": 39.25565026896427,
+        "residual": 1.24629598636342e-06,
+        "negative": 0,
+        "low_cm": 53.5109862221735,
+        "start_angle": 5.563113003731228,
+        "start_change_kcal": -0.10023654606066168,
+        "end_relative_kcal": 2.0973446071929175e-11,
+        "drop_kcal": 2.0672139152589644,
+        "termination": "Optimization terminated successfully."
+      },
+      "relative_kcal": 2.067213915279938
+    },
+    "perpendicular": {
+      "angle": 89.95117182252366,
+      "residual": 3.2118163571037423e-06,
+      "negative": 1,
+      "low_cm": -56.63357873150428,
+      "plus": {
+        "angle": 39.25564868863097,
+        "residual": 1.931079562329926e-06,
+        "negative": 0,
+        "low_cm": 53.51096547107296,
+        "start_angle": 83.6433999227539,
+        "start_change_kcal": -0.051257909964252946,
+        "end_relative_kcal": 5.7676976697805236e-11,
+        "drop_kcal": 2.2323925155844337,
+        "termination": "Optimization terminated successfully."
+      },
+      "minus": {
+        "angle": 140.7854904530539,
+        "residual": 2.3284261133521707e-06,
+        "negative": 0,
+        "low_cm": 53.479576247100475,
+        "start_angle": 96.25894618299435,
+        "start_change_kcal": -0.05128956053030428,
+        "end_relative_kcal": -0.015925023548816083,
+        "drop_kcal": 2.2483175391909267,
+        "termination": "Optimization terminated successfully."
+      },
+      "relative_kcal": 2.2323925156421107
+    }
+  }
+}

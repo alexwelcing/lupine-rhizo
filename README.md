@@ -1,3 +1,5 @@
+> **[Two rings, 72 modes · 4,4′-diaminobiphenyl](replication/molecular-rotors/)** · [Methods note](replication/molecular-rotors/Rotor.pdf) · [Download molecular study](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Rhizo-Diaminobiphenyl.zip)
+>
 > **[Seven materials experiments · Research correspondence for Sinan Gökmen](replication/vif-gln/experiments/)**
 >
 > **[Copper vacancy methods paper](replication/vif-gln/experiments/pipeline/return/Copper.pdf)** · [Two-size validation](replication/vif-gln/experiments/pipeline/return/) · [Direct matrices](replication/copper-direct/)

@@ -1,0 +1,26 @@
+{
+  "passed": true,
+  "verified_scf_records": 6,
+  "reference_pose": "minimum",
+  "unit": "kcal/mol",
+  "fixed_geometry_differences": {
+    "planar": {
+      "grid_1": 1.3090531272344972,
+      "grid_2": 1.286019837424647,
+      "grid_2_minus_grid_1": -0.0230332898098502,
+      "published_rounded": 1.6,
+      "grid_2_minus_published": -0.3139801625753531,
+      "within_grid_threshold": true
+    },
+    "perpendicular": {
+      "grid_1": 2.6724424716231012,
+      "grid_2": 2.690176495259016,
+      "grid_2_minus_grid_1": 0.01773402363591492,
+      "published_rounded": 2.6,
+      "grid_2_minus_published": 0.09017649525901605,
+      "within_grid_threshold": true
+    }
+  },
+  "grid_threshold": 0.05,
+  "grid_met": true
+}

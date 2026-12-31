@@ -1,0 +1,17 @@
+{
+  "question": "Can a species-preserving twofold rotation replace half the full molecular gradients while retaining all internal modes?",
+  "population": "One neutral 4,4′-diaminobiphenyl molecule. Three selected geometries, one displaced control. Timing repetitions are technical replicates.",
+  "prior": "Copper vacancy full-spectrum comparison. Known published geometry and barriers for molecule 4.",
+  "design": {
+    "PROTOCOL.md": "0f1e483f8bafbe03f21f19cf4f4e72b23b23cf0e8e2f5a31d726a5d7d23814b3",
+    "dft/PLAN.md": "c036fcd2f2238469265a39c44c42ad1b94249c920722e647a9a62d258414d2e4",
+    "SUPPLEMENT.md": "5dc72e3bff59ea4463efcd43e13f5404e5f04df004c90caa60bceb97a09ed23f"
+  },
+  "replay": {
+    "verify.py": "results.json",
+    "followup.py": "followup.json",
+    "dft/verify.py": "dft/comparison.json",
+    "dft/alternate.py": "dft/splitting.json",
+    "supplement.py": "supplement.json"
+  }
+}

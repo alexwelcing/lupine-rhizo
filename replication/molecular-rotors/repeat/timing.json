@@ -1,0 +1,106 @@
+{
+  "python": "3.12.14",
+  "arch": "x86_64",
+  "os": "Linux",
+  "versions": {
+    "numpy": "2.6.0",
+    "scipy": "1.18.1",
+    "tblite": "0.8.0",
+    "cffi": "2.1.1",
+    "pycparser": "3.12"
+  },
+  "threads": {
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "BLIS_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1"
+  },
+  "pinned": 1,
+  "trials": [
+    {
+      "pair": 0,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 9.996170568003436,
+      "cpu": 9.811996476
+    },
+    {
+      "pair": 0,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 20.779936095001176,
+      "cpu": 20.622385402
+    },
+    {
+      "pair": 1,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 11.080169934997684,
+      "cpu": 10.877918733000001
+    },
+    {
+      "pair": 1,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 22.211936567997327,
+      "cpu": 22.092213615
+    },
+    {
+      "pair": 2,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 20.989696933000232,
+      "cpu": 20.98695795900001
+    },
+    {
+      "pair": 2,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 11.49109137900814,
+      "cpu": 11.25680847800001
+    },
+    {
+      "pair": 3,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 11.108732242995757,
+      "cpu": 11.022098323999998
+    },
+    {
+      "pair": 3,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 22.004539034009213,
+      "cpu": 21.779827188999988
+    },
+    {
+      "pair": 4,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 22.174298932994134,
+      "cpu": 22.089704025999993
+    },
+    {
+      "pair": 4,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 10.007046578000882,
+      "cpu": 9.806525832999995
+    },
+    {
+      "pair": 5,
+      "arm": "direct",
+      "calls": 468,
+      "wall": 22.13246111999615,
+      "cpu": 21.869019955
+    },
+    {
+      "pair": 5,
+      "arm": "orbit",
+      "calls": 234,
+      "wall": 11.653308326000115,
+      "cpu": 11.523762075000008
+    }
+  ]
+}

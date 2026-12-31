@@ -1,0 +1,32 @@
+{
+  "minimum": {
+    "angle": 39.255643798176884,
+    "constraint": null,
+    "energy_eV": -1024.2553472300765,
+    "max_force": 5.943171421510185e-07,
+    "free_gradient": 1.087681516220954e-06,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 50,
+    "delta_kcal": 0.0
+  },
+  "planar": {
+    "angle": -3.3406925607519326e-16,
+    "constraint": 0.0,
+    "energy_eV": -1024.1657043503644,
+    "max_force": 2.63945869671426e-06,
+    "free_gradient": 1.7422895517165892e-07,
+    "termination": "Desired error not necessarily achieved due to precision loss.",
+    "iterations": 45,
+    "delta_kcal": 2.0672139152746944
+  },
+  "perpendicular": {
+    "angle": 89.99999999999999,
+    "constraint": 90.0,
+    "energy_eV": -1024.1585417179986,
+    "max_force": 9.294523339333587e-05,
+    "free_gradient": 6.8770564381034e-08,
+    "termination": "Optimization terminated successfully.",
+    "iterations": 46,
+    "delta_kcal": 2.232388141540795
+  }
+}
