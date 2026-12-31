@@ -1,4 +1,4 @@
-"""Adversarial decision tests. Fixtures are constructed, never presented as data."""
+"""Adversarial decision tests. Boundary fixtures include mutations of recorded data."""
 
 import copy
 import json
@@ -125,6 +125,36 @@ class Checks(unittest.TestCase):
         got = evaluate("ionic", d)
         self.assertFalse(got["primary_met"])
         self.assertTrue(got["transfer_met"])
+
+    def test_gan_needs_both_sizes_and_signs(self):
+        d = json.loads((HERE / "gan/report.json").read_text())
+        d.update(
+            passed=True,
+            ablation={"mirror_speed_met": {"local": True, "mixed": False}},
+            limit={"summary": {"methods": {"stream": {"counts": {}}}}},
+            cost={"speed_met": {"local": True, "cold": False, "mixed": False}},
+            equilibrium={"stream_met": False},
+            screen={
+                "screen_met": False,
+                "groups": {
+                    key: {"methods": {"stream": {"failures": []}}}
+                    for key in ("toy", "hidden", "rotated")
+                },
+            },
+        )
+        w = d["clocks"]["Z512_local"]["original"]["wall"]["sparse"]
+        w.update(wins=4, ratio=1.2)
+        self.assertTrue(evaluate("gan", d)["primary_met"])
+        w["wins"] = 3
+        with self.assertRaises(ValueError):
+            evaluate("gan", d)
+        d["decision"].update(local_speed=False, primary_met=False)
+        self.assertFalse(evaluate("gan", d)["primary_met"])
+        d["artificial_springs"]["wrong_inertia"] = 1
+        with self.assertRaises(ValueError):
+            evaluate("gan", d)
+        d["decision"]["numerical"] = False
+        self.assertFalse(evaluate("gan", d)["numerical"])
 
     def test_change_to_seal(self):
         item = json.loads((HERE / "ledger.json").read_text())["lithium"]

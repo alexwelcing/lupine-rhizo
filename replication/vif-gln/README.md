@@ -1,8 +1,10 @@
 # What can we safely skip in a materials calculation?
 
-**[Six new experiments](experiments/)** · [Published benchmarks](benchmarks/) · [Reproduce from a clean copy](benchmarks/reproduce.md) · [Z1 lithium study](materials/) · [Mathematical correspondence](#where-the-count-changes) · [Review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+**[Gallium nitride challenge](experiments/gan/) · [Seven experiments](experiments/)** · [Published benchmarks](benchmarks/) · [Reproduce from a clean copy](benchmarks/reproduce.md) · [Z1 lithium study](materials/) · [Mathematical correspondence](#where-the-count-changes) · [Review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 
-Sinan, our [combined copper test](experiments/pipeline/) passed the cost criterion and narrowly missed the accuracy criterion. The same force rounding that reproduced every archived integer moved the frequency product beyond tolerance. The [six experiments](experiments/) separate that storage effect from the analysis, the interatomic model and the decision about which material to study next.
+Sinan, the [new GaN experiment](experiments/gan/) asks when reducing a crystal by symmetry preserves the response we want to measure. Blind projection lost a quarter of one load-induced change in a harmonic product. Our [smallest counterexample](experiments/gan/NUMERICS.md) also shows how a local solve and a dense check can agree on a wrong determinant. The [replay](experiments/gan/REPLAY.md) lets you inspect the route taken for each structure.
+
+Our [combined copper test](experiments/pipeline/) passed the cost criterion and narrowly missed the accuracy criterion. The same force rounding that reproduced every archived integer moved the frequency product beyond tolerance. The [seven experiments](experiments/) separate that storage effect from the analysis, the interatomic model and the decision about which material to study next.
 
 ## The published starting points
 
@@ -127,7 +129,7 @@ Expect exit status zero and JSON containing `"passed": true`. For independent wo
 
 ## Follow the evidence
 
-* [Experiment ledger](experiments/ledger.json) records the scope, population and local protocols for six comparisons. Use [the decision guide](experiments/) to tell a faithful replay from a successful scientific test.
+* [Experiment ledger](experiments/ledger.json) records the scope, population and local protocols for seven comparisons. Use [the decision guide](experiments/) to tell a faithful replay from a successful scientific test.
 
 * [Alloy survey](periodic/archive/README.md) includes full spectra at two force displacements for 102 related structures. The replay also reconstructs the hash of the [Lupine 1.2.0 minimum-frequency data](https://github.com/alexwelcing/lupine-rhizo/tree/b652b9cb104289e997d3ef1cd777390413b2dfbc/desktop/research/periodic). A minimum tells us if any wave is flagged. Counting exposes additional changes when both ends already have a flag.
 * [Numerical method](periodic/methods.md) derives the interval test. The package contains an incorrect phase-origin result marked as failed, the correction, a regression check, fresh force instructions for the selected cases and independent rational pivot counts.

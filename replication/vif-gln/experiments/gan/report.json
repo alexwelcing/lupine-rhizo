@@ -1,0 +1,938 @@
+{
+  "decision": {
+    "numerical": true,
+    "local_speed": true,
+    "primary_met": true,
+    "transfer_met": true,
+    "alternate_backend_met": true,
+    "new_mirror_met": true
+  },
+  "primary": {
+    "n": 116,
+    "routes": {
+      "setup": 4,
+      "reuse": 8,
+      "patch": 48,
+      "mirror": 28,
+      "sparse": 28
+    },
+    "patch_hits": 40,
+    "mirror": {
+      "accepted_safe": 40,
+      "accepted_unsafe": 0,
+      "declined_safe": 32,
+      "declined_unsafe": 44
+    },
+    "tightened": {
+      "accepted_safe": 68,
+      "accepted_unsafe": 0,
+      "declined_safe": 4,
+      "declined_unsafe": 44
+    },
+    "blind_reuse_failures": 64,
+    "wrong_inertia": 0,
+    "failed_adaptive": 0,
+    "failed_sparse": 0,
+    "failed_reduced": 0,
+    "full_when_mirror_safe": 12,
+    "full_when_tighter_would_pass": 12,
+    "worst_log": 1.8189894035458565e-12,
+    "worst_compliance": 9.581798031211447e-13,
+    "max_blind_mirror_log": 0.7329510626905176,
+    "max_blind_mirror_compliance": 0.01923580444034412
+  },
+  "local_reduced": 56,
+  "transfer": {
+    "n": 128,
+    "routes": {
+      "patch": 64,
+      "sparse": 64
+    },
+    "patch_hits": 0,
+    "mirror": {
+      "accepted_safe": 0,
+      "accepted_unsafe": 0,
+      "declined_safe": 90,
+      "declined_unsafe": 38
+    },
+    "tightened": {
+      "accepted_safe": 46,
+      "accepted_unsafe": 0,
+      "declined_safe": 44,
+      "declined_unsafe": 38
+    },
+    "blind_reuse_failures": 47,
+    "wrong_inertia": 0,
+    "failed_adaptive": 0,
+    "failed_sparse": 0,
+    "failed_reduced": 0,
+    "full_when_mirror_safe": 38,
+    "full_when_tighter_would_pass": 19,
+    "worst_log": 9.094947017729282e-13,
+    "worst_compliance": 2.286918220774414e-14,
+    "max_blind_mirror_log": 0.013355528760257585,
+    "max_blind_mirror_compliance": 0.0008472536633009436
+  },
+  "near_mirror": {
+    "take": {
+      "accepted_safe": 0,
+      "accepted_unsafe": 0,
+      "declined_safe": 53,
+      "declined_unsafe": 11
+    },
+    "take_either": {
+      "accepted_safe": 41,
+      "accepted_unsafe": 0,
+      "declined_safe": 12,
+      "declined_unsafe": 11
+    },
+    "log_max": 1.0459189070388675e-11,
+    "compliance_max": 6.754018452395445e-08
+  },
+  "artificial_springs": {
+    "n": 8,
+    "routes": {
+      "sparse": 4,
+      "indefinite": 4
+    },
+    "patch_hits": 0,
+    "mirror": {
+      "accepted_safe": 0,
+      "accepted_unsafe": 0,
+      "declined_safe": 0,
+      "declined_unsafe": 8
+    },
+    "tightened": {
+      "accepted_safe": 0,
+      "accepted_unsafe": 0,
+      "declined_safe": 0,
+      "declined_unsafe": 8
+    },
+    "blind_reuse_failures": 8,
+    "wrong_inertia": 0,
+    "failed_adaptive": 0,
+    "failed_sparse": 0,
+    "failed_reduced": 0,
+    "full_when_mirror_safe": 0,
+    "full_when_tighter_would_pass": 0,
+    "worst_log": 2.826709533110261e-09,
+    "worst_compliance": 2.8254641771415226e-09,
+    "max_blind_mirror_log": 10.050211476783147,
+    "max_blind_mirror_compliance": 0.9999743574894939
+  },
+  "compressed_refusals": 4,
+  "complement_max": [
+    1.1368683772161603e-13,
+    6.661338147750939e-16
+  ],
+  "by_box": {
+    "W96": {
+      "n": 29,
+      "routes": {
+        "setup": 1,
+        "reuse": 2,
+        "patch": 12,
+        "mirror": 7,
+        "sparse": 7
+      },
+      "patch_hits": 10,
+      "mirror": {
+        "accepted_safe": 10,
+        "accepted_unsafe": 0,
+        "declined_safe": 8,
+        "declined_unsafe": 11
+      },
+      "tightened": {
+        "accepted_safe": 17,
+        "accepted_unsafe": 0,
+        "declined_safe": 1,
+        "declined_unsafe": 11
+      },
+      "blind_reuse_failures": 16,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 3,
+      "full_when_tighter_would_pass": 3,
+      "worst_log": 1.1368683772161603e-13,
+      "worst_compliance": 6.378590432452947e-13,
+      "max_blind_mirror_log": 0.12721324826952696,
+      "max_blind_mirror_compliance": 0.01923580444034412
+    },
+    "Z64": {
+      "n": 29,
+      "routes": {
+        "setup": 1,
+        "reuse": 2,
+        "patch": 12,
+        "mirror": 7,
+        "sparse": 7
+      },
+      "patch_hits": 10,
+      "mirror": {
+        "accepted_safe": 10,
+        "accepted_unsafe": 0,
+        "declined_safe": 8,
+        "declined_unsafe": 11
+      },
+      "tightened": {
+        "accepted_safe": 17,
+        "accepted_unsafe": 0,
+        "declined_safe": 1,
+        "declined_unsafe": 11
+      },
+      "blind_reuse_failures": 16,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 3,
+      "full_when_tighter_would_pass": 3,
+      "worst_log": 2.2737367544323206e-13,
+      "worst_compliance": 9.581798031211447e-13,
+      "max_blind_mirror_log": 0.12243512271061263,
+      "max_blind_mirror_compliance": 0.013548967021825507
+    },
+    "W360": {
+      "n": 29,
+      "routes": {
+        "setup": 1,
+        "reuse": 2,
+        "patch": 12,
+        "mirror": 7,
+        "sparse": 7
+      },
+      "patch_hits": 10,
+      "mirror": {
+        "accepted_safe": 10,
+        "accepted_unsafe": 0,
+        "declined_safe": 8,
+        "declined_unsafe": 11
+      },
+      "tightened": {
+        "accepted_safe": 17,
+        "accepted_unsafe": 0,
+        "declined_safe": 1,
+        "declined_unsafe": 11
+      },
+      "blind_reuse_failures": 16,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 3,
+      "full_when_tighter_would_pass": 3,
+      "worst_log": 9.094947017729282e-13,
+      "worst_compliance": 6.350938374452778e-13,
+      "max_blind_mirror_log": 0.7329510626905176,
+      "max_blind_mirror_compliance": 0.01922964628441559
+    },
+    "Z512": {
+      "n": 29,
+      "routes": {
+        "setup": 1,
+        "reuse": 2,
+        "patch": 12,
+        "mirror": 7,
+        "sparse": 7
+      },
+      "patch_hits": 10,
+      "mirror": {
+        "accepted_safe": 10,
+        "accepted_unsafe": 0,
+        "declined_safe": 8,
+        "declined_unsafe": 11
+      },
+      "tightened": {
+        "accepted_safe": 17,
+        "accepted_unsafe": 0,
+        "declined_safe": 1,
+        "declined_unsafe": 11
+      },
+      "blind_reuse_failures": 16,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 3,
+      "full_when_tighter_would_pass": 3,
+      "worst_log": 1.8189894035458565e-12,
+      "worst_compliance": 9.474126008881947e-13,
+      "max_blind_mirror_log": 0.6362983125891333,
+      "max_blind_mirror_compliance": 0.01322140412925966
+    },
+    "W256": {
+      "n": 64,
+      "routes": {
+        "patch": 32,
+        "sparse": 32
+      },
+      "patch_hits": 0,
+      "mirror": {
+        "accepted_safe": 0,
+        "accepted_unsafe": 0,
+        "declined_safe": 48,
+        "declined_unsafe": 16
+      },
+      "tightened": {
+        "accepted_safe": 24,
+        "accepted_unsafe": 0,
+        "declined_safe": 24,
+        "declined_unsafe": 16
+      },
+      "blind_reuse_failures": 23,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 21,
+      "full_when_tighter_would_pass": 11,
+      "worst_log": 9.094947017729282e-13,
+      "worst_compliance": 2.286918220774414e-14,
+      "max_blind_mirror_log": 0.013355528760257585,
+      "max_blind_mirror_compliance": 0.000582923296953737
+    },
+    "Z384": {
+      "n": 64,
+      "routes": {
+        "patch": 32,
+        "sparse": 32
+      },
+      "patch_hits": 0,
+      "mirror": {
+        "accepted_safe": 0,
+        "accepted_unsafe": 0,
+        "declined_safe": 42,
+        "declined_unsafe": 22
+      },
+      "tightened": {
+        "accepted_safe": 22,
+        "accepted_unsafe": 0,
+        "declined_safe": 20,
+        "declined_unsafe": 22
+      },
+      "blind_reuse_failures": 24,
+      "wrong_inertia": 0,
+      "failed_adaptive": 0,
+      "failed_sparse": 0,
+      "failed_reduced": 0,
+      "full_when_mirror_safe": 17,
+      "full_when_tighter_would_pass": 8,
+      "worst_log": 4.547473508864641e-13,
+      "worst_compliance": 2.1672948712421697e-14,
+      "max_blind_mirror_log": 0.012583788827214448,
+      "max_blind_mirror_compliance": 0.0008472536633009436
+    }
+  },
+  "clocks": {
+    "W360_local": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "adaptive": 0.19357723500000001,
+            "sparse": 0.9771121
+          },
+          "sparse": {
+            "ratio": 5.047660175536653,
+            "wins": 5,
+            "paired": [
+              2.1676151083595254,
+              9.206449094347553,
+              4.065524998329478,
+              4.727134106882134,
+              6.0037775485854965
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "adaptive": 0.193437343,
+            "sparse": 0.976135991
+          },
+          "sparse": {
+            "ratio": 5.046264469213682,
+            "wins": 5,
+            "paired": [
+              2.2923179419201594,
+              8.463893923391161,
+              4.067025522574512,
+              4.5267407054786,
+              6.00194761403549
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "dense": 0.35857586,
+            "cholmod": 0.306942386,
+            "adaptive": 0.10705320800000001
+          },
+          "dense": {
+            "ratio": 3.3495106470793474,
+            "wins": 5,
+            "paired": [
+              2.9268426406696744,
+              3.621378211908342,
+              3.702731981651591,
+              3.517091537890699,
+              3.5065799111533287
+            ]
+          },
+          "cholmod": {
+            "ratio": 2.8671946570718365,
+            "wins": 5,
+            "paired": [
+              2.681771438592577,
+              3.0620999952681784,
+              2.982787960917528,
+              3.119442368693259,
+              2.415720422480653
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "dense": 0.358561214,
+            "cholmod": 0.306718812,
+            "adaptive": 0.10703647200000001
+          },
+          "dense": {
+            "ratio": 3.349897537729009,
+            "wins": 5,
+            "paired": [
+              2.9210275586663452,
+              3.6172236529296544,
+              3.5495112077311366,
+              3.5173192710882737,
+              3.4967778173252815
+            ]
+          },
+          "cholmod": {
+            "ratio": 2.865554201001692,
+            "wins": 5,
+            "paired": [
+              2.6839147593001194,
+              3.05956505177273,
+              2.983009258750606,
+              3.119590578987971,
+              2.4155391640426855
+            ]
+          }
+        }
+      }
+    },
+    "W360_mixed": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "adaptive": 1.004061593,
+            "sparse": 1.7862750070000002
+          },
+          "sparse": {
+            "ratio": 1.7790492330882335,
+            "wins": 5,
+            "paired": [
+              1.267995403459075,
+              2.0598161699681365,
+              1.5965071837676632,
+              1.4504285445763485,
+              1.71509806204447
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "adaptive": 0.989765718,
+            "sparse": 1.702819394
+          },
+          "sparse": {
+            "ratio": 1.7204267262770563,
+            "wins": 5,
+            "paired": [
+              1.2904599719712488,
+              2.000969631953631,
+              1.618694674394169,
+              1.471199122699863,
+              1.7430410835907628
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "adaptive": 0.528943316,
+            "cholmod": 0.700098604,
+            "dense": 0.748938121
+          },
+          "cholmod": {
+            "ratio": 1.3235796404316413,
+            "wins": 5,
+            "paired": [
+              1.1598607987703544,
+              1.2672967626832607,
+              1.7007988042799094,
+              1.4622755743070845,
+              1.3059307052050688
+            ]
+          },
+          "dense": {
+            "ratio": 1.4159137630543384,
+            "wins": 5,
+            "paired": [
+              1.4159137630543384,
+              1.5387989951505787,
+              1.93300063810964,
+              1.4978388710431931,
+              1.2425089074407485
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "adaptive": 0.5288751260000001,
+            "cholmod": 0.6654784020000001,
+            "dense": 0.7368694490000001
+          },
+          "cholmod": {
+            "ratio": 1.2582902263397429,
+            "wins": 5,
+            "paired": [
+              1.1599492693857567,
+              1.2665104872718844,
+              1.7118604486309184,
+              1.3732043959923959,
+              1.2418340616430419
+            ]
+          },
+          "dense": {
+            "ratio": 1.3932768110557727,
+            "wins": 5,
+            "paired": [
+              1.3932768110557727,
+              1.5387187165069824,
+              1.9003932610335061,
+              1.4994914275125701,
+              1.2429556636016317
+            ]
+          }
+        }
+      }
+    },
+    "Z512_local": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "sparse": 1.7383753670000002,
+            "adaptive": 0.280106303
+          },
+          "sparse": {
+            "ratio": 6.206127275186664,
+            "wins": 5,
+            "paired": [
+              5.220281541130432,
+              7.527691552432508,
+              7.057591453056307,
+              15.359708133631653,
+              5.741098834146095
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "sparse": 1.7383439070000002,
+            "adaptive": 0.280102844
+          },
+          "sparse": {
+            "ratio": 6.206091598984265,
+            "wins": 5,
+            "paired": [
+              5.161389215558949,
+              7.52557052878122,
+              6.9774350024093295,
+              14.847496776996138,
+              5.745000414331536
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "dense": 1.1530473190000001,
+            "cholmod": 0.746561141,
+            "adaptive": 0.146129539
+          },
+          "dense": {
+            "ratio": 7.890583429541922,
+            "wins": 5,
+            "paired": [
+              8.007718651599935,
+              7.738722494778714,
+              13.855759673037014,
+              6.50332327049749,
+              4.969171763409978
+            ]
+          },
+          "cholmod": {
+            "ratio": 5.108899583950648,
+            "wins": 5,
+            "paired": [
+              6.039763965860455,
+              5.174049108454421,
+              6.2001610248853165,
+              4.809497503474961,
+              3.555690194137839
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "dense": 1.110078928,
+            "cholmod": 0.7465189950000001,
+            "adaptive": 0.14612575900000002
+          },
+          "dense": {
+            "ratio": 7.596736780679441,
+            "wins": 5,
+            "paired": [
+              7.877388215995509,
+              7.5568684010700045,
+              13.807467522303726,
+              6.261114326237332,
+              5.5213949753546885
+            ]
+          },
+          "cholmod": {
+            "ratio": 5.108743318828544,
+            "wins": 5,
+            "paired": [
+              6.038048295099017,
+              5.066863455993355,
+              6.54789030105995,
+              4.809408721987496,
+              3.9507148403988483
+            ]
+          }
+        }
+      }
+    },
+    "Z512_mixed": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "sparse": 5.423746783,
+            "adaptive": 2.7339203220000003
+          },
+          "sparse": {
+            "ratio": 1.9838715632474089,
+            "wins": 5,
+            "paired": [
+              1.8304103921274786,
+              2.127103625831818,
+              2.4278587241567915,
+              1.7303463894688527,
+              1.9838715632474089
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "sparse": 5.302439317,
+            "adaptive": 2.7332903440000003
+          },
+          "sparse": {
+            "ratio": 1.939947334405832,
+            "wins": 5,
+            "paired": [
+              1.8090672688451621,
+              2.065735463670846,
+              2.33673636290388,
+              1.6940699271707254,
+              1.939947334405832
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "dense": 1.9019522080000002,
+            "cholmod": 1.416604545,
+            "adaptive": 0.79588983
+          },
+          "dense": {
+            "ratio": 2.3897179437510845,
+            "wins": 5,
+            "paired": [
+              2.381698163160268,
+              2.3897179437510845,
+              3.1822225178408616,
+              1.820379296385123,
+              2.842948486847539
+            ]
+          },
+          "cholmod": {
+            "ratio": 1.7799002972559657,
+            "wins": 5,
+            "paired": [
+              1.6727681539406625,
+              1.5959328076852044,
+              1.9567692424576586,
+              1.518313984979368,
+              1.8283156621282035
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "dense": 1.9019042460000002,
+            "cholmod": 1.3762457190000001,
+            "adaptive": 0.7958713460000001
+          },
+          "dense": {
+            "ratio": 2.3897131811050274,
+            "wins": 5,
+            "paired": [
+              2.381557295974431,
+              2.3897131811050274,
+              3.0594528592017074,
+              1.8202081498744083,
+              2.8428783333146757
+            ]
+          },
+          "cholmod": {
+            "ratio": 1.7292313964021013,
+            "wins": 5,
+            "paired": [
+              1.6727149029104567,
+              1.595724316980247,
+              1.9010693382184451,
+              1.4898637187286996,
+              1.8018306800089148
+            ]
+          }
+        }
+      }
+    },
+    "W256_cold": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "adaptive": 0.279622117,
+            "sparse": 0.425936136
+          },
+          "sparse": {
+            "ratio": 1.5232562451417246,
+            "wins": 5,
+            "paired": [
+              2.0809737801201638,
+              2.035351903154356,
+              1.4544055101960747,
+              2.280232261747788,
+              2.2245757289310966
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "adaptive": 0.26806724600000004,
+            "sparse": 0.425920344
+          },
+          "sparse": {
+            "ratio": 1.5888563424119333,
+            "wins": 5,
+            "paired": [
+              2.080449765408114,
+              2.035377617002833,
+              1.5888563424119333,
+              2.2800897233227984,
+              2.224620794316496
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "cholmod": 0.13947330600000002,
+            "adaptive": 0.148479251,
+            "dense": 0.169015516
+          },
+          "cholmod": {
+            "ratio": 0.9393454308306015,
+            "wins": 3,
+            "paired": [
+              1.0766885791155392,
+              0.9007874979110718,
+              1.0295598606420746,
+              1.1650848490613765,
+              0.8357422607034717
+            ]
+          },
+          "dense": {
+            "ratio": 1.138310672108657,
+            "wins": 4,
+            "paired": [
+              0.9622228505376154,
+              1.3047887815651764,
+              1.1938139423069034,
+              1.3396226515176377,
+              1.012763040375653
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "cholmod": 0.139464852,
+            "adaptive": 0.148462916,
+            "dense": 0.16900915800000002
+          },
+          "cholmod": {
+            "ratio": 0.9393918411248234,
+            "wins": 3,
+            "paired": [
+              1.076673864096033,
+              0.9008586224993722,
+              1.0295514973589115,
+              1.1650895337631346,
+              0.835721774949454
+            ]
+          },
+          "dense": {
+            "ratio": 1.138393092050004,
+            "wins": 4,
+            "paired": [
+              0.9622329082652206,
+              1.3048803918144787,
+              1.1937147678285283,
+              1.3395455154431013,
+              1.0127615057195394
+            ]
+          }
+        }
+      }
+    },
+    "Z384_cold": {
+      "original": {
+        "wall": {
+          "median_s": {
+            "adaptive": 0.42256962000000003,
+            "sparse": 1.103600862
+          },
+          "sparse": {
+            "ratio": 2.6116426968886213,
+            "wins": 5,
+            "paired": [
+              2.6288574949175945,
+              2.617033420362366,
+              2.677741353010659,
+              3.3126299287349577,
+              2.146031630918313
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "adaptive": 0.422541899,
+            "sparse": 1.06926871
+          },
+          "sparse": {
+            "ratio": 2.5305625608503264,
+            "wins": 5,
+            "paired": [
+              2.5858695543851677,
+              2.617282912121538,
+              2.564059293442992,
+              3.209613957900243,
+              2.157126519952899
+            ]
+          }
+        }
+      },
+      "cholesky": {
+        "wall": {
+          "median_s": {
+            "dense": 0.515972918,
+            "adaptive": 0.397570207,
+            "cholmod": 0.438303867
+          },
+          "dense": {
+            "ratio": 1.297815854697583,
+            "wins": 3,
+            "paired": [
+              0.6823786047587067,
+              1.3298593950399515,
+              0.9495399921264723,
+              1.8089327883502102,
+              1.2472560098045777
+            ]
+          },
+          "cholmod": {
+            "ratio": 1.1024565203398151,
+            "wins": 3,
+            "paired": [
+              0.6578243038076285,
+              1.0787922686164184,
+              0.9474902211840049,
+              2.419632476708085,
+              1.03692922845197
+            ]
+          }
+        },
+        "cpu": {
+          "median_s": {
+            "dense": 0.51595418,
+            "adaptive": 0.39756359700000005,
+            "cholmod": 0.43828133
+          },
+          "dense": {
+            "ratio": 1.2977903004534894,
+            "wins": 4,
+            "paired": [
+              0.8212089411783012,
+              1.3299034620342793,
+              1.0143698126266278,
+              1.8087258908221964,
+              1.2462903865919093
+            ]
+          },
+          "cholmod": {
+            "ratio": 1.102418162294673,
+            "wins": 4,
+            "paired": [
+              0.7919126421605404,
+              1.0786256244831443,
+              1.0102605266648945,
+              2.215217607196587,
+              1.036893928696394
+            ]
+          }
+        }
+      }
+    }
+  },
+  "cholesky_failures": 0,
+  "engine": {
+    "passed": true,
+    "criteria_met": true,
+    "frames": 20,
+    "columns": 15480,
+    "entries": 18227520,
+    "force_evaluations": 30980,
+    "step": 1e-05,
+    "limits": {
+      "energy": 1e-07,
+      "force": 1e-08,
+      "curvature": 1e-05
+    },
+    "maxima": {
+      "energy": 1.673470251262188e-10,
+      "force": 2.1649348980190553e-13,
+      "curvature": 1.8662692724547014e-08
+    }
+  }
+}

@@ -58,5 +58,28 @@
       "RESTART.md": "ccaadcc4bdeea013d89983c931858d7bd5ba4961f4bc03b118886edbe66fcdff",
       "STORAGE.md": "29b8cfc37a6d334285d3b6eb2ba6b8fefe7f5d40838c9ae571581a08717ca415"
     }
+  },
+  "gan": {
+    "question": "Can a sparse solver reuse a crystal calculation after symmetry breaks?",
+    "population": "116 GaN structures in four cells, 128 additional edits in two new cells and separate controls",
+    "scope": "Grounded curvature and compliance, with distinct timing, symmetry, conditioning and equilibrium follow-ups",
+    "locks": {
+      "CHOLESKY.md": "6d3d9f62e60ab2643fdc4e4dded29d2ee12fb20331722a1d23d2004f05f47765",
+      "cost.json.gz": "bdff80b667449016dda8c25032f89091db225c6d7acc5258e0392c4e8589cf7e",
+      "COST.md": "d16bbd19814a50013176b261b9a8d99307fca84042e0dc71a4c2a641975962a1",
+      "extra/near.json": "cff18ad421d25bff44e19840006f7a624f49fbbf472990146739b832106e19ae",
+      "PARITY.md": "f642d78367600a06aaf60bf23c1dbff8a8d969eaa99dbacf1fa48f260c8290ce",
+      "data/seal.json": "396df6d1517b39224a820d13815934143b5f40ebbe829434e99b9330c38e4739",
+      "PROTOCOL.md": "d3baae4d1e83f409b44e71b83abfbda220f7ba0c3e59c70946f7a79493b21abb",
+      "ROTATED.md": "f92e278fc79c190d15a33518f3aa7babaa00a5daccd65411928e03b85a0732f8",
+      "ROUTING.md": "6159c4b1402d8e424e1c66a1f67b3d3e56351c612ba5e9747e8ed90946342203",
+      "SCREEN.md": "1691869f5ab5f29fae6a4a23f9b9dea5c1a7a2239ea5b33563b436c4322f98b2",
+      "additional/seal.json": "570379c06db8acbd0f9d45ee2bbbf10fb8371db875a9cb3fcda9c1085f579738",
+      "TRANSFER.md": "674482f6972b45edc1f45e48ea5d7f88849e7a899b285fd612d64e1e7fe3be39",
+      "ablation/PLAN.md": "ed1cf620a142577002e3e1eea5ac2760084b399a1f355952c1825e82d68ec6c2",
+      "ablation/data/trials.json.gz": "6111a5ea6317aab842fc0c57e9146b96fe73f9e64f3633dd2a1d2cfacd9a30b6",
+      "equilibrium/PROTOCOL.md": "d0189decfa9e2083e7aa4f031022821e744b4ffd5f1869bd4cab52b12b136ba2",
+      "limit/PLAN.md": "fb03785a94763013227bbc37c1c93d99d533a7e9dc0a76c697b854aa0a11843f"
+    }
   }
 }

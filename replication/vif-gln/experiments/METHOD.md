@@ -33,7 +33,7 @@ To add a study, extend `ledger.json`, `SECTIONS` and `evaluate` in [verify.py](v
 ## Which evidence should another lab try to overturn?
 
 * **Force scheduling.** Try a material with a documented interaction radius but less symmetry. Compare an independently optimized graph baseline with both overlapping decoders. Count the actual evaluator calls. Reject any plan that silently drops a long-range contribution.
-* **Numerical products.** Retain unrounded forces. Compare a sparse implementation against the full spectrum on the same inputs. Include a near-zero mode, a broken reflection and a structure with the wrong saddle index. Price each fallback and track the change in the log of the observable.
+* **Numerical products.** The [GaN test](gan/) compares sparse solves with dense calculations and [stationary spectra](gan/equilibrium/). Challenge the [roundoff screen](gan/NUMERICS.md) with a near-zero mode invisible to the chosen loads. Check a first-order saddle independently and include a wrong-index control. Price every fallback. A full binary64 calculation can also fail.
 * **Physical rates.** Require model, cell, strain, and displacement stability. Check the endpoints reached by downhill relaxation. Compare to an independent physical reference before connecting a computed prefactor to a rate.
 * **Ionic response.** Verify both terms independently in a different code. A fixed-charge phase update leaves response of the charges themselves unresolved. Treat that as additional work whenever charges vary.
 * **Lithium selection.** Use an independent chemistry cohort and a decision that can be taken from unrelaxed inputs. The post hoc three-image calculation used converged images. It cannot establish savings before relaxation.

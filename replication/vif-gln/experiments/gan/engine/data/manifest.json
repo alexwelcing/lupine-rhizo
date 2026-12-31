@@ -1,0 +1,26 @@
+{
+  "lammps": "2025.7.22.4.0",
+  "sha256": {
+    "W360-gallium-6.npz": "2490f567514c5626c29a7309bbf32e7a85ca524959dc7fd63d8c9a304a89133f",
+    "W360-ideal.npz": "838b081bcdf4ff53981372eca2b2dab1b9a072e323d1b350a66ff7f05f0a3ecd",
+    "W360-mirrored-6.npz": "5230eedfb8d80b7c95babccc9419a5c8ddef5c4b35eec48154311f8fe96ef023",
+    "W360-nitrogen-6.npz": "5a46b906b8797f95a4aa8e378189c4b02571fcc41217fc72b7ec3c853e808c01",
+    "W360-random-6.npz": "22c185af947561c72a95006aa9dafe284c8426a10e14f1814c12ba903c52d220",
+    "W96-gallium-6.npz": "8e18f7e4ab9f55f509329c1a23f40b38cb20ad9c92854f12962c571cb79783fc",
+    "W96-ideal.npz": "7eee7b03c1d787b690b847dfa1845aa6cb053d3a69638b631df54fd31a741156",
+    "W96-mirrored-6.npz": "7d2a21d386d1f2a2a55155ec888a9f1121ded0f2fd45ceef2b942d90e3953fab",
+    "W96-nitrogen-6.npz": "567a802eaf6837fd675aea8e876d21996129306f8a3acac1a8de99d1c37e9b0e",
+    "W96-random-6.npz": "7004060abc48774b33739613d3f48e5d1086f4e9e0a80ccc70eb5f72ee673e9e",
+    "Z512-gallium-6.npz": "fb938c990596b78036aaa85cc69de3b9750d4d401e8b5c606b062ac9feeef064",
+    "Z512-ideal.npz": "d437cf409a27371c319939ab4f90d47f6c78b93918a8bcbc886f51ff0075e730",
+    "Z512-mirrored-6.npz": "8912447c4b469ce626311e7d9e4e24de91e877c3130a42e2ce2871eb3efd0d2d",
+    "Z512-nitrogen-6.npz": "ccc9dddecf787f1b6fde9b86743d4dd7ab155d90f39b4fc2f4aab6c1622322da",
+    "Z512-random-6.npz": "567f970e09db4871e00eb51080ad00c21ed9bd61d39a7853644adf5db79b51e7",
+    "Z64-gallium-6.npz": "b646e02b37ad0e0e8a13ef374312465d24aa9c207de7fd927b1d19ca5641e176",
+    "Z64-ideal.npz": "70aff52811a4b600e5b93d30d856787c5bf47bf2a3ba093377e44a03ca6c95ff",
+    "Z64-mirrored-6.npz": "3fde7f823d666b72e7b0a13ce328ee97a0fb04e08e8a5cb9dd0821cec0092b6a",
+    "Z64-nitrogen-6.npz": "9ff384cecac9dacd39eb728a91eca87a5af34a9dade1a31b97250a1794d160a4",
+    "Z64-random-6.npz": "ab06dd6581752382ffcb984297ceefcea2f73ccd08f5b0d94a0c86720447123b"
+  },
+  "table_sha256": "d8319a826216f562e653696ab08aece9072c35429f6e2ec138ec34d6e27dccd3"
+}

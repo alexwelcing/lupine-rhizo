@@ -1,0 +1,153 @@
+{
+  "classification_disagreements": 0,
+  "comparable": 20,
+  "maxima": {
+    "logdet_abs": 2.142332959920168e-07,
+    "compliance_relative": 1.3318256709602928e-08,
+    "translation_residual": 9.145463053528147e-09
+  },
+  "outside_logdet_scale": 0,
+  "outside_compliance_scale": 0,
+  "records": {
+    "W96-ideal": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 4.034621525761395e-09,
+      "logdet_abs": 8.881443136488087e-09,
+      "compliance_relative": 3.1318697815684876e-09
+    },
+    "W96-nitrogen-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 4.40654645758598e-09,
+      "logdet_abs": 7.512198862968944e-09,
+      "compliance_relative": 2.5598593338550744e-09
+    },
+    "W96-gallium-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 4.338195525033228e-09,
+      "logdet_abs": 7.0307351052179e-09,
+      "compliance_relative": 2.6642081018275568e-09
+    },
+    "W96-mirrored-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.4622990575126096e-09,
+      "logdet_abs": 2.2227823137654923e-08,
+      "compliance_relative": 5.055436999979557e-10
+    },
+    "W96-random-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 7.593924142290653e-09,
+      "logdet_abs": 1.4806232684350107e-08,
+      "compliance_relative": 4.033191381180308e-10
+    },
+    "Z64-ideal": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 3.859586428234252e-09,
+      "logdet_abs": 5.607489583780989e-09,
+      "compliance_relative": 9.830295236370648e-10
+    },
+    "Z64-nitrogen-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 3.859586428234252e-09,
+      "logdet_abs": 6.837808541604318e-09,
+      "compliance_relative": 6.291744778127465e-10
+    },
+    "Z64-gallium-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 3.859586428234252e-09,
+      "logdet_abs": 5.614310794044286e-09,
+      "compliance_relative": 8.24883769364254e-10
+    },
+    "Z64-mirrored-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.861631208192719e-09,
+      "logdet_abs": 1.9327558220538776e-08,
+      "compliance_relative": 4.0317538801164665e-10
+    },
+    "Z64-random-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 6.836200022730665e-09,
+      "logdet_abs": 2.5240979084628634e-08,
+      "compliance_relative": 1.3012279429119456e-09
+    },
+    "W360-ideal": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.038160111325851e-09,
+      "logdet_abs": 2.403339749434963e-08,
+      "compliance_relative": 1.0420565152520329e-08
+    },
+    "W360-nitrogen-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.038160111325851e-09,
+      "logdet_abs": 2.2655513021163642e-08,
+      "compliance_relative": 9.980585103887071e-09
+    },
+    "W360-gallium-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.038160111325851e-09,
+      "logdet_abs": 2.1902906155446544e-08,
+      "compliance_relative": 9.955279623963186e-09
+    },
+    "W360-mirrored-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 9.145463053528147e-09,
+      "logdet_abs": 4.0413397073280066e-08,
+      "compliance_relative": 1.5165050147691666e-09
+    },
+    "W360-random-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 6.2779639264931575e-09,
+      "logdet_abs": 3.6381607060320675e-08,
+      "compliance_relative": 1.549593921162031e-09
+    },
+    "Z512-ideal": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 6.081593006967978e-09,
+      "logdet_abs": 4.2410647438373417e-08,
+      "compliance_relative": 1.3318256709602928e-08
+    },
+    "Z512-nitrogen-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 5.903957323027953e-09,
+      "logdet_abs": 4.4155967771075666e-08,
+      "compliance_relative": 1.3176260920977794e-08
+    },
+    "Z512-gallium-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 6.081593006967978e-09,
+      "logdet_abs": 4.1882231016643345e-08,
+      "compliance_relative": 1.3224734593572627e-08
+    },
+    "Z512-mirrored-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 7.815970093361102e-09,
+      "logdet_abs": 2.142332959920168e-07,
+      "compliance_relative": 2.0525143908390294e-09
+    },
+    "Z512-random-6": {
+      "analytical_positive": true,
+      "stencil_positive": true,
+      "translation_residual": 8.18789391843211e-09,
+      "logdet_abs": 1.900543793453835e-07,
+      "compliance_relative": 1.2140453688804547e-09
+    }
+  }
+}

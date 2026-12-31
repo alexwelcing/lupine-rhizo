@@ -1,0 +1,9 @@
+box,case,route,cache_hit,reduced,valid,sign_ok,ok,log_abs,relative_compliance,sparse_ok,reuse_ok,mirror_ok,mirror_log,mirror_compliance,take,take_either,omitted,gap,patch_size,moved,amplitude
+W96,soft,sparse,False,False,True,True,True,1.4347278920467943e-10,1.4358399425688976e-10,True,False,False,9.930095672169841,0.9999645269031094,False,False,,,,,
+W96,unstable,indefinite,False,False,False,True,True,,,True,False,False,,,False,False,,,,,
+Z64,soft,sparse,False,False,True,True,True,4.2302872316213325e-10,4.228254374354588e-10,True,False,False,10.050211476783147,0.9999743574894939,False,False,,,,,
+Z64,unstable,indefinite,False,False,False,True,True,,,True,False,False,,,False,False,,,,,
+W360,soft,sparse,False,False,True,True,True,2.5511326384730637e-10,2.551739349503738e-10,True,False,False,9.94629049570949,0.9999658170489948,False,False,,,,,
+W360,unstable,indefinite,False,False,False,True,True,,,True,False,False,,,False,False,,,,,
+Z512,soft,sparse,False,False,True,True,True,2.826709533110261e-09,2.8254641771415226e-09,True,False,False,10.04898162279369,0.9999742909361997,False,False,,,,,
+Z512,unstable,indefinite,False,False,False,True,True,,,True,False,False,,,False,False,,,,,

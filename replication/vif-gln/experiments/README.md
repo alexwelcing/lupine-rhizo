@@ -2,16 +2,19 @@
 
 **Lupine Science · Research correspondence for Sinan Gökmen**
 
-[Start with copper](pipeline/) · [Run the evidence](#independent-replay) · [Experiment ledger](ledger.json) · [Mathematical correspondence](../) · [Published reference studies](../benchmarks/) · [Complete research ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+[Start with GaN](gan/) · [Copper](pipeline/) · [Run the evidence](#independent-replay) · [Experiment ledger](ledger.json) · [Mathematical correspondence](../) · [Published reference studies](../benchmarks/) · [Complete research ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 
-**The most useful result is a failed accuracy test.** Starting from two stationary copper structures, we reduced force evaluations from 924 to 477 and median time from 4.546 to 2.647 seconds. The largest relative difference from the archived frequency factor was 1.09343 × 10⁻⁷. Our limit was 1 × 10⁻⁷. Even the original sequential method missed. We could recreate the entire discrepancy by rounding the forces before saving them.
+**Gallium nitride exposed a failure we could not see in the copper test.** A full sparse solve can return an accurate local response and still lose a soft mode in the determinant. The [GaN study](gan/) tests when to reduce a system, when to keep it whole and when to escalate precision. The [smallest counterexample](gan/NUMERICS.md) fits in a 2×2 block.
+
+**The copper calculation explains why we changed the test.** Starting from two stationary copper structures, we reduced force evaluations from 924 to 477 and median time from 4.546 to 2.647 seconds. The largest relative difference from the archived frequency factor was 1.09343 × 10⁻⁷. Our limit was 1 × 10⁻⁷. Even the original sequential method missed. We could recreate the entire discrepancy by rounding the forces before saving them.
 
 The distinction matters for an engine that decides which simulations deserve further compute. A force calculation can be reproducible to the stored digit while a derived quantity fails its tolerance. And independent solvers can agree about a model whose physical prediction remains unreliable.
 
-## Six questions and six decisions
+## Seven questions and seven decisions
 
 | Question | Strongest observation | Decision |
 |---|---|---|
+| [Can we tell when symmetry is safe?](gan/) | Blind projection missed 82 of 244 GaN frames. The original adaptive calculation passed all 244 and all 40 relaxed frequency ratios. Four artificial near-singular cases defeated the full fallback. | **Primary test passed.** Use the new precision screen in further trials. Time each workload separately. |
 | [Can both stages be faster together?](pipeline/) | Cu6 force collection through harmonic prefactor was **1.72×** faster in the ratio of medians. All four methods agreed within 1.69 × 10⁻¹¹ relative to fresh full spectra. Against the old archive the largest error was 1.09343 × 10⁻⁷, above 10⁻⁷. | **Joint criterion missed.** Keep the original result. Use full-precision references for the next test. |
 | [Can overlapping force changes be recovered?](coded/) | In a disordered 499-site copper cell the reference needed 2,994 calls. Orthogonal signs needed **2,016**. A [simpler follow-up](coded/flip/) needed **1,815**. All five frames passed the raw accuracy test. | **Local test passed.** Investigate grouping further. No unique advantage established for Walsh signs. |
 | [Does symmetry help against a faster comparator?](spectral/) | On two prepared 2,047-atom copper Hessians, median analysis time fell from 5.394 to **1.194 s**. The unblocked solver won all 15 rounds on 255-atom cells. | **Large-cell test passed.** Keep a small-cell alternative. |
@@ -52,6 +55,7 @@ For a focused audit, use `python -B experiments/verify.py --only pipeline --deep
 
 | Experiment | Offline evidence | Additional reproduction |
 |---|---|---|
+| [Gallium nitride](gan/REPLAY.md) | Check all saved decisions, timings and engine controls. Deep mode regenerates the six cells, 44 stationary spectra and conditioning experiments. | Regenerate force records, equilibria and single-thread timings. |
 | [Pipeline](pipeline/#reproduce) | All signed probe records, schedules, four analyses, accuracy and timing decisions. Deep mode diagonalizes the storage comparisons. | Generate new force records and time all four routes. |
 | [Overlapping responses](coded/#reproduce) | Rebuild plans and solve selected raw force systems independently. Check complete signed residuals, all column maxima and matching matrix digests. | Re-evaluate all forces, including [alternative plans](coded/flip/). |
 | [Spectra](spectral/#reproduce) | Reconstruct small matrices, exercise failure controls, recompute timing contrasts. Deep mode checks all large eigenspectra. | Repeat the timed algorithms and the separate ablation. |
@@ -61,8 +65,8 @@ For a focused audit, use `python -B experiments/verify.py --only pipeline --deep
 
 The [ledger](ledger.json) records the unit of comparison, scope and digests of the locally frozen plans. Protocols and prediction seals are internal records. The public data and earlier Rhizo results were known. This is neither external registration nor independent laboratory validation. The [extension guide](METHOD.md) specifies where new evidence enters, including failures.
 
-## The next independent test
+## What remains open
 
-Freeze one previously unused material family and two comparator implementations before inspecting any harmonic products. Run the same calculation from stationary structures to a frequency factor. Use a full-precision reference, a sparse factorization comparator and a structure with a deliberately broken reflection. If the symmetry test fails, record the fallback time. If the gap is too small to bound an approximation, retain full precision. Evaluate the clock, the observable and the physical stability of the result separately.
+[Gallium nitride](gan/) introduced new chemistry, sparse comparators and broken reflections. The [stationary test](gan/equilibrium/) covers a harmonic frequency product under controlled load. We still need a stationary minimum and a first-order saddle with a verified downhill connection, full-precision force records and a timed path from force evaluations through the frequency ratio. An external team could fix that pair and withhold the spectra until the solver choices are recorded.
 
 The [published copper and lithium studies](../benchmarks/) explain where the inputs came from. The original [two-minute film](../Count.mp4) introduces the finite mathematics and predates the experiments on this page.

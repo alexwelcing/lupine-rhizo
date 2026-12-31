@@ -1,0 +1,1236 @@
+{
+  "seed": 43307,
+  "cvxopt": "1.3.2",
+  "records": {
+    "W360": {
+      "local": [
+        [
+          {
+            "method": "dense",
+            "cpu": 0.33381615400000003,
+            "wall": 0.334992032,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.306718812,
+            "wall": 0.306942386,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.11428038500000001,
+            "wall": 0.11445508800000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.09771273300000001,
+            "wall": 0.097721344,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 0.35344880900000003,
+            "wall": 0.353885946,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.298958463,
+            "wall": 0.299232527,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.10703647200000001,
+            "wall": 0.10705320800000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.319290787,
+            "wall": 0.31931702,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "dense",
+            "cpu": 0.379927157,
+            "wall": 0.396389337,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.318016108,
+            "wall": 0.31803458,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.10194161700000001,
+            "wall": 0.10195238200000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 0.358561214,
+            "wall": 0.35857586,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.28471160100000004,
+            "wall": 0.284750832,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "dense",
+            "cpu": 0.41215362,
+            "wall": 0.41333489500000004,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.11786668800000001,
+            "wall": 0.117874084,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          }
+        ]
+      ],
+      "mixed": [
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.5288751260000001,
+            "wall": 0.528943316,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.6134683160000001,
+            "wall": 0.613500617,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "dense",
+            "cpu": 0.7368694490000001,
+            "wall": 0.748938121,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.600317593,
+            "wall": 0.600716542,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.47399338500000004,
+            "wall": 0.47401410600000005,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 0.7293424930000001,
+            "wall": 0.72941243,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.781465767,
+            "wall": 0.7822570120000001,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "dense",
+            "cpu": 0.867531158,
+            "wall": 0.8890547780000001,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.45650086,
+            "wall": 0.45993506700000003,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          }
+        ],
+        [
+          {
+            "method": "dense",
+            "cpu": 0.9741339430000001,
+            "wall": 0.976157366,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.8920924710000001,
+            "wall": 0.9529803910000001,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.649642889,
+            "wall": 0.6517105310000001,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.5358835150000001,
+            "wall": 0.536091694,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 6.350503804530375e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.6654784020000001,
+            "wall": 0.700098604,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.933892277752886e-15
+          },
+          {
+            "method": "dense",
+            "cpu": 0.66607945,
+            "wall": 0.666098705,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 8.751630949763535e-15
+          }
+        ]
+      ]
+    },
+    "Z512": {
+      "local": [
+        [
+          {
+            "method": "dense",
+            "cpu": 1.151089332,
+            "wall": 1.170164235,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.88231439,
+            "wall": 0.8825879240000001,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.14612575900000002,
+            "wall": 0.146129539,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          }
+        ],
+        [
+          {
+            "method": "dense",
+            "cpu": 0.9636118600000001,
+            "wall": 0.987259474,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.127514707,
+            "wall": 0.12757396000000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.6460996090000001,
+            "wall": 0.660073934,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.7465189950000001,
+            "wall": 0.746561141,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.11400908700000001,
+            "wall": 0.12040996000000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 1.5741767660000001,
+            "wall": 1.6683714680000001,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ],
+        [
+          {
+            "method": "dense",
+            "cpu": 1.110078928,
+            "wall": 1.1530473190000001,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.17729734200000002,
+            "wall": 0.17730124600000002,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.852695383,
+            "wall": 0.8527299,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.6631105690000001,
+            "wall": 0.663145434,
+            "reused": 14,
+            "routes": {
+              "sparse": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.167845718,
+            "wall": 0.18650259100000002,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 0.926742504,
+            "wall": 0.9267634090000001,
+            "reused": 0,
+            "routes": {
+              "dense": 15
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ]
+      ],
+      "mixed": [
+        [
+          {
+            "method": "dense",
+            "cpu": 1.8005448880000001,
+            "wall": 1.8006667150000002,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 1.264633974,
+            "wall": 1.2646849980000001,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.756036771,
+            "wall": 0.7560432060000001,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 1.26999126,
+            "wall": 1.2701866910000001,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.7958713460000001,
+            "wall": 0.79588983,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "dense",
+            "cpu": 1.9019042460000002,
+            "wall": 1.9019522080000002,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.723932416,
+            "wall": 0.7239507420000001,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 1.3762457190000001,
+            "wall": 1.416604545,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 2.2148371,
+            "wall": 2.3037723530000003,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.9532969480000001,
+            "wall": 0.953354828,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 1.420282536,
+            "wall": 1.447491968,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 1.7351988740000002,
+            "wall": 1.735467391,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.800290817,
+            "wall": 0.800321006,
+            "reused": 6,
+            "routes": {
+              "setup": 1,
+              "reuse": 2,
+              "patch": 12,
+              "mirror": 7,
+              "sparse": 7
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 9.545187120340795e-13
+          },
+          {
+            "method": "cholmod",
+            "cpu": 1.441988547,
+            "wall": 1.46323943,
+            "reused": 28,
+            "routes": {
+              "sparse": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.2505451701450682e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 2.275129424,
+            "wall": 2.275271393,
+            "reused": 0,
+            "routes": {
+              "dense": 29
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 6.6262948355272144e-15
+          }
+        ]
+      ]
+    },
+    "W256": {
+      "cold": [
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.17778694,
+            "wall": 0.17779672900000001,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 4.940250268195973e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.165126085,
+            "wall": 0.16513292000000002,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.5185320702854704e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.15888975300000002,
+            "wall": 0.15889466900000002,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 5.1482758122765004e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.148462916,
+            "wall": 0.148479251,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.5185320702854704e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.19372634800000002,
+            "wall": 0.193734061,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 5.1482758122765004e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.133744098,
+            "wall": 0.133748253,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 4.940250268195973e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.134681771,
+            "wall": 0.134687137,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.5185320702854704e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.160771619,
+            "wall": 0.160791382,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 5.1482758122765004e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.13866181900000002,
+            "wall": 0.13866847000000002,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 4.940250268195973e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.133846044,
+            "wall": 0.133852453,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.5185320702854704e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.17929286800000002,
+            "wall": 0.179311778,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 5.1482758122765004e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.155942625,
+            "wall": 0.155949465,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 4.940250268195973e-15
+          }
+        ],
+        [
+          {
+            "method": "dense",
+            "cpu": 0.16900915800000002,
+            "wall": 0.169015516,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 5.1482758122765004e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.139464852,
+            "wall": 0.13947330600000002,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 4.940250268195973e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.166879524,
+            "wall": 0.16688554900000002,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.5185320702854704e-14
+          }
+        ]
+      ]
+    },
+    "Z384": {
+      "cold": [
+        [
+          {
+            "method": "dense",
+            "cpu": 0.454495266,
+            "wall": 0.45466423100000003,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.877638098192377e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.5534465630000001,
+            "wall": 0.6662932100000001,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.471515284705552e-14
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.43828133,
+            "wall": 0.438303867,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.4139695293660202e-14
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.418467517,
+            "wall": 0.418561238,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.4139695293660202e-14
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.387963634,
+            "wall": 0.38799058000000003,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.471515284705552e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.51595418,
+            "wall": 0.515972918,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.877638098192377e-15
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.54002764,
+            "wall": 0.57692056,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.471515284705552e-14
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.5455686080000001,
+            "wall": 0.546626589,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.4139695293660202e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.5477877360000001,
+            "wall": 0.547809144,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.877638098192377e-15
+          }
+        ],
+        [
+          {
+            "method": "cholmod",
+            "cpu": 0.7797728530000001,
+            "wall": 0.8517725260000001,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.4139695293660202e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.636684786,
+            "wall": 0.636790614,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.877638098192377e-15
+          },
+          {
+            "method": "adaptive",
+            "cpu": 0.352007338,
+            "wall": 0.35202558,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.471515284705552e-14
+          }
+        ],
+        [
+          {
+            "method": "adaptive",
+            "cpu": 0.39756359700000005,
+            "wall": 0.397570207,
+            "reused": 0,
+            "routes": {
+              "setup": 1,
+              "patch": 16
+            },
+            "failed": 0,
+            "log": 9.094947017729282e-13,
+            "compliance": 1.471515284705552e-14
+          },
+          {
+            "method": "dense",
+            "cpu": 0.49547968900000006,
+            "wall": 0.49587183,
+            "reused": 0,
+            "routes": {
+              "dense": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 7.877638098192377e-15
+          },
+          {
+            "method": "cholmod",
+            "cpu": 0.41223128000000003,
+            "wall": 0.41225216800000003,
+            "reused": 16,
+            "routes": {
+              "sparse": 17
+            },
+            "failed": 0,
+            "log": 4.547473508864641e-13,
+            "compliance": 1.4139695293660202e-14
+          }
+        ]
+      ]
+    }
+  }
+}

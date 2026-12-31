@@ -54,7 +54,12 @@ def integrity():
             "experiments/nickel/data/records.npz",
             "experiments/lithium/data/seal.json",
             "experiments/lithium/report.json",
-            *(f"experiments/{key}/{file}" for key in ("pipeline", "coded", "coded/flip", "ionic", "lithium", "nickel", "spectral")
+            *(f"experiments/gan/{file}" for file in (
+                "frames.csv", "controls.csv", "near.csv", "report.json", "REPLAY.md",
+                "NUMERICS.md", "TIMING.md", "cost.json.gz", "screen_clock.py",
+                "unloaded.json", "screen.py", "limit/data/results.json", "ablation/data/trials.json.gz",
+                "engine/primary.json", "equilibrium/verify.py", "probe.py", "router.py")),
+            *(f"experiments/{key}/{file}" for key in ("pipeline", "coded", "coded/flip", "ionic", "lithium", "nickel", "spectral", "gan")
               for file in ("PROTOCOL.md", "PROTOCOL.sha256", "README.md", "verify.py")),
             "benchmarks/README.md",
             "benchmarks/result.svg",

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-SECTIONS = ("pipeline", "coded", "spectral", "ionic", "nickel", "lithium")
+SECTIONS = ("pipeline", "coded", "spectral", "ionic", "nickel", "lithium", "gan")
 
 
 def require(ok, why):
@@ -175,13 +175,92 @@ def evaluate(name, d):
         )
         require(d["advance"] is success, "Lithium decision mismatch")
         return dict(primary_met=success, advance=success)
+    if name == "gan":
+        p, t, a = (d[k] for k in ("primary", "transfer", "artificial_springs"))
+        for part, n in ((p, 116), (t, 128), (a, 8)):
+            require(
+                part["n"] == sum(part["routes"].values()) == sum(part["mirror"].values()) == n,
+                "Incomplete GaN cohort",
+            )
+        near = d["near_mirror"]
+        first, second = near["take"], near["take_either"]
+        require(sum(first.values()) == sum(second.values()) == 64, "Missing mirror cases")
+        e = d["engine"]
+        require(
+            (e["frames"], e["columns"], e["entries"], e["force_evaluations"])
+            == (20, 15480, 18227520, 30980),
+            "Incomplete force comparison",
+        )
+        engine = all(
+            e["maxima"][k] < lim
+            for k, lim in (("energy", 1e-7), ("force", 1e-8), ("curvature", 1e-5))
+        )
+        require(e["criteria_met"] is engine, "Inconsistent force checks")
+
+        def correct(part):
+            return (
+                not any(
+                    part[k]
+                    for k in ("failed_sparse", "failed_adaptive", "wrong_inertia", "failed_reduced")
+                )
+                and not part["mirror"]["accepted_unsafe"]
+                and max(part["worst_log"], part["worst_compliance"]) <= 1e-6
+            )
+
+        def fast(backend, method):
+            def met(record):
+                return record["ratio"] >= 1.2 and record["wins"] >= 4
+
+            return all(
+                met(d["clocks"][key + "_local"][backend]["wall"][method])
+                for key in ("W360", "Z512")
+            )
+
+        numerical = (
+            correct(p)
+            and correct(a)
+            and engine
+            and max(d["complement_max"]) <= 1e-6
+            and 28 <= d["local_reduced"] <= 56
+            and d["compressed_refusals"] == 4
+        )
+        local = fast("original", "sparse")
+        decision = dict(
+            numerical=numerical,
+            local_speed=local,
+            primary_met=numerical and local,
+            transfer_met=correct(t),
+            alternate_backend_met=d["cholesky_failures"] == 0,
+            new_mirror_met=not second["accepted_unsafe"]
+            and second["accepted_safe"] > first["accepted_safe"],
+        )
+        require(d["decision"] == decision, "GaN decision mismatch")
+        return dict(
+            **decision,
+            cholmod_local_speed=fast("cholesky", "cholmod"),
+            mirror_over_local_only=d["ablation"]["mirror_speed_met"],
+            near_singular_refusals=d["limit"]["summary"]["methods"]["stream"]["counts"].get(
+                "refusal", 0
+            ),
+            screen_met=d["screen"]["screen_met"],
+            screened_speed_met=d["cost"]["speed_met"],
+            stationary_ratios_met=d["equilibrium"]["stream_met"],
+            original_errors_in_stress_tests={
+                case: len(d["screen"]["groups"][case]["methods"]["stream"]["failures"])
+                for case in ("toy", "hidden", "rotated")
+            },
+        )
     raise ValueError("Unknown experiment")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=SECTIONS)
-    parser.add_argument("--deep", action="store_true", help="Repeat the larger dense eigenspectra")
+    parser.add_argument(
+        "--deep",
+        action="store_true",
+        help="Repeat large spectra, GaN routing, and high-precision stress tests",
+    )
     args = parser.parse_args()
     if not __debug__ or os.getenv("PYTHONOPTIMIZE"):
         parser.error("Use unoptimized Python")
@@ -196,7 +275,7 @@ def main():
         print("Replaying " + name, file=sys.stderr, flush=True)
         locks[name] = checksums(name, ledger[name])
         flags = []
-        if name in ("spectral", "pipeline") and args.deep:
+        if name in ("spectral", "pipeline", "gan") and args.deep:
             flags = ["--deep"]
         if name == "nickel":
             flags = ["--baseline", "../../benchmarks/vacancy"]
