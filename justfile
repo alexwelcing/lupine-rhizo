@@ -108,6 +108,16 @@ engine-test:
     cargo test --workspace --manifest-path distill/Cargo.toml
     cargo clippy --workspace --manifest-path distill/Cargo.toml -- -D warnings
 
+# Periodic geometry, Gaussian energy and force consistency, and i-PI checks on Unix
+gln-check:
+    python3 tools/check_gln_sources.py
+    sh lean-spec/scripts/check_periodic_pair.sh
+    cargo test --locked --manifest-path distill/Cargo.toml -p lupine-atomistic --lib fourier::
+    cargo test --locked --manifest-path distill/Cargo.toml --bin lupinectl gln_check::
+    cargo build --locked --manifest-path distill/Cargo.toml --bin lupinectl
+    distill/target/debug/lupinectl gln-check --input distill/tests/fixtures/gln-skew.extxyz --frame 1
+    python3 tools/check_gln_ipi.py --binary distill/target/debug/lupinectl
+
 # Build the local live/worker-facing TypeScript surface without a deploy
 live-build:
     npm --prefix glim-think run lint:fast

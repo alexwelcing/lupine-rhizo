@@ -76,6 +76,9 @@ jobs:
           test "$(git -C .lake/packages/atlas rev-parse HEAD)" = "a60759060b5616df0d5775b42da4d337719feb32"
           git diff --exit-code -- lean-toolchain lakefile.toml lake-manifest.json
 
+      - name: Check the exact periodic-pair contract and its axioms
+        run: sh lean-spec/scripts/check_periodic_pair.sh
+
       - name: Check vacancy loss specification
         working-directory: lean-spec
         run: lake build OpenDistillationFactory.Materials.Theory.VacancyReference

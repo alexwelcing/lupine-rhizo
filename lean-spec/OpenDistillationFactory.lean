@@ -23,6 +23,7 @@ import OpenDistillationFactory.Materials.Analysis.Manifold
 
 -- Computation layer: reproducible simulation traces
 import OpenDistillationFactory.Materials.Computation.LammpsTrace
+import OpenDistillationFactory.Materials.Computation.PeriodicPair.Solution
 
 -- Theory layer: first-principles conjectures and bounds
 import OpenDistillationFactory.Materials.Theory.ParameterBound

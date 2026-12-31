@@ -127,6 +127,36 @@ lake build
 node scripts/generate-lean-count.mjs
 ```
 
+### Periodic-pair check
+
+The [reference](OpenDistillationFactory/Materials/Computation/PeriodicPair/Challenge.lean)
+and [proof](OpenDistillationFactory/Materials/Computation/PeriodicPair/Solution.lean)
+separate the physical assumptions from the algebra. This follows the
+[split in GLN](https://github.com/constantterm/gln/blob/2e2c0bfdd88e/comparator.json#L1-L4)
+and specializes the idea behind
+[its integer linear maps](https://github.com/constantterm/gln/blob/2e2c0bfdd88e/GaussianModel/Foundations/LinearAlgebra/Basic.lean#L7-L18).
+The local files depend only on Lean's standard library.
+
+- The two Cu fixtures have exact minimum separation 1.25 Å under every
+  integer shear in the specified families. The overlap floor is 1.45 Å.
+- For a fixed image, rotating the atoms and image offset by the given 3-4-5
+  rotation and translating both atoms preserves squared distance.
+- For the quintic blend in [Distill](../distill/src/ipi_driver.rs), the
+  value and first two radial derivatives match each input at its endpoint.
+  The check uses exact rational arithmetic and the product rule on supplied
+  derivative data, including the interior term from differentiating the switch.
+
+These checks leave image selection in other cells, floating-point rounding,
+and the underlying potential to runtime and physical validation.
+
+```bash
+# From lean-spec, with the pinned Lean toolchain installed, even offline
+sh scripts/check_periodic_pair.sh
+
+# Through the project build with its pinned dependencies
+lake --wfail build +OpenDistillationFactory.Materials.Computation.PeriodicPair.Solution
+```
+
 ## How it connects to the rest of the repo
 
 - `python/lupine_distill/odf/promotion_gate.py` references theorems from this

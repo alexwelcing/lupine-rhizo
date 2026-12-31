@@ -21,6 +21,8 @@ use std::time::Duration;
 
 #[path = "../byo_trajectory.rs"]
 mod byo_trajectory;
+#[path = "../gln_check.rs"]
+mod gln_check;
 #[path = "../ipi_driver.rs"]
 mod ipi_driver;
 #[path = "../lammps_plugin.rs"]
@@ -89,6 +91,8 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 #[allow(clippy::large_enum_variant)]
 enum Commands {
+    /// Check periodic geometry and Gaussian energies and forces offline.
+    GlnCheck(gln_check::Options),
     /// Generate 0600-permissioned `lptenant_...` tokens and SHA-256 Worker secret JSON.
     GenTenantConfig {
         /// One or more tenant owner identifiers (for example `--tenant lab-alpha --tenant lab-beta`).
@@ -1151,6 +1155,7 @@ async fn run_async(cli: Cli) -> Result<()> {
         .context("failed building rustls HTTP client")?;
 
     match cli.command {
+        Commands::GlnCheck(options) => gln_check::run(options)?,
         Commands::GenTenantConfig { tenants, out_dir } => {
             let summary = generate_tenant_config(&tenants, &out_dir)?;
             println!("{}", serde_json::to_string_pretty(&summary)?);

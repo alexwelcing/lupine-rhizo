@@ -1,0 +1,8 @@
+2
+Lattice="6 0 0 1.5 5.5 0 -0.8 1 6.5" pbc="T T T" Properties=species:S:1:pos:R:3
+Cu 0 0 0
+Cu 5.8 0.7 0.2
+2
+Lattice="6 0 0 1.5 5.5 0 -0.8 1 6.5" pbc="T T T" Properties=species:S:1:pos:R:3
+Cu 0 0 0
+Cu 0.73 -0.57 1.16

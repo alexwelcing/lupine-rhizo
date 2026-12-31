@@ -9,6 +9,7 @@
 pub mod calm;
 pub mod cell;
 pub mod elements;
+pub mod fourier;
 pub mod isosurface;
 pub mod metrology;
 pub mod parsers;
@@ -28,6 +29,7 @@ pub use elements::{
     zbl_screening_length_a, zbl_universal_screening_phi, ElementSpec, BOHR_RADIUS_A,
     PERIODIC_TABLE, ZBL_SCREENING_PREFACTOR,
 };
+pub use fourier::{verify_periodic_gaussian, GaussianCheck, GaussianPair};
 pub use isosurface::{
     extract_isosurface_marching_tetrahedra, splat_atom_scalar_field, splat_ion_percolation_density,
     IsosurfaceMesh, TriclinicScalarGrid,
