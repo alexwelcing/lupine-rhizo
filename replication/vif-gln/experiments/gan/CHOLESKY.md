@@ -1,0 +1,5 @@
+# Stronger comparator after seeing the first timing ratios
+
+The local streams beat the original unblocked SuperLU comparator. SuperLU is general purpose and can be slow on positive-definite matrices. This follow-up is exploratory and does not change the original comparator or decision.
+
+Use the same preassembled, full-precision GaN matrices. Compare a dense SciPy Cholesky solve, unblocked sparse CHOLMOD via CVXOPT 1.3.2 with symbolic reuse on repeated structure, and the same adaptive policy with CHOLMOD as its sparse backend. Preserve all numerical checks. Include array conversion, structure checks, cache building and residual checks in the clock. Do not use precomputed permutations or symbolic factors across streams. Compare both large local, both large mixed and both cold-site workloads with five shuffled paired rounds, seed 43307. Warm each implementation on W96 first. Check all timed answers against the dense references, report failures, median ratios and wins. Do not infer hardware-independent superiority. The result of a full stream includes the time already spent on fallbacks. Keep the original SuperLU measurements and eligibility rules.
