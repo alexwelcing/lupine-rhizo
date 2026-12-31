@@ -65,7 +65,12 @@ def mass(panel, r, arm):
         free = np.flatnonzero((col % (nx // 2) >= 4).ravel())
         result[free] = rng.permutation(result[free])
         return result
-    if arm == "tile":
+    if arm == "mosaic":
+        offsets = np.random.default_rng(seed + 30000000).integers(4, size=(2, ny // 4, nx // 4))
+        du, dw = offsets[:, j // 4, i // 4]
+        bits = 4 * ((i + u + du) % 4) + (j + w + dw) % 4
+        b = (((CODES[r % 4] >> bits) & 1) == 1).ravel()
+    elif arm == "tile":
         tile = rng.permutation(np.arange(16)) < 8
         b = tile[(4 * ((i + u) % 4) + (j + w) % 4).ravel()]
     elif arm == "random":
@@ -110,7 +115,9 @@ if __name__ == "__main__":
     p.add_argument("exe", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("panels", nargs="*")
-    p.add_argument("--challenge", action="store_true")
+    extra = p.add_mutually_exclusive_group()
+    extra.add_argument("--challenge", action="store_true")
+    extra.add_argument("--mosaic", action="store_true")
     p.add_argument("--workers", type=int, default=1)
     a = p.parse_args()
     jobs = [
@@ -119,12 +126,12 @@ if __name__ == "__main__":
         for r in range(PANELS[panel][-1])
         for arm in arms(panel, r)
     ]
-    if a.challenge:
+    if a.challenge or a.mosaic:
         jobs = [
             (a.exe.resolve(), a.output, panel, r, arm)
             for panel in ("short", "long")
             for r in range(12)
-            for arm in ("matched", "tile")
+            for arm in (("mosaic",) if a.mosaic else ("matched", "tile"))
         ]
     with ThreadPoolExecutor(a.workers) as pool:
         list(pool.map(lambda row: task(*row), jobs))

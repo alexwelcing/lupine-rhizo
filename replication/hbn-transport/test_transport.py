@@ -28,6 +28,16 @@ class Protocol(unittest.TestCase):
                             np.tile(np.where(mask.T, 11.009305, 10.012937), (ny // 4, nx // 4)),
                         )
                 if panel in ("short", "long"):
+                    tiled = mass(panel, r, "mosaic")[:n].reshape(ny, nx)
+                    ref = mass(panel, r, str(CODES[r % 4]))[:n].reshape(ny, nx)[:4, :4]
+                    translations = {
+                        np.roll(ref, (i, j), axis=(0, 1)).tobytes()
+                        for i in range(4)
+                        for j in range(4)
+                    }
+                    for i in range(0, ny, 4):
+                        for j in range(0, nx, 4):
+                            self.assertIn(tiled[i : i + 4, j : j + 4].tobytes(), translations)
                     a = mass(panel, r, str(CODES[r % 4]))
                     bad = mass(panel, r, "damaged")
                     self.assertEqual((a != bad).sum(), n // 16)
