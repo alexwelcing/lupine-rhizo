@@ -1,0 +1,8 @@
+# Independent geometry after diagnosing the real-space formula
+
+We know the synthetic NaCl-type result and which local kernel LAMMPS uses. Before running the next experiment, transfer that correction to a second, deliberately different point-charge system. Keep the original miss in the report. No physical or performance claim.
+
+* Use 2³ conventional fluorite cells, a = 5.46 Å. Assign charge +2 to fcc sites and −1 to the eight tetrahedral sites. Remove the first cation and the first two anions, keeping neutrality. Add positional noise of standard deviation 0.04 Å with NumPy seed 26357. Retain all 93 sites and compare all 279² Cartesian elements.
+* Fix the splitting parameter at 0.61 inverse Å and the real-space cutoff at 5.25 Å. Use the same 0.001 Å step, match the pinned real-space kernel and generate independent single-probe LAMMPS references with integer reciprocal radius 16. Include a separate real-only reference.
+* Choose the smallest positive integer reciprocal radius R at most 16 whose conservative absolute tail estimate is below 10⁻⁸ eV/Å². Compute it from charges, box and splitting parameter alone. Bound off-site cosine and sinc by one and take absolute sums at the diagonal. Enumerate a cube of half-width 22 and integrate decreasing Gaussian tails outside it. No acceptable radius means abstain.
+* Require maximum error at most 10⁻⁸ eV/Å² for each of the real-space, reciprocal and total centered responses. Compare the R to 16 difference in our reciprocal implementation with the estimate plus 10⁻¹¹ for roundoff. Include a deliberately insufficient radius of four and the SciPy erfc kernel for diagnosis, without choosing a new cutoff from their outcomes.
