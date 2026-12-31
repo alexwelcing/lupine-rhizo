@@ -72,13 +72,19 @@ def compare(exe):
             delta = abs(float(lmp.get_thermo("pe")) - energy)
             err = float(abs(force - other).max())
             cases.append(
-                dict(nx=nx, ny=ny, amp=amp, energy_total_delta_eV=delta, max_force_delta_eV_A=err)
+                {
+                    "nx": nx,
+                    "ny": ny,
+                    "amp": amp,
+                    "energy_total_delta_eV": delta,
+                    "max_force_delta_eV_A": err,
+                }
             )
             if not (err < 1.0e-8 and delta < 1.0e-7):
                 raise ValueError(cases[-1])
             version = lmp.version()
             lmp.close()
-    return dict(lammps=version, potential=digest, checks=cases)
+    return {"lammps": version, "potential": digest, "checks": cases}
 
 
 if __name__ == "__main__":
