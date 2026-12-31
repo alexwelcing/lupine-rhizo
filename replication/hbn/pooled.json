@@ -1,0 +1,141 @@
+{
+  "stages": [
+    {
+      "motifs_added": [
+        3,
+        5,
+        18
+      ],
+      "classes": 206,
+      "summary": {
+        "ambiguous_groups": 151,
+        "ambiguous_orbits": 790,
+        "unseparated_pairs": 2509,
+        "max_multiplicity": 16
+      },
+      "half_summary": {
+        "ambiguous_groups": 19,
+        "ambiguous_orbits": 152,
+        "unseparated_pairs": 747,
+        "max_multiplicity": 16
+      }
+    },
+    {
+      "motifs_added": [
+        7,
+        19,
+        21,
+        22,
+        25,
+        49,
+        52,
+        81,
+        261,
+        266,
+        296
+      ],
+      "classes": 836,
+      "summary": {
+        "ambiguous_groups": 7,
+        "ambiguous_orbits": 16,
+        "unseparated_pairs": 11,
+        "max_multiplicity": 3
+      },
+      "half_summary": {
+        "ambiguous_groups": 3,
+        "ambiguous_orbits": 8,
+        "unseparated_pairs": 7,
+        "max_multiplicity": 3
+      }
+    },
+    {
+      "motifs_added": [
+        23
+      ],
+      "classes": 841,
+      "summary": {
+        "ambiguous_groups": 4,
+        "ambiguous_orbits": 8,
+        "unseparated_pairs": 4,
+        "max_multiplicity": 2
+      },
+      "half_summary": {
+        "ambiguous_groups": 2,
+        "ambiguous_orbits": 4,
+        "unseparated_pairs": 2,
+        "max_multiplicity": 2
+      }
+    }
+  ],
+  "third_order_collisions": [
+    [
+      85,
+      340
+    ],
+    [
+      380,
+      993
+    ],
+    [
+      507,
+      1011,
+      2034
+    ],
+    [
+      1530,
+      4590
+    ],
+    [
+      4845,
+      5100,
+      5562
+    ],
+    [
+      5885,
+      6140
+    ],
+    [
+      16191,
+      16239
+    ]
+  ],
+  "with_shape_23": [
+    [
+      85,
+      340
+    ],
+    [
+      1530,
+      4590
+    ],
+    [
+      4845,
+      5100
+    ],
+    [
+      16191,
+      16239
+    ]
+  ],
+  "single_trials": 29,
+  "single_solutions": [],
+  "pair_trials": 406,
+  "pair_solutions": [
+    [
+      23,
+      85
+    ],
+    [
+      85,
+      116
+    ],
+    [
+      85,
+      298
+    ],
+    [
+      85,
+      833
+    ]
+  ]
+}

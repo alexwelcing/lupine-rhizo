@@ -4,7 +4,6 @@ try:
     from gmpy2 import mpz as integer
 except ImportError:
     integer = int
-import json
 from fractions import Fraction
 from math import comb
 
@@ -105,5 +104,3 @@ def sector(base, m0, m1, q):
         "initial_variations": variations(co),
         "isolating_intervals": roots,
     }
-
-

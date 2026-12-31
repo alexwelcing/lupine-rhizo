@@ -1,0 +1,580 @@
+{
+  "tersoff": {
+    "meta": {
+      "model": "tersoff",
+      "h": 0.001,
+      "stress_bar": -4404.729287665799,
+      "potential_hash": "5504ddf4c442688a590f9f0a927c78d97f5c684dc99378fbb74a7b0ab81a04b4",
+      "skew": 5.1003744756528135e-05,
+      "acoustic": 9.03983332634084e-10,
+      "mirror_fix": 5.982769835100044e-11,
+      "total_change": 2.5501885367873456e-05
+    },
+    "limits": [
+      {
+        "keys": 1,
+        "minimax": 9.569442848726112,
+        "witness_low_high_rank": [
+          255,
+          5965,
+          50
+        ]
+      },
+      {
+        "keys": 53,
+        "minimax": 7.573182935770774,
+        "witness_low_high_rank": [
+          1851,
+          4567,
+          50
+        ]
+      },
+      {
+        "keys": 155,
+        "minimax": 4.227268428741922,
+        "witness_low_high_rank": [
+          2034,
+          507,
+          50
+        ]
+      },
+      {
+        "keys": 157,
+        "minimax": 0.0,
+        "witness_low_high_rank": null
+      }
+    ],
+    "triples": [
+      {
+        "rank": 50,
+        "gap": 8.454536857483845,
+        "values": [
+          1591.0709325991713,
+          1582.6163957416875
+        ],
+        "codes": [
+          507,
+          2034
+        ],
+        "feature": [
+          4,
+          7
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1591069,
+              1591072
+            ],
+            [
+              1582615,
+              1582618
+            ]
+          ],
+          "difference_lower_cm": 8.451
+        },
+        "over_two": true,
+        "null_internal_max": 1.7621459846850485e-10,
+        "orbit_internal_max": 0.0004926233343667263
+      },
+      {
+        "rank": 51,
+        "gap": 5.236824956275768,
+        "values": [
+          1607.0183711368652,
+          1601.7815461805894
+        ],
+        "codes": [
+          5100,
+          37230
+        ],
+        "feature": [
+          3,
+          2
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1607017,
+              1607020
+            ],
+            [
+              1601780,
+              1601783
+            ]
+          ],
+          "difference_lower_cm": 5.234
+        },
+        "over_two": true,
+        "null_internal_max": 1.1232259566895664e-10,
+        "orbit_internal_max": 0.0006381479950050561
+      }
+    ]
+  },
+  "extep": {
+    "meta": {
+      "model": "extep",
+      "h": 0.001,
+      "stress_bar": -0.08658948255557641,
+      "potential_hash": "d2710506cefc94bdbb8d92801298e3ac25294b45847e86760f9e9306b1813d6c",
+      "skew": 3.532465697730913e-05,
+      "acoustic": 1.1357361717756476e-09,
+      "mirror_fix": 1.0673772976588225e-10,
+      "total_change": 1.766236672651189e-05
+    },
+    "limits": [
+      {
+        "keys": 1,
+        "minimax": 11.992850790090984,
+        "witness_low_high_rank": [
+          3855,
+          4511,
+          49
+        ]
+      },
+      {
+        "keys": 53,
+        "minimax": 6.212463364354335,
+        "witness_low_high_rank": [
+          5805,
+          5438,
+          52
+        ]
+      },
+      {
+        "keys": 155,
+        "minimax": 2.4045498447604814,
+        "witness_low_high_rank": [
+          507,
+          2034,
+          34
+        ]
+      },
+      {
+        "keys": 157,
+        "minimax": 0.0,
+        "witness_low_high_rank": null
+      }
+    ],
+    "triples": [
+      {
+        "rank": 34,
+        "gap": 4.809099689520963,
+        "values": [
+          1354.7649145639236,
+          1359.5740142534446
+        ],
+        "codes": [
+          507,
+          2034
+        ],
+        "feature": [
+          4,
+          7
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1354763,
+              1354766
+            ],
+            [
+              1359573,
+              1359576
+            ]
+          ],
+          "difference_lower_cm": 4.807
+        },
+        "over_two": true,
+        "null_internal_max": 7.57381712901406e-10,
+        "orbit_internal_max": 0.0004689374944746305
+      },
+      {
+        "rank": 34,
+        "gap": 2.843222118366839,
+        "values": [
+          1359.42828233123,
+          1362.271504449597
+        ],
+        "codes": [
+          5100,
+          37230
+        ],
+        "feature": [
+          3,
+          2
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1359427,
+              1359430
+            ],
+            [
+              1362270,
+              1362273
+            ]
+          ],
+          "difference_lower_cm": 2.84
+        },
+        "over_two": true,
+        "null_internal_max": 4.984030965715647e-10,
+        "orbit_internal_max": 0.00045609121707457234
+      }
+    ]
+  },
+  "pbe": {
+    "meta": {
+      "model": "pbe",
+      "raw_gamma_cm": [
+        48.35125367424431,
+        48.35125367424431,
+        1368.5076848718663,
+        1368.5076848718663
+      ],
+      "point_symmetry": 9.20535760950969e-08,
+      "wrong_sign_residual": 22.9571485522035,
+      "fourier_check": 1.1368683772161603e-13,
+      "skew": 0.0,
+      "acoustic": 0.21842444334361694,
+      "mirror_fix": 2.1316282072803006e-14,
+      "total_change": 0.010312034643199297
+    },
+    "limits": [
+      {
+        "keys": 1,
+        "minimax": 9.109254081050494,
+        "witness_low_high_rank": [
+          3855,
+          5820,
+          59
+        ]
+      },
+      {
+        "keys": 53,
+        "minimax": 4.974704559486781,
+        "witness_low_high_rank": [
+          5558,
+          5612,
+          50
+        ]
+      },
+      {
+        "keys": 155,
+        "minimax": 2.856477428787798,
+        "witness_low_high_rank": [
+          5100,
+          5562,
+          46
+        ]
+      },
+      {
+        "keys": 157,
+        "minimax": 0.0,
+        "witness_low_high_rank": null
+      }
+    ],
+    "triples": [
+      {
+        "rank": 53,
+        "gap": 5.522323427510855,
+        "values": [
+          1351.0382116727328,
+          1345.515888245222
+        ],
+        "codes": [
+          507,
+          2034
+        ],
+        "feature": [
+          4,
+          7
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1351037,
+              1351040
+            ],
+            [
+              1345514,
+              1345517
+            ]
+          ],
+          "difference_lower_cm": 5.52
+        },
+        "over_two": true,
+        "null_internal_max": 1.9326762412674725e-12,
+        "orbit_internal_max": 4.0046572848950746e-06
+      },
+      {
+        "rank": 46,
+        "gap": 5.712953571729486,
+        "values": [
+          1319.4399626271966,
+          1325.152916198926
+        ],
+        "codes": [
+          5100,
+          37230
+        ],
+        "feature": [
+          3,
+          2
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1319438,
+              1319441
+            ],
+            [
+              1325151,
+              1325154
+            ]
+          ],
+          "difference_lower_cm": 5.71
+        },
+        "over_two": true,
+        "null_internal_max": 2.8421709430404007e-12,
+        "orbit_internal_max": 3.6046263858224847e-06
+      }
+    ]
+  },
+  "coarse": {
+    "meta": {
+      "model": "coarse",
+      "raw_gamma_cm": [
+        49.0790470677066,
+        49.079047067707464,
+        1381.3171090678613,
+        1381.3171090678613
+      ],
+      "point_symmetry": 1.564642803097982e-07,
+      "wrong_sign_residual": 22.985340046803902,
+      "fourier_check": 1.0658141036401503e-13,
+      "skew": 0.0,
+      "acoustic": 0.22727210183541047,
+      "mirror_fix": 1.4210854715202004e-14,
+      "total_change": 0.010763444086435925
+    },
+    "limits": [
+      {
+        "keys": 1,
+        "minimax": 9.124319282495321,
+        "witness_low_high_rank": [
+          3855,
+          5820,
+          59
+        ]
+      },
+      {
+        "keys": 53,
+        "minimax": 4.981087497449153,
+        "witness_low_high_rank": [
+          5558,
+          5612,
+          50
+        ]
+      },
+      {
+        "keys": 155,
+        "minimax": 2.731612180246998,
+        "witness_low_high_rank": [
+          2034,
+          507,
+          53
+        ]
+      },
+      {
+        "keys": 157,
+        "minimax": 0.0,
+        "witness_low_high_rank": null
+      }
+    ],
+    "triples": [
+      {
+        "rank": 53,
+        "gap": 5.463224360493996,
+        "values": [
+          1352.744445865232,
+          1347.281221504738
+        ],
+        "codes": [
+          507,
+          2034
+        ],
+        "feature": [
+          4,
+          7
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1352743,
+              1352746
+            ],
+            [
+              1347280,
+              1347283
+            ]
+          ],
+          "difference_lower_cm": 5.46
+        },
+        "over_two": true,
+        "null_internal_max": 1.5916157281026244e-12,
+        "orbit_internal_max": 6.3420352489629295e-06
+      },
+      {
+        "rank": 46,
+        "gap": 5.3924243063847825,
+        "values": [
+          1321.414220353964,
+          1326.8066446603489
+        ],
+        "codes": [
+          5100,
+          37230
+        ],
+        "feature": [
+          3,
+          2
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1321413,
+              1321416
+            ],
+            [
+              1326805,
+              1326808
+            ]
+          ],
+          "difference_lower_cm": 5.389
+        },
+        "over_two": true,
+        "null_internal_max": 3.410605131648481e-12,
+        "orbit_internal_max": 6.297331879068224e-06
+      }
+    ]
+  },
+  "fine": {
+    "meta": {
+      "model": "fine",
+      "raw_gamma_cm": [
+        -10.626311618537427,
+        -10.626311618528451,
+        1366.4868194838107,
+        1366.4868194838107
+      ],
+      "point_symmetry": 1.1052202708583536e-07,
+      "wrong_sign_residual": 22.918402693136393,
+      "fourier_check": 1.5631940186722204e-13,
+      "skew": 0.0,
+      "acoustic": 0.06502858937644262,
+      "mirror_fix": 2.1316282072803006e-14,
+      "total_change": 0.00390458046617681
+    },
+    "limits": [
+      {
+        "keys": 1,
+        "minimax": 9.079561822762344,
+        "witness_low_high_rank": [
+          3855,
+          5820,
+          59
+        ]
+      },
+      {
+        "keys": 53,
+        "minimax": 4.96302272656385,
+        "witness_low_high_rank": [
+          5558,
+          5612,
+          50
+        ]
+      },
+      {
+        "keys": 155,
+        "minimax": 2.81663690822063,
+        "witness_low_high_rank": [
+          5100,
+          5562,
+          46
+        ]
+      },
+      {
+        "keys": 157,
+        "minimax": 0.0,
+        "witness_low_high_rank": null
+      }
+    ],
+    "triples": [
+      {
+        "rank": 53,
+        "gap": 5.483780232751087,
+        "values": [
+          1349.2804734766519,
+          1343.7966932439008
+        ],
+        "codes": [
+          507,
+          2034
+        ],
+        "feature": [
+          4,
+          7
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1349279,
+              1349282
+            ],
+            [
+              1343795,
+              1343798
+            ]
+          ],
+          "difference_lower_cm": 5.481
+        },
+        "over_two": true,
+        "null_internal_max": 3.637978807091713e-12,
+        "orbit_internal_max": 1.0623369689710671e-05
+      },
+      {
+        "rank": 46,
+        "gap": 5.633274357836854,
+        "values": [
+          1317.7447131314284,
+          1323.3779874892653
+        ],
+        "codes": [
+          5100,
+          37230
+        ],
+        "feature": [
+          3,
+          2
+        ],
+        "certificate": {
+          "intervals_milli_cm": [
+            [
+              1317743,
+              1317746
+            ],
+            [
+              1323376,
+              1323379
+            ]
+          ],
+          "difference_lower_cm": 5.63
+        },
+        "over_two": true,
+        "null_internal_max": 3.751665644813329e-12,
+        "orbit_internal_max": 6.857121888970141e-06
+      }
+    ]
+  }
+}

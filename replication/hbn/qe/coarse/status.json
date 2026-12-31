@@ -1,0 +1,20 @@
+{
+  "scf": [
+    "Program PWSCF v.6.7MaX starts on 31Dec2026 at 22:24: 8",
+    "lattice parameter (alat)  =       4.7319  a.u.",
+    "kinetic-energy cutoff     =      46.0000  Ry",
+    "charge density cutoff     =     368.0000  Ry",
+    "Exchange-correlation= PBE",
+    "number of k points=     4",
+    "!    total energy              =     -26.95993311 Ry",
+    "convergence has been achieved in  17 iterations",
+    "total   stress  (Ry/bohr**3)                   (kbar)     P=        6.39",
+    "JOB DONE."
+  ],
+  "phonons": {
+    "phon.out": {
+      "completed": true,
+      "converged_perturbations": 22
+    }
+  }
+}

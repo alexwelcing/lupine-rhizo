@@ -1,0 +1,27 @@
+{
+  "args": [
+    "sheet",
+    "B",
+    0.005,
+    8,
+    2.504,
+    46,
+    15
+  ],
+  "input_hash": "eff10e0bea989f5f6c63fc0236693dd5ac2b4d84ee6d8633a4c3aaf6ef0f3db6",
+  "version": "6.7MaX",
+  "force_Ry_bohr": [
+    [
+      -0.00817381,
+      5.94e-05,
+      0.0
+    ],
+    [
+      0.00817381,
+      -5.94e-05,
+      0.0
+    ]
+  ],
+  "energy_Ry": -26.96118146,
+  "kpoints": 34
+}

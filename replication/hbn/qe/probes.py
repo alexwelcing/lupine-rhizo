@@ -63,9 +63,9 @@ def run(args, exe):
     if "JOB DONE" not in s or "convergence has been achieved" not in s:
         raise ValueError("SCF failed")
     forces = [
-        list(map(float, l.split("=")[-1].split()))
-        for l in s.splitlines()
-        if re.search(r"atom\s+\d+\s+type\s+\d+\s+force =", l)
+        list(map(float, line.split("=")[-1].split()))
+        for line in s.splitlines()
+        if re.search(r"atom\s+\d+\s+type\s+\d+\s+force =", line)
     ]
     if len(forces) != (4 if args[0] == "bulk" else 2):
         raise ValueError("force records")

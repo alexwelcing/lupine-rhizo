@@ -1,0 +1,4 @@
+'Rhizo.Isotope.moment_one' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Isotope.moment_two' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Isotope.moment_three' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Isotope.moment_three_equal' depends on axioms: [propext, Classical.choice, Quot.sound]

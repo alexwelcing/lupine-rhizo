@@ -1,0 +1,161 @@
+{
+  "raman": [
+    {
+      "fraction_11B_percent": 1,
+      "center_cm": 1392.9490456102308,
+      "center_minus_text_cm": -0.05095438976923106,
+      "width_cm": 4.007777069031683,
+      "width_minus_text_cm": 1.1077770690316835,
+      "half_height_span_cm": 3.9134281170083796,
+      "center_range_8_10_12_cm": 0.0005937971252478746
+    },
+    {
+      "fraction_11B_percent": 48,
+      "center_cm": 1378.791189663877,
+      "center_minus_text_cm": -0.2088103361229514,
+      "width_cm": 8.45877187426083,
+      "width_minus_text_cm": 0.8587718742608299,
+      "half_height_span_cm": 7.945444964835133,
+      "center_range_8_10_12_cm": 0.026643829146223652
+    },
+    {
+      "fraction_11B_percent": 78,
+      "center_cm": 1366.8246035077673,
+      "center_minus_text_cm": -0.17539649223272136,
+      "width_cm": 8.795255821161277,
+      "width_minus_text_cm": 0.8952558211612764,
+      "half_height_span_cm": 8.538388618927456,
+      "center_range_8_10_12_cm": 0.027459161927936293
+    },
+    {
+      "fraction_11B_percent": 99,
+      "center_cm": 1357.226505269722,
+      "center_minus_text_cm": 0.22650526972211082,
+      "width_cm": 3.964176496969514,
+      "width_minus_text_cm": 0.864176496969514,
+      "half_height_span_cm": 3.794839386190006,
+      "center_range_8_10_12_cm": 0.0006957785312806664
+    }
+  ],
+  "paper_contrasts": {
+    "kr_percent_over_48pct_11B_10rich": 77.27272727272727,
+    "kr_percent_over_near_natural_10rich": 43.38235294117647,
+    "kr_percent_over_near_natural_11rich": 34.80392156862746,
+    "kr_over_kz": [
+      167.14285714285714,
+      143.47826086956522,
+      123.63636363636364,
+      122.22222222222223
+    ],
+    "kr_over_kz_box_bounds": [
+      [
+        117.44186046511628,
+        246.29629629629628
+      ],
+      [
+        102.85714285714286,
+        206.66666666666669
+      ],
+      [
+        84.87804878048782,
+        187.2
+      ],
+      [
+        80.50847457627118,
+        201.61290322580643
+      ]
+    ],
+    "endpoint_kr_bar_overlap_W_mK": 120.0,
+    "kr_10rich_minus_mixed_box_W_mK": [
+      133.0,
+      377.0
+    ]
+  },
+  "thermal_refit": {
+    "kr_W_mK": 564.1663344775349,
+    "kz_W_mK": 3.8686562708129553,
+    "R_m2K_GW": 22.288318113570433,
+    "fit_rms": 0.002239808330858253,
+    "fitted_points": 271,
+    "rms_at_article_params": 0.003989802364953002,
+    "log_jacobian_singular_values": [
+      0.4867804847221845,
+      0.1648072791791093,
+      0.03362001133595354
+    ],
+    "refined_grid_max_signal_difference": 5.659836741500612e-07,
+    "five_percent_sse_intervals": [
+      [
+        545.9579889858344,
+        582.9324744128105
+      ],
+      [
+        3.7884656568349726,
+        3.9509789486605364
+      ],
+      [
+        21.45765857865447,
+        23.14746345411261
+      ]
+    ]
+  },
+  "invariance": {
+    "factor": 1.1,
+    "max_delta_compensated": 3.469446951953614e-15,
+    "max_delta_fixed_thickness": 3.469446951953614e-15,
+    "max_delta_conductivity_only": 0.011445118085011474
+  },
+  "sensitivity_dominance_ns": 821.5993701969105,
+  "thermal_variants": {
+    "pulse_14ns": {
+      "kr_W_mK": 553.4041003006737,
+      "kz_W_mK": 3.117447171203198,
+      "R_m2K_GW": 33.65914373532931,
+      "fit_rms": 0.0021874443353531105,
+      "fitted_points": 271
+    },
+    "pulse_16ns": {
+      "kr_W_mK": 572.2610088365576,
+      "kz_W_mK": 7.278200287651909,
+      "R_m2K_GW": 8.100947038448417,
+      "fit_rms": 0.0022788273513810633,
+      "fitted_points": 271
+    },
+    "spot_minus5pct": {
+      "kr_W_mK": 508.35944861512706,
+      "kz_W_mK": 3.8690638540515785,
+      "R_m2K_GW": 22.150659594002896,
+      "fit_rms": 0.002236280394107017,
+      "fitted_points": 271
+    },
+    "spot_plus5pct": {
+      "kr_W_mK": 622.8367660014355,
+      "kz_W_mK": 3.8684259331410527,
+      "R_m2K_GW": 22.4065968604975,
+      "fit_rms": 0.002242908455912872,
+      "fitted_points": 271
+    },
+    "density_2100": {
+      "kr_W_mK": 538.5224571159072,
+      "kz_W_mK": 4.052878868539843,
+      "R_m2K_GW": 22.28830782898999,
+      "fit_rms": 0.0022398083308532084,
+      "fitted_points": 271
+    },
+    "au_160": {
+      "kr_W_mK": 568.1968902617484,
+      "kz_W_mK": 3.8340572208165518,
+      "R_m2K_GW": 23.039678720788014,
+      "fit_rms": 0.0022566655952657505,
+      "fitted_points": 271
+    },
+    "fit_through_1000ns": {
+      "kr_W_mK": 572.2368156544705,
+      "kz_W_mK": 3.899311564153481,
+      "R_m2K_GW": 21.7640509626578,
+      "fit_rms": 0.002367493593197256,
+      "fitted_points": 96,
+      "late_rms": 0.002172865010462297
+    }
+  }
+}

@@ -1,0 +1,8 @@
+'Rhizo.Sheet.distinguish' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.path_contacts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.mass_pencil' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.balanced_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.generalized_contact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.classical_1351' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.pbe_1325' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Rhizo.Sheet.parity_degeneracy' depends on axioms: [propext, Classical.choice, Quot.sound]

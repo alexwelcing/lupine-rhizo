@@ -1,0 +1,17 @@
+&CONTROL
+ calculation='scf', prefix='bn', pseudo_dir='../',outdir='./run',tstress=.true.,tprnfor=.true.
+/
+&SYSTEM
+ ibrav=4, a=2.504, c=15.0, nat=2, ntyp=2, ecutwfc=46, ecutrho=368, occupations='fixed'
+/
+&ELECTRONS
+ conv_thr=1.0d-12, mixing_beta=0.55
+/
+ATOMIC_SPECIES
+B 10.81 B.n-rrkjus_psl.1.0.0.UPF
+N 14.0067 N.n-rrkjus_psl.1.0.0.UPF
+ATOMIC_POSITIONS crystal
+B 0 0 0.5
+N 0.3333333333333333 0.6666666666666667 0.5
+K_POINTS automatic
+8 8 1 0 0 0

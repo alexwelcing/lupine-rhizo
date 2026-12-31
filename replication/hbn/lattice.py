@@ -92,10 +92,10 @@ def bases(n=4):
 
 
 def matrices(model="tersoff"):
-    if model == "pbe":
+    if model in ("pbe", "coarse", "fine", "strain"):
         from dispersion import build
 
-        return build()
+        return build(model)
     with np.load(DATA / (model + ".npz"), allow_pickle=False) as d:
         n = int(d["n"])
         h = float(d["h"])

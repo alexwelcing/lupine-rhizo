@@ -62,18 +62,18 @@ run 0 post no
                 lmp.command(f"set atom {site + 1} {field} {x[site, axis]:.16f}")
     version = lmp.version()
     lmp.close()
-    return dict(
-        x=x,
-        forces=np.array(samples),
-        a=a,
-        h=h,
-        n=n,
-        base=f0,
-        pxx_bar=stress,
-        version=version,
-        potential=hashlib.sha256(path.read_bytes()).hexdigest(),
-        model=model,
-    )
+    return {
+        "x": x,
+        "forces": np.array(samples),
+        "a": a,
+        "h": h,
+        "n": n,
+        "base": f0,
+        "pxx_bar": stress,
+        "version": version,
+        "potential": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "model": model,
+    }
 
 
 if __name__ == "__main__":
@@ -82,7 +82,7 @@ if __name__ == "__main__":
     p.add_argument("model", choices=["tersoff", "extep"])
     args = p.parse_args()
     args.output.mkdir(exist_ok=True)
-    for tag, n, h in [("", 4, 0.001), ("_half", 4, 0.0005), ("_8", 8, 0.001)]:
+    for tag, n, h in [("", 4, 0.001), ("_half", 4, 0.0005), ("_8", 8, 0.001), ("_12", 12, 0.001)]:
         records = simulate(args.model, n, h, 2.504)
         print(args.model, tag, records["version"], records["pxx_bar"], abs(records["base"]).max())
         with (args.output / f"{args.model}{tag}.npz").open("xb") as f:
