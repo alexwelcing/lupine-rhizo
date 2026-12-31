@@ -18,6 +18,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# On-demand molecular fields for the loopback Lupi viewer service.
+fields = ["pyscf==2.15.1"]
+
 # PyYAML parses workflow fixtures in the nightly feedback tests only.
 test = ["pytest", "PyYAML>=6.0"]
 
