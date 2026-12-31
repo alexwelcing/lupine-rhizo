@@ -1,8 +1,8 @@
 # Molecular fields for Lupi
 
 The optional `lupine_distill.field_server` runs a single-point electronic
-structure calculation on a finite molecule. Each request identifies the full
-geometry and electronic state. There is no molecule lookup or training set.
+structure calculation on a finite molecule. Each calculation identifies the
+full geometry and electronic state. There is no molecule lookup or training set.
 The server binds only to IPv4 loopback. Run it from a private workstation
 behind Lupi's same-origin proxy.
 
@@ -52,6 +52,42 @@ avoids the singular points and does not resolve their neighbourhoods.
 The single-point energy includes nuclear repulsion. No bond energies,
 forces, orbital occupations or thermal response can be read from this file.
 
+### Direct profile measurements
+
+When the binary header includes `calculationId`, the server can evaluate
+the same solved state at 1–64 arbitrary points. Send another JSON POST to
+`/v1/subatomic` with the 32 lowercase hexadecimal characters from that
+header and xyz coordinates in Å in the original molecular frame. Each
+coordinate must be finite and within ±10,000 Å. For the hydrogen example,
+the first point is a nucleus and the second is the midpoint.
+
+```json
+{
+  "schema": "lupine.probes.v1",
+  "calculationId": "<calculationId from the binary header>",
+  "probes": [[0, 0, 0], [0.37, 0, 0]]
+}
+```
+
+The response is JSON. It echoes these three fields and adds two arrays in
+probe order. `potential` is in volts and is `null` at or within 10⁻⁶ Å of
+any nucleus. `deformation` is the electron density change in electrons per
+Å³ and remains finite at nuclei in this basis.
+
+The worker reconstructs the orbital basis at the original geometry and uses
+the cached molecular and difference density matrices. It evaluates the
+electron contribution to the potential directly with the one-electron
+Coulomb integrals (`int1e_rinv`). This avoids both display interpolation
+and the grid's additional auxiliary fit for the potential. It does not
+repeat SCF or generate new grid or cloud samples. The same DF-HF model,
+reference atoms and physical limitations apply. A difference from an
+interpolated grid value does not by itself imply a physical effect.
+
+The ID stays valid on a cache hit and expires on eviction or server restart.
+HTTP 410 means the original state is unavailable. A new calculation gets
+its own ID. Treat the ID as private and keep it with the corresponding
+response. It does not provide authentication.
+
 ## Method and limits
 
 [PySCF](https://pyscf.org/) solves density-fitted RHF for multiplicity 1
@@ -87,12 +123,16 @@ at least one electron and a packed three-centre tensor no larger than
 
 A failed validation or SCF returns an error, never a substitute field.
 Errors use JSON with an `error` string. A busy worker returns HTTP 429.
-One disposable process handles each uncached calculation, with two OpenMP
-threads, single-thread BLAS, a 180-second timeout (420 s above 224 orbitals) and a 2 GiB Linux
-address-space limit. Results are bounded to 250,000 grid sites and 60,000
-samples. Up to eight successful inputs and packed results stay in the
-process's memory until eviction or shutdown. Disconnecting the proxy stops
-the calculation. No request or coordinate log is written by this service.
+One disposable process handles each uncached calculation or direct probe
+batch, with two OpenMP threads, single-thread BLAS and a 2 GiB Linux
+address-space limit. Calculations time out after 180 s (420 s above 224
+orbitals) and probes after 30 s. Disconnecting the proxy stops either job.
+Results are bounded to 250,000 grid sites and 60,000 samples. Up to eight
+successful inputs and packed results stay in memory until eviction or
+shutdown. Each entry also holds two float64 density matrices (at most
+1,440,000 bytes combined). The matrices stay on the server and the
+three-centre integral tensor is discarded. No request or coordinate log
+is written by this service.
 
 This listener is for one trust domain. Do not expose it directly. In a
 shared deployment isolate the cache per tenant, provide authentication

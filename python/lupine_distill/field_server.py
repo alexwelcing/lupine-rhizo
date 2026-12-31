@@ -1,7 +1,7 @@
 """Serve on-demand molecular fields to Lupi through a local same-origin proxy.
 
 Run `python -m lupine_distill.field_server --port 7432` with the fields extra.
-Inputs and results stay in memory. Each cache miss gets a disposable process
+Inputs and results stay in memory. Each solve or probe gets a disposable process
 so a timed-out native calculation can be stopped and its memory reclaimed.
 """
 
@@ -12,9 +12,11 @@ import json
 import math
 import multiprocessing
 import os
+import re
 import signal
 import struct
 import sys
+import uuid
 from collections import OrderedDict
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,11 +26,13 @@ from socket import socket
 from threading import BoundedSemaphore, Lock
 
 SCHEMA = "lupine.fields.v1"
+PROBE_SCHEMA = "lupine.probes.v1"
 PATH = "/v1/subatomic"
 MAX_BODY = 64 * 1024
-MAX_ENTRIES = 8  # Each packed result is at most 2,720,000 bytes plus metadata.
+MAX_ENTRIES = 8  # At most 2,720,000 result bytes and 1,440,000 state bytes per entry.
 TIMEOUT_SECONDS = 180
 LARGE_TIMEOUT_SECONDS = 420
+PROBE_TIMEOUT_SECONDS = 30
 
 
 class FieldError(Exception):
@@ -47,12 +51,24 @@ def _unique_object(pairs):
 
 
 def _parse(raw: bytes) -> dict:
-    from .fields import validate
+    from .fields import validate, validate_probes
 
     try:
         req = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         raise FieldError(400, "Malformed JSON.") from None
+    if isinstance(req, dict) and req.get("schema") == PROBE_SCHEMA:
+        if (
+            req.keys() != {"schema", "calculationId", "probes"}
+            or not isinstance(req["calculationId"], str)
+            or not re.fullmatch("[a-f0-9]{32}", req["calculationId"])
+        ):
+            raise FieldError(400, "Invalid probe request.")
+        try:
+            validate_probes(req["probes"])
+        except ValueError:
+            raise FieldError(422, "Supply 1–64 finite xyz probes within ±10000 Å.") from None
+        return req
     if (
         not isinstance(req, dict)
         or req.keys() != {"schema", "numbers", "positions", "charge", "multiplicity"}
@@ -113,7 +129,7 @@ def _thread_limits():
     )
 
 
-def _worker(send, req: dict):
+def _worker(send, req: dict, probe: tuple[bytes, list] | None):
     # Native library diagnostics may contain the input geometry.
     with send, open(os.devnull, "wb") as sink:
         os.dup2(sink.fileno(), 1)
@@ -128,24 +144,34 @@ def _worker(send, req: dict):
             resource.setrlimit(resource.RLIMIT_AS, (cap if hard < 0 else min(hard, cap), hard))
             if os.access("/dev/shm", os.W_OK):
                 os.environ["TMPDIR"] = "/dev/shm"
-        from .fields import calculate
+        from .fields import calculate_with_state, probe_fields
 
         try:
-            result = calculate(req["numbers"], req["positions"], req["charge"], req["multiplicity"])
+            args = req["numbers"], req["positions"], req["charge"], req["multiplicity"]
+            if probe is None:
+                result, state = calculate_with_state(*args)
+                output = (*_pack(result), state)
+            else:
+                output = probe_fields(*args, *probe)
         except (RuntimeError, ValueError):
             send.send(None)
             return
-        send.send(_pack(result))
+        send.send(output)
 
 
-def _solve(req: dict, client: socket) -> tuple[dict, bytes]:
+def _solve(
+    req: dict, client: socket, probe: tuple[bytes, list] | None = None
+) -> tuple[dict, bytes, bytes] | dict:
     from .fields import orbital_count
 
-    timeout = LARGE_TIMEOUT_SECONDS if orbital_count(req["numbers"]) > 224 else TIMEOUT_SECONDS
+    if probe is not None:
+        timeout = PROBE_TIMEOUT_SECONDS
+    else:
+        timeout = LARGE_TIMEOUT_SECONDS if orbital_count(req["numbers"]) > 224 else TIMEOUT_SECONDS
     ctx = multiprocessing.get_context("spawn")
     receive, send = ctx.Pipe(duplex=False)
     with receive, send:
-        process = ctx.Process(target=_worker, args=(send, req), daemon=True)
+        process = ctx.Process(target=_worker, args=(send, req, probe), daemon=True)
         process.start()
         send.close()
         try:
@@ -161,6 +187,8 @@ def _solve(req: dict, client: socket) -> tuple[dict, bytes]:
             except (EOFError, OSError):
                 raise FieldError(503, "The molecular field solver stopped.") from None
             if result is None:
+                if probe is not None:
+                    raise FieldError(422, "Could not evaluate the probe points.")
                 raise FieldError(422, "Could not obtain a converged electronic state.")
             return result
         finally:
@@ -198,16 +226,36 @@ class FieldServer(ThreadingHTTPServer):
         with self._lock:
             if key in self._cache:
                 self._cache.move_to_end(key)
-                return (*self._cache[key], True)
+                metadata, data, _ = self._cache[key]
+                return metadata, data, True
             if not self._busy.acquire(blocking=False):
                 raise FieldError(429, "The solver is busy. Try again shortly.")
         try:
-            metadata, data = _solve(req, client)
+            metadata, data, state = _solve(req, client)
+            metadata["calculationId"] = uuid.uuid4().hex
             with self._lock:
-                self._cache[key] = metadata, data
+                self._cache[key] = metadata, data, state
                 if len(self._cache) > MAX_ENTRIES:
                     self._cache.popitem(last=False)
             return metadata, data, False
+        finally:
+            self._busy.release()
+
+    def probe(self, req: dict, client: socket) -> dict:
+        # Bind both geometry and AO matrices to a single successful calculation.
+        # An expired id never triggers another SCF or falls back to the grid.
+        with self._lock:
+            for key in self._cache:
+                metadata, _, state = self._cache[key]
+                if metadata["calculationId"] == req["calculationId"]:
+                    break
+            else:
+                raise FieldError(410, "Calculation no longer cached. Calculate the molecule again.")
+            self._cache.move_to_end(key)
+            if not self._busy.acquire(blocking=False):
+                raise FieldError(429, "The solver is busy. Try again shortly.")
+        try:
+            return _solve(json.loads(key), client, (state, req["probes"]))
         finally:
             self._busy.release()
 
@@ -271,6 +319,9 @@ class _Handler(BaseHTTPRequestHandler):
         if len(raw) != size:
             raise FieldError(400, "Incomplete request.")
         req = _parse(raw)
+        if req["schema"] == PROBE_SCHEMA:
+            self._reply(200, {**req, **self.server.probe(req, self.connection)})
+            return
         metadata, data, cached = self.server.compute(req, self.connection)
         self._reply(200, {"schema": SCHEMA, "input": req, **metadata, "cached": cached}, data)
 

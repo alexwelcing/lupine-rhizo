@@ -35,6 +35,16 @@ def orbital_count(numbers: list[int]) -> int:
     )
 
 
+def _validate_xyz(points: list[list[float]]) -> None:
+    for xyz in points:
+        if (
+            type(xyz) is not list
+            or len(xyz) != 3
+            or any(type(x) not in (int, float) or not -10_000 <= x <= 10_000 for x in xyz)
+        ):
+            raise ValueError("Use three finite coordinates within ±10000 Å per point.")
+
+
 def validate(
     numbers: list[int], positions: list[list[float]], charge: int, multiplicity: int
 ) -> None:
@@ -45,13 +55,7 @@ def validate(
         raise ValueError("Only atomic numbers 1–53 are supported.")
     if type(positions) is not list or len(positions) != len(numbers):
         raise ValueError("Each nucleus needs one position.")
-    for xyz in positions:
-        if (
-            type(xyz) is not list
-            or len(xyz) != 3
-            or any(type(x) not in (int, float) or not -10_000 <= x <= 10_000 for x in xyz)
-        ):
-            raise ValueError("Use three finite coordinates within ±10000 Å per nucleus.")
+    _validate_xyz(positions)
     coords = np.asarray(positions, dtype=float)
     if np.ptp(coords, axis=0).max() > 24:
         raise ValueError("The molecular extent must be at most 24 Å on each axis.")
@@ -290,10 +294,15 @@ def calculate(
     numbers: list[int], positions: list[list[float]], charge: int, multiplicity: int
 ) -> dict:
     """Calculate isolated molecular fields at the supplied frozen geometry."""
+    result, _ = calculate_with_state(numbers, positions, charge, multiplicity)
+    return result
+
+
+def _molecule(numbers, positions, charge, multiplicity):
     validate(numbers, positions, charge, multiplicity)
     from pyscf import gto
 
-    mol = gto.M(
+    return gto.M(
         atom=list(zip(numbers, positions, strict=True)),
         unit="Angstrom",
         charge=charge,
@@ -302,14 +311,22 @@ def calculate(
         verbose=0,
         max_memory=1400,
     )
+
+
+def calculate_with_state(
+    numbers: list[int], positions: list[list[float]], charge: int, multiplicity: int
+) -> tuple[dict, bytes]:
+    """Retain only the two AO matrices required for later direct probes."""
+    mol = _molecule(numbers, positions, charge, multiplicity)
     reference = _neutral_atoms(numbers)
     energy, dm, aux, fit, aux_name = _solve(mol, reference)
     origin, shape, step, grid = _lattice(np.asarray(positions, dtype=float))
-    potential, deformation = _fields(mol, aux, fit, dm - reference, grid)
+    difference = dm - reference
+    potential, deformation = _fields(mol, aux, fit, difference, grid)
     points = _samples(mol, dm)
     if not all(np.isfinite(a).all() for a in (potential, deformation, points)):
         raise RuntimeError("The computed fields contain nonfinite values.")
-    return {
+    result = {
         "method": f"DF-{'UHF' if mol.spin else 'RHF'}/STO-3G ({aux_name})",
         "energyHartree": energy,
         "origin": origin,
@@ -319,3 +336,54 @@ def calculate(
         "deformation": deformation.reshape(shape),
         "points": points,
     }
+    # Native float64 inside the local process boundary only. No orbital
+    # metadata, SCF object, auxiliary tensor or pointer into solver memory.
+    state = np.asarray([dm, difference], dtype=np.float64).tobytes()
+    return result, state
+
+
+def validate_probes(probes: list[list[float]]) -> None:
+    if type(probes) is not list or not 1 <= len(probes) <= 64:
+        raise ValueError("Supply 1–64 probe points.")
+    _validate_xyz(probes)
+
+
+def probe_fields(
+    numbers: list[int],
+    positions: list[list[float]],
+    charge: int,
+    multiplicity: int,
+    state: bytes,
+    probes: list[list[float]],
+) -> dict:
+    """Evaluate the cached SCF state at arbitrary points, without the display grid.
+
+    The density matrix is the original DF-HF solution. The Coulomb operator
+    here is evaluated directly in the orbital basis without an auxiliary fit.
+    """
+    from pyscf.data import nist
+
+    validate_probes(probes)
+    mol = _molecule(numbers, positions, charge, multiplicity)
+    dm, difference = np.frombuffer(state, dtype=np.float64).reshape(2, mol.nao, mol.nao)
+    coords = np.asarray(probes, dtype=float) / nist.BOHR
+    deformation = _rho(mol, difference, coords) / nist.BOHR**3
+    charges = mol.atom_charges()
+    nuclei = np.asarray(positions, dtype=float)
+    potential = []
+    for point, r in zip(probes, coords, strict=True):
+        distances = np.linalg.norm(nuclei - point, axis=1)
+        # Allow roundoff when subtracting translated coordinates on the boundary.
+        if distances.min() <= 1e-6 + 2 * np.spacing(np.abs(point).max()):
+            # The point-nucleus potential diverges. The AO density is finite.
+            potential.append(None)
+            continue
+        nuclear = (charges / distances).sum() * nist.BOHR
+        with mol.with_rinv_origin(r):
+            electronic = np.einsum("ij,ji->", dm, mol.intor("int1e_rinv", hermi=1))
+        potential.append(float((nuclear - electronic) * nist.HARTREE2EV))
+    if not np.isfinite(deformation).all() or any(
+        v is not None and not math.isfinite(v) for v in potential
+    ):
+        raise RuntimeError("Invalid direct field value.")
+    return {"potential": potential, "deformation": deformation.tolist()}

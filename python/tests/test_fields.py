@@ -120,6 +120,79 @@ def test_water_fields_against_direct_coulomb_integrals(qm):
 
 
 @pytest.mark.integration
+def test_direct_probes_reuse_state_and_match_coulomb_integrals(qm, monkeypatch):
+    numbers = [8, 1, 1]
+    positions = [[0, 0, 0], [0.757, 0, 0.586], [-0.757, 0, 0.586]]
+    args = numbers, positions, 0, 1
+    _, state = fields.calculate_with_state(*args)
+    mol = qm.gto.M(atom=list(zip(numbers, positions, strict=True)), basis="sto-3g", verbose=0)
+    assert len(state) == 2 * mol.nao**2 * 8
+    dm = np.frombuffer(state, dtype=np.float64, count=mol.nao**2).reshape(mol.nao, mol.nao)
+    delta = dm - qm.scf.hf.init_guess_by_atom(mol)
+    probes = [[0, 0, -1.5123], [0.32, 0, 0.5], [1.00003, 0, 0.803], [2, 3, 4]]
+    bohr = qm.data.nist.BOHR
+    coords = np.array(probes) / bohr
+    # Independent batched integrals on the orbital basis of the same DF-HF
+    # state. The display grid uses an auxiliary fit for the electronic term.
+    radii = np.linalg.norm(coords[:, None] - mol.atom_coords(), axis=2)
+    nuclear = (1 / radii) @ mol.atom_charges()
+    electronic = np.einsum("kij,ij->k", mol.intor("int1e_grids", grids=coords), dm)
+    potential = (nuclear - electronic) * qm.data.nist.HARTREE2EV
+    ao = mol.eval_gto("GTOval_sph", coords)
+    deformation = np.einsum("ki,ij,kj->k", ao, delta, ao) / bohr**3
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("direct probes may not rerun HF or resample the field")
+
+    for name in ("_solve", "_neutral_atoms", "_lattice", "_fields", "_samples"):
+        monkeypatch.setattr(fields, name, forbidden)
+    result = fields.probe_fields(*args, state, probes)
+    np.testing.assert_allclose(result["potential"], potential, atol=1e-10, rtol=0)
+    np.testing.assert_allclose(result["deformation"], deformation, atol=1e-10, rtol=0)
+
+    near = [[0, 0, 0], [0, 5e-7, 0], [0, 0, 1e-6], [0.757001, 0, 0.586], [0, 2e-6, 0]]
+    result = fields.probe_fields(*args, state, near)
+    assert result["potential"][:-1] == [None] * 4
+    assert result["potential"][-1] > 1e6
+    assert np.isfinite(result["deformation"]).all()
+
+
+@pytest.mark.integration
+def test_direct_water_profile_separates_rotation_from_stretch(qm):
+    from scipy.spatial.transform import Rotation
+
+    half = np.deg2rad(104.5 / 2)
+    s, c = np.sin(half), np.cos(half)
+    directions = np.array([[0, 0, 0], [s, c, 0], [-s, c, 0]])
+    rotate = Rotation.from_euler("xyz", [23, 48, 73], degrees=True).as_matrix()
+
+    def profile(stretch, rotation):
+        lengths = np.array([0, 0.9584 + stretch, 0.9584])
+        positions = (lengths[:, None] * directions) @ rotation
+        args = [8, 1, 1], positions.tolist(), 0, 1
+        _, state = fields.calculate_with_state(*args)
+        # Probe 70% along each O–H. Interpolation on the coarse display grid
+        # can reverse the sign here when the molecule rotates.
+        probes = np.vstack((positions[1:] * 0.7, positions[1:] * 0.5))
+        return fields.probe_fields(*args, state, probes.tolist())
+
+    symmetric = profile(0, np.eye(3))
+    rotated = profile(0, rotate)
+    stretched = profile(0.02, rotate)
+    for key in ("potential", "deformation"):
+        np.testing.assert_allclose(symmetric[key][::2], symmetric[key][1::2], atol=1e-8, rtol=0)
+        np.testing.assert_allclose(rotated[key], symmetric[key], atol=1e-8, rtol=0)
+    assert symmetric["deformation"][0] == pytest.approx(0.10076, abs=1e-4)
+    assert stretched["deformation"][0] - stretched["deformation"][1] > 0.015
+    assert stretched["potential"][1] - stretched["potential"][0] > 1.5
+    # At this orientation the 0.18 Å display grid actually ranked the two
+    # midpoints backwards. Check the original counterexample in input space.
+    adverse = Rotation.from_euler("z", 140, degrees=True).as_matrix().T
+    midpoint = profile(0.02, adverse)["deformation"][2:]
+    assert midpoint[0] - midpoint[1] == pytest.approx(0.03894145, abs=1e-6)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "numbers,positions,charge",
     [
