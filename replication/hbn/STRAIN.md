@@ -1,0 +1,5 @@
+# Test the effect of lattice spacing
+
+Exploratory extension after both cutoff results, prior to the strained dispersion. Finite displacements already showed that expanding from 2.504 to 2.514 Å shifts the natural Γ line by roughly −22 cm⁻¹. Will that destroy the two 50:50 contrasts, or just the absolute position of the lines?
+
+Use a separate 8 × 8 electronic mesh, 46/368 Ry, 4 × 4 wavevectors and a = 2.514 Å. Test both fixed ranks and the same dipole metric as [before](RESPONSE.md), under the same thresholds. Record the nominal 1325 cm⁻¹ even/odd counts and also try rescaling the threshold once by the natural Γ ratio between the new calculation and the baseline 46 Ry run. Require the same counts and >0.05 cm⁻¹ clearance in each case. Separately check for reversal of even rank 23 relative to odd rank 24. No optimization over threshold or rank is allowed for these checks. Geometry, potentials, k sampling and functional are shared except for the specified dilation. This is a systematic sensitivity test.
