@@ -1,6 +1,7 @@
 """Offline, paired spectral counts benchmark. Run from python/ with
 
     python -B scripts/benchmark_spectral_reuse.py --runs 4 > costs.json
+    python -B scripts/benchmark_spectral_reuse.py --resources > resources.json
 
 A trial owns a new engine. Its outer clock covers source loading, any operator
 construction, planning, learning, guard failures, recovery and returning counts.
@@ -199,11 +200,67 @@ def trial(policy, jobs, expected):
     }
 
 
-def benchmark(jobs, runs):
+def count_digest(rows):
+    return sha256(b"".join(np.asarray(a, dtype="<i8").tobytes() for a in rows)).hexdigest()
+
+
+def reference_counts(jobs):
     expected = []
     for job in jobs:
         source = load_source(job)
         expected.extend(direct(source, job, qs, oracle=True)[0] for qs in job.batches)
+    return expected
+
+
+def resource_trial(policy, jobs):
+    """A fresh process per policy. Record high water before hashing or comparing answers."""
+    from resource import RUSAGE_SELF, getrusage
+    from time import process_time
+
+    def peak_bytes():
+        if sys.platform == "darwin":
+            return getrusage(RUSAGE_SELF).ru_maxrss
+        # ru_maxrss may still reflect the parent's resident set at fork.
+        # Read the high-water mark of the worker's own post-exec address space.
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:") and line.endswith(" kB"):
+                return int(line.split()[1]) * 1024
+        raise RuntimeError("Linux resource profiling requires VmHWM in /proc/self/status")
+
+    before = peak_bytes()
+    cpu = process_time()
+    start = perf_counter()
+    counts, _, _, _ = session(policy, jobs)
+    wall = perf_counter() - start
+    cpu = process_time() - cpu
+    peak = peak_bytes()
+    return {
+        "policy": policy,
+        "cpu_s": cpu,
+        "wall_s": wall,
+        "pretrial_high_water_bytes": before,
+        "process_peak_rss_bytes": peak,
+        "counts_sha256_i64le": count_digest(counts),
+    }
+
+
+def resources(cases):
+    from multiprocessing import get_context
+
+    result = {}
+    # Never reuse a worker's RSS high-water mark for the next measurement.
+    with get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
+        for name, jobs in cases.items():
+            digest = count_digest(reference_counts(jobs))
+            trials = [pool.apply(resource_trial, (policy, jobs)) for policy in POLICIES]
+            if any(row["counts_sha256_i64le"] != digest for row in trials):
+                raise ArithmeticError(f"Unexpected counts while profiling {name}")
+            result[name] = trials
+    return result
+
+
+def benchmark(jobs, runs):
+    expected = reference_counts(jobs)
     for policy in POLICIES:
         trial(policy, jobs, expected)
     # Every block of four pairs each policy with every position and predecessor.
@@ -219,9 +276,7 @@ def benchmark(jobs, runs):
         "units": "THz²" if jobs[0].path else "dimensionless",
         "guard": GRID_GUARD if jobs[0].path else stress.GUARD,
         "checked_counts_per_trial": sum(len(row) for scan in expected for row in scan),
-        "counts_sha256_i64le": sha256(
-            b"".join(np.asarray(a, dtype="<i8").tobytes() for a in expected)
-        ).hexdigest(),
+        "counts_sha256_i64le": count_digest(expected),
         "min_s": {p: min(v) for p, v in times.items()},
         "median_s": {p: median(v) for p, v in times.items()},
         "max_s": {p: max(v) for p, v in times.items()},
@@ -234,7 +289,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=4, help="Measured passes per policy")
     parser.add_argument("--case", choices=cases, help="Default runs all cases")
+    parser.add_argument(
+        "--resources",
+        action="store_true",
+        help="Profile CPU time and whole-process peak RSS once per case and policy (Linux or macOS)",
+    )
     args = parser.parse_args()
+    if args.case:
+        cases = {args.case: cases[args.case]}
+    if args.resources and sys.platform not in ("linux", "darwin"):
+        parser.error("--resources requires Linux or macOS")
     if args.runs < 1:
         parser.error("--runs must be positive")
     blas = getattr(np.__config__, "CONFIG", {}).get("Build Dependencies", {}).get("blas", {})
@@ -246,14 +310,22 @@ def main():
         "blas": blas.get("name"),
         "blas_threads_requested": 1,
         "seed": SEED,
-        "warmups_per_policy": 1,
-        "runs_per_policy": args.runs,
-        "cases": {
-            key: benchmark(value, args.runs)
-            for key, value in cases.items()
-            if args.case in (None, key)
-        },
     }
+    if args.resources:
+        result.update(
+            schema="rhizo.spectral-reuse-resources.v1",
+            platform=sys.platform,
+            rss_source="VmHWM" if sys.platform == "linux" else "ru_maxrss",
+            warmups_per_policy=0,
+            runs_per_policy=1,
+            cases=resources(cases),
+        )
+    else:
+        result.update(
+            warmups_per_policy=1,
+            runs_per_policy=args.runs,
+            cases={key: benchmark(value, args.runs) for key, value in cases.items()},
+        )
     print(json.dumps(result, allow_nan=False, ensure_ascii=False))
 
 

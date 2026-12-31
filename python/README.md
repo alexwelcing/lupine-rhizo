@@ -149,6 +149,7 @@ lookahead to future batches or mid-batch switch based on timing.
 
 ```sh
 python -B scripts/benchmark_spectral_reuse.py --runs 8 > costs.json
+python -B scripts/benchmark_spectral_reuse.py --resources > resources.json
 ```
 
 The [benchmark](scripts/benchmark_spectral_reuse.py) checks the pinned
@@ -161,6 +162,14 @@ share one input and pay for each engine snapshot once. File caches are warm.
 Queries are supplied. Process startup, imports, input verification, oracle
 comparisons, JSON output and generation of the underlying force data are
 outside the clock.
+
+On Linux and macOS, `--resources` runs each combination once in a fresh
+process. It measures CPU time around the same session and reports process
+peak resident bytes before and after, including the interpreter, imports
+and input verification. Linux uses the worker’s own post-exec `VmHWM`
+from procfs. macOS uses `ru_maxrss`. The difference between high-water marks does
+not measure allocated bytes. Compare this separate diagnostic with the
+repeated wall times using the case name and the ordered count digest.
 
 Every trial checks all counts against independent weighted incidence assembly
 for IRMOF-1 or an all-q FFT reference for the alloys. The alloy reference
