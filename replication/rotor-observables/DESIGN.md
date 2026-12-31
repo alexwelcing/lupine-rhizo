@@ -1,0 +1,19 @@
+# Can an unchanged molecular count hide compulsory crossings?
+
+Local plan for the Rhizo correspondence with Sinan Gökmen. The earlier 4,4′-diaminobiphenyl study is known, including the two candidate minima, secondary orientation lower by about 0.016 kcal/mol at GFN2-xTB, direct Cartesian Hessians and the observed C₂ operation. We have not yet evaluated deuteration patterns in this study. This is a local commitment, without external registration.
+
+## Primary prediction
+
+An orthogonal involution exchanging the rings splits a real molecular vibration problem into even and odd sectors. Gökmen's VIF path result implies that if strict endpoint counts below a fixed threshold change in opposite directions, each sector must hit the threshold on every continuous symmetry-preserving path. A total count can miss this. The ordered frequencies that exchange sides must also coincide somewhere, potentially away from the test threshold. This last deduction is ours. This is a finite harmonic question.
+
+At the original xTB minimum use all six symmetry-related pairs of H sites. Compare all 15 ways to move two D labels from one pair to another. Interpolate masses linearly and keep the electronic Hessian fixed. Endpoints are ideal isotopologues. Interior points are a mathematical mass interpolation. Use neutral isotope masses in u rounded to H 1.007825, D 2.014102, C 12, N 14.003074. Set the six rigid directions to zero in Cartesian space by orthogonal projection. Symmetrize the electronic Hessian and average over the observed C₂ action. Report the size of these changes. Counts in the 39-dimensional sectors include the rigid modes for thresholds above zero.
+
+Scan integer wavenumbers 25 through 4000 cm⁻¹ inclusive. For each pair record every interval of consecutive integers where the total counts coincide and the sector counts differ with nonsingular endpoints. Select the case maximizing the smallest distance of an endpoint frequency to the threshold, breaking ties by increasing site indices then frequency. Orient so the even count increases. A positive result requires a margin above 0.05 cm⁻¹, both contacts, and an intervening or coincident even/odd degeneracy. Report a null if no case qualifies. Threshold selection is exploratory. The number of grid points is not a sample size.
+
+## Verification and transfer
+
+Record the decision before evaluating the path interiors or the alternate geometry. Check exact rational endpoint counts and isolate the threshold roots in the explicitly rounded finite matrix model. Independently check the full generalized Cartesian problem and test the predicted degeneracy. Repeat the selected endpoint contrast without retuning on the other optimized orientation, with half and twice the direct displacement at the initial minimum, and with separately relaxed GFN1-xTB minima from both starts. Record failures as well as successes. A transfer means identical signed changes to the two counts and a margin above 0.05 cm⁻¹, allowing other levels to move. Test a single ¹⁵N label of mass 15.000109 on site 10. The model must withdraw sector conclusions when mass symmetry fails. Quantify the error of forcing them anyway. No presumption of a lifted crossing.
+
+## Secondary physical question
+
+Use all 64 C₂-preserving H/D patterns to examine the small conformer energy splitting at harmonic zero-point level. Compare direct frequency sums to the area of the step counts as motivated by Gökmen's energy work. Keep the two electronic surfaces and all model claims separate. Report sign, span, the undeuterated case and the fully deuterated case. This diagnostic omits anharmonic effects and thermal entropy. A separate fixed-geometry PBE gradient check addresses stationarity. No claim of experimentally observed crossings, kinetics, populations, or a new electronic functional.
