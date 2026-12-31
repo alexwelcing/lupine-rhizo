@@ -10,7 +10,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .operator import Operator, real_array
+from .cost import History
+from .operator import Operator, request_arrays
 from .partition import partition
 
 
@@ -78,7 +79,7 @@ class _Basis:
 class _Prepared:
     """Numerical work for one immutable snapshot. Never exposed to callers."""
 
-    def __init__(self, op, split, previous, budget):
+    def __init__(self, op, split=None):
         self.op = op
         self.split = split
         self.fingerprint = op.fingerprint
@@ -93,9 +94,27 @@ class _Prepared:
         self.basis = None
         self.solves = 0
         self.plan = "direct"
-        self.reason = split.reason
-        if self.reason:
-            return
+        self.reason = ""
+        self.history = History()
+        self.offset_count = None
+
+    def estimate_shape(self, previous):
+        """Count active interface Fourier modes without forming any dense factors."""
+        if self.offset_count is None or previous is not None:
+            front = np.zeros(self.op.sites, dtype=bool)
+            front[list(self.split.interface)] = True
+            i, j = self.starts[:, :2].T
+            labels = np.array(self.split.gauge, dtype=np.int64)
+            shifts = self.starts[:, 2:] + labels[i] - labels[j]
+            self.offset_count = len(np.unique(shifts[front[i]], axis=0))
+            if previous is not None:
+                inner = ~(front[i] | front[j])
+                if not np.array_equal(previous.op.blocks[inner], self.op.blocks[inner]):
+                    previous = None
+        return previous.basis if previous is not None else None
+
+    def prepare(self, previous, budget):
+        op, split = self.op, self.split
         if not _reciprocal(op):
             self.reason = "coefficient-asymmetry"
             return
@@ -159,7 +178,7 @@ class _Prepared:
     def dense_grid(self, misses, budget):
         """Use a Fourier transform only if enough new grid points need matrices."""
         grid = self.op.grid
-        if self.plan != "direct" or grid is None or not misses:
+        if grid is None or not misses:
             return None
         size = prod(grid)
         n = self.op.sites
@@ -231,47 +250,107 @@ class _Prepared:
 
 
 class ReuseEngine:
-    """Single-owner session. No material names, stored masks or training labels.
+    """Single-owner session. Safety checks apply to every policy.
 
-    Pass a new Operator after changing any physical inputs. A numerical snapshot
-    never aliases caller memory. A changed support invalidates the site labels.
+    auto compares expected work on the current batch. direct disables interior
+    discovery. reuse tries every eligible reduction regardless of price.
     """
 
-    def __init__(self, *, spectrum_capacity=256, projection_bytes=128 * 1024**2):
-        if any(type(x) is not int or x < 0 for x in (spectrum_capacity, projection_bytes)):
+    def __init__(
+        self,
+        *,
+        policy="auto",
+        spectrum_capacity=256,
+        answer_capacity=4096,
+        projection_bytes=128 * 1024**2,
+    ):
+        if policy not in ("auto", "direct", "reuse"):
+            raise ValueError("Expected auto, direct or reuse")
+        if any(
+            type(x) is not int or x < 0
+            for x in (spectrum_capacity, answer_capacity, projection_bytes)
+        ):
             raise ValueError("Expected nonnegative integer cache limits")
+        self._policy = policy
         self._capacity = spectrum_capacity
         self._budget = projection_bytes
         self._state = None
         self._spectra = OrderedDict()
+        self._answer_capacity = answer_capacity
+        self._answer_thresholds = ()
+        self._answers = OrderedDict()
 
-    def _prepare(self, op):
-        prev = self._state
-        if prev is not None and prev.op == op:
-            return True, True, prev.basis is not None
-        same = prev is not None and prev.op.support == op.support
-        split = prev.split if same else partition(op.sites, op.edges)
-        old = (
-            prev.basis if same and (prev.op.units, prev.op.guard) == (op.units, op.guard) else None
+    def _select(self, misses, thresholds, previous, start, stats, elapsed):
+        state = self._state
+        op = state.op
+        auto = self._policy == "auto"
+        if not misses:
+            return "cache-only", None
+        if self._policy == "direct":
+            return "forced-direct", None
+        if auto and misses == 1 and state.split is None:
+            return "cold-single", None
+        if state.split is None:
+            state.split = partition(op.sites, op.edges)
+        split = state.split
+        if split.reason or (state.plan == "direct" and state.reason):
+            return "structural-direct", None
+
+        ready = state.plan != "direct"
+        basis = state.estimate_shape(previous)
+        n, b = 3 * op.sites, 3 * len(split.interface)
+        if not ready and 8 * state.offset_count * b * n > self._budget:
+            state.reason = "projection-budget"
+            return "structural-direct", None
+
+        elapsed["discovery"] = perf_counter() - start
+        estimate = state.history.forecast(
+            n=n,
+            b=b,
+            edges=len(op.edges),
+            offsets=state.offset_count,
+            misses=misses,
+            thresholds=thresholds,
+            ready=ready,
+            basis_available=basis is not None,
+            common_s=elapsed["snapshot"] + elapsed["validation"],
+            discovery_s=elapsed["discovery"],
         )
-        fresh = _Prepared(op, split, old, self._budget)
-        self._spectra.clear()
-        self._state = fresh
-        return same, False, old is not None and fresh.basis is old
+        if auto and estimate["reuse_s"] >= estimate["direct_s"]:
+            return "estimated-direct", estimate
 
-    def _solve(self, q, thresholds, stats, full, transformed):
+        if not ready:
+            tick = perf_counter()
+            state.prepare(basis, self._budget)
+            elapsed["prepare"] = perf_counter() - tick
+            stats["interior_solves"] = state.solves
+            if state.plan == "direct":
+                return "preparation-failed", estimate
+        if auto and any(np.min(abs(state.basis.levels - t)) <= state.guard for t in thresholds):
+            # One known pole forces a full solve for every row, even if the
+            # other thresholds are individually easy.
+            return "known-pole", estimate
+        stats["interior_reused"] = ready or basis is state.basis
+        return "estimated-reuse" if auto else "forced-reuse", estimate
+
+    def _solve(self, q, thresholds, stats, elapsed, full, transformed, reduce, reason):
         state = self._state
         if full is not None:
             stats["spectrum_hits"] += 1
             reason = "spectrum-cache"
-        else:
-            reason = state.reason
         row = []
-        blocks = state.blocks(q) if full is None and state.plan == "schur" else None
+        if full is None and reduce:
+            tick = perf_counter()
+            blocks = state.blocks(q) if state.plan == "schur" else None
+            elapsed["blocks"] += perf_counter() - tick
+            stats["reduction_rows"] += 1
         for t in thresholds:
             rejected = None
-            if full is None and state.plan != "direct":
+            if full is None and reduce:
+                tick = perf_counter()
                 trial = state.reduce(blocks, t)
+                elapsed["reduction"] += perf_counter() - tick
+                stats["attempts"] += 1
                 if trial.method != "retry":
                     row.append(trial)
                     continue
@@ -279,7 +358,9 @@ class ReuseEngine:
                 reason = trial.reason
                 stats["fallback_q"] += 1
             if full is None:
+                tick = perf_counter()
                 full = state.direct(q, transformed)
+                elapsed["direct"] += perf_counter() - tick
                 stats["full_solves"] += 1
             gap = float(np.min(abs(full - t)))
             if gap <= state.guard:
@@ -292,50 +373,182 @@ class ReuseEngine:
             self._spectra.move_to_end(q)
             if len(self._spectra) > self._capacity:
                 self._spectra.popitem(last=False)
+                stats["evictions"] += 1
         return tuple(row)
 
-    def scan(self, op: Operator, qs, thresholds) -> Scan:
-        """Count levels strictly below each threshold, preserving input order."""
+    def _cache_bytes(self):
+        """Numerical payload only. Excludes Python objects and transient workspace."""
+        s = self._state
+        count = s.op.blocks.nbytes + s.starts.nbytes
+        if s.direct_shifts is not None:
+            count += s.direct_shifts[1].nbytes
+        if s.basis is not None:
+            count += sum(a.nbytes for a in vars(s.basis).values())
+        if s.plan == "schur":
+            count += s.interface.nbytes + s.projection.nbytes
+        return count + sum(v.nbytes for v in self._spectra.values())
+
+    def scan_springs(self, model, qs, thresholds, *, units="dimensionless", guard=1e-9):
+        """Time a scan from contact springs, including any conversion."""
+        return self._from_source(model, qs, thresholds, units, guard, grid=False)
+
+    def scan_grid(self, phi, qs, thresholds, *, units, guard):
+        """Time a scan from raw image responses, including any conversion."""
+        return self._from_source(phi, qs, thresholds, units, guard, grid=True)
+
+    def _from_source(self, source, qs, thresholds, units, guard, *, grid):
         start = perf_counter()
-        points, ts = real_array(qs), real_array(thresholds)
-        if points.ndim != 2 or points.shape[1] != 3 or not len(points) or np.any(abs(points) > 1):
-            raise ValueError("Expected fractional wavevectors in [-1,1], shape (n,3)")
-        if ts.ndim != 1 or not len(ts):
-            raise ValueError("Expected a nonempty threshold vector")
+        if self._policy != "reuse" and self._state is None:
+            from .raw import forced_grid, single_spring
+
+            if grid:
+                scan = forced_grid(
+                    source, qs, thresholds, units, guard, projection_bytes=self._budget
+                )
+            else:
+                scan = single_spring(source, qs, thresholds, units, guard)
+            if scan is not None:
+                # Stateless shortcuts never evict an existing prepared session.
+                report = scan.report
+                report.update(
+                    policy=self._policy,
+                    cost=None,
+                    misses=report["full_solves"],
+                    reduction_rows=0,
+                    attempts=0,
+                    evictions=0,
+                    answer_hits=0,
+                    cached_answers=0,
+                )
+                total = perf_counter() - start
+                report["elapsed_s"]["other"] += total - report["total_s"]
+                report["total_s"] = total
+                report["setup_s"] = report["total_s"] - report["query_s"]
+                return scan
+        factory = Operator.from_grid if grid else Operator.from_springs
+        op = factory(source, units=units, guard=guard)
+        return self._scan(op, qs, thresholds, start, perf_counter() - start)
+
+    def scan(self, op: Operator, qs, thresholds) -> Scan:
+        """Scan an existing snapshot. Its original construction is outside this clock."""
+        return self._scan(op, qs, thresholds, perf_counter(), 0.0)
+
+    def _scan(self, op, qs, thresholds, start, snapshot):
+        points, ts = request_arrays(qs, thresholds)
         keys = [op.canonical(q) for q in points]
-        same, identical, basis_reused = self._prepare(op)
+        unique_ts = tuple(dict.fromkeys(ts.tolist()))
+        prev = self._state
+        identical = prev is not None and prev.op == op
+        shared = prev is not None and prev.split is not None and prev.op.support == op.support
+        previous = None
+        if not identical:
+            self._state = _Prepared(op, prev.split if shared else None)
+            self._spectra.clear()
+            if shared:
+                self._state.history = prev.history.for_new_values()
+            if (
+                shared
+                and prev.basis is not None
+                and (prev.op.units, prev.op.guard) == (op.units, op.guard)
+            ):
+                previous = prev
         state = self._state
-        ready = perf_counter()
-        stats = {"full_solves": 0, "spectrum_hits": 0, "fallback_q": 0}
-        # Evaluate one row per conjugate orbit even when it exceeds LRU capacity.
-        # The last requested q may be the conjugate of the first. Populate
-        # the bounded cache in last-use order, retaining that final spectrum.
+        # Pin hits before pricing the batch. Process orbits in last-use order.
         orbits = dict.fromkeys(reversed(keys))
-        # Pin hits for the duration of the batch, so earlier misses cannot
-        # evict a spectrum that is about to be used.
         prior = {q: self._spectra[q] for q in orbits if q in self._spectra}
-        transformed = state.dense_grid(len(orbits) - len(prior), self._budget)
-        unique = {q: self._solve(q, ts, stats, prior.get(q), transformed) for q in reversed(orbits)}
+        # Full spectra can price new thresholds. A successful reduced row
+        # can only answer the same thresholds on exactly the same operator.
+        if not identical or self._answer_thresholds != unique_ts:
+            self._answers.clear()
+        row_capacity = self._answer_capacity // len(unique_ts)
+        self._answer_thresholds = unique_ts if row_capacity else ()
+        hits = {q: self._answers[q] for q in orbits if q in self._answers and q not in prior}
+        misses = len(orbits) - len(prior) - len(hits)
+        stats = {
+            "full_solves": 0,
+            "spectrum_hits": 0,
+            "fallback_q": 0,
+            "attempts": 0,
+            "reduction_rows": 0,
+            "interior_solves": 0,
+            "interior_reused": False,
+            "evictions": 0,
+        }
+        elapsed = {
+            "snapshot": snapshot,
+            "discovery": 0.0,
+            "prepare": 0.0,
+            "blocks": 0.0,
+            "reduction": 0.0,
+            "direct": 0.0,
+            "fft": 0.0,
+        }
+        planning = perf_counter()
+        elapsed["validation"] = planning - start - snapshot
+        decision, estimate = self._select(misses, unique_ts, previous, planning, stats, elapsed)
+        reduce = decision in ("estimated-reuse", "forced-reuse")
+        split = state.split
+        reason = (
+            (split.reason if split else "") or state.reason
+            if reduce or decision in ("structural-direct", "preparation-failed")
+            else decision
+        )
+        ready = perf_counter()
+        elapsed["discovery"] = ready - planning - elapsed["prepare"]
+        transformed = None
+        if not reduce and misses and op.grid is not None:
+            tick = perf_counter()
+            transformed = state.dense_grid(misses, self._budget)
+            elapsed["fft"] = perf_counter() - tick
+        unique = {}
+        for q in reversed(orbits):
+            row = hits.get(q)
+            if row is None:
+                row = self._solve(
+                    q, unique_ts, stats, elapsed, prior.get(q), transformed, reduce, reason
+                )
+            if row_capacity and row[-1].method in ("schur", "interior"):
+                # A rejected row ends with a dense answer or an abstention.
+                self._answers[q] = row
+                self._answers.move_to_end(q)
+                if len(self._answers) > row_capacity:
+                    self._answers.popitem(last=False)
+                    stats["evictions"] += 1
+            if len(unique_ts) != len(ts):
+                by_threshold = dict(zip(unique_ts, row, strict=True))
+                row = tuple(by_threshold[t] for t in ts)
+            unique[q] = row
         rows = tuple(unique[q] for q in keys)
+        state.history.observe(elapsed, stats, unique_ts)
         report = {
             "schema": "rhizo.spectral-reuse.v1",
             "operator": state.fingerprint,
             "units": op.units,
             "guard": op.guard,
             "effective_guard": state.guard,
-            "plan": state.plan,
+            "policy": self._policy,
+            "decision": decision,
+            "cost": estimate,
+            "plan": "cache" if not misses else (state.plan if reduce else "direct"),
             "used_grid_fft": transformed is not None,
-            "reason": state.reason,
-            "interface_sites": list(state.split.interface),
-            "forced_sites": list(state.split.forced),
-            "partition_reused": same,
+            "reason": reason,
+            "interface_sites": list(split.interface) if split else [],
+            "forced_sites": list(split.forced) if split else [],
+            "partition_reused": shared,
             "operator_reused": identical,
-            "interior_reused": basis_reused,
-            "interior_solves": 0 if identical else state.solves,
             "conjugate_or_repeat_hits": len(keys) - len(unique),
             "methods": dict(Counter(a.method for row in rows for a in row)),
+            "misses": misses,
+            "answer_hits": len(hits),
+            "cached_answers": len(self._answers) * len(unique_ts),
+            "unique_thresholds": len(unique_ts),
+            "cache_bytes": self._cache_bytes(),
+            "elapsed_s": elapsed,
+            "snapshot_s": snapshot,
             "setup_s": ready - start,
-            "query_s": perf_counter() - ready,
             **stats,
         }
+        end = perf_counter()
+        report.update(query_s=end - ready, total_s=end - start)
+        elapsed["other"] = end - start - sum(elapsed.values())
         return Scan(rows, report)

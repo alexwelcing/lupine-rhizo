@@ -22,6 +22,23 @@ def real_array(values):
     return a
 
 
+def request_arrays(qs, thresholds):
+    """Use the same finite, fractional query domain for every execution route."""
+    points, ts = real_array(qs), real_array(thresholds)
+    if points.ndim != 2 or points.shape[1] != 3 or not len(points) or np.any(abs(points) > 1):
+        raise ValueError("Expected fractional wavevectors in [-1,1], shape (n,3)")
+    if ts.ndim != 1 or not len(ts):
+        raise ValueError("Expected a nonempty threshold vector")
+    return points, ts
+
+
+def validate_scale(units, guard):
+    if not isinstance(units, str) or not units.strip():
+        raise ValueError("Spectral units required")
+    if type(guard) not in (int, float) or not 0 < guard < float("inf"):
+        raise ValueError("Expected a positive, finite spectral guard")
+
+
 class Springs(NamedTuple):
     """One record per undirected contact. The image applies to the j endpoint."""
 
@@ -31,6 +48,35 @@ class Springs(NamedTuple):
     j: np.ndarray
     image: np.ndarray
     stiffness: np.ndarray
+
+
+def spring_arrays(model: Springs):
+    """Validate undirected contacts before expanding them into coefficient blocks."""
+    symbols, masses, i, j, image, stiffness = model
+    n = len(symbols)
+    m, k = real_array(masses), real_array(stiffness)
+    i, j, r = map(np.asarray, (i, j, image))
+    if m.shape != (n,) or np.any(m <= 0):
+        raise ValueError("Invalid masses")
+    if (
+        i.ndim != 1
+        or j.shape != i.shape
+        or any(a.dtype.kind not in "iu" or np.any(a < 0) or np.any(a >= n) for a in (i, j))
+    ):
+        raise ValueError("Invalid spring endpoints")
+    if r.dtype.kind != "i" or r.shape != (len(i), 3) or np.any(r == np.iinfo(r.dtype).min):
+        raise ValueError("Expected signed cell shifts")
+    if k.shape != (len(i), 3, 3) or not np.array_equal(k, k.transpose(0, 2, 1)):
+        raise ValueError("Expected symmetric spring tensors")
+    i, j, r = (v.astype(np.int64, copy=False) for v in (i, j, r))
+    return m, i, j, r, k
+
+
+def spring_blocks(m, i, j, k):
+    """Mass-normalized on-site terms and the symmetric cross term per spring."""
+    with np.errstate(over="raise", divide="raise", invalid="raise"):
+        cross = -k / np.sqrt(m[i] * m[j])[:, None, None]
+        return k / m[i, None, None], k / m[j, None, None], cross
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,10 +98,7 @@ class Operator:
     def __post_init__(self):
         if type(self.sites) is not int or self.sites < 1:
             raise ValueError("Invalid site count")
-        if not isinstance(self.units, str) or not self.units.strip():
-            raise ValueError("Spectral units required")
-        if type(self.guard) not in (int, float) or not 0 < self.guard < float("inf"):
-            raise ValueError("Expected a positive, finite spectral guard")
+        validate_scale(self.units, self.guard)
         if self.grid is not None and (
             not isinstance(self.grid, tuple)
             or len(self.grid) != 3
@@ -124,23 +167,7 @@ class Operator:
 
     @classmethod
     def from_springs(cls, model: Springs, *, units="dimensionless", guard=1e-9):
-        symbols, masses, i, j, image, stiffness = model
-        n = len(symbols)
-        m, k = real_array(masses), real_array(stiffness)
-        i, j, r = map(np.asarray, (i, j, image))
-        if m.shape != (n,) or np.any(m <= 0):
-            raise ValueError("Invalid masses")
-        if (
-            i.ndim != 1
-            or j.shape != i.shape
-            or any(a.dtype.kind not in "iu" or np.any(a < 0) or np.any(a >= n) for a in (i, j))
-        ):
-            raise ValueError("Invalid spring endpoints")
-        if r.dtype.kind != "i" or r.shape != (len(i), 3) or np.any(r == np.iinfo(r.dtype).min):
-            raise ValueError("Expected signed cell shifts")
-        if k.shape != (len(i), 3, 3) or not np.array_equal(k, k.transpose(0, 2, 1)):
-            raise ValueError("Expected symmetric spring tensors")
-        i, j, r = (v.astype(np.int64, copy=False) for v in (i, j, r))
+        m, i, j, r, k = spring_arrays(model)
         zero = np.zeros_like(r)
         keys = np.vstack(
             [
@@ -148,10 +175,9 @@ class Operator:
                 for group in [(i, i, zero), (j, j, zero), (i, j, r), (j, i, -r)]
             ]
         )
-        with np.errstate(over="raise", divide="raise", invalid="raise"):
-            cross = -k / np.sqrt(m[i] * m[j])[:, None, None]
-            values = np.concatenate((k / m[i, None, None], k / m[j, None, None], cross, cross))
-        return cls.from_blocks(n, keys, values, units=units, guard=guard)
+        left, right, cross = spring_blocks(m, i, j, k)
+        values = np.concatenate((left, right, cross, cross))
+        return cls.from_blocks(len(m), keys, values, units=units, guard=guard)
 
     @classmethod
     def from_grid(cls, phi, *, units, guard):

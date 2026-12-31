@@ -75,7 +75,7 @@ def counts(engine, model, fractional_q, thresholds):
     op = Operator.from_springs(model)
     return engine.scan(op, fractional_q, thresholds)
 
-engine = ReuseEngine()  # one owner per session
+engine = ReuseEngine()  # one owner per session, policy="auto"
 ```
 
 The engine compares immutable operator snapshots. It derives integer site
@@ -94,6 +94,81 @@ The integration tests use [the replication inputs](../replication/vif-gln/)
 to compare with independent spring assembly and alloy grid spectra.
 These checks concern level counts for supplied operators. They do not
 validate force models or issue production simulation decisions.
+
+### When is preparation worth paying for?
+
+Use `engine.scan_springs(model, qs, thresholds)` or
+`engine.scan_grid(phi, qs, thresholds, units=..., guard=...)` to include input
+conversion in the scan clock. With an empty session, a single q on a simple
+spring graph can use direct assembly. On a complete ordered response mesh,
+a nonzero translated self-block at every site rules out an interior under the
+site-label rule. A batched FFT then needs just one solve per inversion pair.
+Both shortcuts are stateless. For repeated work build an immutable `Operator`
+once and call `scan` on it. Charge that construction once to the session.
+
+`auto` checks for saved answers and full spectra first. It counts distinct
+missing wavevectors up to inversion and distinct thresholds. One cold miss
+skips partition search. Otherwise the engine discovers a partition and
+estimates the remaining cost **before** preparing the interior. A direct
+spectrum serves all thresholds. Reduction pays setup, block assembly, one
+test per attempted threshold and a full solve on the first failed guard.
+An identified interior pole sends the entire row to direct evaluation.
+The caller can set `policy="direct"` to skip interior discovery or
+`policy="reuse"` to try every eligible interior. The CLI accepts the same
+values with `--policy`. Every route keeps the numerical checks.
+
+[Cost estimates](lupine_distill/response/reuse/cost.py) start from explicit
+CPU cost assumptions and a provisional 1% fallback allowance per shift,
+capped at one full solve per row. These coefficients are estimates. The
+session updates rates using actual work and a half-weight moving average.
+Only an unchanged operator and ordered threshold set can carry forward
+observed fallback rates and attempts. Same-support updates can carry kernel
+timings. There is no speculative second solve, hardware calibration run,
+lookahead to future batches or mid-batch switch based on timing.
+
+- `cost` is a forecast when both routes were priced. Both totals include
+  shared conversion and validation plus discovery already paid.
+  `direct_without_discovery_s` estimates the bypass. `break_even_misses`
+  charges discovery and preparation. `remaining_break_even_misses` prices
+  preparation still avoidable at decision time. A null crossover means the
+  projected per-row saving is nonpositive. The tie goes to direct.
+- `total_s` is the observed scan clock. It equals `setup_s + query_s`.
+  `snapshot_s` is part of setup. `elapsed_s` partitions the same total,
+  with residual overhead in `other`. The CLI adds file loading and mesh
+  creation in `load_and_scan_s`. Forecasts omit output handling and other
+  common overhead. Use measured wall times to compare policies.
+- `answer_hits` counts complete reduced rows for the same thresholds.
+  `spectrum_hits` counts spectra that can answer different thresholds.
+  `methods` records answer origins, including hits. `attempts` and
+  `full_solves` count new work. The session limits retained spectra and
+  reduced answers separately (256 spectra and 4,096 answers by default).
+  `cache_bytes` measures retained numerical array payload, excluding Python
+  objects, cached answer tuples, temporaries and solver workspace.
+
+### Reproduce the cost comparison
+
+```sh
+python -B scripts/benchmark_spectral_reuse.py --runs 8 > costs.json
+```
+
+The [benchmark](scripts/benchmark_spectral_reuse.py) checks the pinned
+archive manifest, starts a fresh session per trial, warms each policy once,
+and counterbalances execution order in blocks of four. It compares all three
+policies with standalone direct calculation from the same source data. The
+outer clock includes graph generation or NPZ loading, setup, cache checks,
+failed work, recovery and ordered count extraction. The multi-batch cases
+share one input and pay for each engine snapshot once. File caches are warm.
+Queries are supplied. Process startup, imports, input verification, oracle
+comparisons, JSON output and generation of the underlying force data are
+outside the clock.
+
+Every trial checks all counts against independent weighted incidence assembly
+for IRMOF-1 or an all-q FFT reference for the alloys. The alloy reference
+shares the FFT convention. A mismatch stops the run. The feedback case uses
+a deliberately selected difficult threshold and a disjoint second batch.
+It tests whether observed failures change a decision. Its frequency is
+uninformative about new materials. No experiment establishes global
+optimality of the partition or the policy.
 
 ## Package layout
 

@@ -7,16 +7,7 @@ from time import perf_counter
 
 import numpy as np
 
-from . import Operator, ReuseEngine, Springs
-
-
-def load(path, units, guard):
-    with np.load(path, allow_pickle=False) as data:
-        if "phi" in data:
-            return Operator.from_grid(data["phi"], units=units, guard=guard)
-        return Operator.from_springs(
-            Springs(*(data[key] for key in Springs._fields)), units=units, guard=guard
-        )
+from . import ReuseEngine, Springs
 
 
 def main():
@@ -32,18 +23,26 @@ def main():
         nargs=3,
         help="Repeat for multiple fractional q. Defaults to the full finite grid.",
     )
+    parser.add_argument("--policy", choices=("auto", "direct", "reuse"), default="auto")
     parser.add_argument("--rows", action="store_true", help="Include per-query decisions")
     args = parser.parse_args()
-    engine = ReuseEngine()
+    engine = ReuseEngine(policy=args.policy)
     for path in args.files:
         start = perf_counter()
-        op = load(path, args.units, args.guard)
         points = args.q
-        if points is None:
-            if op.grid is None:
-                parser.error("Specify at least one --q for spring inputs")
-            points = (np.indices(op.grid).reshape(3, -1).T / op.grid).tolist()
-        scan = engine.scan(op, points, args.threshold)
+        with np.load(path, allow_pickle=False) as data:
+            if "phi" in data:
+                source = data["phi"]
+                run = engine.scan_grid
+                if points is None:
+                    grid = source.shape[:3]
+                    points = (np.indices(grid).reshape(3, -1).T / grid).tolist()
+            else:
+                if points is None:
+                    parser.error("Specify at least one --q for spring inputs")
+                source = Springs(*(data[key] for key in Springs._fields))
+                run = engine.scan_springs
+        scan = run(source, points, args.threshold, units=args.units, guard=args.guard)
         record = {
             **scan.report,
             "thresholds": args.threshold,

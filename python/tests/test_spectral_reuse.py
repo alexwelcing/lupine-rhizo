@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from lupine_distill.response.reuse import Operator, ReuseEngine
+from lupine_distill.response.reuse import Operator, ReuseEngine, Springs
+from lupine_distill.response.reuse.cost import History
 from lupine_distill.response.reuse.partition import partition
 
 pytestmark = pytest.mark.unit
@@ -47,7 +48,7 @@ def test_fixed_operator_source_mutation_and_relabel():
     blocks[:] = 0
     with pytest.raises(ValueError):
         op.blocks.setflags(write=True)
-    scan = ReuseEngine().scan(op, Q, [-0.5, 0.5, 1.5])
+    scan = ReuseEngine(policy="reuse").scan(op, Q, [-0.5, 0.5, 1.5])
     assert scan.report["plan"] == "interior" and scan.report["interior_solves"] == 1
     assert scan.report["full_solves"] == 0
     for row in scan.rows:
@@ -55,7 +56,7 @@ def test_fixed_operator_source_mutation_and_relabel():
 
 
 def test_update_only_what_depends_on_changes():
-    engine = ReuseEngine()
+    engine = ReuseEngine(policy="reuse")
     old = engine.scan(fixture(), Q, [2.6])
     assert old.report["plan"] == "schur"
     assert old.rows[0][0].below == 3
@@ -77,7 +78,7 @@ def test_update_only_what_depends_on_changes():
 
 
 def test_pole_unresolved_and_full_spectrum_shared_once():
-    e = ReuseEngine()
+    e = ReuseEngine(policy="reuse")
     # At Gamma the two scalar levels are (5.5 ± sqrt(3.25))/2.
     level = (5.5 - np.sqrt(3.25)) / 2
     result = e.scan(fixture(), Q[:1], [2.0, level, level + 1e-10, level + 1e-6])
@@ -91,7 +92,7 @@ def test_pole_unresolved_and_full_spectrum_shared_once():
 
 
 def test_budget_reversal_duplicates_and_bounded_eviction():
-    e = ReuseEngine(spectrum_capacity=1, projection_bytes=0)
+    e = ReuseEngine(policy="reuse", spectrum_capacity=1, projection_bytes=0)
     r = e.scan(fixture(), [Q[1], Q[0], Q[1], [-0.25, 0, 0]], [1.9, 1.9])
     assert r.report["reason"] == "projection-budget"
     assert r.report["full_solves"] == 2 and r.report["conjugate_or_repeat_hits"] == 2
@@ -156,7 +157,7 @@ def test_signed_blocks_multiple_images_and_site_permutation():
         levels = np.linalg.eigvalsh(d)
         assert np.min(abs(levels[:, None] - ts)) > 1e-9
         reference.append(np.sum(levels[:, None] < ts, axis=0))
-    engine = ReuseEngine()
+    engine = ReuseEngine(policy="reuse")
     for permutation in (np.arange(4), np.array([2, 3, 0, 1])):
         translated = edges.copy()
         translated[:, :2] = permutation[edges[:, :2]]
@@ -175,12 +176,12 @@ def test_large_lattice_shift_reduces_turns_before_exp():
         1, [(0, 0, r, 0, 0), (0, 0, -r, 0, 0)], [np.eye(3), np.eye(3)], units="u", guard=1e-9
     )
     # q.R is exactly a quarter turn modulo one.
-    answer = ReuseEngine().scan(op, Q[1:2], [9e-8]).rows[0][0]
+    answer = ReuseEngine(policy="reuse").scan(op, Q[1:2], [9e-8]).rows[0][0]
     assert answer.below == 3
     other = replace(
         fixture(), edges=tuple((i, j, x * r, y, z) for i, j, x, y, z in fixture().edges)
     )
-    reduced = ReuseEngine().scan(other, Q[1:2], [2.5 + np.sqrt(0.5) + 3e-9])
+    reduced = ReuseEngine(policy="reuse").scan(other, Q[1:2], [2.5 + np.sqrt(0.5) + 3e-9])
     assert reduced.rows[0][0].below == 6
 
 
@@ -212,3 +213,149 @@ def test_mesh_cancellation_is_independent_of_batch_and_cache_history():
         # Exact zero modes. The middle comparison lies below float64 resolution
         # at this input scale, so both assembly paths must abstain.
         assert [r.below for r in row] == [None, None, 3]
+
+
+def check_clock(report):
+    total = report["total_s"]
+    assert total == pytest.approx(report["setup_s"] + report["query_s"])
+    assert total == pytest.approx(sum(report["elapsed_s"].values()))
+    assert 0 <= report["snapshot_s"] <= report["setup_s"]
+
+
+def test_price_prior_work_and_short_circuit_after_fallback():
+    h = History()
+    # A two-shift attempt followed by a first-shift failure and a full solve.
+    ts = (0.7, 0.9)
+    h.observe(
+        {"direct": 0.25, "fft": 0.125, "blocks": 0.02, "reduction": 0.06, "prepare": 0.3},
+        {
+            "full_solves": 1,
+            "attempts": 3,
+            "reduction_rows": 2,
+            "fallback_q": 1,
+            "interior_solves": 1,
+        },
+        ts,
+    )
+    options = {
+        "n": 12,
+        "b": 3,
+        "edges": 6,
+        "offsets": 2,
+        "misses": 2,
+        "thresholds": ts,
+        "ready": False,
+        "basis_available": False,
+        "common_s": 2.0,
+        "discovery_s": 0.2,
+    }
+    cost = h.forecast(**options)
+    assert cost["direct_per_q_s"] >= 0.375
+    assert cost["attempts_per_q"] == 1.5 and cost["fallback_fraction"] == 0.5
+    assert cost["reuse_s"] == pytest.approx(2.5 + 2 * 0.04 + cost["expected_fallback_s"])
+    assert cost["direct_s"] - cost["direct_without_discovery_s"] == pytest.approx(0.2)
+    assert cost["remaining_break_even_misses"] < cost["break_even_misses"]
+    warm = h.forecast(**{**options, "ready": True})
+    assert warm["setup_s"] == 0 and warm["reuse_s"] < warm["direct_s"]
+    assert not h.forecast(**{**options, "thresholds": ts[::-1]})["learned_fallback"]
+    edited = h.for_new_values().forecast(**options)
+    assert not edited["learned_fallback"] and edited["learned_setup"]
+
+
+def test_no_discovery_when_no_avoidable_work(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Unexpected partition or interior solve")
+
+    monkeypatch.setattr("lupine_distill.response.reuse.engine.partition", forbidden)
+    monkeypatch.setattr(np.linalg, "eigh", forbidden)
+    e = ReuseEngine()
+    scan = e.scan(fixture(), [Q[1], [-0.25, 0, 0]], [2.6, 2.6])
+    assert scan.report["decision"] == "cold-single"
+    assert scan.report["full_solves"] == scan.report["unique_thresholds"] == 1
+    assert scan.rows[0] == scan.rows[1]
+    hit = e.scan(fixture(), Q[1:2], [2.0])
+    assert hit.report["decision"] == "cache-only" and hit.report["spectrum_hits"] == 1
+    control = ReuseEngine(policy="direct").scan(fixture(), Q, [2.6])
+    assert control.report["full_solves"] == 3
+    for item in (scan, hit, control):
+        check_clock(item.report)
+    with pytest.raises(ValueError):
+        ReuseEngine(policy="unknown")
+    with pytest.raises(ValueError):
+        ReuseEngine(answer_capacity=-1)
+
+
+def test_auto_can_reprice_without_discarding_a_verified_basis(monkeypatch):
+    # Inject reproducible kernel observations. Never assert elapsed-time ratios in CI.
+    from itertools import count
+
+    import lupine_distill.response.reuse.engine as module
+
+    monkeypatch.setattr(module, "perf_counter", count(step=1e-6).__next__)
+
+    monkeypatch.setattr(
+        module, "History", lambda: History(direct=0.01, blocks=0.0001, shift=0.001, setup=0.011)
+    )
+    engine = ReuseEngine(spectrum_capacity=0, answer_capacity=0)
+    op = fixture()
+    wide = engine.scan(op, Q, np.linspace(0.1, 1.5, 24))
+    assert wide.report["decision"] == "estimated-direct" and wide.report["interior_solves"] == 0
+    narrow = engine.scan(op, Q, [2.6] * 30)
+    assert narrow.report["decision"] == "estimated-reuse"
+    assert narrow.report["attempts"] == 3 and narrow.report["interior_solves"] == 1
+    assert all(a.below == 3 for row in narrow.rows for a in row)
+    pole = engine.scan(op, Q, [2.0])
+    assert pole.report["decision"] == "known-pole" and pole.report["full_solves"] == 3
+    assert pole.report["attempts"] == 0
+    warm = engine.scan(op, Q, [2.6])
+    assert warm.report["interior_reused"] and warm.report["interior_solves"] == 0
+    for item in (wide, narrow, pole, warm):
+        check_clock(item.report)
+
+
+def test_bounded_reduced_answer_cache_has_exact_dependencies():
+    engine = ReuseEngine(policy="reuse", answer_capacity=2)
+    cold = engine.scan(fixture(), Q, [2.6, 2.6])
+    assert cold.report["cached_answers"] == 2 and cold.report["evictions"] == 1
+    repeated = engine.scan(fixture(), Q, [2.6])
+    assert repeated.report["answer_hits"] == 2 and repeated.report["attempts"] == 1
+    assert repeated.report["misses"] == 1
+    assert engine.scan(fixture(), Q, [2.7]).report["answer_hits"] == 0
+    edit = engine.scan(fixture(a=1.1), Q, [2.7])
+    assert edit.report["answer_hits"] == 0 and edit.rows[0][0].below == 6
+    again = engine.scan(fixture(a=1.1), [[-0.25, 0, 0]], [2.7])
+    assert again.report["decision"] == "cache-only" and again.report["attempts"] == 0
+
+
+def test_direct_shortcuts_preserve_guard_validation_and_order():
+    phi = np.array([1.0, 1e8, 1.0, 1e8])[:, None, None, None, None] * np.eye(3)
+    qs = np.indices(phi.shape[:3]).reshape(3, -1).T / phi.shape[:3]
+    ts = [5e-9, 1e-5, 5e-9]
+    kw = {"units": "u", "guard": 1e-9}
+    raw = ReuseEngine().scan_grid(phi, qs, ts, **kw)
+    assert raw.report["snapshot_s"] == 0 and raw.report["unique_thresholds"] == 2
+    assert [a.below for a in raw.rows[1]] == [None, 3, None]
+    assert raw.report["effective_guard"] > kw["guard"]
+    check_clock(raw.report)
+    general = ReuseEngine(projection_bytes=0).scan_grid(phi, qs[::-1], ts, **kw)
+    assert general.report["effective_guard"] == raw.report["effective_guard"]
+    assert [[a.below for a in row] for row in general.rows[::-1]] == [
+        [a.below for a in row] for row in raw.rows
+    ]
+    phi[1, 0, 0, 0, 1] = 1.0
+    with pytest.raises(ValueError, match="Nonreciprocal"):
+        ReuseEngine().scan_grid(phi, qs, ts, **kw)
+
+    model = Springs(
+        ("X", "Y"), np.ones(2), np.array([0]), np.array([1]), np.array([[1, 0, 0]]), np.eye(3)[None]
+    )
+    e = ReuseEngine()
+    single = e.scan_springs(model, Q[1:2], [0, 1, 2, 1])
+    assert single.report["snapshot_s"] == 0
+    assert [a.below for a in single.rows[0]] == [None, 3, None, 3]
+    check_clock(single.report)
+    model.stiffness[:] *= 0.25
+    assert e.scan_springs(model, Q[1:2], [1]).rows[0][0].below == 6
+    parallel = Springs(*model[:2], *(np.repeat(a, 2, axis=0) for a in model[2:]))
+    combined = e.scan_springs(parallel, Q[1:2], [1])
+    assert combined.report["snapshot_s"] > 0 and combined.rows[0][0].below is None

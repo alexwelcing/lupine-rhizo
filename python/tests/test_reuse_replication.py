@@ -31,7 +31,8 @@ def counts(scan):
 
 
 def test_irmof_replan_and_rebuild(springs):
-    engine = ReuseEngine()
+    # Exercise structural reuse even on a machine where timings favor direct solves.
+    engine = ReuseEngine(policy="reuse")
     base = springs.irmof()
     grid = np.indices((4, 4, 4)).reshape(3, -1).T / 4
     original = engine.scan(Operator.from_springs(base), grid, springs.THRESHOLDS)
@@ -86,6 +87,7 @@ def test_alloy_grids_use_direct_spectra():
     structures = json.loads((records / "structures.json").read_text())["structures"]
     engine = ReuseEngine()
     tau, eps = -0.0025, 1e-5
+    raw_engine = ReuseEngine()
     matrices = topology_hits = 0
     for case, geometry in structures.items():
         for path in sorted((records / "records").glob(f"{case}_*_*.npz")):
@@ -117,6 +119,11 @@ def test_alloy_grids_use_direct_spectra():
             np.testing.assert_array_equal(
                 counts(trial), np.sum(levels < tau, axis=1, keepdims=True)
             )
+            raw = raw_engine.scan_grid(phi, grid, [tau], units=op.units, guard=eps)
+            assert raw.report["decision"] == "structural-direct"
+            assert raw.report["snapshot_s"] == 0.0
+            assert raw.report["full_solves"] == trial.report["full_solves"]
+            np.testing.assert_array_equal(counts(raw), counts(trial))
             matrices += len(grid)
 
             # A direct spectrum can still serve a different threshold at this q.
@@ -125,3 +132,44 @@ def test_alloy_grids_use_direct_spectra():
             assert again.rows[0][0].below is None
             assert again.rows[0][1].below == trial.rows[-1][0].below
     assert (len(structures), topology_hits, matrices) == (4, 6, 20480)
+
+
+def test_irmof_auto_prices_each_batch_and_learns_from_rejections(springs):
+    model = springs.extend(springs.irmof(), 3.1)
+    qs = np.array(springs.NUMERATORS) / 17
+    engine = ReuseEngine()
+    ts = springs.THRESHOLDS
+    first = engine.scan_springs(model, qs, ts)
+    assert first.report["decision"] == "estimated-reuse"
+    assert first.report["cost"]["common_s"] >= first.report["snapshot_s"] > 0
+    assert first.report["interior_solves"] == 1
+    assert first.report["attempts"] == 32 and not first.report["full_solves"]
+    repeated = engine.scan_springs(model, qs, ts)
+    assert repeated.report["answer_hits"] == 8 and repeated.report["misses"] == 0
+    assert repeated.report["attempts"] == repeated.report["full_solves"] == 0
+    np.testing.assert_array_equal(counts(first), counts(repeated))
+    np.testing.assert_array_equal(counts(first), [springs.full_reference(model, q)[1] for q in qs])
+    dense = np.linspace(0.001, 0.55, 48)
+    wide = ReuseEngine().scan_springs(model, qs, dense)
+    assert wide.report["decision"] == "estimated-direct"
+    assert wide.report["interior_solves"] == wide.report["attempts"] == 0
+    assert wide.report["full_solves"] == 8
+
+    # Diagnostic chosen after observing the dense panel. A safety rejection
+    # costs both the attempt and a direct solve. Use new q for the second batch.
+    t = dense[5]
+    engine = ReuseEngine()
+    op = Operator.from_springs(model)
+    rejected = engine.scan(op, qs, [t])
+    assert rejected.report["fallback_q"] == rejected.report["full_solves"] == 8
+    assert rejected.report["attempts"] == 8
+    unseen = np.random.default_rng(32120261230).integers(1, 997, (8, 3)) / 997
+    second = engine.scan(op, unseen, [t])
+    assert second.report["decision"] == "estimated-direct"
+    assert second.report["cost"]["learned_fallback"]
+    assert second.report["cost"]["fallback_fraction"] == 1
+    assert second.report["attempts"] == second.report["spectrum_hits"] == 0
+    assert second.report["full_solves"] == 8
+    for scan, batch in ((rejected, qs), (second, unseen)):
+        expected = [[int(np.sum(springs.full_reference(model, q)[0] < t))] for q in batch]
+        np.testing.assert_array_equal(counts(scan), expected)
