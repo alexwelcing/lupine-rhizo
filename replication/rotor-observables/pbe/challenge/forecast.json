@@ -1,0 +1,41 @@
+{
+  "cap_A": 0.003,
+  "probe_radius_A": 0.00044048077988415735,
+  "cap_active": false,
+  "grids": [
+    {
+      "level": 1,
+      "gap_kcal_mol": -0.01428229660349314,
+      "linear_max_kcal_mol_A": 65.65679098513988,
+      "linear_tie_radius_A": 0.00021752961710732493,
+      "linear_probe_change_kcal_mol": {
+        "minimum": -0.014463200838121068,
+        "alternate": 0.014454978447038198
+      },
+      "linear_probe_gap_kcal_mol": 0.014635882681666126,
+      "predict_sign_change": true,
+      "matched_flattening_dgap_kcal_mol_A": 0.01820436260231162,
+      "matched_flattening_dE_kcal_mol_A": {
+        "minimum": 13.692122666377053,
+        "alternate": 13.710327028979364
+      }
+    },
+    {
+      "level": 2,
+      "gap_kcal_mol": -0.01459057984454386,
+      "linear_max_kcal_mol_A": 66.24842903874742,
+      "linear_tie_radius_A": 0.00022024038994207867,
+      "linear_probe_change_kcal_mol": {
+        "minimum": -0.01459527419664775,
+        "alternate": 0.014585885492439974
+      },
+      "linear_probe_gap_kcal_mol": 0.014590579844543863,
+      "predict_sign_change": true,
+      "matched_flattening_dgap_kcal_mol_A": 0.018265845060598807,
+      "matched_flattening_dE_kcal_mol_A": {
+        "minimum": 13.645052342202138,
+        "alternate": 13.663318187262737
+      }
+    }
+  ]
+}

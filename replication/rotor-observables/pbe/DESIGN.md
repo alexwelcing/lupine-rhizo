@@ -1,0 +1,9 @@
+# Are the fixed xTB poses stationary on the PBE surface?
+
+The archived xTB structures and PBE single-point energies are known. No analytic PBE nuclear gradients on these inputs have been inspected in this follow-up. This local design is committed to a digest before running the gradients. The digest has no external timestamp.
+
+Primary cases are the reference minimum and the alternative minimum aligned as in the prior energy check. Include the fixed-angle 0° and 90° xTB poses as diagnostic extensions if resources permit. Keep all coordinates fixed. Repeat the archived PBE/6-311G** restricted singlet Coulomb-fit calculation without symmetry, solvent or contacts. Use grid levels 1 then 2 as before. Include moving-grid and auxiliary-basis responses in the analytic nuclear gradients at both levels. Require SCF convergence, the archived geometry fingerprint, electronic totals within 10⁻⁷ hartree of the prior run at each grid, and consistent nuclear repulsion. Preserve failed runs separately.
+
+Compare maximum atomic force norm in eV/Å with the prior working threshold 10⁻⁴ eV/Å. Use level 2 for this decision and report changes with grid choice. Summarize the net force, torque and internal force after removal of infinitesimal rigid motions. A failure at both levels is evidence against stationarity at this numerical resolution. Passing on either grid alone cannot establish a minimum, barrier or population.
+
+Use the negative internal Cartesian gradient, scaled to a peak atomic displacement of 0.001 Å, to report the first-order predicted energy change and geometric change in signed twist. This is a local directional diagnostic. Evaluate separately the slope for a positive infinitesimal relative ring rotation about the bridge, holding each half rigid. Report grid sensitivity. No extrapolation to relaxed geometries or claims about equilibrium ordering.
