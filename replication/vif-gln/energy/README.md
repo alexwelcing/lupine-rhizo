@@ -4,11 +4,14 @@
 
 In this particular three-electron lattice model, the proposed answer changes at **0.808240087239 < u★ < 0.808240087240**. The estimate is lower below the transition, equal at it and higher above it, for 0 ≤ u ≤ 1. The [derivation](transition.md) extends the interval of violation proved in [Gökmen’s finite-model theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110). Independent review of the extension is welcome. The checks here do not establish priority.
 
+**Shortest independent check.** The determinant of the full shifted Hamiltonian is positive at both bracket endpoints. Counting levels below the proposed minimum gives 0 on the left and 4 on the right. [See how exact counts at four inputs locate the loss of the bound](crosscheck.md) without the three-class reduction.
+
 ## Replay
 
 Run in this directory with Python 3.12 and NumPy. The exact calculator needs only the Python standard library. The numerical cross-check uses NumPy. All commands are offline and leave the checkout unchanged.
 
 ```sh
+python -B crosscheck.py
 python -B verify.py
 python -B bounds.py 0.81
 python -B bounds.py 0.808240087239 0.808240087240

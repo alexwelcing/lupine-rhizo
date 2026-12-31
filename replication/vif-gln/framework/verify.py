@@ -11,6 +11,7 @@ from time import perf_counter
 import numpy as np
 from model import doubled_cell, full_matrix, irmof
 from reuse import GUARD, InteriorCounter, WindingError, check_hermitian, image_gauge
+from stress import stress
 
 HERE = Path(__file__).resolve().parent
 THRESHOLDS = (0.005, 0.02, 0.1, 0.5)
@@ -279,6 +280,7 @@ if __name__ == "__main__":
                         "min_direct_gap": float(f"{margins[0]:.3g}"),
                         "min_estimated_margin": float(f"{margins[1]:.3g}"),
                         "controls": result["controls"],
+                        "stress": stress()[0],
                     },
                     sort_keys=True,
                 )

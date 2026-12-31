@@ -4,6 +4,7 @@ import argparse
 import json
 from collections import Counter
 from fractions import Fraction as Q
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +21,8 @@ from bounds import (
     ordering,
     threshold_determinant,
 )
-from transition import dense
+from crosscheck import check as full_inertia, shifted
+from transition import FACING, HOP, SAME, dense
 from verify_two_rows import witness
 
 
@@ -93,6 +95,30 @@ def check_controls(actual):
     require(threshold_determinant(RIGHT).high < 0, "Right determinant not negative")
 
 
+def check_basis():
+    """Cross-check the signed change of orbitals for both affine coefficients."""
+    masks = [m for m in range(256) if m.bit_count() == 3]
+    change = np.zeros((56, 56), dtype=int)
+    for i, state in enumerate(combinations(range(8), 3)):
+        # Column, row, spin → spin, column, row. Sorting each determinant
+        # in the new orbital order contributes the parity of that permutation.
+        mapped = [4 * (p % 2) + p // 2 for p in state]
+        swaps = sum(a > b for a, b in combinations(mapped, 2))
+        target = masks.index(sum(1 << p for p in mapped))
+        change[target, i] = (-1) ** swaps
+    unsigned = abs(change)
+    for u in (0, 1):
+        original = HOP + np.diag(SAME + u * FACING)
+        integer = original.astype(int)
+        require(np.array_equal(original, integer), "Non-integer matrix at u=0 or 1")
+        rebuilt = shifted(Q(u), Q(0))
+        require(np.array_equal(change @ integer @ change.T, rebuilt), "Basis mismatch")
+        require(
+            not np.array_equal(unsigned @ integer @ unsigned.T, rebuilt),
+            "Unsigned determinant permutation should fail",
+        )
+
+
 def check_grid():
     errors = Counter()
     decisions = Counter()
@@ -128,7 +154,19 @@ def main():
         return
     archived = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
     require(actual == archived, "Saved energy cases differ from exact replay")
-    print(json.dumps(dict(grid=1001, threshold=[str(LEFT), str(RIGHT)], **check_grid())))
+    check_basis()
+    inertia = full_inertia()
+    require(list(map(Q, inertia["u"])) == [0, LEFT, RIGHT, 1], "Inertia probes differ")
+    print(
+        json.dumps(
+            {
+                "grid": 1001,
+                "threshold": [str(LEFT), str(RIGHT)],
+                "full_inertia": inertia,
+                **check_grid(),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -36,6 +36,8 @@ def integrity():
         not {
             "verify.py",
             "energy/Endpoints.lean",
+            "Threshold.lean",
+            "tour.py",
             *(f"{p}/verify.py" for p in CHECKS.values()),
         }
         <= seen
@@ -89,11 +91,28 @@ def main():
             if not isinstance(result, dict) or not result or result.get("passed", True) is not True:
                 raise ValueError(f"Missing or unsuccessful result for {label}")
             report[label] = result
+    if not args.only:
+        from fractions import Fraction
+
+        from tour import alloy, walkthrough
+
+        tour = walkthrough()
+        if [alloy(Fraction(c))["flagged"] for c in ("0.005", "0.05", "0.06")] != [2, 1, 0]:
+            raise ValueError("Unexpected threshold sensitivity in the guided example")
+        for name in ("alloy", "framework", "energy"):
+            if not (ROOT / tour[name]["next_test"]).is_file():
+                raise ValueError(f"Missing review guide for {name}")
+        report["tour"] = tour["schema"]
     if args.lean:
         version = run("energy", ["lean", "--version"])
         if "version 4.35.0," not in version:
             raise RuntimeError("Use Lean 4.35.0 for the arithmetic check")
-        report["lean"] = run("energy", ["lean", "Endpoints.lean"]).strip().splitlines()
+        report["lean"] = []
+        for folder, file in [(".", "Threshold.lean"), ("energy", "Endpoints.lean")]:
+            output = run(folder, ["lean", file])
+            if "sorryAx" in output or "declaration uses 'sorry'" in output:
+                raise ValueError(f"Incomplete proof in {file}")
+            report["lean"].extend(output.strip().splitlines())
     report["passed"] = True
     print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
 

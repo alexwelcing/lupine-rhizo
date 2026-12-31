@@ -4,9 +4,11 @@
 
 The topology comes from a metal–organic framework. The force constants are artificial positive springs. The experiment tests a way to compute spectra on a periodic graph. It cannot establish the vibrational stability of MOF-5, rank structures, or predict adsorption.
 
+**What breaks reuse?** In a [contact-radius stress test](stress.md), 24 new oxygen contacts change 14 of 32 counts. A larger interface restores agreement by reduction. An intermediate partition still needs a full solve at every wavevector, even though it answers three quarters of the queries by reduction.
+
 ## Start here
 
-Use Python 3.12 and NumPy (tested with 2.6.0). The default test runs offline, compares every observation with [results.json](results.json), and writes one JSON object to stdout. A failure exits nonzero. Run the following from this folder.
+Use Python 3.12 and NumPy (tested with 2.6.0). The default test runs offline, compares the original grid with [results.json](results.json), runs the [extra stress test](stress.py), and writes one JSON object to stdout. A failure exits nonzero. Run the following from this folder.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -20,7 +22,7 @@ python -B verify.py --record
 python -B verify.py --benchmark 6
 ```
 
-The two optional commands print JSON. Only the first skips comparison with the saved receipt, retaining the direct numerical and failure checks. Neither overwrites the saved files.
+The two optional commands print JSON for the original model only. Only the first skips comparison with the saved receipt, retaining the direct numerical and failure checks. Neither overwrites the saved files.
 
 ## Why an image label matters
 

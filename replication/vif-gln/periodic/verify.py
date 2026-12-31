@@ -19,6 +19,7 @@ from spectral import (
     propose,
     realify,
 )
+from symmetry import audit as symmetry_audit
 
 HERE = Path(__file__).resolve().parent
 AGNI = "first-B1-AgNi-random"
@@ -238,6 +239,7 @@ if __name__ == "__main__":
                 "grids": full_grids(records),
                 "paths": [path_test(records, i) for i in (0, 1)],
                 "curvature": energy_test(records),
+                "symmetry": symmetry_audit(records),
             },
             indent=2,
         )
