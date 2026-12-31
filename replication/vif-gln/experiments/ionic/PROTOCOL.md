@@ -1,0 +1,10 @@
+# Can a known nonlocal force be separated safely?
+
+Exploratory follow-up to the local coding design, frozen before evaluating ionic forces. We already know the local schedules. No external registration. No timing target.
+
+Use a synthetic 216-site NaCl-type crystal at 5.64 Å, three conventional cells per side. Alternate charges ±1 on the half-lattice by parity. Add Gaussian positional noise with 0.025 Å standard deviation and NumPy generator seed 17291. This neutral point-charge control deliberately lacks short-range repulsion. It has no interpretation as a stable model of NaCl.
+
+* Use an independent full LAMMPS Ewald calculation for every ±0.001 Å single Cartesian displacement. Use metal units, real-space cutoff 7.8 Å and splitting parameter 0.42 inverse Å. Request high precision, disable pair tables and set the maximum harmonic per axis to 16. Verify all atoms and charge balance. Include every entry before symmetrization.
+* Separate the real-space **pair** calculation. Group moved sites only if no pair term can contain two of them. Only the one-hop neighborhood can change. Reuse disjoint output sites or encode overlaps with Walsh signs. Correct by computing the long-range centered response using the exact finite phase difference for fixed charges. Start with reciprocal sphere radius 15 in integer lattice units. Sweep radii 4, 8, 12, 15 and 16. Compare against an independent full recomputation of selected Fourier forces. Report all mismatches.
+* Require the primary radius 15 to agree within 1e−6 eV/Å² in maximum absolute component and at least one unsupported component of the unsplit reference to exceed 1e−4 eV/Å². Show what happens to a mixed force residual when a pair shares no local term. Quantify how much is missed outside the local support. Include the opposite-sign or wrong-truncation failure. Test global translations and periodic wrapping.
+* This compares operators, with no claim of a runtime gain, no automatic admission of any new potential into the local scheduler and no extrapolation to density functional theory, charge equilibration, polarization or mobile electronic states. A failure stays in the report.
