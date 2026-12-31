@@ -105,3 +105,5 @@ print(report["benchmarks_compared"])
 - All schemas are frozen Pydantic models (`ConfigDict(frozen=True, extra="forbid")`).
 - `torch_sim` is optional; backends must degrade gracefully to mock or ASE.
 - No `sorry` proofs may be introduced downstream of this package.
+
+The optional [molecular fields service](../docs/molecular-fields.md) supplies density and electrostatic sections to Lupi.
