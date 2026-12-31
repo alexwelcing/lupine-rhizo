@@ -1,0 +1,62 @@
+{
+  "lammps": 20250722,
+  "potential": "5504ddf4c442688a590f9f0a927c78d97f5c684dc99378fbb74a7b0ab81a04b4",
+  "checks": [
+    {
+      "nx": 8,
+      "ny": 8,
+      "amp": 0.001,
+      "energy_total_delta_eV": 1.4779288903810084e-12,
+      "max_force_delta_eV_A": 2.3337928811706377e-13
+    },
+    {
+      "nx": 8,
+      "ny": 8,
+      "amp": 0.1,
+      "energy_total_delta_eV": 4.661160346586257e-12,
+      "max_force_delta_eV_A": 3.765876499528531e-13
+    },
+    {
+      "nx": 32,
+      "ny": 8,
+      "amp": 0.001,
+      "energy_total_delta_eV": 1.4097167877480388e-11,
+      "max_force_delta_eV_A": 9.861521321763433e-13
+    },
+    {
+      "nx": 32,
+      "ny": 8,
+      "amp": 0.1,
+      "energy_total_delta_eV": 3.3651303965598345e-11,
+      "max_force_delta_eV_A": 1.4611645227091685e-12
+    },
+    {
+      "nx": 32,
+      "ny": 16,
+      "amp": 0.001,
+      "energy_total_delta_eV": 3.001332515850663e-11,
+      "max_force_delta_eV_A": 8.710393517574744e-13
+    },
+    {
+      "nx": 32,
+      "ny": 16,
+      "amp": 0.1,
+      "energy_total_delta_eV": 2.3646862246096134e-11,
+      "max_force_delta_eV_A": 1.5640821970919205e-12
+    },
+    {
+      "nx": 64,
+      "ny": 8,
+      "amp": 0.001,
+      "energy_total_delta_eV": 5.3660187404602766e-11,
+      "max_force_delta_eV_A": 1.9690236583141257e-12
+    },
+    {
+      "nx": 64,
+      "ny": 8,
+      "amp": 0.1,
+      "energy_total_delta_eV": 4.001776687800884e-11,
+      "max_force_delta_eV_A": 3.296918293926865e-12
+    }
+  ]
+}
