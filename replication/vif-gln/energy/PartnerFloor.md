@@ -1,6 +1,6 @@
 # A sharp floor in scalar coordinates
 
-[PartnerFloor.lean](PartnerFloor.lean) proves a lower bound and an attaining wave for the expanded two-row energy throughout $0\leq u\leq 1$. It also proves the signs and squared bounds of the proposed square root's two eigenvalues. The identification with the matrix definitions in VIF still needs a Lean proof. The distinction matters because a different placement of the conjugate, a different normalization, or an extra population constraint changes the problem.
+[PartnerFloor.lean](PartnerFloor.lean) proves a lower bound and an attaining wave for the expanded two-row energy throughout $0\leq u\leq 1$. It also proves the signs and squared bounds of the proposed square root's two eigenvalues. The [matrix proof](vif/) now uses the scalar block identity in the upstream VIF definitions. The distinction matters because a different placement of the conjugate, a different normalization, or an extra population constraint changes the problem.
 
 ## Replay
 
@@ -78,4 +78,4 @@ Each such block has $w=1$ and $a=e=cr$, $b=d=r$. It saturates the pair inequalit
 
 For a Hermitian root $s$, the squared row norm is $(s^2)_{ii}$. In the [two-row interaction](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L17-L23), summing the two spin densities at each site gives precisely $J$. The [pair energy lemma](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L65-L100) relates the trace to the kinetic and exchange terms. Expanding the column hops gives $F$, hence $4(F+J)=8\,\mathcal M_u(s^2)$. The symmetric and antisymmetric column vectors diagonalize each witness block, yielding the two values bounded by `witness_pauli`.
 
-**Open Lean integration.** Formalize this reindexing, trace identity, real radical instantiation and matrix positivity in the author's API. The present file does not establish a comparison to the three-electron Hamiltonian. The [integer inertia calculation](crosscheck.md) addresses that separate step.
+**Matrix integration.** [Pair.lean](vif/Pair.lean) reindexes the trace into ordered channel pairs and uses the scalar certificate for both components. [Minimum.lean](vif/Minimum.lean) instantiates the radical and proves the attained value. [Witness.lean](vif/Witness.lean) establishes positivity, trace and the Pauli bound. The [three-electron comparison](vif/Ordering.lean) and [full occupation result](vif/Fock.lean) use a positive guide, separate from the [integer inertia check](crosscheck.md).

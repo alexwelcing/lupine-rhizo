@@ -1,0 +1,125 @@
+{
+  "axioms": {
+    "Rhizo.TwoRows.Fock.census": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.Fock.coverage": [
+      "propext"
+    ],
+    "Rhizo.TwoRows.Fock.no_duplicates": [
+      "propext"
+    ],
+    "Rhizo.TwoRows.Fock.ordering": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.Fock.sorted": [
+      "propext"
+    ],
+    "Rhizo.TwoRows.candidate_physical": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.density_attained": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.fixed_violation": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.fixed_violation_hi": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.gap_identity": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.hermitian_floor": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.minimizer_iff": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.minimum": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.ordering": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.pair_dimension": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.pair_eq_iff_mem": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.partner_test": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.threshold": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.trace_identity": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.via_partner": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "Rhizo.TwoRows.violation": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ]
+  },
+  "lean": "4.35.0",
+  "mathlib": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+  "passed": true,
+  "schema": "rhizo.vif.matrix.v1",
+  "sources_sha256": {
+    "AuditRhizo.lean": "452763e9e63bae2a11dcef7fa6c5e2b6a7b5cfe6fd472eed654cd7a260e47e72",
+    "Characterization.lean": "a3f07930c5076a5598012369bf7e65ea5c28a9459862cc4ac25882a98dba6751",
+    "Cube.lean": "8ed85e9bad108022b2f808a2010742806a3af490b8eac2e567b41e0560a52e72",
+    "Dimensions.lean": "fd071c5cf4407697b673b72d2f1e5ac4208098457e82f26e4c361e3df9d883b8",
+    "Equality.lean": "74522e0cf74e415ce95c71edcc8469266093f859b69510d708c2d3af9265c1b8",
+    "Fixed.lean": "4e92fd8b2c4df6834e1d7183e70ca93dcdccd0f37c747a8e7ebdb17e90b2f60f",
+    "Fock.lean": "0fe2815be9695cec7e0fb792f4b76a99ffdfcb4bb6c4c2e82c5845b360d0a44b",
+    "FockBasis.lean": "9046dbd92dbcca4d7d70130fb13117378909fcfe36dfffb1892e5b09b5f54db8",
+    "Minimum.lean": "6cabf26b6286b50003945a35010fdd67985c4386ea2055a7d243287684270151",
+    "Ordering.lean": "6e30d38019944190246522f1a179e7620696cbe0c79615e1088b161ea2e5c8c9",
+    "Pair.lean": "fade2e53a274438884fbabbb12eaeb97549239e2ffc4137c15602baad5aad491",
+    "PartnerFloor.lean": "7ff36ee73dc289edac0d39d241b1da7fd381493eefb3a576ba97d742fab1b9d1",
+    "Pencil.lean": "71cec682e40cb13966eccd58185cf5b14347e749714f12ec057eeb5110a85939",
+    "Repulsion.lean": "9732e3ed25c1f2ca0b97649b94107ff43023f14e6bbf95f8485a3690fced0293",
+    "Witness.lean": "f5e75f8e7d3a76741d7486b995b5c5e33f203a1924e71f28ddc0321a2504928c"
+  },
+  "vif": "7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd"
+}

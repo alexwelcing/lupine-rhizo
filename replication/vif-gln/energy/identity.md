@@ -1,6 +1,6 @@
 # Which densities attain the two-row partner floor?
 
-**Proposed result for review.** The same density attains the Müller minimum on the whole interval $0\le u\le1$. Several densities achieve this value. At $u=1$ an additional family with coherence between rows becomes possible. A test at the end of this note isolates that change while preserving all eight diagonal densities.
+**Result checked in [Lean](vif/).** The same density attains the Müller minimum on the whole interval $0\le u\le1$. Several densities achieve this value. At $u=1$ an additional family with coherence between rows becomes possible. A test at the end of this note isolates that change while preserving all eight diagonal densities.
 
 Gökmen gives the solution at $u=1$ in [§IV A](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/paper/main.tex#L289-L306) and uses uniform reference density and zero penalty in [the numerical comparison](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/mueller_circles.py#L89-L106). Here we specialize [Partner.partner_floor](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L91-L100) and examine its equality conditions. The [56-state ground-energy comparison](crosscheck.md) is separate.
 
@@ -60,10 +60,10 @@ $$
 \frac{3c^2}{130(1+c^2)}(1-u).
 $$
 
-This isolates a question for formalization. Can the equality case of `partner_floor` recover the entire family, including the loss of the row constraint at $u=1$?
+The [formal equality criterion](vif/Equality.lean) applies to every physical density, including these examples. The spin and row controls and the explicit expression for their energy difference are separate exact calculations.
 
 ## Exact replay
 
 Run `python -B identity.py` with standard Python 3.10 or later. [The checker](identity.py) represents $a+b\lambda$ by integer pairs with $\lambda=2c$ and $\lambda^2=\lambda+4$. Clearing denominators removes the square roots in the normalization. It compares every entry of $8(P-tI)$ with the sum of weighted outer products at both endpoints. The matrices and the three fixed-witness energy differences are affine in $u$, so the two comparisons determine both coefficients. Positivity throughout follows by convexity.
 
-The checker also evaluates block minors, rejects a missing exchange diagonal and reversed hopping, and exhibits a negative direction at $u=2$. This is an exact arithmetic replay of the finite model. The derivation of the equality family and its connection to Lean remain open for review.
+The checker also evaluates block minors, rejects a missing exchange diagonal and reversed hopping, and exhibits a negative direction at $u=2$. This is an exact arithmetic replay of the finite model. The Lean test uses the entries of the positive square root and the diagonal of the density directly. The equivalent parameterization by an operator norm on F is a written argument.

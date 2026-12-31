@@ -27,7 +27,7 @@ ochre = "#8a5e1f"
 scene = json.loads(Path("models.json").read_text())
 vif = "https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/"
 rh = "https://github.com/alexwelcing/lupine-rhizo/blob/253a461e39fb82b5a3191298799ef0fd2ddc25b2/"
-repo = rh + "replication/vif-gln/"
+repo = "https://github.com/alexwelcing/lupine-rhizo/blob/research/vif-gln-correspondence/replication/vif-gln/"
 source = "https://github.com/constantterm/gln/blob/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474/"
 fonts = {
     "p": "proof-unicode",
@@ -44,7 +44,7 @@ c = canvas.Canvas(
 c.setCreator("Lupine Science / Rhizo")
 c.setTitle("Where the count changes | Crystal inertia and the two-row Müller bound")
 c.setAuthor("Lupine Science")
-c.setSubject("A research note for Sinan Gökmen, with exact checks and open formalization questions")
+c.setSubject("A research note for Sinan Gökmen on an attained minimum and a verified crossing")
 
 
 def segments(s, font):
@@ -180,12 +180,12 @@ def nav(i, y, txt):
 
 
 heading(1, "RESEARCH CORRESPONDENCE   /   31 DEC 2026", None)
-label(52, 114, "FOR SINAN GÖKMEN    /    TECHNICAL REVIEW    /    VERSION 1.0", deep, 9)
+label(52, 114, "FOR SINAN GÖKMEN    /    TECHNICAL REVIEW    /    VERSION 1.1", deep, 9)
 text(50, 176, "Where the count changes", 37)
 text(52, 212, "Crystal inertia and the two-row Müller bound", 18, blue)
 body(
     268,
-    "Sinan, your two-row example led us to a more precise question. At what repulsion does the minimum of the Müller functional first exceed the true ground energy? We find a narrow bracket near 0.80824. On either side the determinant has the same sign.",
+    "Sinan, your two-row example led us to a more precise question. At what repulsion does the minimum of the Müller functional first exceed the true ground energy? We proved a single crossing near 0.80824 in Lean. One fixed state witnesses the violation above it.",
     w=287,
     size=11.65,
     leading=17.4,
@@ -205,12 +205,12 @@ body(
 )
 nav(2, 610, "The crossing, a witness, and a way to challenge it")
 nav(5, 640, "What changed in the alloy and framework tests")
-nav(7, 670, "The Lean proof and the remaining matrix identities")
+nav(7, 670, "The fixed trial state and the full Lean proof")
 nav(8, 700, "Replay, sources, and attribution")
 heading(2, "01   /   ENERGY ORDERING", "The determinant misses four levels")
 body(
     151,
-    "Use three electrons in eight spin orbitals. Hopping along a row is −1. Double occupation costs 1, and an occupied pair on opposite rows of a column costs u. Use hopping units. Gökmen proved a violation on [0.98, 1]. We compare the proposed minimum L with the ground energy E₀ of H. [1]",
+    "Use three electrons in eight spin orbitals. Hopping along a row is −1. Double occupation costs 1, and an occupied pair on opposite rows of a column costs u. Use hopping units. Gökmen proved a violation on [0.98, 1]. We compare the minimum L with the ground energy E₀ of H. [1]",
     stop=199,
 )
 eq(247, "star", 364)
@@ -230,12 +230,12 @@ caption(
 label(52, 497, "WHY THESE FOUR INPUTS SUFFICE")
 body(
     522,
-    "Both H and the proposed minimum L are affine in u. A(0) is positive definite. A fixed congruence by S, the inverse square root of A(0), gives I + uK. Each transformed level starts at one. Once negative it stays negative. Inertia therefore pins down the first contact and the loss of the ordering.",
+    "Both H and the minimum L are affine in u. A(0) is positive definite. A fixed congruence by S, the inverse square root of A(0), gives I + uK. Each transformed level starts at one. Once negative it stays negative. Inertia therefore pins down the first contact and the loss of the ordering.",
     stop=590,
 )
 body(
     624,
-    "The exact counts alone leave open how the four levels cross inside the bracket. The separate symmetry reduction decomposes the lowest sector into four equivalent copies, each with a simple ground state. See energy/transition.md, sections 3–4.",
+    "The four counts alone do not establish simultaneity. The symmetry argument in energy/transition.md gives four equivalent sectors. An independent Lean proof bounds every complex state on the 56 triples and exhibits a state at contact.",
     stop=688,
 )
 link(52, 713, "Read the integer calculation", repo + "energy/crosscheck.md")
@@ -267,7 +267,7 @@ body(
 eq(608, "root", 239)
 body(
     673,
-    "The root is positive because c > 1. The largest occupation is at most 3/4. This gives an admissible density without imposing spin or row populations. See energy/identity.md for the full argument and energy/PartnerFloor.md for the Lean representation.",
+    "The root is positive because c > 1. The largest occupation is at most 3/4. This gives an admissible density without imposing spin or row populations. See energy/identity.md for the full argument and energy/vif/Witness.lean for the matrix proof.",
     stop=721,
 )
 heading(4, "03   /   EQUALITY CASES", "Same occupations, different energies")
@@ -298,7 +298,7 @@ eq(552, "delta", 256)
 label(52, 610, "WHAT CHANGES AT THE ENDPOINT")
 body(
     634,
-    "For w < 1 a zero block contribution forces p, q, m and n all to vanish. At u = 1 cross-row blocks can also attain equality. The complex kernel dimension doubles from 8 to 16. Admissible roots still have positivity, trace and Pauli constraints. This classification is an analytical proposal for review.",
+    "For w < 1 a zero block contribution forces p, q, m and n all to vanish. At u = 1 cross-row blocks can also attain equality. The complex pair space doubles from 8 to 16 dimensions. For physical densities Lean also requires 3/2 per column and, below unit repulsion, 3/4 per site. See energy/vif/Equality.lean.",
     stop=702,
 )
 label(52, 715, "EXACT CHECK     python -B energy/identity.py", deep, 9)
@@ -400,41 +400,42 @@ body(
 )
 link(52, 716, "Follow the winding path", repo + "framework/stress.md")
 link(299, 716, "Inspect the baseline", repo + "framework/MODEL.md")
-heading(7, "06   /   LEAN INTERFACE", "What remains to prove in VIF")
+heading(7, "06   /   LEAN PROOF", "A single trial state suffices")
 body(
     151,
-    "The standalone Lean file uses scalar coordinates for each real and imaginary component of an ordered channel pair. This lets us check the lower bound for an enlarged domain, then exhibit a witness in that domain. The open task is to transport the result into the upstream definitions.",
+    "Gökmen’s theorem uses the same trial state at every u from 0.98 to 1. Can we retain that quantifier all the way down to first contact? Yes. The argument below gives a state at contact and a second, explicit choice at the upper bracket endpoint.",
     stop=214,
 )
-label(52, 243, "CHECKED    /    energy/PartnerFloor.lean")
+label(52, 233, "01    /    THE MATRIX MINIMUM")
 body(
-    269,
-    "The theorem minimum assumes a nonnegative radical x with x² = 17, 4c = 1 + x, and a scale r with 8(1 + c²)r² = 3. Here r is an amplitude. For mass three and 0 ≤ u ≤ 1 it proves the bound on the scaled energy and constructs a wave attaining it.",
+    259,
+    "Minimum.lean applies Partner.partner_floor to every complex pair state. The positive square root comes from functional calculus. An explicit block factorization proves that the same density is admissible and attains L throughout. The equality test separates the pair condition from the charge condition on page 4.",
     stop=326,
 )
+label(52, 357, "02    /    THE 56 OCCUPATION STATES")
 body(
-    348,
-    "The separate witness_pauli lemma bounds both scalar occupations for r ≥ 0. The proof uses Lean 4.35.0 without a Mathlib import. Its scalar representation does not invoke the VIF theorems.",
-    stop=402,
+    383,
+    "At E = L set a = 1 + 2u − E, b = 1 − E and d = u − 1 − E. For three distinct channels take amplitudes 2(b + 1) when all columns agree, 2(a + 1) when only the same-row pair agrees, and ab − 1 when that pair splits. The residual (H − EI)x vanishes except in the split class. There it equals",
+    stop=456,
 )
-label(52, 431, "OPEN    /    TRANSPORT THE SCALAR RESULT TO VIF")
-eq(478, "bridge", 202)
+text(306, 480, "P(u) = (ab − 1)d − 2(a + b) − 4.", 15, deep, "p", "c")
 body(
-    525,
-    "In this identity F denotes the unshifted scalar pair energy and J is the direct quadratic form of the four site populations. For a Hermitian s, identify each squared row norm with the corresponding diagonal entry of s². Reindex the hopping and exchange terms to prove the displayed identity.",
-    stop=600,
+    514,
+    "P decreases strictly through zero. For a lower bound we extend the positive vector by ones on doubled channels and sum a weighted square over each hop. For a trial state we set those extra entries to zero. Fock.ordering proves both comparisons.",
+    stop=578,
 )
+label(52, 601, "03    /    FREEZE THE VECTOR AT CONTACT")
 body(
     626,
-    "Then instantiate the positive radical and normalization over the reals. Diagonalize the witness blocks to establish matrix positivity and the Pauli bound. Can the equality conditions also recover the extra freedom at u = 1?",
-    stop=692,
+    "For fixed x the excess of its energy over L is affine in u. It is positive at zero and vanishes at contact, so it stays negative thereafter. In Gökmen’s sector, fixed_violation_hi uses the vector at 0.808240087240 and covers that endpoint through 1.",
+    stop=688,
 )
-link(52, 711, "Inspect the upstream pair lemma", vif + "lean/VifGeneral/Partner.lean#L65-L100")
-link(307, 711, "Check the orbital convention", vif + "lean/VifGeneral/TwoRows.lean#L17-L35")
+link(52, 711, "Read the fixed-state proof", repo + "energy/vif/Fixed.lean")
+link(307, 711, "Inspect the occupation proof", repo + "energy/vif/Fock.lean")
 heading(8, "07   /   REPLICATION AND CREDITS", "Replication and sources")
 body(
     153,
-    "From an extracted copy, open lab.html for the interactive figures. To audit the core proposal first, run these commands from the folder containing this note with Python 3.12. Neither needs third-party packages.",
+    "From an extracted copy, open lab.html for the interactive figures. To check the finite arithmetic first, run these commands from the folder containing this note with Python 3.12. Neither needs third-party packages.",
     stop=199,
 )
 box(52, 212, 508, 62)
@@ -442,7 +443,7 @@ label(65, 235, "python -B energy/identity.py", deep, 10)
 label(65, 256, "python -B energy/crosscheck.py", deep, 10)
 body(
     304,
-    "The first command checks the affine Gram identity and the controls. The second returns counts 0, 0, 4, 4. For the complete replay, install requirements.txt in a clean environment and run python -B verify.py --lean with Lean 4.35.0. Omit the flag for numerical and exact Python checks alone. Retain the SHA256SUMS digest with the resulting JSON.",
+    "The first checks the Gram identity and the second returns counts 0, 0, 4, 4. To replay the matrix proof, follow energy/vif/README.md with Lean 4.35.0 and the pinned VIF checkout. Run python -B energy/vif/check.py PATH_TO_VIF_LEAN and compare its JSON with energy/vif/audit.json. The separate --lean flag in verify.py runs only the standalone checks.",
     stop=385,
 )
 label(52, 410, "PRIMARY SOURCES    /    SELECT A REFERENCE")
@@ -494,5 +495,5 @@ body(
     leading=15,
     stop=700,
 )
-label(52, 716, "Rhizo 253a461   /   vif-lean 7ee4c9f   /   GLN 2e2c0bf   /   CC BY 4.0", grey, 8)
+label(52, 716, "Rhizo   ·   edition 1.1   /   vif-lean 7ee4c9f   /   GLN 2e2c0bf   /   CC BY 4.0", grey, 8)
 c.save()

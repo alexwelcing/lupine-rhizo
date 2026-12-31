@@ -2,7 +2,7 @@
 
 **A suggested first question for Gökmen.** In the [equality conditions](energy/identity.md), the coefficient of the symmetric same-column amplitude is 1 − w. Does this account for the whole change in the minimizing family at u = 1, including the admissibility constraints? Check [the spin and row mixtures](energy/identity.md#a-test-with-identical-occupations) before reading the implementation. The exact check is `python -B energy/identity.py`.
 
-**For the Lean review.** Compare [the scalar theorem](energy/PartnerFloor.md) against [the matrix energy](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L20-L30). Begin by proving that each site mass is a sum of two diagonal entries of the squared Hermitian root. Next identify the scaled trace energy, including both ordered indices and the exchange diagonal. Finally lift the witness from scalar inequalities to matrix positivity and the Pauli bound. A proof for a fixed row population would cover a smaller domain.
+**For the Lean review.** Follow [the pinned replay](energy/vif/). Check `Physical`, `minimum` and `minimizer_iff` against [the upstream matrix energy](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L20-L30). Verify that the fixed trial is independent of u. The full comparison uses increasing orbital triples with adjacent hopping partners. Check this convention against your exterior-product convention and the signed integer implementation.
 
 **For numerical reviewers.** Choose A, B or C. Each can run alone from this folder after [setup](README.md#run-the-evidence). If you need a blind test, reserve an unseen structure or parameter family and freeze the rule before opening the relevant outcomes here.
 
@@ -43,7 +43,7 @@ Keep the evidence checkout intact, record the Git revision and put any new resul
 
 1. Independently derive the functional minimum and admissibility of the square-root witness in [the analytical note](energy/transition.md). Check the trace domain before imposing any extra row or spin constraints.
 2. Enumerate the 56 determinants in a different orbital order and retain fermion signs. Verify the reduction to a three-class cube. Review the derivative, determinant signs, units and trial-state inequality. Test the [example decisions](energy/examples.json) at two precisions and with an interval spanning the proposed transition.
-3. Review what [Endpoints.lean](energy/Endpoints.lean) checks. A useful joint proof would relate the occupation basis to the upstream operator and transport the scalar density witness and establish the spectral reduction with their domain assumptions. Keep the continuum preprint and numerical matrix estimates separate.
+3. Review what [Endpoints.lean](energy/Endpoints.lean) checks. Compare with [the matrix and occupation proofs](energy/vif/). An independent formal derivation of the signed basis permutation and the exact fourfold crossing would further test the model. Keep the continuum preprint and numerical matrix estimates separate.
 
 **Withhold an ordering** for overlapping enclosures. Any unsupported Hamiltonian or failed positive-definiteness test should block the shortcut. This research pilot cannot justify a bound on a DFT calculation or classical energy.
 

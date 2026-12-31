@@ -1,6 +1,6 @@
 # A positive determinant can hide four levels
 
-**Can we detect the loss of a lower bound without reducing the Hamiltonian?** Yes, for this finite model and the [proposed Müller minimum](transition.md#2-exact-müller-value). Build the 56-state Hamiltonian directly. Count its energy levels strictly below that minimum, including repeated levels. Even one lower state rules out using the estimate as an energy floor.
+**Can we detect the loss of a lower bound without reducing the Hamiltonian?** Yes, for this finite model and the [attained Müller minimum](transition.md#2-exact-müller-value). Build the 56-state Hamiltonian directly. Count its energy levels strictly below that minimum, including repeated levels. Even one lower state rules out using the estimate as an energy floor.
 
 Run `python -B crosscheck.py` from this folder. It needs only the Python standard library. The [implementation](crosscheck.py) is independent of the reduced matrix, eigensolver and stored examples.
 
@@ -36,6 +36,8 @@ Every line starts at 1. For increasing $u$ in $[0,1]$ a line can cross zero only
 
 Run `python -B verify.py` for the combined replay. Its `check_basis` function changes from the column-first orbital order in [the dense calculation](transition.py) to the spin-first order above. Sorting each occupied triple introduces a minus sign for an odd permutation. With these signs the matrices agree entry by entry at u = 0 and 1. Since every entry is affine, this checks the basis change throughout the interval. Dropping the signs breaks the comparison at both inputs.
 
+For a third representation, [compare the transformed integer tables directly to Lean](vif/README.md#independent-check-of-the-orbital-signs). Here the channels are adjacent pairs in the orbital order. The kernel compares all 56 diagonal costs, their repulsion coefficients and all hopping entries.
+
 ## What still needs review
 
-The integer test verifies finite matrix counts at these inputs. The extension across the interval uses the written affine argument above. Both routes share the physical Hamiltonian and the formula for L. Review the [density domain and equality construction](transition.md#1-fix-the-physical-and-variational-domains) independently. The standalone Lean arithmetic does not formalize this calculation. A new material, Hamiltonian or density domain needs its own analysis.
+The integer test verifies finite matrix counts at these inputs. The extension across the interval uses the written affine argument above. Both routes share the physical Hamiltonian and the formula for L. Review the [density domain and equality construction](transition.md#1-fix-the-physical-and-variational-domains) independently. The [full ordering proof](vif/Fock.lean) uses a positive guide and a trial wave. It does not formalize Bareiss elimination or the count of four. A new material, Hamiltonian or density domain needs its own analysis.

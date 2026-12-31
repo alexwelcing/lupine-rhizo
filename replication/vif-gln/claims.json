@@ -15,7 +15,7 @@
       "from": 0,
       "until": 20,
       "read": "energy/crosscheck.md",
-      "scope": "Level heights in the opening are schematic. The endpoint counts come from the full matrix. The four levels are separated horizontally for visibility. H is the three-electron Hamiltonian and L is the candidate Müller minimum.",
+      "scope": "Level heights in the opening are schematic. The endpoint counts come from the full matrix. The four levels are separated horizontally for visibility. H is the three-electron Hamiltonian and L is the attained Müller minimum.",
       "checks": {
         "energy.full_inertia.counts": [
           0,
@@ -75,7 +75,7 @@
       "from": 60,
       "until": 80,
       "read": "energy/transition.md",
-      "scope": "The four sites are drawn with two spin orbitals each. The shaded strip marks Gökmen’s violation interval of [0.98, 1]. The plotted difference uses the proposed L minus the true ground energy. The eight bars are diagonal densities in the site and spin basis.",
+      "scope": "The four sites are drawn with two spin orbitals each. The shaded strip marks Gökmen’s violation interval of [0.98, 1]. The plotted difference uses the minimum L minus the true ground energy. The eight bars are diagonal densities in the site and spin basis.",
       "checks": {
         "energy.grid": 1001,
         "energy.full_inertia.u": [
@@ -105,12 +105,27 @@
       "title": "The first crossing",
       "from": 100,
       "until": 120,
-      "read": "energy/PartnerFloor.md",
-      "scope": "Positive definiteness at zero permits a fixed congruence. The transformed levels are straight lines. Coincident lines overlap. The first equality of L and the ground energy lies strictly between the displayed inputs. The remaining formal step is to identify the scalar result with the VIF matrix formulation.",
+      "read": "energy/vif/README.md",
+      "scope": "The 56-state count uses integer elimination. An independent Lean proof compares all 56 ordered triples with the attained minimum using a positive test vector. The closing frame refers to the fixed trial in Gökmen’s eight-state sector. See minimum, fixed_violation_hi and Fock.ordering in energy/vif/.",
       "checks": {
         "energy.affine_identity.minimizers.row_mix": "only u=1",
-        "energy.full_inertia.guard": "1/100000000000000"
+        "energy.full_inertia.guard": "1/100000000000000",
+        "energy.integer_trial.amplitudes": [
+          20017,
+          28514,
+          30026
+        ]
       }
     }
-  ]
+  ],
+  "matrix_replay": [
+    "python",
+    "-B",
+    "verify.py",
+    "--only",
+    "energy",
+    "--vif",
+    "PATH_TO_VIF_LEAN"
+  ],
+  "matrix_audit": "energy/vif/audit.json"
 }

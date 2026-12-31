@@ -39,5 +39,3 @@
 105.36|108.86|One fixed transformation gives straight lines,
 108.88|110.43|each starting at one.
 110.56|113.71|A line that crosses zero can never come back.
-115.23|117.43|Could we connect this equality case
-117.45|119.77|to your partner theorem in Lean?

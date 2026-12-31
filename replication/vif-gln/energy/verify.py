@@ -25,7 +25,7 @@ from bounds import (
 )
 from crosscheck import check as full_inertia, shifted
 from transition import FACING, HOP, SAME, dense
-from verify_two_rows import witness
+from verify_two_rows import sharp_witness, witness
 
 
 def require(condition, reason):
@@ -163,6 +163,7 @@ def main():
         json.dumps(
             {
                 "grid": 1001,
+                "integer_trial": sharp_witness(),
                 "affine_identity": identity.check(),
                 "partner_float": partner_check.check(),
                 "threshold": [str(LEFT), str(RIGHT)],

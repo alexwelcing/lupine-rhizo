@@ -165,11 +165,3 @@ each starting at one.
 41
 00:01:50,560 --> 00:01:53,710
 A line that crosses zero can never come back.
-
-42
-00:01:55,230 --> 00:01:57,430
-Could we connect this equality case
-
-43
-00:01:57,450 --> 00:01:59,770
-to your partner theorem in Lean?

@@ -315,7 +315,7 @@ def intro(t):
             text(x + 305, 859, str(evidence["counts"][i + 1]), 80, blue, "b", a=d)
         line(946, 400, 946, 851, grid, 1.5, q(t, 4.35, 4.91))
         cite(
-            "L is the proposed Müller minimum   ·   schematic levels   /   exact counts from energy/crosscheck.py"
+            "L is the exact Müller minimum   ·   schematic levels   /   exact counts from energy/crosscheck.py"
         )
         finish()
     if t > 12:
@@ -557,9 +557,9 @@ def tworows(t):
             rect(x, 458, 64, 112, pale, 1)
             rect(x, 570 - 42 * f, 64, 42 * f, blue)
         para(641, "Uniform orbital densities", q(t, 11.08, 11.9))
-        label(122, 716, "RHIZO   /   PROPOSED MINIMUM", deep, q(t, 13.42, 14.36), size=24)
+        label(122, 716, "RHIZO   /   ATTAINED MINIMUM", deep, q(t, 13.42, 14.36), size=24)
         eq(122, 809, "minimum", 687, q(t, 13.42, 14.36))
-        label(1022, 221, "CANDIDATE GAP     L(u) − E₀(u)", deep)
+        label(1022, 221, "ENERGY GAP     L(u) − E₀(u)", deep)
         xx, yy = axes(
             1025,
             282,
@@ -676,7 +676,7 @@ def pencil(t):
             "Integer Bareiss elimination   /   the wider ±10⁻¹³ guard leaves the left input unresolved"
         )
         finish()
-    b = q(t, 4.9, 5.53) * (1 - q(t, 14.48, 15.18))
+    b = q(t, 4.9, 5.53) * (1 - q(t, 13.46, 14.16))
     if b:
         layer(b)
         title(121, 259, "One contact with the ground energy", 82)
@@ -696,18 +696,18 @@ def pencil(t):
         focus(xx(star), yy(0), 10, ochre, q(t, 10.32, 11))
         eq(960, 883, "star", 1164, q(t, 8.75, 9.55), "c")
         finish()
-    if t > 14.69:
-        layer(q(t, 14.69, 15.42))
-        label(122, 243, "FOR SINAN GÖKMEN    /    A QUESTION FOR JOINT REVIEW", blue)
-        title(116, 407, "Can we prove equality", 105)
-        title(116, 528, "in your matrix formulation?", 101, 1, blue, "i")
-        line(119, 612, 1798, 612, grid, 2)
-        label(121, 694, "CHECKED IN LEAN", blue)
-        label(967, 694, "OPEN IN LEAN", ochre)
-        para(767, "The scalar bound and its witness")
-        para(767, "Trace identity and matrix positivity", x=967)
-        label(121, 855, "PartnerFloor.lean   /   minimum", soft, size=24)
-        label(967, 855, "VIF.Partner.partner_floor", soft, size=24)
+    if t > 13.93:
+        layer(q(t, 13.93, 14.56))
+        label(122, 239, "CHECKED IN LEAN    /    VIF.TwoRows    /    THREE ELECTRONS", blue)
+        title(116, 393, "The same density attains the minimum.", 82)
+        title(116, 516, "Above contact, a fixed state lies lower.", 88, 1, blue, "i")
+        line(119, 611, 1798, 611, grid, 2)
+        label(121, 695, "MÜLLER MINIMUM", deep)
+        label(998, 695, "FIXED TRIAL STATE", deep)
+        para(770, "All physical densities of trace three")
+        para(770, "From u = 0.808240087240 to 1", x=998)
+        label(121, 855, "Minimum.lean    /    minimum", soft, size=24)
+        label(998, 855, "Fixed.lean    /    fixed_violation_hi", soft, size=24)
         finish()
 
 

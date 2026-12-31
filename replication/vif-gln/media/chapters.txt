@@ -31,4 +31,4 @@ title=The equality case
 TIMEBASE=1/1000
 START=100000
 END=120000
-title=A single crossing and an open Lean question
+title=A single crossing and a fixed trial state

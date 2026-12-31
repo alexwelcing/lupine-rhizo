@@ -2,11 +2,11 @@
 
 **Review question.** When can an inexpensive Müller density-matrix estimate safely serve as a floor on the true electronic energy?
 
-In this particular three-electron lattice model, the proposed answer changes at **0.808240087239 < u★ < 0.808240087240**. The estimate is lower below the transition, equal at it and higher above it, for 0 ≤ u ≤ 1. The [derivation](transition.md) extends the interval of violation proved in [Gökmen’s finite-model theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110). Independent review of the extension is welcome. The checks here do not establish priority.
+In this particular three-electron lattice model, the ordering changes at **0.808240087239 < u★ < 0.808240087240**. The estimate is lower below the transition, equal at it and higher above it, for 0 ≤ u ≤ 1. The [derivation](transition.md) extends the interval of violation proved in [Gökmen’s finite-model theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110). Independent review of the extension is welcome. The checks here do not establish priority.
 
-**For the author.** Start with [the equality case](identity.md). Two density matrices have identical occupations and diagonal entries, yet only one attains the floor for all repulsions. The [Lean proof in scalar coordinates](PartnerFloor.md) isolates the remaining trace and positivity work. The [review questions](../REVIEW.md) give independent tests.
+**For the author.** Start with [the equality case](identity.md). Two density matrices have identical occupations and diagonal entries, yet only one attains the floor for all repulsions. The [matrix proof](vif/) checks the trace, positivity, equality conditions and full ordering. The [review questions](../REVIEW.md) give independent tests.
 
-**Shortest independent check.** The determinant of the full shifted Hamiltonian is positive at both bracket endpoints. Counting levels below the proposed minimum gives 0 on the left and 4 on the right. [See how exact counts at four inputs locate the loss of the bound](crosscheck.md) without the three-class reduction.
+**Shortest independent check.** The determinant of the full shifted Hamiltonian is positive at both bracket endpoints. Counting levels below the attained minimum gives 0 on the left and 4 on the right. [See how exact counts at four inputs locate the loss of the bound](crosscheck.md) without the three-class reduction.
 
 ## Replay
 
@@ -56,5 +56,5 @@ The transferable idea linking this example to the periodic and framework pilots 
 ## Suggested review assignments
 
 1. **Theory.** Inspect the density domain, equality cases and cube symmetry in [the derivation](transition.md). A different spin or row population constraint requires checking admissibility again.
-2. **Verification.** Link the arithmetic predicates to the matrix definitions in the upstream Lean project. The finite theorem and the continuum preprint have different proof boundaries.
+2. **Verification.** Rerun the [matrix audit](vif/), inspect the orbital convention and compare signs in the two independent implementations. The finite theorem and the continuum preprint have different proof boundaries.
 3. **Numerics.** Change the precision and the uncertainty interval around u★. Verify that overlap produces `unresolved` and a failing exact check blocks an ordering. For the first extension, preselect asymmetric hoppings, recalculate the full Hamiltonian and withhold the analytical shortcut until a new argument establishes it.

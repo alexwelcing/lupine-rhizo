@@ -1,30 +1,35 @@
 [![Where the count changes. A two-minute film for Sinan Gökmen on crystal inertia and the two-row Müller bound.](media/cover.png)](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4)
 
-**[Download the complete review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)** · [Watch the film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the illustrated note](brief.pdf) · [Transcript and figure sources](media/transcript.md)
+**[Download the complete review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)** · **[Lean proof and audit](energy/vif/)** · [Watch the film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the illustrated note](brief.pdf) · [Transcript and figure sources](media/transcript.md)
 
 # Where the count changes
 
 Sinan, your [three-electron theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110) shows that the Müller functional exceeds the ground energy near unit repulsion. We asked **where the ordering first reverses**. The same determinant sign appears on both sides of the crossing. Counting the negative pivots reveals what changed.
 
-In the finite two-row model, we place the first contact at
+**We found a unique crossing in your finite model and proved the ordering on both sides in Lean.** With hopping magnitude one, the least Müller energy over all physical densities of trace three is
 
 $$
+L(u)=\frac98(1+u)-\frac34(1+\sqrt{17}),\qquad
 0.808240087239 < u_\star < 0.808240087240.
 $$
 
-This is a proposed extension for independent review. The integer bracket, the proposed minimizing family and the Lean result answer different questions. We make no claim about the continuum problem or priority.
+Below contact $L$ lies strictly below the ground energy. At contact they agree. Above it a single fixed state in your three-electron sector has lower energy than every density in the comparison. [The fixed-state theorem](energy/vif/Fixed.lean) retains your quantifiers and gives an explicit choice that works from the upper endpoint through one.
 
-## Start with the equality case
+[Read the proof and reproduce the audit](energy/vif/) · [Inspect the checked statements](energy/vif/AuditRhizo.lean) · [Run the short integer test](energy/verify_two_rows.py)
 
-Your [comparison code](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/mueller_circles.py#L89-L106) already uses a reference density of 3/8 per orbital and zero penalty. We kept those choices. In the resulting sum of squares, a coefficient vanishes when the rows match. At unit repulsion it vanishes for different rows too.
+## What changed in this edition
 
-| Question | Evidence | What remains open |
+We imported your [partner theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L91-L100) and used the reference density of 3/8 and zero penalty from your [comparison code](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/mueller_circles.py#L89-L106). The same density attains the minimum throughout the interval. The set of minimizers changes at unit repulsion.
+
+| Question | Lean result | Independent check |
 |---|---|---|
-| Can one root attain the floor throughout the interval? | [Analytical argument](energy/identity.md) and [exact arithmetic](energy/identity.py). The same four blocks suffice. | The full classification of physical minimizers needs independent review. |
-| What can Lean already prove? | [Scalar theorem](energy/PartnerFloor.lean) and [notation guide](energy/PartnerFloor.md). The bound is sharp over waves of mass three. | Identify the scalar energy with the VIF trace expression and prove matrix admissibility in Lean. |
-| When does the ordering fail? | [Integer inertia](energy/crosscheck.md) gives zero and four levels below the proposed minimum. [Symmetry reduction](energy/transition.md) explains the repeated ground levels. | Formalize the passage from the full operator to the reduced sectors. |
+| Is the minimizing density admissible? | [The matrix minimum](energy/vif/Minimum.lean) uses the positive square root, trace and Pauli bound. | [Exact quadratic identity](energy/identity.py) |
+| When does equality hold? | [Necessary and sufficient conditions](energy/vif/Equality.lean) separate the pair amplitudes from the site charges. | [Same occupations, different energies](energy/identity.md#a-test-with-identical-occupations) |
+| Does the comparison survive all 56 occupations? | [The full ordering](energy/vif/Fock.lean) applies to every complex state on the ordered triples. | [Integer inertia](energy/crosscheck.md) in a different orbital order |
 
-**The test we would most like you to challenge** keeps the density spectrum and all eight diagonal entries fixed, then swaps spin mixing for row mixing. Our [calculation](energy/identity.md#a-test-with-identical-occupations) predicts different energies below unit repulsion. Can the equality conditions in [Partner.partner_floor](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L91-L100) recover this distinction directly?
+**A question for joint review.** If we let the two rows have slightly different hopping strengths, does the shared minimizing root persist? The fixed-state argument needs an affine energy difference. The proof of equality uses the equal hopping amplitudes. Separating those assumptions would tell us which part of the result might transfer.
+
+This is an independent extension submitted here for review. The result concerns a finite Hamiltonian. We make no claim about the continuum problem or priority.
 
 ## Why Lupine asked
 
@@ -90,22 +95,22 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -B verify.py
 ```
 
-Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. In the Rhizo repository the Verify workflow checks both when these files change.
+Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
 
 ## Follow the evidence
 
 * [Alloy survey](periodic/archive/README.md) includes full spectra at two force displacements for 102 related structures. The replay also reconstructs the hash of the [Lupine 1.2.0 minimum-frequency data](https://github.com/alexwelcing/lupine-rhizo/tree/b652b9cb104289e997d3ef1cd777390413b2dfbc/desktop/research/periodic). A minimum tells us if any wave is flagged. Counting exposes additional changes when both ends already have a flag.
 * [Numerical method](periodic/methods.md) derives the interval test. The package contains an incorrect phase-origin result marked as failed, the correction, a regression check, fresh force instructions for the selected cases and independent rational pivot counts.
 * [Framework experiment](framework/MODEL.md) defines the graph, thresholds and controls. Two local timing series gave ratios of 11.8 and 9.4 for median full-scan time divided by median reuse time. The ratios apply to this spring calculation only. Small alloy matrices often favored direct eigenvalues.
-* [Energy calculator](energy/bounds.py) uses exact fractions and returns unresolved when bounds overlap. The [Lean arithmetic](energy/Endpoints.lean) and [scalar theorem](energy/PartnerFloor.lean) have distinct scopes. The independent [integer audit](energy/crosscheck.py) bypasses the three-class reduction. Both routes assume the same formula for the functional minimum. The derivation still needs independent review.
+* [Energy calculator](energy/bounds.py) uses exact fractions and returns unresolved when bounds overlap. The [Lean arithmetic](energy/Endpoints.lean) and [scalar theorem](energy/PartnerFloor.lean) have distinct scopes. The independent [integer audit](energy/crosscheck.py) bypasses the three-class reduction. Both routes use the same formula for the minimum. The [matrix proof](energy/vif/Minimum.lean) derives it directly from the upstream functional.
 * [Sources and scope](sources.md) distinguish the upstream results, our implementations, established methods and remaining hypotheses. [Review assignments](REVIEW.md) identify inputs, decision rules and failure cases for a receiving team.
 
 These are research experiments. The code neither changes the production engine nor publishes a new registry result. A negative mode is a result for the modeled structure and force law. Establishing a new material requires independent physics and experimental evidence.
 
 ## Attribution
 
-Please cite Sinan Gökmen’s [vif-lean](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/CITATION.cff), the [GLN repository](https://github.com/constantterm/gln/tree/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474), the Rhizo commit you tested and the model sources linked in each pilot. This project uses independent implementations of the mathematical ideas. The framework coordinates retain the [RASPA2 notice](framework/LICENSE-RASPA2). Rhizo [code](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE), [data](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-DATA.md) and [content](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-CONTENT.md) have separate terms.
+Please cite Sinan Gökmen’s [vif-lean](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/CITATION.cff), the [GLN repository](https://github.com/constantterm/gln/tree/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474), the Rhizo commit you tested and the model sources linked in each pilot. The matrix proof imports the upstream VIF declarations. The Python experiments use independent implementations. The framework coordinates retain the [RASPA2 notice](framework/LICENSE-RASPA2). Rhizo [code](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE), [data](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-DATA.md) and [content](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-CONTENT.md) have separate terms.
 
 ## Edition and reuse
 
-Lupine Science · research correspondence · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.
+Lupine Science · research correspondence · edition 1.1 · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.

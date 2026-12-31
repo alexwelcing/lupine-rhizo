@@ -37,6 +37,13 @@ def integrity():
             "verify.py",
             "energy/Endpoints.lean",
             "energy/PartnerFloor.lean",
+            "energy/vif/Minimum.lean",
+            "energy/vif/Fock.lean",
+            "energy/vif/Fixed.lean",
+            "energy/vif/Equality.lean",
+            "energy/vif/check.py",
+            "energy/vif/audit.json",
+            "energy/vif/AuditRhizo.lean",
             "energy/identity.py",
             "energy/partner_check.py",
             "media/make_lab.py",
@@ -85,13 +92,20 @@ def main():
     parser.add_argument(
         "--lean", action="store_true", help="also check the Lean arithmetic and scalar energy proof"
     )
+    parser.add_argument(
+        "--vif", type=Path, metavar="CHECKOUT",
+        help="also build the VIF matrix and occupation proofs against a pinned vif-lean checkout",
+    )
     args = parser.parse_args()
+    if args.vif and args.only and args.only != "energy":
+        parser.error("Use --vif with --only energy or with all sections")
     if not __debug__ or os.getenv("PYTHONOPTIMIZE"):
         parser.error("Use unoptimized Python to keep all numerical checks enabled")
     report = {
         "schema": "rhizo.vif-gln.replay.v1",
         "files_verified": integrity(),
         "lean": "skipped",
+        "vif_matrix": "skipped",
     }
     for label, folder in CHECKS.items():
         if not args.only or label == args.only:
@@ -147,6 +161,12 @@ def main():
                 raise ValueError(f"Incomplete proof in {file}")
             report["lean_files"].append(file)
             report["lean"].extend(output.strip().splitlines())
+    if args.vif:
+        audit = json.loads(run("energy/vif", [sys.executable, "-B", "check.py", str(args.vif.resolve())]))
+        saved = json.loads((ROOT / "energy/vif/audit.json").read_text(encoding="utf-8"))
+        if audit != saved or audit.get("passed") is not True:
+            raise ValueError("VIF matrix replay differs from the recorded audit")
+        report["vif_matrix"] = audit
     report["passed"] = True
     print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
 

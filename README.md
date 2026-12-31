@@ -2,7 +2,7 @@
 >
 > [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the full review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 >
-> This branch is for independent review of the three finite models. The Lupine release documentation follows below.
+> [Read the Lean proof and reproduce the matrix audit](replication/vif-gln/energy/vif/). This branch is for independent review of the three finite models. The Lupine release documentation follows below.
 
 # Lupine v1.2.0
 
