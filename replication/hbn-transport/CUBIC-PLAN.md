@@ -1,0 +1,7 @@
+# Direct anharmonic challenge to the periodic optical test
+
+This extension is planned after seeing the PBE linewidth-scenario trends and direct literature widths. The thermal runs have started. We have not examined their differences or calculated cubic spectra yet.
+
+Use the **same empirical force law** for both harmonic and cubic derivatives at a = 2.504 Å. Do not add classical linewidths to PBE spectra. Work with 4 × 4 periodic isotope patterns, full three-component displacements, and all partner branches at opposite wavevectors. Evaluate the lowest-order cubic decay plus combination rates of the optically bright supercell Γ modes at 300 K using Bose occupations. Include out-of-plane partners. Compare at least two q meshes and multiple widths for the numerical energy delta function. Check zero-point and thermal limits, rigid translations, parity and consistency with the archived in-plane frequencies. Compare the total variation between normalized spectra for the original A/B pairs before and after cubic scattering with the same 2 cm⁻¹ Gaussian response. Report sensitivity to numerical smoothing and insufficient convergence even if the signal is weak. If a degenerate subspace is present, treat its intensity as a subspace quantity and address the basis limitation.
+
+This is a distinct check on the model used for heat flow. It does not supply first-principles isotope-specific lifetimes, disorder-dependent cubic forces or an experimental width. Testing the PBE optical prediction under plausible linewidths remains a separate exercise.
