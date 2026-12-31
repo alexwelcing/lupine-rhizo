@@ -1,0 +1,7 @@
+# PBE sensitivity check at fixed molecular coordinates
+
+The [Columbia supplement, page 6](https://www.columbia.edu/~lv2117/SIs/VenkataramanNature2006SI.pdf#page=6) describes PBE/6-311G** torsional energies for neutral free 4,4′-diaminobiphenyl. We already know the reported planar and perpendicular barriers of 1.6 and 2.6 kcal/mol. This local plan predates the new PBE evaluations. No target was fitted.
+
+Evaluate restricted closed-shell PBE on the three GFN2-xTB structures supplied by the geometry study. Use the same 6-311G** basis label, spherical functions, a def2-universal-JFIT auxiliary basis for the Coulomb integral fit, no imposed point group, no implicit solvent, no gold and no vibrational corrections. Keep all coordinates fixed. Require convergence at 10⁻⁹ hartree total energy tolerance. Use PySCF grid level 1, then level 2 starting at the earlier density. Report the level 2 differences in kcal/mol against the reference conformation. Compare the resulting signed offsets to the published rounded barriers and report whether each changes by less than 0.05 kcal/mol on refining the grid. This is a numerical diagnostic only. It does not bound basis, density-fitting, structural or electronic-model errors.
+
+A shift relative to the published barriers cannot distinguish changed coordinates from implementation details. Even a close match cannot show that any input is a PBE stationary point. No electrode transport, conductance or kinetic rate follows from this calculation.
