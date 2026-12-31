@@ -1,0 +1,5 @@
+# Secondary test of the Cu7 pairing
+
+The original Cu7 method takes 772 calls. The geometric argument supplies a new 716-call schedule, including the two reference calls. This is an additional force validation after seeing the schedule sizes. It cannot change the timed comparison. No direct spectra have been inspected.
+
+Freeze the schedule with SHA-256 a9f70e29be1902a050c92d4c328ebf245e7511f92001151bb986a0fda2d8b2e0. Use the same two Cu7 coordinates, cutoff, displacement, LAMMPS implementation and representative recovery. Run each listed group once. Require 716 actual calls with no repeated or missing signed seeds. Compare all responses with sequential at 10⁻⁸ eV/Å, raw Cartesian entries against the unblocked direct stencil at 10⁻⁵ eV/Å², and use the original orbit solver with the same two log-sum and prefactor tolerances against the complete direct spectrum. Report results separately, without an implied timing gain. Record the full signed force arrays losslessly as differences of binary representations against the sealed sequential arrays.
