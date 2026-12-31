@@ -1,0 +1,116 @@
+{
+  "schema": "rhizo.correspondence.claims.v1",
+  "units": "seconds",
+  "root": "replication/vif-gln",
+  "replay": [
+    "python",
+    "-B",
+    "verify.py",
+    "--lean"
+  ],
+  "base": "253a461e39fb82b5a3191298799ef0fd2ddc25b2",
+  "chapters": [
+    {
+      "title": "What a determinant misses",
+      "from": 0,
+      "until": 20,
+      "read": "energy/crosscheck.md",
+      "scope": "Level heights in the opening are schematic. The endpoint counts come from the full matrix. The four levels are separated horizontally for visibility. H is the three-electron Hamiltonian and L is the candidate Müller minimum.",
+      "checks": {
+        "energy.full_inertia.counts": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "energy.full_inertia.wide_left_counts": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "title": "Two correlated probes",
+      "from": 20,
+      "until": 40,
+      "read": "periodic/results/path.json",
+      "scope": "The cutoff is −0.0025 THz² in signed squared frequency. In this film, unstable means below that working cutoff. The uniform samples miss both one-mode intervals. Four transition bands remain unresolved. GLN supplies the translation identity and Rhizo supplies the variation test. The correlated probes use two displacements in two cell designs.",
+      "checks": {
+        "periodic.paths.0.visited": 93,
+        "periodic.paths.1.proposals": [
+          [
+            [
+              19,
+              17,
+              51
+            ],
+            68
+          ],
+          [
+            [
+              32,
+              17,
+              51
+            ],
+            68
+          ]
+        ]
+      }
+    },
+    {
+      "title": "The cost of reuse",
+      "from": 40,
+      "until": 60,
+      "read": "framework/stress.md",
+      "scope": "A finite fragment illustrates the 106-site periodic model. The 128-spring baseline is distinct from the two augmented graphs. Adding 24 oxygen pairs to the 398-spring variant gives the winding path. With Zn and O on the interface, the margin test still fails at one threshold at each wavevector. Including H removes those fallbacks.",
+      "checks": {
+        "framework.comparisons": 256,
+        "framework.stress.changed": 14,
+        "framework.stress.full_solves.long_zinc_oxygen": 8,
+        "framework.stress.full_solves.long_zinc_oxygen_hydrogen": 0
+      }
+    },
+    {
+      "title": "The opening of the gap",
+      "from": 60,
+      "until": 80,
+      "read": "energy/transition.md",
+      "scope": "The four sites are drawn with two spin orbitals each. The shaded strip marks Gökmen’s violation interval of [0.98, 1]. The plotted difference uses the proposed L minus the true ground energy. The eight bars are diagonal densities in the site and spin basis.",
+      "checks": {
+        "energy.grid": 1001,
+        "energy.full_inertia.u": [
+          "0",
+          "0.808240087239",
+          "0.808240087240",
+          "1"
+        ]
+      }
+    },
+    {
+      "title": "The equality case",
+      "from": 80,
+      "until": 100,
+      "read": "energy/identity.md",
+      "scope": "Each ordered channel pair contributes four weighted squared moduli. The density root is shown in channel order. For matching rows the coefficient 1 − w vanishes. The other three terms vanish at the proposed amplitudes. Pair nullity counts complex directions, before the physical constraints on a density matrix.",
+      "checks": {
+        "energy.affine_identity.pair_nullity": [
+          8,
+          16
+        ],
+        "energy.affine_identity.gram_entries_checked": 8192,
+        "energy.partner_float.inputs": 103
+      }
+    },
+    {
+      "title": "The first crossing",
+      "from": 100,
+      "until": 120,
+      "read": "energy/PartnerFloor.md",
+      "scope": "Positive definiteness at zero permits a fixed congruence. The transformed levels are straight lines. Coincident lines overlap. The first equality of L and the ground energy lies strictly between the displayed inputs. The remaining formal step is to identify the scalar result with the VIF matrix formulation.",
+      "checks": {
+        "energy.affine_identity.minimizers.row_mix": "only u=1",
+        "energy.full_inertia.guard": "1/100000000000000"
+      }
+    }
+  ]
+}

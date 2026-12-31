@@ -1,0 +1,34 @@
+;FFMETADATA1
+artist=Lupine Science
+title=Where the count changes | A research note for Sinan Gökmen
+comment=Rhizo · VIF and GLN · IRMOF-1 geometry from RASPA2 · Synthetic narration and original score · https://lupine.science
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=20000
+title=What a determinant misses
+[CHAPTER]
+TIMEBASE=1/1000
+START=20000
+END=40000
+title=Two correlated probes in silver–nickel
+[CHAPTER]
+TIMEBASE=1/1000
+START=40000
+END=60000
+title=A winding obstruction in IRMOF-1
+[CHAPTER]
+TIMEBASE=1/1000
+START=60000
+END=80000
+title=Where does the energy bound first fail?
+[CHAPTER]
+TIMEBASE=1/1000
+START=80000
+END=100000
+title=The equality case
+[CHAPTER]
+TIMEBASE=1/1000
+START=100000
+END=120000
+title=A single crossing and an open Lean question

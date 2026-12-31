@@ -1,6 +1,8 @@
 """Offline, read-only tests of the two-row energy bounds and threshold."""
 
 import argparse
+import identity
+import partner_check
 import json
 from collections import Counter
 from fractions import Fraction as Q
@@ -161,6 +163,8 @@ def main():
         json.dumps(
             {
                 "grid": 1001,
+                "affine_identity": identity.check(),
+                "partner_float": partner_check.check(),
                 "threshold": [str(LEFT), str(RIGHT)],
                 "full_inertia": inertia,
                 **check_grid(),

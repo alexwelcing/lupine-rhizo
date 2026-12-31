@@ -1,0 +1,175 @@
+1
+00:00:00,350 --> 00:00:02,170
+In your two-row model,
+
+2
+00:00:02,230 --> 00:00:04,640
+the determinant is positive here.
+
+3
+00:00:04,890 --> 00:00:06,340
+And here.
+
+4
+00:00:06,610 --> 00:00:08,780
+Yet between these two points,
+
+5
+00:00:08,810 --> 00:00:12,080
+four states fall below the
+proposed energy bound.
+
+6
+00:00:12,340 --> 00:00:15,760
+At Lupine Science, we study
+what simulations miss.
+
+7
+00:00:16,020 --> 00:00:19,020
+What can a change in the count reveal?
+
+8
+00:00:20,330 --> 00:00:23,720
+Consider this path in reciprocal space.
+
+9
+00:00:24,040 --> 00:00:26,270
+Seventeen samples suggest a jump
+
+10
+00:00:26,290 --> 00:00:28,580
+from zero to two unstable modes.
+
+11
+00:00:28,800 --> 00:00:31,470
+We used the Fourier phases from GLN
+
+12
+00:00:31,490 --> 00:00:34,060
+to bound the variation between samples.
+
+13
+00:00:34,180 --> 00:00:36,180
+Direct force calculations confirmed
+
+14
+00:00:36,200 --> 00:00:37,950
+one mode below threshold
+
+15
+00:00:37,970 --> 00:00:39,850
+in each of these narrow windows.
+
+16
+00:00:40,100 --> 00:00:43,860
+Could we reuse the interior
+block of a framework?
+
+17
+00:00:44,020 --> 00:00:45,640
+In this spring model,
+
+18
+00:00:45,670 --> 00:00:48,820
+all 256 counts agreed.
+
+19
+00:00:50,320 --> 00:00:53,660
+Adding weak springs closed a path across cells.
+
+20
+00:00:53,850 --> 00:00:56,970
+Moving oxygen to the
+boundary fixed the topology.
+
+21
+00:00:57,240 --> 00:00:59,770
+We still needed every full solve.
+
+22
+00:01:00,230 --> 00:01:01,570
+For three electrons,
+
+23
+00:01:01,620 --> 00:01:04,340
+where does the energy bound first fail?
+
+24
+00:01:04,460 --> 00:01:08,500
+You proved a violation close to unit repulsion.
+
+25
+00:01:08,630 --> 00:01:11,960
+We kept the reference density in your code.
+
+26
+00:01:12,090 --> 00:01:14,410
+Three eighths on every orbital.
+
+27
+00:01:14,460 --> 00:01:16,830
+We propose a single density matrix
+
+28
+00:01:16,850 --> 00:01:19,760
+that attains your floor throughout the interval.
+
+29
+00:01:20,140 --> 00:01:22,330
+Here’s the step we’d like you to check.
+
+30
+00:01:23,030 --> 00:01:25,030
+Fix a pair of channels.
+
+31
+00:01:25,180 --> 00:01:27,750
+The difference from the lowest pair energy
+
+32
+00:01:27,770 --> 00:01:29,750
+splits into four squares.
+
+33
+00:01:30,010 --> 00:01:32,070
+Each coefficient is nonnegative.
+
+34
+00:01:32,230 --> 00:01:34,530
+Now choose these four identical blocks.
+
+35
+00:01:34,620 --> 00:01:36,370
+Every term vanishes.
+
+36
+00:01:36,400 --> 00:01:39,530
+The diagonal densities also match the reference.
+
+37
+00:01:40,160 --> 00:01:42,220
+We used a different basis
+
+38
+00:01:42,240 --> 00:01:45,220
+and exact elimination on all 56 states.
+
+39
+00:01:45,360 --> 00:01:48,860
+One fixed transformation gives straight lines,
+
+40
+00:01:48,880 --> 00:01:50,430
+each starting at one.
+
+41
+00:01:50,560 --> 00:01:53,710
+A line that crosses zero can never come back.
+
+42
+00:01:55,230 --> 00:01:57,430
+Could we connect this equality case
+
+43
+00:01:57,450 --> 00:01:59,770
+to your partner theorem in Lean?

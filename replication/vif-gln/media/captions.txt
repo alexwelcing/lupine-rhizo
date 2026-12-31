@@ -1,0 +1,43 @@
+0.35|2.17|In your two-row model,
+2.23|4.64|the determinant is positive here.
+4.89|6.34|And here.
+6.61|8.78|Yet between these two points,
+8.81|12.08|four states fall below the proposed energy bound.
+12.34|15.76|At Lupine Science, we study what simulations miss.
+16.02|19.02|What can a change in the count reveal?
+20.33|23.72|Consider this path in reciprocal space.
+24.04|26.27|Seventeen samples suggest a jump
+26.29|28.58|from zero to two unstable modes.
+28.80|31.47|We used the Fourier phases from GLN
+31.49|34.06|to bound the variation between samples.
+34.18|36.18|Direct force calculations confirmed
+36.20|37.95|one mode below threshold
+37.97|39.85|in each of these narrow windows.
+40.10|43.86|Could we reuse the interior block of a framework?
+44.02|45.64|In this spring model,
+45.67|48.82|all 256 counts agreed.
+50.32|53.66|Adding weak springs closed a path across cells.
+53.85|56.97|Moving oxygen to the boundary fixed the topology.
+57.24|59.77|We still needed every full solve.
+60.23|61.57|For three electrons,
+61.62|64.34|where does the energy bound first fail?
+64.46|68.50|You proved a violation close to unit repulsion.
+68.63|71.96|We kept the reference density in your code.
+72.09|74.41|Three eighths on every orbital.
+74.46|76.83|We propose a single density matrix
+76.85|79.76|that attains your floor throughout the interval.
+80.14|82.33|Here’s the step we’d like you to check.
+83.03|85.03|Fix a pair of channels.
+85.18|87.75|The difference from the lowest pair energy
+87.77|89.75|splits into four squares.
+90.01|92.07|Each coefficient is nonnegative.
+92.23|94.53|Now choose these four identical blocks.
+94.62|96.37|Every term vanishes.
+96.40|99.53|The diagonal densities also match the reference.
+100.16|102.22|We used a different basis
+102.24|105.22|and exact elimination on all 56 states.
+105.36|108.86|One fixed transformation gives straight lines,
+108.88|110.43|each starting at one.
+110.56|113.71|A line that crosses zero can never come back.
+115.23|117.43|Could we connect this equality case
+117.45|119.77|to your partner theorem in Lean?

@@ -36,6 +36,15 @@ def integrity():
         not {
             "verify.py",
             "energy/Endpoints.lean",
+            "energy/PartnerFloor.lean",
+            "energy/identity.py",
+            "energy/partner_check.py",
+            "media/make_lab.py",
+            "media/Count.srt",
+            "Count.mp4",
+            "claims.json",
+            "lab.html",
+            "brief.pdf",
             "Threshold.lean",
             "tour.py",
             *(f"{p}/verify.py" for p in CHECKS.values()),
@@ -74,7 +83,7 @@ def main():
         help="replay a single section after integrity checks",
     )
     parser.add_argument(
-        "--lean", action="store_true", help="also check the standalone Lean arithmetic"
+        "--lean", action="store_true", help="also check the Lean arithmetic and scalar energy proof"
     )
     args = parser.parse_args()
     if not __debug__ or os.getenv("PYTHONOPTIMIZE"):
@@ -103,15 +112,40 @@ def main():
             if not (ROOT / tour[name]["next_test"]).is_file():
                 raise ValueError(f"Missing review guide for {name}")
         report["tour"] = tour["schema"]
+        report["lab"] = run(".", [sys.executable, "-B", "media/make_lab.py", "--check"]).strip()
+    # Tie each chapter to a successful replay, independently of the prose.
+    claims = json.loads((ROOT / "claims.json").read_text(encoding="utf-8"))
+    if [x["from"] for x in claims["chapters"]] != list(range(0, 120, 20)):
+        raise ValueError("Expected all six film chapters")
+    matched = []
+    for chapter in claims["chapters"]:
+        if not (ROOT / chapter["read"]).is_file() or chapter["until"] != chapter["from"] + 20:
+            raise ValueError(f"Invalid claim index for {chapter['title']}")
+        for key, expected in chapter["checks"].items():
+            if args.only and key.partition(".")[0] != args.only:
+                continue
+            value = report
+            for part in key.split("."):
+                value = value[int(part)] if isinstance(value, list) else value[part]
+            if value != expected:
+                raise ValueError(f"Evidence for {key} differs from the figure index")
+            matched.append(key)
+    report["matched_evidence"] = matched
     if args.lean:
         version = run("energy", ["lean", "--version"])
         if "version 4.35.0," not in version:
             raise RuntimeError("Use Lean 4.35.0 for the arithmetic check")
         report["lean"] = []
-        for folder, file in [(".", "Threshold.lean"), ("energy", "Endpoints.lean")]:
-            output = run(folder, ["lean", file])
+        report["lean_files"] = []
+        for folder, file in [
+            (".", "Threshold.lean"),
+            ("energy", "Endpoints.lean"),
+            ("energy", "PartnerFloor.lean"),
+        ]:
+            output = run(folder, ["lean", "-DwarningAsError=true", file])
             if "sorryAx" in output or "declaration uses 'sorry'" in output:
                 raise ValueError(f"Incomplete proof in {file}")
+            report["lean_files"].append(file)
             report["lean"].extend(output.strip().splitlines())
     report["passed"] = True
     print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))

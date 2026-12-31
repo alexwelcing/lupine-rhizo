@@ -1,3 +1,9 @@
+> **[Where the count changes · Research correspondence for Sinan Gökmen](replication/vif-gln/)**
+>
+> [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the full review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+>
+> This branch is for independent review of the three finite models. The Lupine release documentation follows below.
+
 # Lupine v1.2.0
 
 **Proof-carrying 4D atomistic observatory and in-flight `i-PI` pre-commit proxy — with zero Python required in the Lupine daemon and zero raw atomic coordinates leaving on-site.**
@@ -5,8 +11,6 @@
 **Can two different energies look identical and still pass your tolerance?** In the bundled 1,238-pair lithium halide study, rounding two total energies to 32 bits erases a 1.179750 meV gap inside a 1.5 meV limit (`174 → 0` out-of-tolerance pairs when subtracting in `FP64` first). Lupine v1.2.0 pairs offline precision replay with real-time 4D crystallographic inspection, runtime CUDA PTX hash attestation, pure-Rust trajectory qualification, and pre-commit `i-PI` socket routing between an `i-PI` integrator (`i-PI` or ASE `SocketIOCalculator`) and stock `i-PI` force engines.
 
 **[Download Lupine 1.2.0 (Linux, Windows, macOS Universal, static `musl` CLI & Cloudflare WASM)](https://github.com/alexwelcing/lupine-rhizo/releases/tag/desktop-v1.2.0)** · [Verify `SHA256SUMS`](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.2.0/SHA256SUMS) · [Interactive offline replay (HTML)](https://github.com/alexwelcing/lupine-rhizo/releases/download/desktop-v1.2.0/Lupine-1.2.0-replay.html) · [Read the research & release notes at `lupine.science`](https://lupine.science) · [Desktop guide](desktop/README.md)
-
-**[Review the VIF and GLN research pilots](replication/vif-gln/)** · Reproduce the AgNi sampling challenge, an IRMOF-1 framework calculation and a three-electron energy bound. The research package includes data, a CPU replay, standalone Lean checks and independent review assignments.
 
 **[Reproduce three public results](docs/releases/replay-2026-12-28.md)** · Check the erased gap, projected DFT counts and a failed adsorption correction offline. The release note also identifies the later revision behind the attached desktop ZIP and HTML.
 

@@ -4,6 +4,8 @@
 
 In this particular three-electron lattice model, the proposed answer changes at **0.808240087239 < u★ < 0.808240087240**. The estimate is lower below the transition, equal at it and higher above it, for 0 ≤ u ≤ 1. The [derivation](transition.md) extends the interval of violation proved in [Gökmen’s finite-model theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110). Independent review of the extension is welcome. The checks here do not establish priority.
 
+**For the author.** Start with [the equality case](identity.md). Two density matrices have identical occupations and diagonal entries, yet only one attains the floor for all repulsions. The [Lean proof in scalar coordinates](PartnerFloor.md) isolates the remaining trace and positivity work. The [review questions](../REVIEW.md) give independent tests.
+
 **Shortest independent check.** The determinant of the full shifted Hamiltonian is positive at both bracket endpoints. Counting levels below the proposed minimum gives 0 on the left and 4 on the right. [See how exact counts at four inputs locate the loss of the bound](crosscheck.md) without the three-class reduction.
 
 ## Replay
@@ -19,7 +21,7 @@ python -B bounds.py 809/1000 --iterations 4
 python -B verify_two_rows.py
 ```
 
-Optionally run `lean Endpoints.lean` with Lean 4.35.0. See [the proof boundary](transition.md#7-scope-of-the-formal-check) for which claims it checks.
+Optionally run `lean Endpoints.lean` and `lean PartnerFloor.lean` with Lean 4.35.0. See [the proof boundary](transition.md#7-scope-of-the-formal-check) for which claims it checks.
 
 ### Reading a decision
 

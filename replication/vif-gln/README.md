@@ -1,48 +1,66 @@
-# Which levels cross the line?
+[![Where the count changes. A two-minute film for Sinan Gökmen on crystal inertia and the two-row Müller bound.](media/cover.png)](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4)
 
-**Can we skip a calculation if both ends of a path look safe?** In one silver-nickel simulation both endpoints had zero flagged vibrations. The midpoint had two. That observation led us to test when counting levels can guide the next simulation, when it can save work and when it should stop us from accepting an energy estimate.
+**[Download the complete review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)** · [Watch the film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the illustrated note](brief.pdf) · [Transcript and figure sources](media/transcript.md)
 
-[Read the illustrated guide](brief.pdf) · [Run the examples](#try-it-with-standard-python) · [Assign independent reviews](REVIEW.md) · [Check sources and assumptions](sources.md)
+# Where the count changes
 
-![Two levels start and end at 2. One falls below the cutoff of 1 between one quarter and three quarters of a period. It touches the line at both boundaries.](levels.svg)
+Sinan, your [three-electron theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/TwoRows.lean#L99-L110) shows that the Müller functional exceeds the ground energy near unit repulsion. We asked **where the ordering first reverses**. The same determinant sign appears on both sides of the crossing. Counting the negative pivots reveals what changed.
 
-*An exact teaching example, in dimensionless units.* Set the coupling to $x=1-\cos(2\pi t)$. The levels are $2-x$ and $2+x$. Count those **strictly below 1**. Equal endpoint counts leave the middle open. A level exactly on the line contributes zero to that count. If measurement uncertainty spans the line, report the decision as unresolved.
-
-<details>
-<summary><strong>Do the algebra by hand</strong> · How periodic translations and elimination meet</summary>
-
-A translated copy contributes a phase. Two opposite shifts give a cosine because their imaginary parts cancel. Use that cosine in the coupling above. Subtract the threshold from the diagonal of a two-coordinate matrix.
+In the finite two-row model, we place the first contact at
 
 $$
-M(t) - I =
-\begin{pmatrix}
-1 & x \\
-x & 1
-\end{pmatrix}.
+0.808240087239 < u_\star < 0.808240087240.
 $$
 
-The quadratic form is $a^2+2xab+b^2=(a+xb)^2+(1-x^2)b^2$. Eliminating the first coordinate leaves the coefficient $1-x^2$. Since $x$ is nonnegative, the coefficient is negative exactly when $x>1$. At the midpoint $x=2$, so the original matrix has one level below 1. [Lean checks the identity and sign test](Threshold.lean) for integer-scaled inputs.
+This is a proposed extension for independent review. The integer bracket, the proposed minimizing family and the Lean result answer different questions. We make no claim about the continuum problem or priority.
 
-In a real periodic force calculation the coupling becomes a matrix of forces between translated cells. [GLN’s phase identity](https://github.com/constantterm/gln/blob/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474/ForMathlib/Analysis/Fourier/Torus.lean#L116-L136) explains how to combine those contributions at a wavevector. Sinan Gökmen’s [Valency Interaction Formula research](https://github.com/SinanGokmen/vif-lean/tree/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd) connects elimination to inertia, the numbers of negative, zero and positive eigenvalues. The [Müller preprint](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/paper/main.pdf) motivates the third, separate test of energy ordering. That test uses inertia without requiring a periodic wave.
+## Start with the equality case
 
-</details>
+Your [comparison code](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/mueller_circles.py#L89-L106) already uses a reference density of 3/8 per orbital and zero penalty. We kept those choices. In the resulting sum of squares, a coefficient vanishes when the rows match. At unit repulsion it vanishes for different rows too.
 
-## Choose a research question
-
-| Decision | What the replay establishes | Where the shortcut breaks |
+| Question | Evidence | What remains open |
 |---|---|---|
-| [A · Where to sample in AgNi](periodic/) | A uniform scan missed two narrow intervals with one mode beyond the cutoff. Targeted force calculations found both. | [The probes are nearly mirror images](periodic/symmetry.md). Nearby reflected points can have different counts in the Fourier model. Keep both calculations and treat them as one correlated test. |
-| [B · What to reuse in IRMOF-1](framework/) | A reusable interior with 294 coordinates and a 24-coordinate interface matched all 256 direct counts on a spring model. | [Adding 24 weak contacts](framework/stress.md) changed 14 of 32 counts in a separate stress test. One partition still needed all eight full solves despite 24 successful reductions. |
-| [C · When a proposed lower bound fails](energy/) | An exact calculation on 56 states finds zero levels below the proposed Müller minimum at 0.808240087239 and four at 0.808240087240. | [Both determinants are positive](energy/crosscheck.md). Their signs hide the change. The physical interpretation depends on the [derivation of the minimum](energy/transition.md). |
+| Can one root attain the floor throughout the interval? | [Analytical argument](energy/identity.md) and [exact arithmetic](energy/identity.py). The same four blocks suffice. | The full classification of physical minimizers needs independent review. |
+| What can Lean already prove? | [Scalar theorem](energy/PartnerFloor.lean) and [notation guide](energy/PartnerFloor.md). The bound is sharp over waves of mass three. | Identify the scalar energy with the VIF trace expression and prove matrix admissibility in Lean. |
+| When does the ordering fail? | [Integer inertia](energy/crosscheck.md) gives zero and four levels below the proposed minimum. [Symmetry reduction](energy/transition.md) explains the repeated ground levels. | Formalize the passage from the full operator to the reduced sectors. |
 
-**What to test next.** For A, reserve an unseen alloy family and compare misses at equal force budgets. For B, replace the springs with independently validated force constants. For C, check the allowed densities and the construction that attains the proposed minimum. The [review guide](REVIEW.md) gives each team a command, an expected observation, a reason to reject the shortcut and a common return format.
+**The test we would most like you to challenge** keeps the density spectrum and all eight diagonal entries fixed, then swaps spin mixing for row mixing. Our [calculation](energy/identity.md#a-test-with-identical-occupations) predicts different energies below unit repulsion. Can the equality conditions in [Partner.partner_floor](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Partner.lean#L91-L100) recover this distinction directly?
+
+## Why Lupine asked
+
+Lupine Science began with a question about laboratory time. When models can propose more materials than a lab can test, which predictions deserve an experiment? The [launch essay](https://lupine.science/articles/why-lupine-science/) records both that ambition and the claims later withdrawn.
+
+In [his early retrospective](https://github.com/alexwelcing/lupine-rhizo/blob/253a461e39fb82b5a3191298799ef0fd2ddc25b2/docs/research_evolution_2026_05_05.md#L7-L32), [founder Alex Welcing](https://github.com/alexwelcing/lupine-rhizo/blob/253a461e39fb82b5a3191298799ef0fd2ddc25b2/docs/ai-and-data.md#L6-L20) singled out a useful kind of progress. The same statistical test had caught two errors in the team’s own work. We brought that habit to Rhizo. If a coarse scan, an apparently successful reduction or a determinant sign can mislead us, what observation would expose it?
+
+## Try the three experiments
+
+Extract the [complete ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip) and open **[lab.html](lab.html)** locally. It includes the film and three interactive figures. The figures read local records and work without a server. GitHub shows HTML source in its file viewer.
+
+| Change one input | What to inspect | Boundary |
+|---|---|---|
+| [AgNi cutoff](periodic/symmetry.md) | Change −0.0500 to −0.0586 THz. The two direct probes go from equal counts to different ones. | The second cutoff is a retrospective sensitivity test on one empirical alloy model. |
+| [IRMOF-1 interface](framework/stress.md) | At 3.1 Å choose Zn + O. Even with 24 of 32 successful reductions all eight wavevectors need a full solve. | The spring graph tests the algorithm. Physical force constants need separate validation. |
+| [Two-row energy guard](energy/crosscheck.md) | At the left interior repulsion, widen the guard from 10⁻¹⁴ to 10⁻¹³. The comparison becomes unresolved. | These are energy shifts at fixed u, in hopping units. |
+
+The periodic experiments use [GLN’s Fourier translation identity](https://github.com/constantterm/gln/blob/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474/ForMathlib/Analysis/Fourier/Torus.lean#L116-L136) and [VIF’s crystal theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Roads.lean#L111-L135). Rhizo supplies the interval rule, implementation and controls. The electronic example uses the partner theorem and inertia independently of GLN.
+
+## Shortest independent replay
+
+Run these from this folder with Python 3.12. Both use only the standard library.
+
+```sh
+python -B energy/identity.py
+python -B energy/crosscheck.py
+```
+
+Expect `pair_nullity` of `[8, 16]` at u = 0 and 1, and `counts` of `[0, 0, 4, 4]` at the four probes. The two lists concern different operators of dimensions 64 and 56. For review across teams, see the [question map](REVIEW.md), [machine-readable index](claims.json) and [evidence sources](sources.md).
 
 ## Get just this directory
 
 If you have the ZIP, extract it and open its top-level directory. To fetch just the research folder from GitHub, use the review branch. Record the printed revision with your results.
 
 ```sh
-git clone --filter=blob:none --sparse --depth 1 --branch research/vif-gln-handoff https://github.com/alexwelcing/lupine-rhizo.git
+git clone --filter=blob:none --sparse --depth 1 --branch research/vif-gln-correspondence https://github.com/alexwelcing/lupine-rhizo.git
 cd lupine-rhizo
 git sparse-checkout set replication/vif-gln
 cd replication/vif-gln
@@ -72,14 +90,14 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -B verify.py
 ```
 
-Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone arithmetic checks with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. In the Rhizo repository the Verify workflow checks both when these files change.
+Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. In the Rhizo repository the Verify workflow checks both when these files change.
 
 ## Follow the evidence
 
 * [Alloy survey](periodic/archive/README.md) includes full spectra at two force displacements for 102 related structures. The replay also reconstructs the hash of the [Lupine 1.2.0 minimum-frequency data](https://github.com/alexwelcing/lupine-rhizo/tree/b652b9cb104289e997d3ef1cd777390413b2dfbc/desktop/research/periodic). A minimum tells us if any wave is flagged. Counting exposes additional changes when both ends already have a flag.
 * [Numerical method](periodic/methods.md) derives the interval test. The package contains an incorrect phase-origin result marked as failed, the correction, a regression check, fresh force instructions for the selected cases and independent rational pivot counts.
 * [Framework experiment](framework/MODEL.md) defines the graph, thresholds and controls. Two local timing series gave ratios of 11.8 and 9.4 for median full-scan time divided by median reuse time. The ratios apply to this spring calculation only. Small alloy matrices often favored direct eigenvalues.
-* [Energy calculator](energy/bounds.py) uses exact fractions and returns unresolved when bounds overlap. The [Lean companion](energy/Endpoints.lean) checks arithmetic steps. The independent [integer audit](energy/crosscheck.py) bypasses the three-class reduction. Both routes assume the same formula for the functional minimum. The derivation still needs independent review.
+* [Energy calculator](energy/bounds.py) uses exact fractions and returns unresolved when bounds overlap. The [Lean arithmetic](energy/Endpoints.lean) and [scalar theorem](energy/PartnerFloor.lean) have distinct scopes. The independent [integer audit](energy/crosscheck.py) bypasses the three-class reduction. Both routes assume the same formula for the functional minimum. The derivation still needs independent review.
 * [Sources and scope](sources.md) distinguish the upstream results, our implementations, established methods and remaining hypotheses. [Review assignments](REVIEW.md) identify inputs, decision rules and failure cases for a receiving team.
 
 These are research experiments. The code neither changes the production engine nor publishes a new registry result. A negative mode is a result for the modeled structure and force law. Establishing a new material requires independent physics and experimental evidence.
@@ -87,3 +105,7 @@ These are research experiments. The code neither changes the production engine n
 ## Attribution
 
 Please cite Sinan Gökmen’s [vif-lean](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/CITATION.cff), the [GLN repository](https://github.com/constantterm/gln/tree/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474), the Rhizo commit you tested and the model sources linked in each pilot. This project uses independent implementations of the mathematical ideas. The framework coordinates retain the [RASPA2 notice](framework/LICENSE-RASPA2). Rhizo [code](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE), [data](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-DATA.md) and [content](https://github.com/alexwelcing/lupine-rhizo/blob/b652b9cb104289e997d3ef1cd777390413b2dfbc/LICENSE-CONTENT.md) have separate terms.
+
+## Edition and reuse
+
+Lupine Science · research correspondence · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.

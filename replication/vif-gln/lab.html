@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="media/assets/lupine-science-mark.svg">
+<title>Where the count changes · Interactive figures · Lupine Science</title>
+<style>
+@font-face{font-family:Newsreader;src:url("media/assets/Newsreader-Full-400.ttf")}
+@font-face{font-family:Newsreader;font-style:italic;src:url("media/assets/Newsreader-FullItalic-400.ttf")}
+@font-face{font-family:Plex;src:url("media/assets/IBMPlexMono-Regular.ttf")}
+@font-face{font-family:Plex;src:url("media/assets/IBMPlexMono-SemiBold.ttf");font-weight:bold}
+:root{--paper:#faf9f6;--back:#f2efe7;--ink:#16171d;--soft:#4c4e58;--tone:#3d4db3;--deep:#2e3a87;--wash:#e9eaf5;--line:#c9cad3;--ochre:#8a5e1f;--mono:Plex,monospace}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:0 clamp(1rem,5vw,5rem);max-width:1380px;font:1.28rem/1.43 Newsreader,Georgia,serif;color:var(--ink);background:var(--paper)}
+h1,h2,p,figure,table,fieldset{margin:0}
+a{color:var(--deep);text-underline-offset:.23em;text-decoration-thickness:1px}
+a:hover{color:var(--tone)}
+button,input,select{cursor:pointer;accent-color:var(--tone);color:inherit}
+button,select{font:inherit;line-height:1.4;min-height:42px;padding:.56rem .78rem;border:1px solid #9295a5;background:transparent;border-radius:4px}
+select{max-width:100%;text-overflow:ellipsis}
+button:hover,select:hover{background:var(--wash)}
+:focus-visible{outline:3px solid var(--tone);outline-offset:3px}
+button[aria-pressed=true]{background:var(--deep);color:white;border-color:var(--deep)}
+header,nav,.row,.byline,.inline,.tools{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem 1.3rem}
+header,.row,.byline{justify-content:space-between}
+header{padding:1.15rem 0;border-bottom:1px solid var(--ink)}
+header strong{display:flex;align-items:center;gap:.4rem;font-size:1.48rem;font-weight:400;line-height:1}
+header img{width:3.3rem;height:3.3rem;margin-left:-.6rem}
+nav,.stamp,.controls,button,select,table,small,output,.graph,.label{font: .865rem/1.42 var(--mono);font-variant-numeric:tabular-nums}
+nav a{padding:.55rem 0}
+.intro{padding:clamp(2rem,6vw,5rem) 0 1.8rem}
+.stamp{font-size:.76rem;letter-spacing:.10em;text-transform:uppercase;color:var(--deep);font-weight:bold}
+h1,h2{font-weight:400;letter-spacing:-.04em;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(3.2rem,7vw,6rem);margin:1.2rem 0 .7rem}
+h1 em{color:var(--tone)}
+.intro p{max-width:58ch;color:var(--soft);font-size:clamp(1.25rem,2vw,1.6rem);line-height:1.36}
+.intro nav{margin-top:1.2rem;column-gap:2.3rem}
+article{display:grid;grid-template-columns:minmax(0, .84fr) minmax(0,1.65fr);gap:clamp(2rem,5vw,5rem);padding:clamp(2rem,5vw,4rem) 0;border-top:1px solid var(--ink);scroll-margin-top:.7rem}
+h2{font-size:clamp(2.1rem,3.7vw,3.6rem);margin:1.2rem 0}
+article p+p{margin-top:.85rem}
+aside{margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:1.05rem;color:var(--soft)}
+aside a{display:inline-block;padding:.23rem 0}
+figure{min-width:0}
+.tools{gap:.45rem}
+.controls{display:grid;gap:1rem;margin-bottom:1.4rem}
+fieldset{padding:0;border:0;min-width:0}
+legend,.label{display:block;padding:0;margin-bottom:.45rem;color:var(--soft)}
+button.reset{font-size:.81rem;color:var(--deep);border:none;text-decoration:underline;text-underline-offset:.23em;padding:.5rem}
+output{color:var(--deep);font-weight:bold;font-size:1rem}
+input[type=range]{display:block;width:100%;height:2rem;margin:.3rem 0}
+.graph{position:relative;display:grid;gap:.55rem;padding:.95rem 0;border-block:1px solid var(--line)}
+.graph .ticks,.graph .plotrow{display:grid;grid-template-columns:4rem 1fr 2.25rem;align-items:center;gap:.45rem}
+.graph .ticks{color:var(--soft);font-size:.75rem}
+.graph .ticks>span:last-child,.plotrow .number{text-align:right}
+.axis{display:flex;justify-content:space-between}
+.plotrow .number{font-size:1.65rem;color:var(--deep);font-weight:bold}
+.spectrum{position:relative;height:3.3rem;background:linear-gradient(transparent 49%,var(--line) 49% 51%,transparent 51%)}
+.range{position:absolute;top:0;bottom:0;background:rgb(61 77 179 / .09);border-right:2px solid var(--ink)}
+.level{border:2px solid var(--tone);border-radius:100%;width:14px;height:14px;position:absolute;top:50%;transform:translate(-50%,-50%);background:var(--paper)}
+.level.below{background:var(--tone);box-shadow:0 0 0 3px var(--paper)}
+details{font-size:1.03rem;line-height:1.45;margin-top:.95rem}
+summary{color:var(--deep);cursor:pointer}
+details p{margin-top:.65rem}
+table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:center}
+th,td{padding:.48rem .15rem;overflow-wrap:anywhere;font-weight:400}
+thead th{color:var(--soft);border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+caption{text-align:left;color:var(--soft);margin:.6rem 0}
+.network{border-spacing:3px;border-collapse:separate}
+.network th:first-child{width:27%}
+.network td{background:var(--wash);color:var(--deep)}
+.network td.full{background:repeating-linear-gradient(125deg,#f5eddb 0 3px,#eee1c6 3px 5px);color:#563510;font-weight:bold}
+.network td[data-change]{box-shadow:inset 0 -2px 0 currentColor}
+.key{font-size:.78rem;line-height:1.6;display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;color:var(--soft);font-family:var(--mono)}
+.key span{display:flex;align-items:center;gap:.4rem}
+.key i{display:inline-block;width:1em;height:1em;background:var(--wash);border:1px solid var(--tone)}
+.key i.full{background:repeating-linear-gradient(125deg,#f5eddb 0 3px,#c69e63 3px 5px);border-color:var(--ochre)}
+.key i.diff{background:none;border:0;border-bottom:2px solid}
+.finding{border-left:3px solid var(--tone);padding:.2rem 0 .1rem 1rem;font-size:1.25rem;line-height:1.36;margin-top:1.3rem}
+.finding.caution{border-color:var(--ochre)}
+.finding .stamp{display:block;margin-bottom:.5rem}
+.finding.caution .stamp{color:var(--ochre)}
+figcaption{margin-top:1.2rem;color:var(--soft);font-size:1.05rem}
+.selection{display:flex;gap:1rem;justify-content:space-between;flex-wrap:wrap;align-items:center}
+.selection select{min-width:13rem}
+.pivots{display:grid;grid-template-columns:repeat(56,1fr);align-items:center;gap:1px;height:2.35rem;background:linear-gradient(transparent 49%,var(--line) 49% 51%,transparent 51%)}
+.pivots i{display:block;background:#72799a;height:34%;align-self:start;grid-row:1;transform:translateY(46%)}
+.pivots i.neg{height:47%;align-self:end;transform:none;background:var(--tone)}
+#trace .row{font-size:.82rem}
+#trace .row b{color:var(--deep)}
+#trace .row:nth-child(3){margin-top:1rem}
+footer{border-top:1px solid var(--ink);padding:1.5rem 0 3rem;font-size:1.04rem;color:var(--soft)}
+footer p{max-width:72ch}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:1rem;top:1rem;background:var(--paper);padding:.6rem}
+[hidden]{display:none}
+@media(max-width:880px){
+article{grid-template-columns:1fr;gap:1.55rem}
+article>div{max-width:38em}
+aside{margin-top:.8rem;padding-top:.5rem}
+}
+@media(max-width:520px){
+body{font-size:1.18rem}
+header{gap:0}
+header nav{width:100%;justify-content:space-between}
+.intro nav{column-gap:1rem}
+nav,.graph,.controls,button,select,table,.label{font-size:.78rem}
+.network{border-spacing:2px;font-size:clamp(.68rem,3.3vw,.8rem)}
+.network th:first-child{width:30%}
+th,td{padding:.45rem 0}
+h1{font-size:2.95rem}
+.stamp{font-size:.69rem}
+.graph .ticks,.graph .plotrow{grid-template-columns:3.25rem 1fr 1.55rem;gap:.35rem}
+.graph .ticks{font-size:.65rem}
+.plotrow .number{font-size:1.4rem}
+#trace .row{font-size:.72rem}
+}
+@media print{
+body{font-size:11pt}
+header nav,.intro nav,.reset,.tools button[aria-pressed=false],input[type=range],.skip{display:none}
+article{display:block;break-inside:avoid;padding:1rem 0}
+h1,h2{font-size:22pt}
+*{print-color-adjust:exact}
+}
+.watch{padding-top:1.6rem;max-width:970px}
+.watch summary{font-family:Plex,monospace;color:var(--deep);font-size:.96rem;cursor:pointer}
+.watch video{display:block;margin-top:1rem;width:100%;aspect-ratio:16/9;background:var(--back);border:1px solid var(--line)}
+.watch p{font-size:1rem;margin-top:.75rem;color:var(--soft)}
+@media print{.watch{display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#alloy">Skip to the experiments</a>
+<header>
+<strong><img src="media/assets/lupine-science-mark.svg" width="52" height="52" alt="">Lupine Science</strong>
+<nav aria-label="Companion material"><a href="README.md">Research note</a><a href="brief.pdf">PDF</a><a href="#film">Film</a></nav>
+</header>
+<main>
+<div class="intro">
+<div class="stamp">Rhizo &nbsp; / &nbsp; VIF × GLN &nbsp; / &nbsp; Interactive figures</div>
+<h1>Where the <em>count</em> changes</h1>
+<p>How many eigenvalues lie strictly below a chosen level? Move the cutoff, change the contact graph, then widen the uncertainty around an energy bound.</p>
+<nav aria-label="Figures"><a href="#alloy">01 &nbsp; AgNi</a><a href="#framework">02 &nbsp; IRMOF-1</a><a href="#energy">03 &nbsp; Two rows</a></nav>
+<details id="film" class="watch">
+<summary>Watch the film &nbsp; / &nbsp; 02:00</summary>
+<video controls playsinline preload="none" poster="media/cover.png" src="Count.mp4" aria-label="Where the count changes, captioned two-minute research film"></video>
+<p><a href="Count.mp4">Open the MP4</a> &nbsp; · &nbsp; <a href="media/transcript.md">Read the transcript and figure notes</a></p>
+</details>
+<script>
+const showFilm=()=>{if(location.hash==='#film') document.getElementById('film').open=true};
+window.addEventListener('hashchange',showFilm);
+document.querySelector('a[href="#film"]').addEventListener('click',()=>document.getElementById('film').open=true);
+showFilm();
+</script>
+</div>
+<noscript>These controls need JavaScript. The linked records and <a href="brief.pdf">illustrated note</a> remain available offline.</noscript>
+<article id="alloy">
+<div>
+<div class="stamp">01 &nbsp; / &nbsp; Direct spectra</div>
+<h2>How close are the two probes?</h2>
+<p>On the AgNi path <i>q</i> = (<i>t</i>, ¼, ¾), the map <i>t</i> ↦ ¾ − <i>t</i> pairs two wavevectors exactly. At the original cutoff, both have one mode below it.</p>
+<p>Try the −0.0586 THz cutoff. Can the same integer count conceal a difference in the spectra?</p>
+<aside><a href="periodic/results/target.json">Direct force records</a> · <a href="periodic/methods.md">Sampling method</a> · <a href="periodic/symmetry.md">Symmetry test</a></aside>
+</div>
+<figure aria-label="Silver–nickel signed frequencies by probe">
+<div class="controls">
+<div class="row"><div><label for="step" class="label">Displacement in Å</label>
+<select id="step"><option value="0.000125">0.000125</option><option value="0.00025">0.00025</option></select></div><button class="reset" id="resetA">Reset figure 1</button></div>
+<div><div class="row"><label for="cutoff">Signed cutoff</label><output id="frequency" for="cutoff"></output></div>
+<input id="cutoff" type="range" min="-0.0700" max="0" step="0.0001" value="-0.0500">
+<div class="tools"><button data-f="-500">Original &nbsp; −0.0500</button><button data-f="-586">Separate &nbsp; −0.0586</button><button data-f="0">Zero</button></div></div>
+</div>
+<div id="spectra" class="graph" aria-hidden="true"></div>
+<div class="finding" role="status" id="alloyResult"></div>
+<details><summary>Read the two lowest frequencies</summary><table><caption>Signed frequencies in THz, rounded for display</caption><thead><tr><th scope="col">t</th><th scope="col">First</th><th scope="col">Second</th></tr></thead><tbody id="frequencyTable"></tbody></table></details>
+<figcaption>Each filled circle falls below the cutoff. The plot shows both imaginary modes in each compact cell. The count uses all 12 stored frequencies. The original −0.05 THz cutoff corresponds to −0.0025 THz² under <i>f</i> ↦ <i>f</i> |<i>f</i>|.</figcaption>
+</figure>
+</article>
+<article id="framework">
+<div>
+<div class="stamp">02 &nbsp; / &nbsp; Spring model</div>
+<h2>When does reuse save a solve?</h2>
+<p>Changing the contact radius from 3.0 to 3.1 Å adds 24 weak oxygen pairs. Changing just the interface leaves the same graph in place.</p>
+<p>Compare the three partitions at 3.1 Å. If any threshold needs a full solve, that solve can answer all four queries in the row.</p>
+<aside><a href="framework/stress.md">Winding witness</a> · <a href="framework/stress.py">Direct calculation</a> · <a href="framework/MODEL.md">Spring model</a></aside>
+</div>
+<figure aria-label="Full and reduced evaluations for the four tested framework variants">
+<div class="controls">
+<div class="row"><div><label for="partition" class="label">Radius &nbsp; / &nbsp; interface sites</label><select id="partition"></select></div><button id="resetB" class="reset">Reset figure 2</button></div>
+<div id="cost" class="row"></div>
+</div>
+<div class="key"><span><i></i>Schur</span><span><i class="full"></i>Full solve</span><span><i class="diff"></i>Changed from 3.0 Å</span></div>
+<table class="network"><caption>Modes below each threshold · dimensionless units</caption><thead><tr id="networkHead"></tr></thead><tbody id="networkBody"></tbody></table>
+<div class="finding" id="graphResult" role="status"></div>
+<figcaption>The first column lists each wavevector multiplied by 17. All entries agree with the direct 318-coordinate reference for the selected graph. The solve count excludes reference runs. These artificial springs test the reduction algorithm.</figcaption>
+</figure>
+</article>
+<article id="energy">
+<div>
+<div class="stamp">03 &nbsp; / &nbsp; Two rows</div>
+<h2>What survives a wider guard?</h2>
+<p>We compare the 56-state Hamiltonian with the proposed Müller minimum <i>L</i>(<i>u</i>) = 9(1 + <i>u</i>)/8 − 3(1 + √17)/4. Two rational energy shifts enclose that value.</p>
+<p>Compare the left and right ends of the bracket. Then widen the guard at the left end. Watch the pivot counts and both determinant signs.</p>
+<aside><a href="energy/identity.md">Equality argument</a> · <a href="energy/crosscheck.md">Inertia test</a> · <a href="energy/crosscheck.py">Integer calculation</a></aside>
+</div>
+<figure aria-label="Signs of the 56 pivots in two exact shifted Hamiltonians">
+<div class="controls">
+<div class="row"><div><label for="point" class="label">Repulsion u</label><select id="point"></select></div><button id="resetC" class="reset">Reset figure 3</button></div>
+<fieldset><legend>Energy guard in hopping units</legend><div class="tools"><button data-g="14">±10⁻¹⁴</button><button data-g="13">±10⁻¹³</button></div></fieldset>
+</div>
+<div class="graph" id="trace" role="img" aria-label="Pivot signs"></div>
+<div class="finding" id="guardResult" role="status"></div>
+<figcaption>Each track shows 56 pivots in elimination order. A downward bar marks a negative pivot. Four negative pivots leave the determinant positive. The two counts bound the number of energies strictly below <i>L</i>.</figcaption>
+<details><summary>Why the sign test works</summary><p>At each rational shift <i>z</i>, integer elimination gives the signs of all leading minors of <i>H</i> − <i>zI</i>. The first sign is positive for the empty minor. Each subsequent sign change gives one negative pivot. The full matrix is nonsingular at both shifts in every case shown.</p></details>
+</figure>
+</article>
+</main>
+<footer><p>All three figures run offline. The controls recompute counts from embedded spectra and integer signs or select results of the framework replay. <a href="media/make_lab.py">Rebuild the records</a> to check them against the underlying calculations.</p></footer>
+<script id="records" type="application/json">{"probes":[{"q":19,"step":0.00025,"f":[-0.058437675048531305,-0.008660626046742143,3.1600722307817493,3.3087525800143034,3.7012593450327365,3.8415273895540163,4.675667110315694,4.704248488591474,6.231549595229551,6.231802480298352,7.07904569728881,7.120563371073936]},{"q":32,"step":0.00025,"f":[-0.058738517891035555,-0.010512893933375846,3.1600532654138527,3.308733855077416,3.701267923737636,3.8415362805645055,4.675660648586834,4.704242061096677,6.231556388040915,6.231809275522699,7.079049196551698,7.120566789388937]},{"q":19,"step":0.000125,"f":[-0.058436902731124944,-0.008654772775857736,3.1600721695936507,3.308752525978122,3.701259333102165,3.841527377022858,4.675666972333909,4.7042483508078785,6.231549415288048,6.2318023003350715,7.079045514753783,7.120563195354296]},{"q":32,"step":0.000125,"f":[-0.0587361211691529,-0.010498757715544711,3.160053312496256,3.3087339082029197,3.70126786538071,3.8415362196798357,4.675660541645086,4.704241953504608,6.231556169694453,6.231809057013535,7.0790490049653725,7.120566604887957]}],"network":{"variants":[{"labels":"Zn","dimension":24,"full":0,"radius":"3.0","methods":{"schur":32}},{"labels":"Zn","dimension":24,"full":8,"radius":"3.1","methods":{"full-winding":32}},{"labels":"Zn + O","dimension":102,"full":8,"radius":"3.1","methods":{"full-small-margin":8,"schur":24}},{"labels":"Zn + O + H","dimension":174,"full":0,"radius":"3.1","methods":{"schur":32}}],"rows":[{"q_numerator":[1,2,3],"short":[17,56,174,294],"long":[17,53,174,294]},{"q_numerator":[2,5,10],"short":[18,54,174,294],"long":[17,52,174,294]},{"q_numerator":[3,10,12],"short":[18,54,174,294],"long":[17,52,174,294]},{"q_numerator":[4,0,15],"short":[19,54,174,294],"long":[17,53,174,294]},{"q_numerator":[5,9,8],"short":[18,54,174,294],"long":[17,52,174,294]},{"q_numerator":[6,3,14],"short":[18,54,174,294],"long":[18,52,174,294]},{"q_numerator":[7,16,5],"short":[18,54,174,294],"long":[17,52,174,294]},{"q_numerator":[8,14,4],"short":[18,54,174,294],"long":[17,52,174,294]}],"thresholds":[0.005,0.02,0.1,0.5]},"pencil":{"0":{"14":["+++++++++++++++++++++++++++++++++++++++++++++++++++++++++","+++++++++++++++++++++++++++++++++++++++++++++++++++++++++"],"13":["+++++++++++++++++++++++++++++++++++++++++++++++++++++++++","+++++++++++++++++++++++++++++++++++++++++++++++++++++++++"]},"0.808240087239":{"14":["+++++++++++++++++++++++++++++++++++++++++++++++++++++++++","+++++++++++++++++++++++++++++++++++++++++++++++++++++++++"],"13":["+++++++++++++++++++++++++++++++++++++++++++++++++++++++++","++++++++++++++++++++++++++---------------++++++++++++-+++"]},"0.808240087240":{"14":["++++++++++++++++++++++++++---------------++++++++++++-+++","++++++++++++++++++++++++++---------------++++++++++++-+++"],"13":["++++++++++++++++++++++++++---------------++++++++++++-+++","++++++++++++++++++++++++++---------------++++++++++++-+++"]},"1":{"14":["++++++++++++++++++++++++++---------------++++++++++++-+++","++++++++++++++++++++++++++---------------++++++++++++-+++"],"13":["++++++++++++++++++++++++++---------------++++++++++++-+++","++++++++++++++++++++++++++---------------++++++++++++-+++"]}}}</script>
+<script id="analysis">
+"use strict";
+function probeCounts(data, step, cutoff) {
+  return data.probes.filter(r => r.step === step).sort((a,b) => a.q-b.q)
+    .map(r => ({q:r.q, f:r.f, n:r.f.filter(x => x < cutoff).length}));
+}
+function partitionCounts(data, i) {
+  const network = data.network;
+  const variant = network.variants[i];
+  const short = variant.radius === "3.0";
+  const rows = network.rows.map(r => ({
+    q:r.q_numerator,
+    cells:r[short ? "short" : "long"].map((n,j) => ({
+      n,
+      changed:n !== r.short[j],
+      full:!!(variant.methods["full-winding"] ||
+               (variant.methods["full-small-margin"] && network.thresholds[j] === .005))
+    }))
+  }));
+  const cells = rows.flatMap(r => r.cells);
+  return {variant, rows, changed:cells.filter(c => c.changed).length,
+          reduced:cells.filter(c => !c.full).length,
+          solves:rows.filter(r => r.cells.some(c => c.full)).length};
+}
+function inertia(trace) {
+  const pivots = Array.from(trace.slice(1), (s,j) => s !== trace[j]);
+  return {pivots, count:pivots.filter(Boolean).length, determinant:trace.slice(-1)};
+}
+function guardCounts(data, point, guard) {
+  const [a,b] = data.pencil[point][guard].map(inertia);
+  return {a,b,resolved:a.count === b.count};
+}
+function checkExamples(data) {
+  const valid = condition => {if (!condition) throw Error("Inconsistent embedded results")};
+  for (const step of [.000125,.00025]) {
+    for (const [cutoff, expected] of [[-.07,"00"],[-.0586,"01"],[-.05,"11"],[0,"22"]]) {
+      valid(probeCounts(data,step,cutoff).map(v => v.n).join("") === expected);
+    }
+    let old = [0,0];
+    for (let i=-700;i<=0;i++) {
+      const counts = probeCounts(data,step,i/10000).map(r => r.n);
+      valid(counts.every((v,k) => v >= old[k] && v <= 2));
+      old = counts;
+    }
+  }
+  data.network.variants.forEach((v,i) => {
+    const r = partitionCounts(data,i);
+    valid(r.reduced === (v.methods.schur || 0) && r.solves === v.full);
+    valid(r.rows.length === 8 && r.changed === (i ? 14 : 0));
+    valid(r.rows[0].cells[1].n === (i ? 53 : 56));
+  });
+  const points = ["0","0.808240087239","0.808240087240","1"];
+  points.forEach((p,i) => {
+    for (const guard of [14,13]) {
+      const {a,b,resolved} = guardCounts(data,p,guard);
+      valid(a.count === (i < 2 ? 0 : 4));
+      valid(b.count === (guard === 13 && i === 1 ? 4 : a.count));
+      valid(resolved === !(guard === 13 && i === 1));
+      for (const row of [a,b]) valid(row.pivots.length === 56 && row.determinant === "+");
+    }
+  });
+  return points;
+}
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const records = JSON.parse($("records").textContent);
+const points = checkExamples(records);
+const signed = (f,d=4) => f.toFixed(d).replace("-","−");
+function verdict(id,title,body,caution=false) {
+  const el = $(id);
+  el.classList.toggle("caution",caution);
+  const label = document.createElement("span");
+  label.className = "stamp";
+  label.textContent = title;
+  el.replaceChildren(label,body);
+}
+function presets(key,value) {
+  document.querySelectorAll("[data-"+key+"]").forEach(btn =>
+    btn.setAttribute("aria-pressed",String(btn.dataset[key] === String(value))));
+}
+function alloy() {
+  const f = +$("cutoff").value;
+  const value = Math.round(f * 10000);
+  const rows = probeCounts(records,+$("step").value,f);
+  const position = x => (100*(x+.07)/.07).toFixed(4) + "%";
+  const cutoff = signed(f) + " THz";
+  $("cutoff").setAttribute("aria-valuetext",cutoff);
+  $("frequency").textContent = cutoff;
+  presets("f",value);
+  $("spectra").innerHTML = '<div class="ticks"><span>t</span><div class="axis"><span>−0.07</span><span>THz</span><span>0.00</span></div><span>n</span></div>' +
+    rows.map(r => '<div class="plotrow"><span>'+r.q+'/68</span><div class="spectrum">'+
+      '<span class="range" style="width:'+position(f)+'"></span>'+
+      r.f.slice(0,2).map(v => '<span class="level '+(v < f ? "below" : "")+'" style="left:'+position(v)+'"></span>').join("")+
+      '</div><span class="number">'+r.n+'</span></div>').join("");
+  $("frequencyTable").innerHTML = rows.map(r => '<tr><th scope="row">'+r.q+'/68</th>'+
+    r.f.slice(0,2).map(v => "<td>"+signed(v,7)+"</td>").join("")+"</tr>").join("");
+  const result = rows.map(r => r.q + "/68 gives " + r.n).join(" and ") + ". ";
+  const note = value === -500 ? "The two correlated probes agree at the original cutoff."
+    : rows[0].n !== rows[1].n ? "This cutoff separates the two stored spectra. We chose it after inspecting the data."
+    : "A shared count at this cutoff is compatible with distinct spectra.";
+  verdict("alloyResult",value === -500 ? "Recorded test" : "Derived from stored frequencies",result+note);
+}
+function framework() {
+  const i = +$("partition").value;
+  const {variant:v,rows,changed,reduced,solves} = partitionCounts(records,i);
+  $("cost").innerHTML = "<span>"+v.dimension+" interface coordinates</span><b>"+reduced+"/32 reduced</b><b>"+solves+"/8 full solves</b>";
+  $("networkBody").innerHTML = rows.map(row => '<tr><th scope="row">('+row.q.join(",")+')</th>'+
+    row.cells.map(c => '<td class="'+(c.full ? "full" : "")+'" '+(c.changed ? "data-change" : "")+
+      ' aria-label="'+c.n+", "+(c.full ? "full solve" : "Schur reduction")+(c.changed ? ", changed" : "")+'">'+c.n+"</td>").join("")+"</tr>").join("");
+  const note = [
+    "The shorter graph has 398 contacts. The zinc interface absorbs the phase changes at all eight wavevectors.",
+    "Adding 24 oxygen contacts completes an interior cycle with net translation (−1, 0, 0). The zinc partition loses its reusable interior.",
+    "Oxygen interrupts the winding cycle. At 0.005 the margin is too small at every wavevector, so all eight still need a full solve.",
+    "Including hydrogen resolves the remaining eight queries by reduction. The interface grows from 102 to 174 coordinates."
+  ];
+  verdict("graphResult",i ? changed+" counts changed from 3.0 Å" : "Direct comparison · 3.0 Å",note[i]);
+}
+let guard = 14;
+function energy() {
+  const point = $("point").value;
+  const {a,b,resolved} = guardCounts(records,point,guard);
+  presets("g",guard);
+  $("trace").innerHTML = [a,b].map((r,i) =>
+    '<div class="row"><span>'+(i ? "Upper" : "Lower")+' shift</span><b>'+r.count+
+    ' negative</b><span>det '+r.determinant+'</span></div><div class="pivots">'+
+    r.pivots.map(neg => '<i class="'+(neg ? "neg" : "")+'"></i>').join("")+"</div>").join("");
+  $("trace").setAttribute("aria-label",[a,b].map((r,i) =>
+    (i ? "Upper" : "Lower")+" shift, "+r.count+" negative pivots, determinant "+
+    (r.determinant === "+" ? "positive" : "negative")).join(". "));
+  const answer = a.count ? "Four states lie below L. The ground energy lies strictly below the proposed minimum."
+    : "No state lies below L. The ground energy lies strictly above the proposed minimum.";
+  verdict("guardResult",resolved ? "Integer check · resolved" : "Wider guard · inconclusive",
+    resolved ? answer : "Counts of zero and four straddle the guard. These shifts leave the count at L undecided. Restore the narrower guard to resolve it.",!resolved);
+}
+records.network.variants.forEach((v,i) => $("partition").add(new Option(v.radius+" Å  /  "+v.labels,i)));
+const names = ["Zero","Left","Right","Unit"];
+points.forEach((p,i) => $("point").add(new Option(names[i]+"  ·  "+p,p)));
+$("networkHead").innerHTML = '<th scope="col">17q</th>' +
+  records.network.thresholds.map(t => '<th scope="col">'+t.toFixed(3)+"</th>").join("");
+document.querySelectorAll("[data-f]").forEach(btn => btn.onclick = () => {
+  $("cutoff").value = String(+btn.dataset.f / 10000);
+  alloy();
+});
+document.querySelectorAll("[data-g]").forEach(btn => btn.onclick = () => {
+  guard = +btn.dataset.g;
+  energy();
+});
+$("step").onchange = $("cutoff").oninput = alloy;
+$("partition").onchange = framework;
+$("point").onchange = energy;
+$("resetA").onclick = () => {$("step").value="0.000125"; $("cutoff").value="-0.05"; alloy()};
+$("resetB").onclick = () => {$("partition").value="2"; framework()};
+$("resetC").onclick = () => {$("point").value=points[1]; guard=14; energy()};
+["resetA","resetB","resetC"].forEach(id => $(id).onclick());
+</script>
+</body>
+</html>
