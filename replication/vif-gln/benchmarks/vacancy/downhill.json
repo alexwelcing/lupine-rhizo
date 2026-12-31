@@ -1,0 +1,376 @@
+{
+  "step_A": 0.2,
+  "limits": {
+    "energy_ev": 1e-07,
+    "position_A": 0.0001,
+    "force_ev_per_A": 5e-05
+  },
+  "initial_trial": {
+    "gtol": 1e-07,
+    "cases": {
+      "Cu8": {
+        "minimum_ev": -7245.107528985926,
+        "saddle_ev": -7244.418933143449,
+        "plus": {
+          "energy_ev": -7245.107528985308,
+          "force_max": 6.355078823669058e-07,
+          "calls": 73,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.0299001879966454,
+          "release_outward_force_ev_per_A": 0.29128171068198244,
+          "endpoint_minus_minimum_ev": 6.184563972055912e-10,
+          "max_site_error_A": 1.7119553829734433e-06,
+          "removed_shift_A": 0.0005266709853415493,
+          "other_endpoint_max_error_A": 2.490915200468798
+        },
+        "minus": {
+          "energy_ev": -7245.107528985334,
+          "force_max": 7.780860827893486e-07,
+          "calls": 77,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.0299001879966454,
+          "release_outward_force_ev_per_A": 0.29128171068198155,
+          "endpoint_minus_minimum_ev": 5.920810508541763e-10,
+          "max_site_error_A": 1.8814085797157837e-06,
+          "removed_shift_A": 0.0005266709853414609,
+          "other_endpoint_max_error_A": 2.4909151113504757
+        }
+      },
+      "Cu4": {
+        "minimum_ev": -901.426476457602,
+        "saddle_ev": -900.737878452903,
+        "plus": {
+          "energy_ev": -901.4264764575963,
+          "force_max": 3.167829825141384e-07,
+          "calls": 41,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.02993755165755374,
+          "release_outward_force_ev_per_A": 0.2917426679103961,
+          "endpoint_minus_minimum_ev": 5.6843418860808015e-12,
+          "max_site_error_A": 1.9092820588160836e-07,
+          "removed_shift_A": 0.004227825517626188,
+          "other_endpoint_max_error_A": 2.4837162882044725
+        },
+        "minus": {
+          "energy_ev": -901.4264764575988,
+          "force_max": 4.300185939379231e-07,
+          "calls": 117,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.029937551657326367,
+          "release_outward_force_ev_per_A": 0.29174266791039444,
+          "endpoint_minus_minimum_ev": 3.183231456205249e-12,
+          "max_site_error_A": 2.8768804179289096e-07,
+          "removed_shift_A": 0.004227825517626299,
+          "other_endpoint_max_error_A": 2.483716192835463
+        }
+      },
+      "Al4": {
+        "minimum_ev": -856.1223973355573,
+        "saddle_ev": -855.4848496778842,
+        "plus": {
+          "energy_ev": -856.1223973355441,
+          "force_max": 3.698839061143085e-07,
+          "calls": 118,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.03678899794135759,
+          "release_outward_force_ev_per_A": 0.3316200551739673,
+          "endpoint_minus_minimum_ev": 1.318767317570746e-11,
+          "max_site_error_A": 2.655909694969706e-07,
+          "removed_shift_A": 0.0048309460074621455,
+          "other_endpoint_max_error_A": 2.7365544727052233
+        },
+        "minus": {
+          "energy_ev": -856.1223973355458,
+          "force_max": 2.589761627390574e-07,
+          "calls": 246,
+          "stop": "ABNORMAL: ",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.03678899794101653,
+          "release_outward_force_ev_per_A": 0.33162005517396653,
+          "endpoint_minus_minimum_ev": 1.1482370609883219e-11,
+          "max_site_error_A": 3.2610022994425557e-07,
+          "removed_shift_A": 0.004830946007461275,
+          "other_endpoint_max_error_A": 2.736554386534661
+        }
+      },
+      "Ni4": {
+        "minimum_ev": -1133.1496910409635,
+        "saddle_ev": -1131.8567881601375,
+        "plus": {
+          "energy_ev": -1133.1496910409594,
+          "force_max": 5.199872563399983e-07,
+          "calls": 57,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.055228274923592835,
+          "release_outward_force_ev_per_A": 0.5262649539065392,
+          "endpoint_minus_minimum_ev": 4.092726157978177e-12,
+          "max_site_error_A": 1.9563142909747656e-07,
+          "removed_shift_A": 0.004096109548581726,
+          "other_endpoint_max_error_A": 2.4502839614092355
+        },
+        "minus": {
+          "energy_ev": -1133.1496910409612,
+          "force_max": 5.175451073941454e-07,
+          "calls": 113,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.055228274922910714,
+          "release_outward_force_ev_per_A": 0.5262649539065393,
+          "endpoint_minus_minimum_ev": 2.2737367544323206e-12,
+          "max_site_error_A": 1.9556317115501344e-07,
+          "removed_shift_A": 0.00409610954858246,
+          "other_endpoint_max_error_A": 2.4502839614561793
+        }
+      },
+      "Cu5": {
+        "minimum_ev": -1765.1870932172092,
+        "saddle_ev": -1764.4985656497279,
+        "plus": {
+          "energy_ev": -1765.1870932171314,
+          "force_max": 3.697323520804101e-07,
+          "calls": 112,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.029903633635740334,
+          "release_outward_force_ev_per_A": 0.29135091554974346,
+          "endpoint_minus_minimum_ev": 7.776179700158536e-11,
+          "max_site_error_A": 3.046299559411544e-07,
+          "removed_shift_A": 0.002160512038065405,
+          "other_endpoint_max_error_A": 2.487734700122744
+        },
+        "minus": {
+          "energy_ev": -1765.1870932171344,
+          "force_max": 3.7850272683639606e-07,
+          "calls": 189,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.029903633635967708,
+          "release_outward_force_ev_per_A": 0.29135091554974224,
+          "endpoint_minus_minimum_ev": 7.480593922082335e-11,
+          "max_site_error_A": 3.0559317658086725e-07,
+          "removed_shift_A": 0.0021605120380631306,
+          "other_endpoint_max_error_A": 2.487734698755992
+        }
+      },
+      "Cu6": {
+        "minimum_ev": -3053.747352344063,
+        "saddle_ev": -3053.058810881075,
+        "plus": {
+          "energy_ev": -3053.7473523439994,
+          "force_max": 7.306876255323353e-07,
+          "calls": 209,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": 1,
+          "release_minus_saddle_ev": -0.029898228404817928,
+          "release_outward_force_ev_per_A": 0.29127645217445514,
+          "endpoint_minus_minimum_ev": 6.366462912410498e-11,
+          "max_site_error_A": 3.9834317590642963e-07,
+          "removed_shift_A": 0.0012492416071780885,
+          "other_endpoint_max_error_A": 2.4895085319765697
+        },
+        "minus": {
+          "energy_ev": -3053.7473523439944,
+          "force_max": 6.664870891183115e-07,
+          "calls": 166,
+          "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH",
+          "sign": -1,
+          "release_minus_saddle_ev": -0.02989822840800116,
+          "release_outward_force_ev_per_A": 0.29127645217445614,
+          "endpoint_minus_minimum_ev": 6.866684998385608e-11,
+          "max_site_error_A": 2.310778423586362e-07,
+          "removed_shift_A": 0.0012492416071779712,
+          "other_endpoint_max_error_A": 2.4895085008867475
+        }
+      }
+    }
+  },
+  "gtol": 1e-06,
+  "cases": {
+    "Cu8": {
+      "minimum_ev": -7245.107528985926,
+      "saddle_ev": -7244.418933143449,
+      "plus": {
+        "energy_ev": -7245.107528985152,
+        "force_max": 9.87691085229283e-07,
+        "calls": 56,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.0299001879966454,
+        "release_outward_force_ev_per_A": 0.29128171068198244,
+        "endpoint_minus_minimum_ev": 7.739799912087619e-10,
+        "max_site_error_A": 2.084257500078186e-06,
+        "removed_shift_A": 0.0005266709853415499,
+        "other_endpoint_max_error_A": 2.490915188994705
+      },
+      "minus": {
+        "energy_ev": -7245.107528985158,
+        "force_max": 9.87678010192953e-07,
+        "calls": 58,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.0299001879966454,
+        "release_outward_force_ev_per_A": 0.29128171068198155,
+        "endpoint_minus_minimum_ev": 7.685230229981244e-10,
+        "max_site_error_A": 2.084251084514524e-06,
+        "removed_shift_A": 0.0005266709853415239,
+        "other_endpoint_max_error_A": 2.490915188994091
+      }
+    },
+    "Cu4": {
+      "minimum_ev": -901.426476457602,
+      "saddle_ev": -900.737878452903,
+      "plus": {
+        "energy_ev": -901.4264764575847,
+        "force_max": 7.783921149632405e-07,
+        "calls": 39,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.02993755165755374,
+        "release_outward_force_ev_per_A": 0.2917426679103961,
+        "endpoint_minus_minimum_ev": 1.7280399333685637e-11,
+        "max_site_error_A": 3.0009768962265056e-07,
+        "removed_shift_A": 0.004227825517626269,
+        "other_endpoint_max_error_A": 2.4837161641329195
+      },
+      "minus": {
+        "energy_ev": -901.4264764575836,
+        "force_max": 7.783921286377644e-07,
+        "calls": 39,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.029937551657326367,
+        "release_outward_force_ev_per_A": 0.29174266791039444,
+        "endpoint_minus_minimum_ev": 1.8417267710901797e-11,
+        "max_site_error_A": 3.000976888890482e-07,
+        "removed_shift_A": 0.004227825517626221,
+        "other_endpoint_max_error_A": 2.4837161641329195
+      }
+    },
+    "Al4": {
+      "minimum_ev": -856.1223973355573,
+      "saddle_ev": -855.4848496778842,
+      "plus": {
+        "energy_ev": -856.1223973355311,
+        "force_max": 9.165824047334069e-07,
+        "calls": 40,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.03678899794135759,
+        "release_outward_force_ev_per_A": 0.3316200551739673,
+        "endpoint_minus_minimum_ev": 2.6147972675971687e-11,
+        "max_site_error_A": 7.124425834715238e-07,
+        "removed_shift_A": 0.004830946007462095,
+        "other_endpoint_max_error_A": 2.736554341553791
+      },
+      "minus": {
+        "energy_ev": -856.1223973355252,
+        "force_max": 3.9660838530610613e-07,
+        "calls": 40,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.03678899794101653,
+        "release_outward_force_ev_per_A": 0.33162005517396653,
+        "endpoint_minus_minimum_ev": 3.205968823749572e-11,
+        "max_site_error_A": 4.2966789685634194e-07,
+        "removed_shift_A": 0.004830946007460987,
+        "other_endpoint_max_error_A": 2.736554350985811
+      }
+    },
+    "Ni4": {
+      "minimum_ev": -1133.1496910409635,
+      "saddle_ev": -1131.8567881601375,
+      "plus": {
+        "energy_ev": -1133.1496910409594,
+        "force_max": 5.199874283719727e-07,
+        "calls": 36,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.055228274923592835,
+        "release_outward_force_ev_per_A": 0.5262649539065392,
+        "endpoint_minus_minimum_ev": 4.092726157978177e-12,
+        "max_site_error_A": 1.9563143956180947e-07,
+        "removed_shift_A": 0.004096109548581729,
+        "other_endpoint_max_error_A": 2.4502839614092373
+      },
+      "minus": {
+        "energy_ev": -1133.1496910409562,
+        "force_max": 5.175781991262568e-07,
+        "calls": 36,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.055228274922910714,
+        "release_outward_force_ev_per_A": 0.5262649539065393,
+        "endpoint_minus_minimum_ev": 7.275957614183426e-12,
+        "max_site_error_A": 1.9556636512485122e-07,
+        "removed_shift_A": 0.004096109548582468,
+        "other_endpoint_max_error_A": 2.4502839614562797
+      }
+    },
+    "Cu5": {
+      "minimum_ev": -1765.1870932172092,
+      "saddle_ev": -1764.4985656497279,
+      "plus": {
+        "energy_ev": -1765.187093217091,
+        "force_max": 8.584662432663436e-07,
+        "calls": 45,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.029903633635740334,
+        "release_outward_force_ev_per_A": 0.29135091554974346,
+        "endpoint_minus_minimum_ev": 1.1823431123048067e-10,
+        "max_site_error_A": 5.123678773421917e-07,
+        "removed_shift_A": 0.002160512038065614,
+        "other_endpoint_max_error_A": 2.4877345938829643
+      },
+      "minus": {
+        "energy_ev": -1765.1870932170873,
+        "force_max": 8.584663373188684e-07,
+        "calls": 45,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.029903633635967708,
+        "release_outward_force_ev_per_A": 0.29135091554974224,
+        "endpoint_minus_minimum_ev": 1.2187229003757238e-10,
+        "max_site_error_A": 5.12367804487755e-07,
+        "removed_shift_A": 0.002160512038063104,
+        "other_endpoint_max_error_A": 2.4877345938830056
+      }
+    },
+    "Cu6": {
+      "minimum_ev": -3053.747352344063,
+      "saddle_ev": -3053.058810881075,
+      "plus": {
+        "energy_ev": -3053.7473523439567,
+        "force_max": 7.307675961502122e-07,
+        "calls": 53,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": 1,
+        "release_minus_saddle_ev": -0.029898228404817928,
+        "release_outward_force_ev_per_A": 0.29127645217445514,
+        "endpoint_minus_minimum_ev": 1.064108801074326e-10,
+        "max_site_error_A": 3.9836824271302907e-07,
+        "removed_shift_A": 0.0012492416071779935,
+        "other_endpoint_max_error_A": 2.4895085319860164
+      },
+      "minus": {
+        "energy_ev": -3053.7473523439153,
+        "force_max": 9.70493205487027e-07,
+        "calls": 54,
+        "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL",
+        "sign": -1,
+        "release_minus_saddle_ev": -0.02989822840800116,
+        "release_outward_force_ev_per_A": 0.29127645217445614,
+        "endpoint_minus_minimum_ev": 1.4779288903810084e-10,
+        "max_site_error_A": 3.762622602080108e-07,
+        "removed_shift_A": 0.0012492416071779784,
+        "other_endpoint_max_error_A": 2.4895085520935907
+      }
+    }
+  }
+}

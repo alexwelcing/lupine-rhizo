@@ -1,5 +1,7 @@
 # Questions for independent review
 
+**Published comparisons.** Run `python -B verify.py --only benchmarks`. For [the copper force calculation](benchmarks/vacancy/), inspect `benchmarks.vacancy.witness` and try to invalidate the separation condition. Check the projection and packing bounds before comparing wall time. For [the lithium study](benchmarks/titanate/), follow one shared boundary from the individual calculations into the whole path and distinguish the initial energy from the peak. [Rebuild instructions](benchmarks/reproduce.md) separate the offline evidence, fresh force evaluations and full simulation.
+
 **First question for Gökmen.** In [the LiF comparison](materials/molecular/), can we control the variation of the error between two geometries? Check the spin trace and spatial pair normalization against the molecular partner argument. Compare the saved lower and upper witnesses with [the independent tangent calculation](materials/independent/independent.md). A candidate bound on the change must accommodate 1.1695 eV or more in the primary finite-basis example.
 
 **For materials researchers.** Run `python -B verify.py --only materials` and inspect `materials.extensions.gaps_ev`. Distinguish missing samples from changing coordinates. What additional calculation would let us choose between 16 and 26 under a physically justified migration target? [Sampling and geometry](materials/sampling.md) and [source history](materials/reproduce.md) give the inputs and limits.

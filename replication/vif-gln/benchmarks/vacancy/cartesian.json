@@ -1,0 +1,38 @@
+{
+  "x": {
+    "min_separation_A": 25.019171131355275,
+    "required_A": 22.031144020000003,
+    "outside_max": 0.0,
+    "paired_calls": 181,
+    "single_calls": 360,
+    "errors": [
+      1.9050733213177296e-14
+    ],
+    "seconds": {
+      "individual": [
+        8.711463772997377
+      ],
+      "paired": [
+        1.8199964930026908
+      ]
+    }
+  },
+  "y": {
+    "min_separation_A": 24.013764125221684,
+    "required_A": 22.031144020000003,
+    "outside_max": 0.0,
+    "paired_calls": 865,
+    "single_calls": 1728,
+    "errors": [
+      1.9605844725489874e-14
+    ],
+    "seconds": {
+      "individual": [
+        26.784013459000562
+      ],
+      "paired": [
+        12.596498810002231
+      ]
+    }
+  }
+}

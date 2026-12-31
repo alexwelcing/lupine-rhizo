@@ -1,0 +1,22 @@
+{
+  "symbol": "Al",
+  "n": 12,
+  "a": 4.05,
+  "mass": 26.982,
+  "atoms": 6911,
+  "cohesive_ev": -3.359999988122904,
+  "x": {
+    "energy_ev": -23220.284681468347,
+    "force_max": 7.520574317745151e-06,
+    "calls": 127,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "y": {
+    "energy_ev": -23219.65317545905,
+    "force_max": 2.804382698735058e-06,
+    "calls": 189,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "formation_ev": 0.6752364490421314,
+  "migration_ev": 0.6315060092965723
+}

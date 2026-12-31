@@ -1,0 +1,20 @@
+{
+  "Cu": {
+    "a": 3.615,
+    "mass": 63.546,
+    "file": "Cu_Mishin-2001/Cu01.eam.alloy",
+    "sha256": "5e374260448eea5c26de59432d75e702c1778cc6999d2527a789e5387ce9dc9e"
+  },
+  "Al": {
+    "a": 4.05,
+    "mass": 26.982,
+    "file": "Al_Mishin-1999/Al99.eam.alloy",
+    "sha256": "60c8a085be79d273324ab421f5b1447578fef55c1acfc6492c0999f15ee8a284"
+  },
+  "Ni": {
+    "a": 3.52,
+    "mass": 58.71,
+    "file": "Ni_Mishin-1999/Ni99.eam.alloy",
+    "sha256": "fb84d3dc0ed9d68136ee3eaa638e3dd178f3057e7de549fe0029069e749a9876"
+  }
+}

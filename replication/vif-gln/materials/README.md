@@ -47,6 +47,10 @@ The Müller energy is below the CI result at **both** distances. Its change has 
 
 **A question for joint work.** Can we bound how much the error in a Müller comparison changes between two geometries? For this pair the change is about 1.170 eV. An absolute lower bound at each geometry leaves that change free. A useful theorem would turn the variation into a computable uncertainty on a difference, and declare the order unresolved when the uncertainty spans zero.
 
+## External check
+
+We tested the same questions on published calculations. [The lithium titanate archive](../benchmarks/titanate/) exposes a change at the starting endpoint. [The copper vacancy](../benchmarks/vacancy/) lets us measure a computational gain while checking the full response. Neither replaces the matched DFT test below.
+
 ## What we would calculate next
 
 1. **Run a matched DFT comparison on 16 and 26.** Start with one fixed electronic protocol, all five indices at both geometry sources for each path, 20 single points. Check spin states, occupation settings, basis or grid, k-point convergence and failures. Keep the cell and site order pinned. Repeat the grid with a second protocol to separate geometry effects from method effects and their interaction. Preserve both endpoint contrasts, every local minimum and the sampled range.

@@ -1,0 +1,251 @@
+{
+  "versions": {
+    "numpy": "2.6.0",
+    "phonopy": "4.16.0",
+    "spglib": "2.8.0",
+    "phonors": "0.10.0",
+    "symfc": "1.9.0"
+  },
+  "symprec_angstrom": 1e-05,
+  "distance_angstrom": 0.001,
+  "supercell_matrix": [
+    1,
+    1,
+    1
+  ],
+  "primitive_matrix": [
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      1,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "cases": {
+    "Cu4": {
+      "minimum": {
+        "geometry_sha256": "4f96f91d9c5a8ca54e63bfc03a5fe10117ed9f0f68e34c917a24f8edf0cfd070",
+        "atoms": 255,
+        "operations": 48,
+        "independent_atoms": 18,
+        "cartesian_both": 76,
+        "cartesian_auto": 59,
+        "diagonal_both": 48,
+        "diagonal_auto": 45,
+        "fixed_dimensions": [
+          3,
+          10,
+          4,
+          1
+        ],
+        "site_lower_bound": 45
+      },
+      "saddle": {
+        "geometry_sha256": "03c971731614a136301e87573f6822381461a26abe45984f0ba96ee606a29e21",
+        "atoms": 255,
+        "operations": 8,
+        "independent_atoms": 50,
+        "cartesian_both": 260,
+        "cartesian_auto": 239,
+        "diagonal_both": 220,
+        "diagonal_auto": 219,
+        "fixed_dimensions": [
+          1,
+          7,
+          24,
+          18
+        ],
+        "site_lower_bound": 219
+      }
+    },
+    "Al4": {
+      "minimum": {
+        "geometry_sha256": "e744da801da504bfe443a04c23f00854d43a9f4cb1781d7dd0b15f1295836916",
+        "atoms": 255,
+        "operations": 48,
+        "independent_atoms": 18,
+        "cartesian_both": 76,
+        "cartesian_auto": 59,
+        "diagonal_both": 48,
+        "diagonal_auto": 45,
+        "fixed_dimensions": [
+          3,
+          10,
+          4,
+          1
+        ],
+        "site_lower_bound": 45
+      },
+      "saddle": {
+        "geometry_sha256": "8954f0268816d6e7cabffb82b5ddaa61e1e8bfdee55db81bf67207b73ee05232",
+        "atoms": 255,
+        "operations": 8,
+        "independent_atoms": 50,
+        "cartesian_both": 260,
+        "cartesian_auto": 239,
+        "diagonal_both": 220,
+        "diagonal_auto": 219,
+        "fixed_dimensions": [
+          1,
+          7,
+          24,
+          18
+        ],
+        "site_lower_bound": 219
+      }
+    },
+    "Ni4": {
+      "minimum": {
+        "geometry_sha256": "953763442596a22cef22ff769dce8dca9459acbe1263a6bbe451f0d8169293ef",
+        "atoms": 255,
+        "operations": 48,
+        "independent_atoms": 18,
+        "cartesian_both": 76,
+        "cartesian_auto": 59,
+        "diagonal_both": 48,
+        "diagonal_auto": 45,
+        "fixed_dimensions": [
+          3,
+          10,
+          4,
+          1
+        ],
+        "site_lower_bound": 45
+      },
+      "saddle": {
+        "geometry_sha256": "c652c81c2c3186c6b120ba5c258ce7bb429dcc4702e4caf8d83f8f32aa52cf10",
+        "atoms": 255,
+        "operations": 8,
+        "independent_atoms": 50,
+        "cartesian_both": 260,
+        "cartesian_auto": 239,
+        "diagonal_both": 220,
+        "diagonal_auto": 219,
+        "fixed_dimensions": [
+          1,
+          7,
+          24,
+          18
+        ],
+        "site_lower_bound": 219
+      }
+    },
+    "Cu5": {
+      "minimum": {
+        "geometry_sha256": "8a79d8f871db9e2fea347bd20965768dfbed6539144e56ea111723ac5be1fbdc",
+        "atoms": 499,
+        "operations": 48,
+        "independent_atoms": 27,
+        "cartesian_both": 124,
+        "cartesian_auto": 104,
+        "diagonal_both": 86,
+        "diagonal_auto": 85,
+        "fixed_dimensions": [
+          1,
+          12,
+          12,
+          2
+        ],
+        "site_lower_bound": 85
+      },
+      "saddle": {
+        "geometry_sha256": "763cd0f5615bd1aef9e38f9bad8cb8b29385aa8284de2272f455ea0937892844",
+        "atoms": 499,
+        "operations": 8,
+        "independent_atoms": 90,
+        "cartesian_both": 480,
+        "cartesian_auto": 449,
+        "diagonal_both": 420,
+        "diagonal_auto": 419,
+        "fixed_dimensions": [
+          1,
+          9,
+          40,
+          40
+        ],
+        "site_lower_bound": 419
+      }
+    },
+    "Cu6": {
+      "minimum": {
+        "geometry_sha256": "7095f117b0811bef334029c18b6f7ba395222bc360b0c37714cf29de3a05994b",
+        "atoms": 863,
+        "operations": 48,
+        "independent_atoms": 43,
+        "cartesian_both": 198,
+        "cartesian_auto": 167,
+        "diagonal_both": 142,
+        "diagonal_auto": 139,
+        "fixed_dimensions": [
+          3,
+          18,
+          16,
+          6
+        ],
+        "site_lower_bound": 139
+      },
+      "saddle": {
+        "geometry_sha256": "b5a492adfb86ad48f7f2ef35c27f204de02676c174dcfdc829c821ea64748e5f",
+        "atoms": 863,
+        "operations": 8,
+        "independent_atoms": 147,
+        "cartesian_both": 798,
+        "cartesian_auto": 755,
+        "diagonal_both": 714,
+        "diagonal_auto": 713,
+        "fixed_dimensions": [
+          1,
+          11,
+          60,
+          75
+        ],
+        "site_lower_bound": 713
+      }
+    },
+    "Cu8": {
+      "minimum": {
+        "geometry_sha256": "51f5f89d398c3f82e6b6d2cda31025290224794614d615e7d597b438f7b2af52",
+        "atoms": 2047,
+        "operations": 48,
+        "independent_atoms": 84,
+        "cartesian_both": 408,
+        "cartesian_auto": 359,
+        "diagonal_both": 316,
+        "diagonal_auto": 313,
+        "fixed_dimensions": [
+          3,
+          26,
+          36,
+          19
+        ],
+        "site_lower_bound": 313
+      },
+      "saddle": {
+        "geometry_sha256": "178162ae2506fe5c5146e5b3db8cbb57b844c6eb315dae02c9c062b17d289189",
+        "atoms": 2047,
+        "operations": 8,
+        "independent_atoms": 324,
+        "cartesian_both": 1800,
+        "cartesian_auto": 1727,
+        "diagonal_both": 1656,
+        "diagonal_auto": 1655,
+        "fixed_dimensions": [
+          1,
+          15,
+          112,
+          196
+        ],
+        "site_lower_bound": 1655
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "symbol": "Cu",
+  "n": 4,
+  "a": 3.615,
+  "mass": 63.546,
+  "atoms": 255,
+  "cohesive_ev": -3.5399999683808616,
+  "x": {
+    "energy_ev": -901.426476457602,
+    "force_max": 7.848284359904305e-08,
+    "calls": 33,
+    "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL"
+  },
+  "y": {
+    "energy_ev": -900.737878452903,
+    "force_max": 6.244994731579646e-07,
+    "calls": 139,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "formation_ev": 1.273515479517755,
+  "migration_ev": 0.6885980046989744
+}

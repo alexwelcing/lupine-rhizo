@@ -1,0 +1,22 @@
+{
+  "symbol": "Ni",
+  "n": 12,
+  "a": 3.52,
+  "mass": 58.71,
+  "atoms": 6911,
+  "cohesive_ev": -4.449999998321088,
+  "x": {
+    "energy_ev": -30752.350256040652,
+    "force_max": 2.1739833521994267e-06,
+    "calls": 76,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "y": {
+    "energy_ev": -30751.060801790205,
+    "force_max": 7.5963296609550695e-06,
+    "calls": 77,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "formation_ev": 1.5997323563860846,
+  "migration_ev": 1.2894542504473065
+}

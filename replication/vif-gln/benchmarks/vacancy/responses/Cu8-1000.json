@@ -1,0 +1,26 @@
+{
+  "x": {
+    "full_calls": 12282,
+    "orbit_calls": 359,
+    "common_reference": 1,
+    "setup_s": 0.14038069699745392,
+    "sample_s": 2.2937327889958397,
+    "expand_s": 0.952865102000942,
+    "orbit_s": 3.3869785879942356,
+    "full_s": 122.09314448200166,
+    "max_column_error": 1.2368772672743944e-11,
+    "raw_asymmetry": 3.5697590550221037e-07
+  },
+  "y": {
+    "full_calls": 12282,
+    "orbit_calls": 1727,
+    "common_reference": 1,
+    "setup_s": 0.03552036300243344,
+    "sample_s": 13.134414072002983,
+    "expand_s": 0.7589950779947685,
+    "orbit_s": 13.928929513000185,
+    "full_s": 113.187266095003,
+    "max_column_error": 1.5217160864722246e-11,
+    "raw_asymmetry": 7.202874474809828e-06
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "symbol": "Cu",
+  "n": 6,
+  "a": 3.615,
+  "mass": 63.546,
+  "atoms": 863,
+  "cohesive_ev": -3.539999968383373,
+  "x": {
+    "energy_ev": -3053.747352344063,
+    "force_max": 1.6727085440190873e-07,
+    "calls": 72,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "y": {
+    "energy_ev": -3053.058810881075,
+    "force_max": 1.5045204524186463e-06,
+    "calls": 57,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "formation_ev": 1.2726203707879904,
+  "migration_ev": 0.6885414629882689
+}

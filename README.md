@@ -1,8 +1,8 @@
-> **[Which lithium path should Rhizo keep? · Research correspondence for Sinan Gökmen](replication/vif-gln/materials/)**
+> **[Reproducing published copper and lithium results · Research correspondence for Sinan Gökmen](replication/vif-gln/benchmarks/)**
 >
 > [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the full review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 >
-> [Read the Lean proof and reproduce the matrix audit](replication/vif-gln/energy/vif/). [Study the finite models and mathematical background](replication/vif-gln/). This branch is for independent review of the lithium calculations and supporting mathematics. The Lupine release documentation follows below.
+> [Read the Lean proof and reproduce the matrix audit](replication/vif-gln/energy/vif/). [Study the finite models and mathematical background](replication/vif-gln/). [Reproduce the lab benchmarks](replication/vif-gln/benchmarks/reproduce.md). This branch is for independent review. The Lupine release documentation follows below.
 
 # Lupine v1.2.0
 

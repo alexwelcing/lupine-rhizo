@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CHECKS = {
+    "benchmarks": "benchmarks",
     "materials": "materials",
     "archive": "periodic/archive",
     "periodic": "periodic",
@@ -36,6 +37,15 @@ def integrity():
     if (
         not {
             "verify.py",
+            "benchmarks/README.md",
+            "benchmarks/result.svg",
+            "benchmarks/titanate/verify.py",
+            "benchmarks/titanate/outputs.json",
+            "benchmarks/vacancy/verify.py",
+            "benchmarks/vacancy/witness/x.npz",
+            "benchmarks/vacancy/witness/y.npz",
+            "benchmarks/vacancy/seeds.json",
+            "benchmarks/vacancy/response/data.json",
             "materials/README.md",
             "materials/inputs.json",
             "materials/extra.json",

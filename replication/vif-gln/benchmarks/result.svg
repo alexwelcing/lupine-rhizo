@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="758" viewBox="0 0 1400 758" role="img" aria-labelledby="title desc">
+<title id="title">A copper vacancy hop in 2,047 atoms</title>
+<desc id="desc">Force evaluation and harmonic analysis are separately timed. The paired probe method nearly halves force calls. Three reflection symmetries divide the harmonic analysis into eight parts.</desc>
+<rect x="0" y="0" width="1400.00" height="758" fill="#FBFBF7"/>
+<text x="60" y="54" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="19" fill="#49636C">LUPINE  SCIENCE     /     RHIZO     +     REPRODUCTION STUDIES</text>
+<text x="1340" y="54" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="19" fill="#49636C">FCC COPPER     /     2,047 ATOMS</text>
+<rect x="60" y="78" width="1280.00" height="2" fill="#123341"/>
+<text x="58" y="147" text-anchor="start" font-family="Georgia, DejaVu Serif, serif" font-weight="400" font-size="53" fill="#123341">The cost of one vacancy hop</text>
+<text x="61" y="195" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="26" fill="#49636C">Two separate measurements on the minimum and saddle of the same copper model.</text>
+<rect x="695" y="242" width="1.50" height="400" fill="#D8E2E0"/>
+<text x="61" y="262" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="20" fill="#A24420">01    FORCE EVALUATIONS</text>
+<text x="749" y="262" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="20" fill="#A24420">02    HARMONIC ANALYSIS</text>
+<text x="61" y="328" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">Phonopy probes, one per call</text>
+<text x="626" y="328" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">1,970 calls</text>
+<rect x="61" y="343" width="565.00" height="15" fill="#D8E2E0"/>
+<rect x="61" y="343" width="565.00" height="15" fill="#123341"/>
+<text x="61" y="421" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#087569">Same probes, paired</text>
+<text x="626" y="421" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#087569">987 calls</text>
+<rect x="61" y="436" width="565.00" height="15" fill="#D8E2E0"/>
+<rect x="61" y="436" width="283.07" height="15" fill="#087569"/>
+<text x="61" y="530" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="34" fill="#087569">49.9% fewer force calls</text>
+<text x="61" y="595" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="24" fill="#123341">Median time fell from 19.20 to 11.90 s.</text>
+<text x="61" y="630" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="23" fill="#49636C">Both totals include two reference calls.</text>
+<text x="749" y="328" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">Full spectrum</text>
+<text x="1314" y="328" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">51.71 s</text>
+<rect x="749" y="343" width="565.00" height="15" fill="#D8E2E0"/>
+<rect x="749" y="343" width="565.00" height="15" fill="#123341"/>
+<text x="749" y="421" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">Dense determinant</text>
+<text x="1314" y="421" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#123341">30.73 s</text>
+<rect x="749" y="436" width="565.00" height="15" fill="#D8E2E0"/>
+<rect x="749" y="436" width="335.74" height="15" fill="#123341"/>
+<text x="749" y="514" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#087569">Eight symmetry sectors</text>
+<text x="1314" y="514" text-anchor="end" font-family="Arial, Liberation Sans, sans-serif" font-weight="700" font-size="24" fill="#087569">4.54 s</text>
+<rect x="749" y="529" width="565.00" height="15" fill="#D8E2E0"/>
+<rect x="749" y="529" width="49.55" height="15" fill="#087569"/>
+<text x="749" y="595" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="24" fill="#123341">All three give 4.3315 THz.</text>
+<text x="749" y="630" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="23" fill="#49636C">Median time with the Hessians supplied.</text>
+<rect x="60" y="672" width="1280.00" height="1.5" fill="#D8E2E0"/>
+<text x="60" y="720" text-anchor="start" font-family="Arial, Liberation Sans, sans-serif" font-weight="400" font-size="22" fill="#49636C">Three trials per method on a shared CPU. Different displacement sets feed the two tests. Timings do not add.</text>
+</svg>

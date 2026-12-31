@@ -1,0 +1,8 @@
+# Scope and decision rule
+
+We chose an independent source because it reports lithium transport through intermediate states and offers an accessible archive of migration paths. This is a retrospective reproduction and sensitivity study. The original conclusion was known. We fixed the comparison below after checking archive availability and before inspecting the numerical profile values. This record has no external registration.
+
+1. Include all available final NEB paths in the lithium titanate archive. Keep stitched paths separate from their components to avoid counting derived observations as independent. Record duplicated endpoints, missing images and inconsistencies explicitly.
+2. Use the final tabulated electronic energies of the sampled images. Keep the first and last images and the central image by index for an odd number of images. For an even number use both central images. Compare the sampled maximum and minimum separately with their complete profile counterparts, then compare range and both endpoint contrasts. Give the sampled values precedence over a continuous spline for this comparison.
+3. Within each composition, compare the ordering of full and sparse energy ranges across the available component paths. Keep ties separate, using exact decimal comparisons of the tabulated values. Do not compare absolute energies across cells. Report separately whether the reported physical interpretation can be reproduced from these files.
+4. The test uses existing calculations. Subsetting an already optimized path does not reproduce an NEB calculation with fewer images or demonstrate a DFT speedup. These are sensitivity checks on paths in one study, not independent experimental trials.

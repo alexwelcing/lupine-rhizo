@@ -1,0 +1,22 @@
+{
+  "symbol": "Al",
+  "n": 4,
+  "a": 4.05,
+  "mass": 26.982,
+  "atoms": 255,
+  "cohesive_ev": -3.3599999881345104,
+  "x": {
+    "energy_ev": -856.1223973355573,
+    "force_max": 1.1412250141727809e-07,
+    "calls": 23,
+    "stop": "CONVERGENCE: NORM OF PROJECTED GRADIENT <= PGTOL"
+  },
+  "y": {
+    "energy_ev": -855.4848496778842,
+    "force_max": 5.7552955598499e-07,
+    "calls": 100,
+    "stop": "CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH"
+  },
+  "formation_ev": 0.6775996387428904,
+  "migration_ev": 0.6375476576730534
+}

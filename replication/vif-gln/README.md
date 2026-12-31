@@ -1,8 +1,18 @@
+# What can we safely skip in a materials calculation?
+
+**[Published benchmarks and results](benchmarks/)** · [Reproduce from a clean copy](benchmarks/reproduce.md) · [Z1 lithium study](materials/) · [Mathematical correspondence](#where-the-count-changes) · [Review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+
+Sinan, the strongest evidence we found comes from two different materials. In the copper vacancy study we can separate the responses to distant perturbations and recover every requested force with nearly half as many evaluations. In lithium titanate even the right peak can give the wrong barrier if the starting structure changes.
+
+[![Rhizo on a published copper vacancy problem, including the separate force and analysis benchmarks.](benchmarks/result.svg)](benchmarks/vacancy/)
+
+The [Cu, Al and Ni benchmark](benchmarks/vacancy/) includes the full force comparison, limits on simultaneous probes, an independent climbing-image calculation and a [shear discrepancy](benchmarks/vacancy/response/) for review. The [lithium titanate study](benchmarks/titanate/) reproduces the simulated activation energies in a 2020 *Science* paper from archived calculations. These checks extend the materials investigation below. The original film introduces the mathematics.
+
 # Which lithium path should Rhizo keep?
 
 **[Read the lithium migration study](materials/README.md)** · [Compare the 23 paths](materials/paths.csv) · [Reproduce the calculations](materials/reproduce.md) · [Questions for joint review](REVIEW.md)
 
-Sinan, two lithium paths compete for one place in a five-path calculation budget. On the initial coordinates, sampling the midpoint finds the peak on path 26 and misses a trough deep enough to change the choice. We tested the full paths, changed one group of atoms at a time on a third path and brought a Li–F contact from that material into your molecular comparison.
+Two lithium paths compete for one place in a five-path calculation budget. On the initial coordinates, sampling the midpoint finds the peak on path 26 and misses a trough deep enough to change the choice. We tested the full paths, changed one group of atoms at a time on a third path and brought a Li–F contact from that material into your molecular comparison.
 
 [![Two lithium paths exchange order under sparse sampling.](materials/paths.svg)](materials/sampling.md)
 
@@ -109,7 +119,7 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -B verify.py
 ```
 
-Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `materials`, `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
+Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `benchmarks`, `materials`, `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
 
 ## Follow the evidence
 
@@ -127,4 +137,4 @@ Please cite Sinan Gökmen’s [vif-lean](https://github.com/SinanGokmen/vif-lean
 
 ## Edition and reuse
 
-Lupine Science · research correspondence · edition 1.2 · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.
+Lupine Science · research correspondence · edition 1.3 · 31 December 2026. Prepared with AI research and production assistance. The note addresses Sinan Gökmen as a reader. It carries no implication of his authorship or endorsement. See [production and attribution](media/README.md) for the original synthetic narration and score, source files, font licenses and offline rebuild.
