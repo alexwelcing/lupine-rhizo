@@ -1,5 +1,7 @@
 # Counting the unstable directions before computing a rate
 
+**Follow-up.** [Stronger analysis comparator](../../experiments/spectral/). The [joint test](../../experiments/pipeline/) measured both stages together and identified a sensitivity to archived force precision. The original measurements below remain unchanged.
+
 [Vacancy study](README.md) · [Curvature code](spectrum.py) · [Force records](responses/) · [Benchmark](timings.py) · [Timings](timings/)
 
 A transition state needs precisely one downhill direction for this harmonic calculation. We use the [Vineyard prefactor](https://doi.org/10.1016/0022-3697%2857%2990059-8) as a test of a more demanding quantity than a sign count. Errors in many stiff modes can accumulate in a product even when the negative mode is identified correctly.

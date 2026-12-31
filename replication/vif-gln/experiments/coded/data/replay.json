@@ -1,0 +1,42 @@
+{
+  "Cu5": {
+    "matrices": {
+      "direct": "f409bff8b16735cf93e925ce5d09662427c9687a082bc088adc6d253e4bc850b",
+      "graph": "afc93fd779da25d7d0303612a329795dd9e050f8dfe40ecf5e12545712f6f6d9",
+      "coded": "b1df66869707d8f4d032baf135fae5349bb248cbf0f15f0d7b2c043cb3aa47bc"
+    },
+    "transformed_max_abs": 2.8698821097350447e-11,
+    "flip": {
+      "calls": 2004,
+      "max_abs": 4.440892098500626e-13
+    }
+  },
+  "Cu4": {
+    "matrices": {
+      "direct": "0e095aa9f4fa6480d1992ab18c2cb5f0ff5adc258f77dcdf67996eb378def2f1",
+      "graph": "0e095aa9f4fa6480d1992ab18c2cb5f0ff5adc258f77dcdf67996eb378def2f1",
+      "coded": "0e095aa9f4fa6480d1992ab18c2cb5f0ff5adc258f77dcdf67996eb378def2f1"
+    }
+  },
+  "Cu6": {
+    "matrices": {
+      "direct": "f1583edc4372a8a9de4f7869d4a940cd7af60e3572a5e66c92b0f4e91522ea5d",
+      "graph": "a96e06b1bee28ffeb7d5f12fd2867e5a26d8632200ad591c24247ac4e711f57a",
+      "coded": "05ce7e1cbf08058d1d831c9fb7914ac5f2863490ccd3e30c4f5dd5e020b7e653"
+    }
+  },
+  "Al5": {
+    "matrices": {
+      "direct": "ac910cee4d080f51f855ceef94a200756dc213b697865d046d1a2d1e7b89efde",
+      "graph": "8b0f3fe8a7bd7139b985963797120e1b8c9265dbd57810e858c5fe4f4669e4e7",
+      "coded": "27a8a58f79533152c7c963bd90671294d2161606b89b40cc44ba8217854e60f9"
+    }
+  },
+  "Si4": {
+    "matrices": {
+      "direct": "a6c396f367dfff184e6e86fa382b83fcfc3a5839b8d91df0f9a8cf86ddd0b00d",
+      "graph": "3cab9ff5a992e09cf1e433493c94ef0bdc66a11ed663a7f04fd4ec6f54b8123f",
+      "coded": "8c695dc27593b2198314b65cbd0259caa0fed801c125b5c676b8cef8399e919d"
+    }
+  }
+}

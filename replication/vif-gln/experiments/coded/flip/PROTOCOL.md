@@ -1,0 +1,5 @@
+# Exploratory decoder comparison
+
+We saw the original benchmark, the single-color flip check, all five candidate call counts and a pilot Cu5 flip solve (1,815 calls, maximum difference below 6 × 10⁻¹³ eV/Å²) before writing this note. No hidden test set. This is a challenge to attributing savings to the Walsh transform.
+
+Keep the existing five frames and original 21 candidate schedules per frame. Use the same support conditions and greedy ordering. In each batch, measure all active sites with positive displacements and then reverse exactly one color at a time. Rank schedules by the number of evaluations this decoder needs. Compare every entry with a fresh direct solve. The original Walsh decoder receives its own minimum-cost schedule. Retain predictions, actual calls, errors, schedules and a batch of forces for an independent check. Record equal planning and decoding boundaries, one warm-up per calculator, one randomly ordered round per frame, one CPU thread. Require finite matrices and maximum absolute errors no greater than the original 10⁻⁷ eV/Å². No new timing criterion or optimality claim.

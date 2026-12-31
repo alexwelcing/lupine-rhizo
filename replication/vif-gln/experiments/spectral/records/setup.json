@@ -1,0 +1,37 @@
+{
+  "inputs_sha256": {
+    "local": {
+      "PROTOCOL.md": "ae15cc1bf947179ac0031fb862c73f7124e8d955051d42580e1b9ece963f18b5",
+      "benchmark.py": "629435eac0ef3c2fba4c6214cd2ac01d7d85806d6b4b02ee4ab11acfc7e32059",
+      "fast.py": "7b4261c01b2c14e24847d8250f4b17677caf790224e4b5c2a328a7984bb7edf0"
+    },
+    "vacancy": {
+      "spectrum.py": "11ac41c66a565f6edf2b63ac6ac7884ad1487975e34a69ab8974d52981b7be68",
+      "symmetry.py": "fb8d30e9eb02dcb84a53f74bcea73bd2c0c7e7ad36ee49e13f0e6bff209e4c55",
+      "responses/Cu4-1000-x.npz": "a0332a2b9f9ef10dc68ddca664710bd7a7dd816fc766bd5a7ccca57834a0d513",
+      "responses/Cu4-1000-y.npz": "5474e89c7268e5230ca555eeee40cace61f19ed48ed996252173fa394efa9a77",
+      "timings/Cu4-1000.json": "16ad24f92861ff931758438e13c9a5bf70323cff9bf467b58ece7abb1ef8c8e6",
+      "responses/Al4-1000-x.npz": "2a5644fc8da023fe9eb88031e7ed2fd89d02ed2d640c1288cbe5494b677ca6df",
+      "responses/Al4-1000-y.npz": "1b881e50daf170bb24f39f0d1d8fe6cdc4a6ba16e4d66a597e394d376de8833a",
+      "timings/Al4-1000.json": "f6c532e07653e090396be923967ff264911b18be6be221755a4a777b1e583b60",
+      "responses/Ni4-1000-x.npz": "71e7834468f18c246ce1ede99d593771bb8162df9546bc87258080d056c52ebb",
+      "responses/Ni4-1000-y.npz": "73d4e566e9975b81cf1b44927a7d9281f5e6f5425d11ec0c336f3bcceabd4404",
+      "timings/Ni4-1000.json": "ae3060b0d1287c2a6bad852bb8bc2b3a4aa38b8fe6b9bf8ad42b80bb6c028d79",
+      "responses/Cu5-1000-x.npz": "0546a29287c981a7d1c70a0886f48ac9afd669bf56f7befe689a617704fb1b3b",
+      "responses/Cu5-1000-y.npz": "b4315322405f6d1befb5cacaddd570815fe5fe35ce3d86d1df0a63d7828636f5",
+      "timings/Cu5-1000.json": "9048cce81ec291ec35a0e5987e307bba2ae31801752e7d220a57c6ec26137c61",
+      "responses/Cu6-1000-x.npz": "70499f67ce8629b9a3fce2bbcbed0d64f7bc90ede8836110c02e9f8383465756",
+      "responses/Cu6-1000-y.npz": "5b3b4351b13a1337d8029ce92d7a4addea6cafc8e7847e8980fa47463c2cbdd1",
+      "timings/Cu6-1000.json": "953f9968d3ad64da222b612c9c2b4143004619008dcd0aedf2c08d4aba36d394",
+      "responses/Cu8-1000-x.npz": "4f81bd83c6ed7aa4999d8a480db6d318ce2dda88c0618f977de2a363071620fb",
+      "responses/Cu8-1000-y.npz": "f21f7a1be7b3ef2a90a8b4be340f353869ba320e2ad27da0cafdd38bbbfab48d",
+      "timings/Cu8-1000.json": "0a4a5f7907584b56f4a85a1fec43756f8321fbe65b8451143c48c239dfb21d32"
+    }
+  },
+  "numpy": "2.6.0",
+  "scipy": "1.18.1",
+  "python": "3.12.14",
+  "seed": 8051,
+  "threads_requested": 1,
+  "affinity_count": 1
+}

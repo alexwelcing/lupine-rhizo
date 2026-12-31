@@ -139,6 +139,12 @@ def walkthrough(cutoff=Q("0.05")):
         "alloy": alloy(cutoff),
         "framework": framework(),
         "energy": energy(),
+        "experiments": {
+            "source": "experiments/ledger.json",
+            "questions": {name: row["question"] for name, row in read("experiments/ledger.json").items()},
+            "next_test": "experiments/README.md",
+            "replay": "python -B verify.py --only experiments",
+        },
     }
 
 
@@ -189,7 +195,7 @@ def explain(data):
         "Both determinants are positive."
     )
     print("\nGuided examples only. For a full replay run python -B verify.py")
-    for key in (a, b, c):
+    for key in (a, b, c, data["experiments"]):
         print(f"  {key['replay']:<37}  {key['next_test']}")
 
 

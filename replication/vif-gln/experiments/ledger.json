@@ -1,0 +1,62 @@
+{
+  "coded": {
+    "question": "Can overlapping forces be recovered at lower cost?",
+    "population": "Five perturbed vacancy cells, primary Cu5",
+    "scope": "Centered force differences under three fixed local potentials",
+    "locks": {
+      "PROTOCOL.md": "9c233b2cff514e7a5ef855bbe51703a9df2f3d21ee9bedd6b10826b732b0be69",
+      "flip/PROTOCOL.md": "7d962c9eac590828141f69c557a760422d35cff2d32c7267f87a16f736310348"
+    }
+  },
+  "spectral": {
+    "question": "Does symmetry help against an iterative comparator?",
+    "population": "Six archived vacancy pairs, primary Cu8",
+    "scope": "Prepared dense Hessians only",
+    "locks": {
+      "ABLATION.md": "1715e59d4a59440044dec3eca5a5a9507b9eea9fe166ceff2a4d15923ee14fa4",
+      "ablation.py": "aa15a05b4a77ac78c836a99f492d71ae9f38bca12bec4b740d64d85609a58378",
+      "PROTOCOL.md": "ae15cc1bf947179ac0031fb862c73f7124e8d955051d42580e1b9ece963f18b5"
+    }
+  },
+  "ionic": {
+    "question": "Can a known reciprocal term be restored?",
+    "population": "Two synthetic neutral cells",
+    "scope": "Componentwise accuracy at the specified Ewald split",
+    "locks": {
+      "KERNEL.md": "6a2742d496e3e9b380bd881ec81ec4dadc35a8d34c24e7f02b7fcb33c5bc5a70",
+      "PROTOCOL.md": "7b03f211d8501053f633bd986e7214ee6e7b24562d39a6a75e100db1778e9c6e",
+      "TRANSFER.md": "b7c2df8eb9f07553485e363d1b5d44a958a9c692afdf5e0a57f81263958da08a"
+    }
+  },
+  "nickel": {
+    "question": "Why is the harmonic product so small?",
+    "population": "Sixteen cell or model conditions",
+    "scope": "Diagnostic without a physical rate gate",
+    "locks": {
+      "FOLLOWUP.md": "a056465c820ce4a3633d4ff954a0341ab20ea8f294aa4d26ffec2541421cff57",
+      "PROTOCOL.md": "5d837bc3c15c4b23164e9a29f79840c6f73c8c1defe2af1393a9373e25cf9800",
+      "VOLUME.md": "64c6b2ee1a717e85f56b7307dd934912a797e902e768301c0cda4a6c88b81446"
+    }
+  },
+  "lithium": {
+    "question": "Can periodic density improve a fixed shortlist?",
+    "population": "795 parent-disjoint paths, 76 in test",
+    "scope": "Retrospective choice of 15 paths",
+    "locks": {
+      "data/seal.json": "bfcb479816b0f7ac1e0427ad0ed077cd99fff042503d34e41847a50ef368b9e4",
+      "PROTOCOL.md": "cbee3ca88a2818182e128b02074414aa5580475fbdccc94f3909169b89097eae",
+      "SENSITIVITY.md": "5689c1082685b0efa0eb2eb828c0b26890dfcd8632e5e4d576ba2fa2d458d234",
+      "data/test.json": "8b5856d709d0a25be9ca415962db66a0448fa3af2f11c5eaa32fce239e168311"
+    }
+  },
+  "pipeline": {
+    "question": "Does the joint force-to-frequency calculation pass both requirements?",
+    "population": "Cu6 minimum and saddle in five paired rounds",
+    "scope": "Fresh force collection from stationary coordinates through a harmonic prefactor",
+    "locks": {
+      "PROTOCOL.md": "44e2a469c441f8e2926e65bbb25f7602f67c10dfd64e439794feda532647aa18",
+      "RESTART.md": "ccaadcc4bdeea013d89983c931858d7bd5ba4961f4bc03b118886edbe66fcdff",
+      "STORAGE.md": "29b8cfc37a6d334285d3b6eb2ba6b8fefe7f5d40838c9ae571581a08717ca415"
+    }
+  }
+}

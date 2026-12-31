@@ -1,8 +1,12 @@
 # What can we safely skip in a materials calculation?
 
-**[Published benchmarks and results](benchmarks/)** · [Reproduce from a clean copy](benchmarks/reproduce.md) · [Z1 lithium study](materials/) · [Mathematical correspondence](#where-the-count-changes) · [Review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
+**[Six new experiments](experiments/)** · [Published benchmarks](benchmarks/) · [Reproduce from a clean copy](benchmarks/reproduce.md) · [Z1 lithium study](materials/) · [Mathematical correspondence](#where-the-count-changes) · [Review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 
-Sinan, the strongest evidence we found comes from two different materials. In the copper vacancy study we can separate the responses to distant perturbations and recover every requested force with nearly half as many evaluations. In lithium titanate even the right peak can give the wrong barrier if the starting structure changes.
+Sinan, our [combined copper test](experiments/pipeline/) passed the cost criterion and narrowly missed the accuracy criterion. The same force rounding that reproduced every archived integer moved the frequency product beyond tolerance. The [six experiments](experiments/) separate that storage effect from the analysis, the interatomic model and the decision about which material to study next.
+
+## The published starting points
+
+In the copper vacancy study we can separate the responses to distant perturbations and recover every requested force with nearly half as many evaluations. In lithium titanate even the right peak can give the wrong barrier if the starting structure changes.
 
 [![Rhizo on a published copper vacancy problem, including the separate force and analysis benchmarks.](benchmarks/result.svg)](benchmarks/vacancy/)
 
@@ -119,9 +123,11 @@ python -m pip install --only-binary=:all: -r requirements.txt
 python -B verify.py
 ```
 
-Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `benchmarks`, `materials`, `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
+Expect exit status zero and JSON containing `"passed": true`. For independent workers use `python -B verify.py --only archive`, or replace `archive` with `experiments`, `benchmarks`, `materials`, `periodic`, `framework` or `energy`. Each mode verifies [SHA256SUMS](SHA256SUMS) first. To run the numerical checks **and** the standalone Lean proofs with Lean 4.35.0 installed, use `python -B verify.py --lean`. Without that flag the receipt explicitly records Lean as skipped. The new matrix proof has its own dependency on the pinned VIF checkout. Follow [the setup instructions](energy/vif/README.md#reproduce) and run `python -B verify.py --lean --vif PATH_TO_VIF_LEAN`. Without that second flag `vif_matrix` reads `skipped`.
 
 ## Follow the evidence
+
+* [Experiment ledger](experiments/ledger.json) records the scope, population and local protocols for six comparisons. Use [the decision guide](experiments/) to tell a faithful replay from a successful scientific test.
 
 * [Alloy survey](periodic/archive/README.md) includes full spectra at two force displacements for 102 related structures. The replay also reconstructs the hash of the [Lupine 1.2.0 minimum-frequency data](https://github.com/alexwelcing/lupine-rhizo/tree/b652b9cb104289e997d3ef1cd777390413b2dfbc/desktop/research/periodic). A minimum tells us if any wave is flagged. Counting exposes additional changes when both ends already have a flag.
 * [Numerical method](periodic/methods.md) derives the interval test. The package contains an incorrect phase-origin result marked as failed, the correction, a regression check, fresh force instructions for the selected cases and independent rational pivot counts.

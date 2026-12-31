@@ -1,12 +1,14 @@
 # One vacancy, two force probes per calculation
 
+The [joint copper test](../../experiments/pipeline/) timed fresh forces and the harmonic prefactor together. It also revealed that rounding the archived force responses changed the comparison. The original measurements below remain unchanged.
+
 [Overview](../README.md) · [Reproduce](../reproduce.md) · [Protocol and amendments](PROTOCOL.md) · [Displacement lower bound](baseline-note.md) · [Harmonic analysis](harmonic.md) · [Connectivity](downhill.md) · [Activation volume](response/)
 
 **What we tested.** Can we obtain every force response requested by an already symmetry-reduced Phonopy displacement list with fewer serial LAMMPS evaluations? We compare identical sites, directions, amplitudes, interatomic model, engine and periodic cell. Each side evaluates the reference once at the minimum and once at the saddle.
 
 ## Recreate a published point defect
 
-We used the [Cu EAM1 potential](https://doi.org/10.1103/PhysRevB.63.224106) and the [MIT paper’s `2.2 and Table 1](https://www.osti.gov/servlets/purl/1540432#page=7). Build $8^3$ conventional fcc cells, 2,048 sites, $a=3.615$ Å. Remove the origin. A migrating Cu at $(a/2,a/2,0)$ can occupy the vacancy. In the symmetric midpoint geometry the atom is at $(a/4,a/4,0)$.
+We used the [Cu EAM1 potential](https://doi.org/10.1103/PhysRevB.63.224106) and the [MIT paper’s section 2.2 and Table 1](https://www.osti.gov/servlets/purl/1540432#page=7). Build $8^3$ conventional fcc cells, 2,048 sites, $a=3.615$ Å. Remove the origin. A migrating Cu at $(a/2,a/2,0)$ can occupy the vacancy. In the symmetric midpoint geometry the atom is at $(a/4,a/4,0)$.
 
 [prepare.py](prepare.py) projects the gradient onto the site symmetry, optimizes the remaining positions and tests the **unprojected** forces. In setup tests some unconstrained midpoint minimizations fell downhill in the larger cells. We retained the symmetry constraint for the saddle search and removed it in independent tests. With $e_b$ the perfect crystal energy per atom, $N$ the remaining atom count, and $E_x,E_y$ the relaxed minimum and midpoint energies, we use $E_f=E_x-Ne_b$ and $E_m=E_y-E_x$.
 

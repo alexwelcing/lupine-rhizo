@@ -1,4 +1,4 @@
-> **[Reproducing published copper and lithium results · Research correspondence for Sinan Gökmen](replication/vif-gln/benchmarks/)**
+> **[Six materials experiments · Research correspondence for Sinan Gökmen](replication/vif-gln/experiments/)**
 >
 > [Watch the two-minute film](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/vif-gln/Count.mp4) · [Read the note](replication/vif-gln/brief.pdf) · [Download the full review ZIP](https://raw.githubusercontent.com/alexwelcing/lupine-rhizo/refs/heads/research/vif-gln-correspondence/replication/Lupine-VIF-GLN.zip)
 >

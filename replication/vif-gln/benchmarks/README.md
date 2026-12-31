@@ -1,5 +1,7 @@
 # How much work does a trustworthy migration calculation require?
 
+**Follow-up.** [New comparisons and decision rules](../experiments/). The [joint test](../experiments/pipeline/) measured both stages together and identified a sensitivity to archived force precision. The original measurements below remain unchanged.
+
 **Lupine Science · Rhizo research correspondence**
 
 [Reproduce the tests](reproduce.md) · [Copper, aluminum and nickel](vacancy/) · [Lithium titanate](titanate/) · [Directional stress check](vacancy/response/) · [Original Z1 question](../materials/)

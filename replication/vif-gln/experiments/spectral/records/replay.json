@@ -1,0 +1,52 @@
+{
+  "Cu4": {
+    "block_max_abs": 7.105427357601002e-15,
+    "eigenvalue_max_abs": 8.348877145181177e-14,
+    "log_max_abs": 2.2737367544323206e-13,
+    "full_frequency_thz": 4.347028409857682,
+    "log_prefactor_projection_bound": 1.2323009007592081e-27,
+    "controls": {
+      "geometry": true,
+      "commutation": true,
+      "stable_as_saddle": true,
+      "closed_gap": true,
+      "two_unstable": true,
+      "offblock_norm_difference": 3.140256067332703e-16
+    }
+  },
+  "Al4": {
+    "block_max_abs": 3.552713678800501e-15,
+    "eigenvalue_max_abs": 3.730349362740526e-14,
+    "log_max_abs": 2.2737367544323206e-13,
+    "full_frequency_thz": 6.61041562414079,
+    "log_prefactor_projection_bound": 3.638534176749296e-17
+  },
+  "Ni4": {
+    "block_max_abs": 7.105427357601002e-15,
+    "eigenvalue_max_abs": 1.1368683772161603e-13,
+    "log_max_abs": 2.2737367544323206e-13,
+    "full_frequency_thz": 1.0099644064119179e-07,
+    "log_prefactor_projection_bound": 5.303112295041072e-28
+  },
+  "Cu5": {
+    "block_max_abs": 7.105427357601002e-15,
+    "eigenvalue_max_abs": 8.704148513061227e-14,
+    "log_max_abs": 9.094947017729282e-13,
+    "full_frequency_thz": 4.321965760889245,
+    "log_prefactor_projection_bound": 2.4183965316672257e-16
+  },
+  "Cu6": {
+    "block_max_abs": 5.329070518200751e-15,
+    "eigenvalue_max_abs": 1.0658141036401503e-13,
+    "log_max_abs": 9.094947017729282e-13,
+    "full_frequency_thz": 4.307150638385442,
+    "log_prefactor_projection_bound": 8.489226669950363e-17
+  },
+  "Cu8": {
+    "block_max_abs": 6.217248937900877e-15,
+    "eigenvalue_max_abs": 2.2382096176443156e-13,
+    "log_max_abs": 1.0913936421275139e-11,
+    "full_frequency_thz": 4.331513260371068,
+    "log_prefactor_projection_bound": 2.459551840718712e-16
+  }
+}

@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CHECKS = {
+    "experiments": "experiments",
     "benchmarks": "benchmarks",
     "materials": "materials",
     "archive": "periodic/archive",
@@ -37,6 +38,24 @@ def integrity():
     if (
         not {
             "verify.py",
+            "experiments/README.md",
+            "experiments/METHOD.md",
+            "experiments/ledger.json",
+            "experiments/test_decisions.py",
+            "experiments/pipeline/data/storage.json",
+            "experiments/pipeline/data/sequential.npz",
+            "experiments/pipeline/data/packed.npz",
+            "experiments/pipeline/data/trials.json",
+            "experiments/coded/data/observations.json",
+            "experiments/coded/flip/data/results.json",
+            "experiments/spectral/records/replay.json",
+            "experiments/ionic/transfer.npz",
+            "experiments/ionic/reference.npz",
+            "experiments/nickel/data/records.npz",
+            "experiments/lithium/data/seal.json",
+            "experiments/lithium/report.json",
+            *(f"experiments/{key}/{file}" for key in ("pipeline", "coded", "coded/flip", "ionic", "lithium", "nickel", "spectral")
+              for file in ("PROTOCOL.md", "PROTOCOL.sha256", "README.md", "verify.py")),
             "benchmarks/README.md",
             "benchmarks/result.svg",
             "benchmarks/titanate/verify.py",
@@ -141,7 +160,7 @@ def main():
         tour = walkthrough()
         if [alloy(Fraction(c))["flagged"] for c in ("0.005", "0.05", "0.06")] != [2, 1, 0]:
             raise ValueError("Unexpected threshold sensitivity in the guided example")
-        for name in ("alloy", "framework", "energy"):
+        for name in ("alloy", "framework", "energy", "experiments"):
             if not (ROOT / tour[name]["next_test"]).is_file():
                 raise ValueError(f"Missing review guide for {name}")
         report["tour"] = tour["schema"]

@@ -1,0 +1,7 @@
+# Post hoc discrimination between Ni models
+
+The first pass found a large difference between the short- and long-bond slopes of the Mishin Ni pair curvature near the ideal first shell. A preliminary perturbation of the pair term alone strongly affected the harmonic product. A second Ni table gave an ordinary-sized product. The next checks follow these observations.
+
+* Make the perturbation independent of the linear EAM gauge. Hold the two local embedding slopes fixed. Remove only the even change in the **combined** radial stiffness about the first-shell radius in symmetric windows with half widths 0.005, 0.010, 0.020, 0.040 and 0.080 Å. Check Al, Cu and the other Ni table for comparable sensitivity. Retain any instability. This artificial change measures leverage, never a frequency prediction.
+* Test the original unmodified Ni models under fixed homogeneous linear strains of ±0.5% and ±1% with full atomic relaxation under the same symmetries. If the tiny result comes mainly from sampling both sides of a feature centered near the original nearest-neighbor distance, shifting that shell away should attenuate it on both sides, especially for Mishin Ni. If both models show comparable behavior, or neither does, weaken that interpretation. A strain change also changes the structure and other terms in the Hessian.
+* Quantify the sampled contribution of the low, middle and high ends of the positive spectra by matched ranks. These ranks do not track eigenvector identities.
