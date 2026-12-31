@@ -1,0 +1,47 @@
+# Why an endpoint test can miss a mode
+
+## The problem
+
+The lowest frequency at one wavevector already detects whether any branch at that point lies below a fixed threshold. Inertia adds the number of such branches. It can reveal a change inside a region already known to be unstable. A count by itself cannot locate all crossings, identify the polarization, predict the improved energy or decide whether a sample can be made.
+
+Use fractional reciprocal coordinates q and integer lattice translations R. The finite Fourier representation D(q) = Σ A(R) exp(−2πi q·R) uses mass-weighted force-constant blocks. A(−R) = A(R)† gives a Hermitian family. [GLN’s translation identity](https://github.com/constantterm/gln/blob/2e2c0bfdd88ec0fd0bc137d3b503558aeb2d7474/ForMathlib/Analysis/Fourier/Torus.lean#L116-L136) explains the phase. Here the Bloch sign convention corresponds to the response at R to a displacement at 0. Force constants and masses come from the physical model. GLN did not compute the frequencies.
+
+Set τ = −0.0025 THz², so a signed frequency f maps to f |f| and a mode counts if f < −0.05 THz. A negative value represents an imaginary frequency. The threshold supplies a working tolerance. Passing the threshold cannot prove stability. In particular, a very weak imaginary mode can remain unflagged.
+
+## What the theorem gives us
+
+The [crystal theorem](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Roads.lean#L111-L135) gives a singular matrix somewhere in a continuous Hermitian family on a connected domain when the negative index changes. Apply it to D(q) − τI restricted to a specified segment. A count change forces a threshold contact. Equal counts can hide two crossings or a tangency. Repeated eigenvalues can cross together. A grid edge with a change is neither a unique eigenvector nor an independent physical event.
+
+The archive projects three translations out at Γ and records zero placeholders. We exclude incident edges when making segment comparisons and retain the full dimension for new path tests. Long-range nonanalytic effects near Γ in polar crystals require separate treatment. For real force constants, q and −q have conjugate matrices and matching spectra. We count the full grid including symmetry equivalents. An explicit realification of the complex matrix doubles every multiplicity and must be divided by two.
+
+## Archive and recalculation
+
+The pinned Rhizo-validation.zip digest is 762e21d51313906b229f4233d843fafacc1548d70b9a0eec36693f01a5c15a90. It contains 58 parents, 34 first relaxations, eight second relaxations and two selected later endpoints. On 4³ and 8³ we compared complete spectra at 0.00025 and 0.000125 Å displacement. There were no count disagreements between steps or at shared points across grids. Each axial edge begins at a node and advances one step periodically. For m = 8 this yields 3 × 512 − 6 = 1,530 eligible edges per structure. Among 14,606 changes, 5,232 had both ends already flagged. The latter occurred across 19 related structures. On 4³ we examined 18,972 edges against the intervening 8³ midpoint. Four had equal endpoints but a different midpoint. All four belonged to one first-stage B1 AgNi random start.
+
+We regenerated explicit 8³ force matrices for the B1 CuPt parent, the first B1 AgCu mode and AgNi random endpoints, and the selected later B1 AgCu endpoint. The first AgCu and AgNi endpoints also received explicit 16³ calculations. This gives 2 × (4 × 512 + 2 × 4096) = 20,480 matrices, including Γ. Regenerated spectra at shared non-Γ points differed from the archived values by at most 1.28 × 10⁻⁹ THz². The largest anti-Hermitian half-residual was 3.94 × 10⁻⁶ THz² or less. We symmetrized the matrices, then compared complex Hermitian LDL* block counts, doubled real LDLᵀ counts, and direct Hermitian eigenvalues. These are numerical checks on identical input matrices. The timings compare SciPy LDL* plus Python pivot counting with NumPy eigvalsh in per-matrix loops. Six alternating repetitions per case, one numerical thread, separately repeated. They exclude assembly, force costs, and any subsequent mode recovery.
+
+## The selected AgNi segment
+
+Hold qᵧ = 1/4 and q_z = 3/4. Vary qₓ from 1/4 to 1/2. The two endpoint counts are zero. At 3/8 the count is two. The structure has other instabilities, including a lower minimum of about −1.564 THz. This is an additional region in an already flagged specimen. A full-grid minimum and this selected path answer different questions.
+
+Before projection onto Hermitian symmetry, the path constructor rejects coefficients if Σⱼ ‖(Aⱼ − A₋ⱼ†)/2‖₂ exceeds ε. The triangle inequality gives a uniform bound on the size of this correction. This check cannot bound errors shared by both halves of the input.
+
+The 16³ finite response gives a one-dimensional Fourier sum along the path. The Nyquist coefficient at index 8 vanishes in the retained data. For a box with midpoint t₀ and half-width h, let V diag(λ) V† = D(t₀) and W = V diag(|λ−τ|⁻¹ᐟ²). Then W†(D(t₀) − τI)W has only ±1 eigenvalues. For transformed Fourier coefficients Bⱼ = W† Aⱼ W at fixed transverse q, the following bound controls the variation after congruence.
+
+    h ||W† D′(t₀) W||₂ + ½ h² Σⱼ (2πj)² ||Bⱼ||₂ + ε / min|λ−τ| .
+
+Taylor’s theorem gives the first two terms. The last allows a matrix perturbation of operator norm at most ε. If the total is strictly below 1, no eigenvalue can cross zero in the transformed family. Inertia is preserved by the invertible congruence. We used ε = 10⁻⁵ THz² and depth 16. This is an assumed numerical allowance and an ordinary floating-point evaluation. It is not a verified uniform force-model error bound or an outward-rounded certificate. The pilot uses a full eigensolve per box. It evaluates information gain, not a speed advantage.
+
+Both steps examined 93 boxes and left four small transition intervals unresolved. Their total length was about 0.0092% of this selected segment. The remaining intervals had counts 0, 1, 2, 1, 0 in sequence. The first one-mode region included [0.2793541, 0.2795715] and the second included [0.4704285, 0.4706497]. A separate 64 × 4 × 4 calculation agreed with the interpolant at 17 points per step, 12 off the original grid, within 7.2 × 10⁻⁹ THz² in operator norm. None of those points sampled a count of one.
+
+We selected the internal points (19,17,51)/68 and (32,17,51)/68 after seeing these results. Both integer triples are collectively coprime with 68. The map R ↦ p·R mod 68 is therefore onto. Its kernel has index 68, giving a smallest compatible repeat with 272 atoms. The comparison used a 68 × 4 × 4 repeat with 4,352 atoms. That is a 16-fold difference in atom count per force call. Both q points share the same rectangular calculation, while each compact cell is separate. This ratio is not a runtime estimate. The cell matrices and signed branch frequencies are in results/target.json.
+
+The first compact implementation used absolute cell offsets. At qₓ = 19/68, the displaced cell was offset from the origin, corrupting the phase and producing an anti-Hermitian half-residual near 49.84 THz². Its count was invalid. The corrected exponent uses R − R_source. Both points now give one flagged mode at each force step in both geometries. The largest matrix discrepancy was 9.88 × 10⁻⁹ THz². The smallest distance to threshold exceeded 0.00091 THz². verify.py deliberately shifts the origin to test this failure.
+
+At the 3/8 midpoint the phase kernel has index eight, yielding 32 atoms. For each of the first three eigenvectors we reconstructed the real and imaginary quadratures with inverse square-root masses and evaluated the energy at positive and negative displacements with maximum atomic motion of 0.005 and 0.01 Å. Both predicted negative directions lowered energy, and the positive comparison direction raised it. The energy curvature changed with amplitude. This is a sign test with the same potential.
+
+## Exact arithmetic and numerical risk
+
+The [VIF reductions](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/lean/VifGeneral/Algorithm.lean#L6-L27) count a pivot and reduce its complement. A diagonal-free nonzero edge contributes one positive and one negative direction. We wrote an independent rational implementation. For each compact target and force step, we realified its 12 × 12 matrix, rounded entries to multiples of 2⁻³² and tested τ plus and minus 10⁻⁵ THz² as well as τ. All 12 exact comparisons returned (2, 0, 22), or one complex mode below the test threshold. The rounding effect is bounded by the maximum row sum, at most 24 × 2⁻³³ THz². This protects the count of the stored numerical matrices against that rounding. It does not validate the underlying potential.
+
+The [upstream Python function](https://github.com/SinanGokmen/vif-lean/blob/7ee4c9f0b1ce3d613f2033414c6b6c49b6a41dcd/python/vifx.py#L10-L41) uses true division on plain integers. With N = 2²⁷, the matrix [[N+1,N],[N,N−1]] has determinant −1. The first Schur residual is −1/(N+1), but the Python expression evaluates to 0.0. verify.py reproduces the scalar arithmetic. rational.py uses exact fractions before the first pivot. This is an implementation issue separate from the Lean theorem. Use a Hermitian factorization for complex inputs and inspect each entire 2 × 2 pivot. Near singularity, retain the uncertainty and fall back to higher precision.

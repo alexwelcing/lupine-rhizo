@@ -199,6 +199,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       glim_only: ${{ steps.diff.outputs.glim_only }}
+      vif_changed: ${{ steps.diff.outputs.vif_changed }}
       skip_candidate: ${{ steps.diff.outputs.skip_candidate }}
     steps:
       - name: Checkout with full history
@@ -219,6 +220,10 @@ jobs:
           echo "Checking diff: ${base}...HEAD"
           git diff --check "${base}"...HEAD
 
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || ! git diff --quiet --no-renames "$base" HEAD -- replication/vif-gln/; then
+            echo 'vif_changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
           # Keep manual and mixed changes on the full path. Count both sides of a rename.
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && git diff --quiet --no-renames "$base" HEAD -- . \
             ':(exclude)glim-think/**' ':(exclude)tools/glim.py' ':(exclude)tools/test_glim_preview.py' \
@@ -233,6 +238,37 @@ jobs:
               echo 'skip_candidate=true' >> "$GITHUB_OUTPUT"
             fi
           fi
+
+  vif-gln:
+    name: VIF and GLN research replay
+    needs: diff-hygiene
+    if: needs.diff-hygiene.outputs.vif_changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run the guided tour with the Python standard library
+        working-directory: replication/vif-gln
+        run: |
+          python -B -S tour.py
+          python -B -S tour.py --json --cutoff 0.005 | python -c 'import json, sys; assert json.load(sys.stdin)["alloy"]["flagged"] == 2'
+      - name: Install numerical dependencies
+        run: python -m pip install --only-binary=":all:" -r replication/vif-gln/requirements.txt
+      - name: Install the standalone Lean compiler
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 -o lean.tar.zst https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst
+          echo '7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d  lean.tar.zst' | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          echo "$RUNNER_TEMP/lean-4.35.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Verify packaged evidence, replay calculations and check Lean arithmetic
+        run: |
+          python -B replication/vif-gln/verify.py --lean
+          test -z "$(git status --porcelain -- replication/vif-gln)"
 
   tools-smoke:
     # Preserve the existing Linux gate on pushes and PRs. Only a manual
