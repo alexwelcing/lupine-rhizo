@@ -62,6 +62,13 @@ jobs:
       - name: Run unit tests
         run: python -m pytest -m unit -q
 
+      - name: Check periodic reuse against IRMOF-1 and alloy responses
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+        run: python -B -m pytest tests/test_reuse_replication.py -q
+
       - name: Test D1 migration contracts
         run: python -m pytest tests/test_d1_migrations.py -q
 

@@ -46,6 +46,55 @@ smoke tests in `just verify` and `just verify-heavy` use Cargo to build the
 locked Distill binary once per test module. They use the executable path
 reported by Cargo, including when `CARGO_TARGET_DIR` is set.
 
+## Periodic spectral reuse
+
+After installing the test extra, run from `python/` with one numerical thread.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python -B -m pytest -q tests/test_spectral_reuse.py tests/test_reuse_replication.py
+python -m lupine_distill.response.reuse --units THz2 --guard 1e-5 --threshold=-0.0025 \
+    ../replication/vif-gln/periodic/records/first-B1-AgNi-random_8_0.npz \
+    ../replication/vif-gln/periodic/records/first-B1-AgNi-random_8_1.npz
+```
+
+Each input emits a JSON decision record. Use repeated `--q x y z` and
+`--threshold value` arguments and add `--rows` for counts, margins and
+fallback reasons. A response NPZ supplies real, mass-normalized `phi` with
+shape `(nx,ny,nz,3N,3N)`, source at image zero and negative FFT sign.
+Only commensurate q are defined. For contact springs supply `symbols`,
+`masses`, `i`, `j`, `image`, `stiffness` and explicit q. The archive uses
+dimensionless spring thresholds. Choose units and the numerical guard for
+each model before running comparisons.
+
+```python
+from lupine_distill.response.reuse import Operator, ReuseEngine
+
+def counts(engine, model, fractional_q, thresholds):
+    # Capture current coefficients after every model edit.
+    op = Operator.from_springs(model)
+    return engine.scan(op, fractional_q, thresholds)
+
+engine = ReuseEngine()  # one owner per session
+```
+
+The engine compares immutable operator snapshots. It derives integer site
+labels from all occupied translations, checks every interior edge, then
+checks whether the interior matrix itself is unchanged. Interface edits
+can keep the eigenbasis while refreshing projections. A new operator clears
+saved full spectra. Real coefficients make opposite wavevectors isospectral.
+A full solve replaces an unsafe reduction and serves the rest of its row.
+A null count means the direct gap is within the effective guard. This is
+the larger of the requested guard and a floating-point scale estimate
+(matrix dimension × machine epsilon × maximum absolute coefficient row sum).
+Invalid inputs raise.
+
+The graph search is heuristic. Margins are floating-point diagnostics.
+The integration tests use [the replication inputs](../replication/vif-gln/)
+to compare with independent spring assembly and alloy grid spectra.
+These checks concern level counts for supplied operators. They do not
+validate force models or issue production simulation decisions.
+
 ## Package layout
 
 ```
