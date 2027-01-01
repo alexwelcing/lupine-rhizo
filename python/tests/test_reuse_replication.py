@@ -122,6 +122,12 @@ def test_alloy_grids_use_direct_spectra():
             raw = raw_engine.scan_grid(phi, grid, [tau], units=op.units, guard=eps)
             assert raw.report["decision"] == "structural-direct"
             assert raw.report["snapshot_s"] == 0.0
+            assert raw.report["partition_searches"] == trial.report["partition_searches"] == 0
+            assert raw.report["screen"]["action"] == "direct"
+            assert 1 <= raw.report["screen"]["images_checked"] <= 6
+            assert raw.report["screen"]["forced_count"] == len(geometry["symbols"])
+            assert raw.report["elapsed_s"]["screen"] <= raw.report["preflight_s"]
+            assert raw.report["preflight_s"] <= raw.report["setup_s"]
             assert raw.report["full_solves"] == trial.report["full_solves"]
             np.testing.assert_array_equal(counts(raw), counts(trial))
             matrices += len(grid)
@@ -173,3 +179,36 @@ def test_irmof_auto_prices_each_batch_and_learns_from_rejections(springs):
     for scan, batch in ((rejected, qs), (second, unseen)):
         expected = [[int(np.sum(springs.full_reference(model, q)[0] < t))] for q in batch]
         np.testing.assert_array_equal(counts(scan), expected)
+
+
+def test_irmof_cold_screen_skips_discovery_but_allows_larger_batches(springs, monkeypatch):
+    model = springs.extend(springs.irmof(), 3.1)
+    qs = np.array(springs.NUMERATORS) / 17
+    ts = springs.THRESHOLDS
+    ref = [springs.full_reference(model, q)[1] for q in qs[:3]]
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Cold pair paid for discovery")
+
+    engine = ReuseEngine()
+    with monkeypatch.context() as mp:
+        mp.setattr(Operator, "from_springs", forbidden)
+        mp.setattr("lupine_distill.response.reuse.engine.partition", forbidden)
+        mp.setattr(np.linalg, "eigh", forbidden)
+        pair = engine.scan_springs(model, qs[:2], ts)
+    np.testing.assert_array_equal(counts(pair), ref[:2])
+    r = pair.report
+    assert r["screen"]["action"] == "direct" and r["decision"] == "screened-direct"
+    assert (
+        r["full_solves"] == 2
+        and r["attempts"] == r["partition_searches"] == r["interior_solves"] == 0
+    )
+    assert r["snapshot_s"] == 0 and r["cache_bytes"] == 0
+    assert r["elapsed_s"]["screen"] <= r["preflight_s"] <= r["setup_s"]
+    more = engine.scan_springs(model, qs[:3], ts)
+    np.testing.assert_array_equal(counts(more), ref)
+    assert more.report["screen"]["action"] == "search" and more.report["partition_searches"] == 1
+    assert more.report["interior_solves"] == 1
+    warm = engine.scan_springs(model, qs[:2], ts)
+    assert warm.report["decision"] == "cache-only" and warm.report["answer_hits"] == 2
+    assert warm.report["screen"] is None and warm.report["partition_searches"] == 0

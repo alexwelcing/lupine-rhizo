@@ -128,3 +128,89 @@ class History:
             "learned_setup": self.setup is not None and not ready and not basis_available,
             "learned_fallback": observed,
         }
+
+
+@dataclass
+class DirectTiming:
+    """One bounded timing record. It never authorizes numerical reuse."""
+
+    shape: tuple = ()
+    seconds: float = 0.0
+    per_solve: float = 0.0
+    samples: int = 0
+    fingerprint: str = ""
+
+    def observe(self, report):
+        quote = report["screen"]
+        shape = tuple(quote["shape"])
+        total = report["total_s"] - report["preflight_s"]
+        solve = report["elapsed_s"]["direct"] / report["full_solves"]
+        if self.shape == shape:
+            total = (total + self.seconds) / 2
+            solve = (solve + self.per_solve) / 2
+        else:
+            self.shape, self.samples = shape, 0
+        self.seconds, self.per_solve = total, solve
+        self.samples += 1
+        self.fingerprint = report["operator"]
+
+
+def search_quote(
+    sites, edges, misses, thresholds, *, needs_snapshot, timing=None, fingerprint=None
+):
+    """Cheap cold-start screen. No graph, gauge, matrix or training labels.
+
+    Sample plausible interface sizes under a favorable single Fourier mode.
+    The cheapest sample is a heuristic, not a mathematical lower bound.
+    Compare against direct from the same input boundary. Require headroom
+    because there is no verified separator or measured fallback rate yet.
+    """
+    shape = (sites, edges, misses, len(thresholds))
+    measured = timing is not None and timing.shape == shape and needs_snapshot
+    prior = History(direct=timing.per_solve if measured else None)
+    conversion = (7.5e-6 * edges) if needs_snapshot else 0.0
+    discovery = 1.5e-6 * edges
+    sizes = {0, sites // 8, sites // 4, sites // 2, 3 * sites // 4}
+    quotes = (
+        prior.forecast(
+            n=3 * sites,
+            b=3 * width,
+            edges=edges,
+            offsets=1,
+            misses=misses,
+            thresholds=thresholds,
+            ready=False,
+            basis_available=False,
+            common_s=0.0,
+            discovery_s=0.0,
+        )
+        for width in sizes
+    )
+    best = min(quotes, key=lambda item: item["reuse_s"])
+    search = conversion + discovery + best["reuse_s"]
+    direct = timing.seconds if measured else best["direct_s"]
+    # Recurrence only affects permission to investigate. Test sensitivity
+    # to one more similar batch, including another snapshot. The subsequent
+    # factorization decision must still pay for itself on current misses.
+    repeated = measured and fingerprint is not None and fingerprint == timing.fingerprint
+    horizon = 2 if repeated else 1
+    search_budget = search + (horizon - 1) * (conversion + best["reuse_s"] - best["setup_s"])
+    direct_budget = direct * horizon
+    reserve = 0.20 * direct_budget
+    return {
+        "shape": list(shape),
+        "timing_samples": timing.samples if measured else 0,
+        "priced_batches": horizon,
+        "search_budget_s": search_budget,
+        "direct_budget_s": direct_budget,
+        "action": "search" if misses > 1 and search_budget + reserve < direct_budget else "direct",
+        "misses": misses,
+        "thresholds": len(thresholds),
+        "edges": edges,
+        "conversion_s": conversion,
+        "partition_s": discovery,
+        "best_sample_s": best["reuse_s"],
+        "search_s": search,
+        "direct_s": direct,
+        "reserve_s": reserve,
+    }

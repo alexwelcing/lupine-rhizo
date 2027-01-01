@@ -359,3 +359,132 @@ def test_direct_shortcuts_preserve_guard_validation_and_order():
     parallel = Springs(*model[:2], *(np.repeat(a, 2, axis=0) for a in model[2:]))
     combined = e.scan_springs(parallel, Q[1:2], [1])
     assert combined.report["snapshot_s"] > 0 and combined.rows[0][0].below is None
+
+
+def test_search_quote_depends_on_work_and_cost_already_paid():
+    from lupine_distill.response.reuse.cost import search_quote
+
+    shifts = (0.005, 0.02, 0.1, 0.5)
+
+    def quote(q=2, ts=shifts, raw=True):
+        return search_quote(106, 950, q, ts, needs_snapshot=raw)
+
+    pair = quote()
+    assert pair["action"] == "direct"
+    assert pair["search_s"] == pytest.approx(
+        pair["best_sample_s"] + pair["conversion_s"] + pair["partition_s"]
+    )
+    assert pair["search_s"] < pair["direct_s"] <= pair["search_s"] + pair["reserve_s"]
+    assert quote(raw=False)["conversion_s"] == 0
+    assert (
+        quote(raw=False)["action"]
+        == quote(3)["action"]
+        == quote(ts=shifts[:1])["action"]
+        == "search"
+    )
+    # A different scale can amortize preparation even with two missing orbits.
+    assert search_quote(300, 2700, 2, shifts, needs_snapshot=True)["action"] == "search"
+
+
+def test_grid_witness_is_sufficient_and_absence_is_inconclusive():
+    # Two different axial translations are needed to cover both sites.
+    grid = (5, 4, 3)
+    qs = np.indices(grid).reshape(3, -1).T / grid
+    phi = np.zeros((*grid, 6, 6))
+    phi[0, 0, 0] = np.diag([1, 2, 3, 4, 5, 6])
+    phi[1, 0, 0, :3, :3] = phi[-1, 0, 0, :3, :3] = np.eye(3) * 0.125
+    phi[0, 0, 1, 3:, 3:] = phi[0, 0, -1, 3:, 3:] = np.eye(3) * 0.25
+    kw = {"units": "u", "guard": 1e-9}
+
+    def run():
+        result = ReuseEngine().scan_grid(np.asfortranarray(phi), qs, [1.0, 3.75, 4.1], **kw)
+        levels = np.linalg.eigvalsh(np.fft.fftn(phi, axes=(0, 1, 2))).reshape(-1, 6)
+        for row, spectrum in zip(result.rows, levels, strict=True):
+            for answer, t in zip(row, [1.0, 3.75, 4.1], strict=True):
+                gap = min(abs(spectrum - t))
+                assert answer.below == (None if gap <= kw["guard"] else int(np.sum(spectrum < t)))
+        check_clock(result.report)
+        return result.report
+
+    full = run()
+    assert full["screen"]["forced_count"] == 2 and 1 < full["screen"]["images_checked"] <= 6
+    assert full["partition_searches"] == 0 and full["snapshot_s"] == 0
+    # Move one witness off the axes. Searching the complete grid must still find it.
+    phi[1, 1, 0, 3:, 3:] = phi[-1, -1, 0, 3:, 3:] = phi[0, 0, 1, 3:, 3:]
+    phi[0, 0, 1, 3:, 3:] = phi[0, 0, -1, 3:, 3:] = 0.0
+    later = run()
+    assert later["screen"]["forced_count"] == 1 and later["screen"]["action"] == "search"
+    assert later["screen"]["lookup_forced"] and later["snapshot_s"] > 0
+    assert later["decision"] == "structural-direct"
+    # Remove the last witness. The heuristic cannot certify the remaining site.
+    phi[1, 1, 0, 3:, 3:] = phi[-1, -1, 0, 3:, 3:] = 0.0
+    partial = run()
+    assert not partial["screen"]["lookup_forced"] and partial["partition_searches"] == 1
+    assert partial["forced_sites"] == [0]
+
+
+def test_screened_spring_orbits_and_guards_without_stale_results():
+    m = Springs(
+        ("A", "B"), np.ones(2), np.array([0]), np.array([1]), np.array([[1, 0, 0]]), np.eye(3)[None]
+    )
+    qs = [Q[0], Q[1], [-0.25, 0, 0], Q[0]]
+    ts = [1, 0, 2, 1]
+    e = ReuseEngine()
+    a = e.scan_springs(m, qs, ts)
+    assert a.report["screen"]["misses"] == a.report["full_solves"] == 2
+    assert a.report["unique_thresholds"] == 3
+    assert a.report["partition_searches"] == 0
+    assert a.report["elapsed_s"]["screen"] <= a.report["preflight_s"] <= a.report["setup_s"]
+    assert a.rows[1] == a.rows[2]
+    assert all([v.below for v in row] == [3, None, None, 3] for row in a.rows)
+    m.stiffness[:] *= 0.25
+    b = e.scan_springs(m, qs, ts)
+    assert b.rows[1][0].below == 6 and b.report["answer_hits"] == 0
+    assert b.report["screen"]["timing_samples"] == 1
+    assert b.report["screen"]["priced_batches"] == 1
+    assert a.report["operator"] != b.report["operator"]
+    direct = ReuseEngine(policy="direct").scan_springs(m, qs, ts)
+    assert direct.report["screen"] is None and direct.report["elapsed_s"]["screen"] == 0
+    for scan in (a, b, direct):
+        check_clock(scan.report)
+
+
+def test_timing_can_reopen_search_without_reusing_numerical_data():
+    from lupine_distill.response.reuse.cost import DirectTiming, search_quote
+
+    shifts = (0.005, 0.02, 0.1, 0.5)
+    timing = DirectTiming()
+
+    def quote(identity, ts=shifts):
+        return search_quote(
+            106, 950, 2, ts, needs_snapshot=True, timing=timing, fingerprint=identity
+        )
+
+    initial = quote("first")
+    assert initial["action"] == "direct"
+    timing.observe(
+        {
+            "screen": initial,
+            "operator": "first",
+            "total_s": 0.033,
+            "preflight_s": 0.001,
+            "elapsed_s": {"direct": 0.030},
+            "full_solves": 2,
+        }
+    )
+    same = quote("first")
+    assert same["timing_samples"] == 1
+    assert same["direct_s"] == pytest.approx(0.032)
+    assert same["priced_batches"] == 2 and same["action"] == "search"
+    assert same["search_budget_s"] >= same["search_s"] + same["conversion_s"]
+    different = quote("edited")
+    assert different["priced_batches"] == 1 and different["action"] == "direct"
+    assert quote("first", shifts[:1])["timing_samples"] == 0
+    # Even a recurring model should keep the direct path if direct is cheap.
+    fast = DirectTiming(tuple(initial["shape"]), 0.004, 0.0015, 3, "first")
+    assert (
+        search_quote(106, 950, 2, shifts, needs_snapshot=True, timing=fast, fingerprint="first")[
+            "action"
+        ]
+        == "direct"
+    )

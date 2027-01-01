@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from heapq import heapify, heappop, heappush
 from operator import index
@@ -17,6 +18,27 @@ class Partition:
     gauge: tuple[Shift, ...]
     forced: tuple[int, ...]
     reason: str
+
+
+def forced_partition(sites, edges, blocks):
+    """Look up a translated self-edge per site without scanning a dense grid.
+
+    Factories sort and combine coefficients. On an unsorted manual operator
+    the lookups may miss, but every positive witness is checked explicitly.
+    """
+    for i in range(sites):
+        pos = bisect_left(edges, (i, i))
+        if pos < len(edges) and edges[pos] == (i, i, 0, 0, 0):
+            pos += 1
+        if (
+            pos == len(edges)
+            or edges[pos][:2] != (i, i)
+            or edges[pos][2:] == _ZERO
+            or not blocks[pos].any()
+        ):
+            return None
+    ids = tuple(range(sites))
+    return Partition(ids, (_ZERO,) * sites, ids, "self-image")
 
 
 def _cover(conflicts: list[set[int]], degree: list[int]) -> set[int]:

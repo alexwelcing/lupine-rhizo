@@ -10,9 +10,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .cost import History
+from .cost import DirectTiming, History, search_quote
 from .operator import Operator, request_arrays
-from .partition import partition
+from .partition import forced_partition, partition
 
 
 class Answer(NamedTuple):
@@ -275,12 +275,13 @@ class ReuseEngine:
         self._capacity = spectrum_capacity
         self._budget = projection_bytes
         self._state = None
+        self._cold_timing = DirectTiming()
         self._spectra = OrderedDict()
         self._answer_capacity = answer_capacity
         self._answer_thresholds = ()
         self._answers = OrderedDict()
 
-    def _select(self, misses, thresholds, previous, start, stats, elapsed):
+    def _select(self, misses, thresholds, previous, start, stats, elapsed, paid):
         state = self._state
         op = state.op
         auto = self._policy == "auto"
@@ -291,6 +292,37 @@ class ReuseEngine:
         if auto and misses == 1 and state.split is None:
             return "cold-single", None
         if state.split is None:
+            # A supplied snapshot has already paid conversion. Preserve warm
+            # measurements and any screen performed at the source boundary.
+            if auto and op.grid is not None:
+                tick = perf_counter()
+                state.split = forced_partition(op.sites, op.edges, op.blocks)
+                extra = perf_counter() - tick
+                elapsed["screen"] += extra
+                stats["screen"] = {
+                    **(stats["screen"] or {}),
+                    "lookup_s": extra,
+                    "lookup_forced": state.split is not None,
+                }
+                if state.split is not None:
+                    return "structural-direct", None
+            if auto and stats["screen"] and stats["screen"].get("action") == "direct":
+                return "screened-direct", None
+            if (
+                auto
+                and op.grid is None
+                and stats["screen"] is None
+                and state.history.direct is None
+            ):
+                tick = perf_counter()
+                quote = search_quote(
+                    op.sites, len(op.edges), misses, thresholds, needs_snapshot=False
+                )
+                elapsed["screen"] = perf_counter() - tick
+                stats["screen"] = {**quote, "kind": "snapshot", "decision_s": elapsed["screen"]}
+                if quote["action"] == "direct":
+                    return "screened-direct", None
+            stats["partition_searches"] = 1
             state.split = partition(op.sites, op.edges)
         split = state.split
         if split.reason or (state.plan == "direct" and state.reason):
@@ -313,7 +345,7 @@ class ReuseEngine:
             thresholds=thresholds,
             ready=ready,
             basis_available=basis is not None,
-            common_s=elapsed["snapshot"] + elapsed["validation"],
+            common_s=paid,
             discovery_s=elapsed["discovery"],
         )
         if auto and estimate["reuse_s"] >= estimate["direct_s"]:
@@ -398,20 +430,36 @@ class ReuseEngine:
 
     def _from_source(self, source, qs, thresholds, units, guard, *, grid):
         start = perf_counter()
+        screen = None
+        preflight = 0.0
         if self._policy != "reuse" and self._state is None:
-            from .raw import forced_grid, single_spring
+            from .raw import grid_scan, spring_scan
+
+            screen = {} if self._policy == "auto" else None
 
             if grid:
-                scan = forced_grid(
-                    source, qs, thresholds, units, guard, projection_bytes=self._budget
+                self._cold_timing = DirectTiming()
+                scan = grid_scan(
+                    source,
+                    qs,
+                    thresholds,
+                    units,
+                    guard,
+                    screen=screen,
+                    projection_bytes=self._budget,
                 )
             else:
-                scan = single_spring(source, qs, thresholds, units, guard)
+                scan = spring_scan(
+                    source, qs, thresholds, units, guard, screen=screen, timing=self._cold_timing
+                )
             if scan is not None:
                 # Stateless shortcuts never evict an existing prepared session.
                 report = scan.report
                 report.update(
                     policy=self._policy,
+                    screen=screen,
+                    partition_searches=0,
+                    preflight_s=report.pop("preflight_end") - start,
                     cost=None,
                     misses=report["full_solves"],
                     reduction_rows=0,
@@ -420,20 +468,33 @@ class ReuseEngine:
                     answer_hits=0,
                     cached_answers=0,
                 )
+                decision_s = screen["decision_s"] if screen else 0.0
+                report["elapsed_s"]["screen"] = decision_s
+                if not grid and screen is not None:
+                    report["total_s"] = perf_counter() - start
+                    self._cold_timing.observe(report)
                 total = perf_counter() - start
-                report["elapsed_s"]["other"] += total - report["total_s"]
+                report["elapsed_s"]["other"] = total - sum(
+                    v for k, v in report["elapsed_s"].items() if k != "other"
+                )
                 report["total_s"] = total
                 report["setup_s"] = report["total_s"] - report["query_s"]
                 return scan
+            preflight = perf_counter() - start
+            if screen is not None and screen.get("action") != "search":
+                # The simple solver declined, e.g. parallel spring images.
+                screen = {**screen, "route": "general"}
         factory = Operator.from_grid if grid else Operator.from_springs
         op = factory(source, units=units, guard=guard)
-        return self._scan(op, qs, thresholds, start, perf_counter() - start)
+        return self._scan(
+            op, qs, thresholds, start, perf_counter() - start - preflight, screen, preflight
+        )
 
     def scan(self, op: Operator, qs, thresholds) -> Scan:
         """Scan an existing snapshot. Its original construction is outside this clock."""
         return self._scan(op, qs, thresholds, perf_counter(), 0.0)
 
-    def _scan(self, op, qs, thresholds, start, snapshot):
+    def _scan(self, op, qs, thresholds, start, snapshot, screen=None, preflight=0.0):
         points, ts = request_arrays(qs, thresholds)
         keys = [op.canonical(q) for q in points]
         unique_ts = tuple(dict.fromkeys(ts.tolist()))
@@ -465,6 +526,9 @@ class ReuseEngine:
         hits = {q: self._answers[q] for q in orbits if q in self._answers and q not in prior}
         misses = len(orbits) - len(prior) - len(hits)
         stats = {
+            "screen": screen,
+            "preflight_s": preflight,
+            "partition_searches": 0,
             "full_solves": 0,
             "spectrum_hits": 0,
             "fallback_q": 0,
@@ -475,6 +539,7 @@ class ReuseEngine:
             "evictions": 0,
         }
         elapsed = {
+            "screen": screen.get("decision_s", 0.0) if screen else 0.0,
             "snapshot": snapshot,
             "discovery": 0.0,
             "prepare": 0.0,
@@ -484,8 +549,11 @@ class ReuseEngine:
             "fft": 0.0,
         }
         planning = perf_counter()
-        elapsed["validation"] = planning - start - snapshot
-        decision, estimate = self._select(misses, unique_ts, previous, planning, stats, elapsed)
+        source_screen = elapsed["screen"]
+        elapsed["validation"] = planning - start - snapshot - source_screen
+        decision, estimate = self._select(
+            misses, unique_ts, previous, planning, stats, elapsed, planning - start
+        )
         reduce = decision in ("estimated-reuse", "forced-reuse")
         split = state.split
         reason = (
@@ -495,6 +563,7 @@ class ReuseEngine:
         )
         ready = perf_counter()
         elapsed["discovery"] = ready - planning - elapsed["prepare"]
+        elapsed["discovery"] -= elapsed["screen"] - source_screen
         transformed = None
         if not reduce and misses and op.grid is not None:
             tick = perf_counter()

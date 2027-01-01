@@ -10,6 +10,7 @@ and JSON formatting are outside. File and library caches are warm.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -25,6 +26,20 @@ MANIFEST = "e21d13da0336e3581bf6cb8eaada815d93d1ed3dd1ab2f400a4400a4b046bd26"
 POLICIES = ("raw", "direct", "reuse", "auto")
 SEED = 32120261230
 GRID_GUARD = 1e-5
+BASELINE = "3f2cd6fe909addecfad5aa72f14cf67d9fd51d0f"
+BASELINE_HASH = "918db402672a1f9fd48725e0af340f575a836e7a88dd13328673e80df6dcb42c"
+
+
+def load_baseline(folder):
+    """Load the frozen engine under a separate package name outside the clock."""
+    modules = ("__init__", "cost", "engine", "operator", "partition", "raw")
+    contents = b"".join((folder / (m + ".py")).read_bytes() for m in modules)
+    if sha256(contents).hexdigest() != BASELINE_HASH:
+        raise ValueError(f"Expected the unmodified reuse package at {BASELINE}")
+    spec = importlib.util.spec_from_file_location("_prior_reuse", folder / "__init__.py")
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = package
+    spec.loader.exec_module(package)
 
 
 def verify_archive():
@@ -62,6 +77,7 @@ class Job(NamedTuple):
     batches: tuple[np.ndarray, ...]
     thresholds: tuple
     selection: str | None = None
+    raw_batches: bool = False
 
 
 def workloads():
@@ -90,6 +106,17 @@ def workloads():
     return {
         "irmof_single": [Job(None, (qs[:1],), ts)],
         "irmof_pair": [Job(None, (qs[:2],), ts)],
+        "irmof_pair_stream": [
+            Job(
+                None,
+                tuple(np.split(qs, 4)),
+                ts,
+                "Four disjoint pairs submitted from the same raw model. Every conversion is charged.",
+                raw_batches=True,
+            )
+        ],
+        "irmof_three": [Job(None, (qs[:3],), ts)],
+        "irmof_pair_one_shift": [Job(None, (qs[:2],), (ts[0],))],
         "irmof_archive": [Job(None, (qs,), ts)],
         "irmof_extended": [Job(None, (np.vstack((qs, extra)),), extended)],
         "irmof_dense": [Job(None, (qs,), dense)],
@@ -149,16 +176,22 @@ def direct(source, job, qs, *, oracle=False):
 
 
 def session(policy, jobs):
-    engine = None if policy == "raw" else ReuseEngine(policy=policy)
+    factory = Operator
+    if policy == "previous":
+        prior = sys.modules["_prior_reuse"]
+        factory = prior.Operator
+        engine = prior.ReuseEngine()
+    else:
+        engine = None if policy == "raw" else ReuseEngine(policy=policy)
     input_s = snapshot_s = 0.0
     results, reports = [], []
     for job in jobs:
         start = perf_counter()
         source = load_source(job)
         input_s += perf_counter() - start
-        if engine is not None and len(job.batches) > 1:
+        if engine is not None and len(job.batches) > 1 and not job.raw_batches:
             start = perf_counter()
-            op = Operator.from_springs(source)
+            op = factory.from_springs(source)
             snapshot_s += perf_counter() - start
         for qs in job.batches:
             scan_start = perf_counter()
@@ -169,7 +202,7 @@ def session(policy, jobs):
                     scan = engine.scan_grid(
                         source, qs, job.thresholds, units="THz²", guard=GRID_GUARD
                     )
-                elif len(job.batches) > 1:
+                elif len(job.batches) > 1 and not job.raw_batches:
                     scan = engine.scan(op, qs, job.thresholds)
                 else:
                     scan = engine.scan_springs(source, qs, job.thresholds)
@@ -259,15 +292,15 @@ def resources(cases):
     return result
 
 
-def benchmark(jobs, runs):
+def benchmark(jobs, runs, policies):
     expected = reference_counts(jobs)
-    for policy in POLICIES:
+    for policy in policies:
         trial(policy, jobs, expected)
     # Every block of four pairs each policy with every position and predecessor.
     trials = [
-        trial(POLICIES[(r + k) % 4], jobs, expected) for r in range(runs) for k in (0, 1, 3, 2)
+        trial(policies[(r + k) % 4], jobs, expected) for r in range(runs) for k in (0, 1, 3, 2)
     ]
-    times = {p: [t["wall_s"] for t in trials if t["policy"] == p] for p in POLICIES}
+    times = {p: [t["wall_s"] for t in trials if t["policy"] == p] for p in policies}
     return {
         "inputs": [j.path.name if j.path else "IRMOF-1/3.1" for j in jobs],
         "selection": jobs[0].selection,
@@ -294,7 +327,18 @@ def main():
         action="store_true",
         help="Profile CPU time and whole-process peak RSS once per case and policy (Linux or macOS)",
     )
+    parser.add_argument(
+        "--screen-baseline",
+        type=Path,
+        help="Path to the pinned prior reuse package. Compare old auto in place of forced reuse.",
+    )
     args = parser.parse_args()
+    policies = POLICIES
+    if args.screen_baseline:
+        if args.resources:
+            parser.error("Profile resources separately from the baseline comparison")
+        load_baseline(args.screen_baseline)
+        policies = ("raw", "direct", "previous", "auto")
     if args.case:
         cases = {args.case: cases[args.case]}
     if args.resources and sys.platform not in ("linux", "darwin"):
@@ -311,6 +355,8 @@ def main():
         "blas_threads_requested": 1,
         "seed": SEED,
     }
+    if args.screen_baseline:
+        result.update(previous_auto_commit=BASELINE, previous_modules_sha256=BASELINE_HASH)
     if args.resources:
         result.update(
             schema="rhizo.spectral-reuse-resources.v1",
@@ -324,7 +370,7 @@ def main():
         result.update(
             warmups_per_policy=1,
             runs_per_policy=args.runs,
-            cases={key: benchmark(value, args.runs) for key, value in cases.items()},
+            cases={key: benchmark(value, args.runs, policies) for key, value in cases.items()},
         )
     print(json.dumps(result, allow_nan=False, ensure_ascii=False))
 

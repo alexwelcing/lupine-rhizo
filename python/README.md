@@ -99,18 +99,57 @@ validate force models or issue production simulation decisions.
 
 Use `engine.scan_springs(model, qs, thresholds)` or
 `engine.scan_grid(phi, qs, thresholds, units=..., guard=...)` to include input
-conversion in the scan clock. With an empty session, a single q on a simple
-spring graph can use direct assembly. On a complete ordered response mesh,
-a nonzero translated self-block at every site rules out an interior under the
-site-label rule. A batched FFT then needs just one solve per inversion pair.
-Both shortcuts are stateless. For repeated work build an immutable `Operator`
-once and call `scan` on it. Charge that construction once to the session.
+conversion in the scan clock. For repeated work build an immutable
+`Operator` once and call `scan` on it. Charge construction once to that
+session. An existing snapshot can justify different choices because its
+conversion is already paid. Cold direct shortcuts retain no results.
 
-`auto` checks for saved answers and full spectra first. It counts distinct
-missing wavevectors up to inversion and distinct thresholds. One cold miss
-skips partition search. Otherwise the engine discovers a partition and
-estimates the remaining cost **before** preparing the interior. A direct
-spectrum serves all thresholds. Reduction pays setup, block assembly, one
+### Should Rhizo look for an interior?
+
+- On a full ordered grid within the FFT budget, inspect at most six
+  adjacent axial images. A nonzero translated self-block at every site
+  proves that no site can enter a fixed interior under this gauge.
+  Different sites may have witnesses at different images. Missing evidence
+  is inconclusive. After conversion, check the translated diagonal entries
+  using sorted lookups before resorting to the full graph. Real transforms
+  store just the nonnegative first-axis frequencies. Every inversion orbit
+  has a representative there.
+- For cold springs, price the distinct inversion orbits and thresholds
+  before constructing an operator. Approximate the coefficient count by
+  two directed terms per contact plus one diagonal per site. Use five
+  hypothetical interface fractions (0, 1/8, 1/4, 1/2, 3/4) and a favorable
+  one-mode projection. Add 7.5 µs per coefficient for conversion when
+  needed and 1.5 µs for discovery. Search only if the cheapest sampled cost
+  beats direct by more than 20% and there is more than one missing orbit.
+  These are provisional CPU assumptions informed by the earlier measurements.
+  The reserve is a policy choice for uncertain cold estimates. This screen
+  can miss worthwhile partitions. It never accepts a numerical answer.
+- The session retains one timing record from a direct spring shortcut.
+  Matching dimensions, contact count, orbit count and threshold count
+  allow a new quote to use measured direct time after preflight. Subsequent
+  samples get half weight. When the input fingerprint also matches, the
+  screen prices one possible additional similar batch, charging conversion
+  again. This is an assumption about recurrence. It can justify looking
+  for a partition. The subsequent factorization decision must still pay
+  for itself on the current batch. No result is keyed by timing or by a
+  fingerprint alone.
+- Simple cold spring batches with unique ordered contacts and at most
+  512 sites can execute directly without a snapshot. Other inputs use the
+  general assembly. An active session checks saved answers and full spectra
+  first, then prices the misses. A warm partition bypasses cold screening.
+
+`screen` records the evidence or estimated costs, including the reserve.
+`elapsed_s.screen` measures the screening computation, including orbit
+grouping on raw springs and any digest needed for the decision.
+`preflight_s` spans entry through the raw input
+checks and routing decision, including shared validation. Both are inside
+`total_s` and overlap. A supplied snapshot skips raw preflight.
+`partition_searches` counts calls to the full partition heuristic. A direct
+control uses the same eligible numerical shortcuts with screening disabled.
+
+When search proceeds, the engine estimates the remaining cost **before**
+preparing the interior. A direct spectrum serves all thresholds.
+Reduction pays setup, block assembly, one
 test per attempted threshold and a full solve on the first failed guard.
 An identified interior pole sends the entire row to direct evaluation.
 The caller can set `policy="direct"` to skip interior discovery or
@@ -124,7 +163,7 @@ session updates rates using actual work and a half-weight moving average.
 Only an unchanged operator and ordered threshold set can carry forward
 observed fallback rates and attempts. Same-support updates can carry kernel
 timings. There is no speculative second solve, hardware calibration run,
-lookahead to future batches or mid-batch switch based on timing.
+access to future requests or mid-batch switch based on timing.
 
 - `cost` is a forecast when both routes were priced. Both totals include
   shared conversion and validation plus discovery already paid.
@@ -152,13 +191,32 @@ python -B scripts/benchmark_spectral_reuse.py --runs 8 > costs.json
 python -B scripts/benchmark_spectral_reuse.py --resources > resources.json
 ```
 
+To compare the screen with the prior engine, run from `python/` in a
+checkout with the baseline commit available. This replaces forced reuse
+with the previous automatic policy in the balanced comparison.
+
+```sh
+prior=$(mktemp -d)
+git -C .. archive 3f2cd6fe909addecfad5aa72f14cf67d9fd51d0f:python/lupine_distill/response/reuse | tar -x -C "$prior"
+python -B scripts/benchmark_spectral_reuse.py --runs 12 --screen-baseline "$prior" > screen.json
+```
+
+The baseline loader verifies the source digest outside the trial clock.
+Compare automatic against direct to measure the same solver when both
+choose direct. Compare against the previous engine for the combined effect
+of screening and solver changes. An alloy timing difference also includes
+the change from a full complex FFT to a real FFT. Standalone calculations
+omit Rhizo's diagnostic record and input fingerprint.
+
 The [benchmark](scripts/benchmark_spectral_reuse.py) checks the pinned
 archive manifest, starts a fresh session per trial, warms each policy once,
 and counterbalances execution order in blocks of four. It compares all three
 policies with standalone direct calculation from the same source data. The
 outer clock includes graph generation or NPZ loading, setup, cache checks,
 failed work, recovery and ordered count extraction. The multi-batch cases
-share one input and pay for each engine snapshot once. File caches are warm.
+share one input. Repeat and feedback build an explicit snapshot once.
+The pair stream passes four disjoint pairs to the raw spring API and
+pays every conversion. File caches are warm.
 Queries are supplied. Process startup, imports, input verification, oracle
 comparisons, JSON output and generation of the underlying force data are
 outside the clock.

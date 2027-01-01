@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .cost import search_quote
 from .operator import real_array, request_arrays, spring_arrays, spring_blocks, validate_scale
 
 if TYPE_CHECKING:
@@ -30,14 +31,30 @@ def _identity(kind, units, guard, *arrays):
     return h.hexdigest()
 
 
-def _finish(levels, inverse, ts, fingerprint, units, guard, effective, sites, start, ready, fft_s):
+def _finish(
+    levels,
+    inverse,
+    ts,
+    fingerprint,
+    units,
+    guard,
+    effective,
+    sites,
+    start,
+    ready,
+    fft_s,
+    decision,
+    preflight_end,
+    hash_s,
+):
     from .engine import Answer, Scan
 
     if not np.isfinite(levels).all():
         raise ArithmeticError("Non-finite direct spectrum")
     direct_s = perf_counter() - ready - fft_s
-    grid = bool(sites)
-    reason = "self-image" if grid else "single-q"
+    grid = sites is not None
+    reason = {"structural-direct": "self-image", "cold-single": "single-q"}.get(decision, decision)
+    sites = sites or []
     columns = {}
     for t in dict.fromkeys(ts.tolist()):
         gaps = np.min(np.abs(levels - t), axis=1)
@@ -52,6 +69,7 @@ def _finish(levels, inverse, ts, fingerprint, units, guard, effective, sites, st
     unique = tuple(zip(*(columns[t] for t in ts), strict=True))
     rows = tuple(unique[i] for i in inverse)
     report = {
+        "preflight_end": preflight_end,
         "schema": "rhizo.spectral-reuse.v1",
         "operator": fingerprint,
         "units": units,
@@ -60,7 +78,7 @@ def _finish(levels, inverse, ts, fingerprint, units, guard, effective, sites, st
         "plan": "direct",
         "used_grid_fft": grid,
         "reason": reason,
-        "decision": "structural-direct" if grid else "cold-single",
+        "decision": decision,
         "interface_sites": sites,
         "forced_sites": sites,
         "partition_reused": False,
@@ -76,11 +94,11 @@ def _finish(levels, inverse, ts, fingerprint, units, guard, effective, sites, st
         "cache_bytes": 0,
         "snapshot_s": 0.0,
         "setup_s": ready - start,
-        "elapsed_s": {"fft": fft_s, "direct": direct_s},
+        "elapsed_s": {"fft": fft_s, "direct": direct_s, "fingerprint": hash_s},
     }
     end = perf_counter()
     report.update(query_s=end - ready, total_s=end - start)
-    report["elapsed_s"]["other"] = end - start - fft_s - direct_s
+    report["elapsed_s"]["other"] = end - start - fft_s - direct_s - hash_s
     return Scan(rows, report)
 
 
@@ -118,10 +136,39 @@ def _grid_levels(matrices, guard):
     return np.linalg.eigvalsh(matrices)
 
 
-def forced_grid(
-    phi, qs, thresholds, units, guard, *, projection_bytes=128 * 1024**2
-) -> Scan | None:
-    """Use one FFT on an ordered full mesh if every site has a translated self-block."""
+def _axis_witnesses(a):
+    """One nonzero translated self-block per site rules out this entire gauge.
+
+    Inspect at most six adjacent images. Missing a witness means unknown.
+    Slicing one image at a time avoids a copy of a strided response tensor.
+    """
+    sites = a.shape[-1] // 3
+    ids = np.arange(sites)
+    found = np.zeros(sites, dtype=bool)
+    checked = 0
+    for axis, size in enumerate(a.shape[:3]):
+        if size == 1:
+            continue
+        for offset in (1, -1) if size > 2 else (1,):
+            index = [0, 0, 0]
+            index[axis] = offset
+            blocks = a[tuple(index)].reshape(sites, 3, sites, 3)
+            found |= np.any(blocks[ids, :, ids, :], axis=(1, 2))
+            checked += 1
+            if found.all():
+                break
+        if found.all():
+            break
+    return {
+        "kind": "self-blocks",
+        "images_checked": checked,
+        "forced_count": int(found.sum()),
+        "action": "direct" if found.all() else "search",
+    }
+
+
+def grid_scan(phi, qs, thresholds, units, guard, *, screen, projection_bytes) -> Scan | None:
+    """Direct full mesh, either requested or justified by exact witnesses."""
     start = perf_counter()
     a = np.asarray(phi)
     if a.ndim != 5 or min(a.shape) < 1 or a.shape[-1] != a.shape[-2] or a.shape[-1] % 3:
@@ -139,16 +186,29 @@ def forced_grid(
         if not np.all(mesh[..., axis] == (np.arange(k) / k).reshape((-1,) + (1,) * (2 - axis))):
             return None
     a = real_array(a)
-    shifted = a.reshape(-1, d, d)[1:]
-    if not all(np.any(shifted[:, i : i + 3, i : i + 3]) for i in range(0, d, 3)):
-        return None
+    sites = []
+    decision = "forced-direct"
+    if screen is not None:
+        tick = perf_counter()
+        screen.update(_axis_witnesses(a))
+        screen["decision_s"] = perf_counter() - tick
+        if screen["action"] == "search":
+            return None
+        sites = list(range(d // 3))
+        decision = "structural-direct"
+
+    preflight_end = perf_counter()
     effective = _grid_guard(a, guard)
+    hash_start = perf_counter()
     fingerprint = _identity("grid", units, guard, a)
+    hash_s = perf_counter() - hash_start
     labels = np.arange(size)
     opposite = labels.reshape(grid)[np.ix_(*[(-np.arange(k)) % k for k in grid])]
     reps, inverse = np.unique(np.minimum(labels, opposite.ravel()), return_inverse=True)
     ready = perf_counter()
-    matrices = np.fft.fftn(a, axes=(0, 1, 2)).reshape(-1, d, d)[reps]
+    # Lexicographically first member of each inversion pair has
+    # x <= nx//2. A real transform compressed on x stores that exact prefix.
+    matrices = np.fft.rfftn(a, axes=(2, 1, 0)).reshape(-1, d, d)[reps]
     fft_s = perf_counter() - ready
     levels = _grid_levels(matrices, guard)
     return _finish(
@@ -159,23 +219,53 @@ def forced_grid(
         units,
         guard,
         effective,
-        list(range(d // 3)),
+        sites,
         start,
         ready,
         fft_s,
+        decision,
+        preflight_end,
+        hash_s,
     )
 
 
-def single_spring(model, qs, thresholds, units, guard) -> Scan | None:
-    """One cold query on a simple spring graph with one canonical edge per pair."""
+def spring_scan(model, qs, thresholds, units, guard, *, screen, timing) -> Scan | None:
+    """Guarded direct batch on a simple spring graph with one edge per pair."""
     from .engine import _hermitian, _phases
 
     start = perf_counter()
-    if np.shape(qs) != (1, 3):
-        return None
     validate_scale(units, guard)
     points, ts = request_arrays(qs, thresholds)
     m, i, j, r, k = spring_arrays(model)
+    tick = perf_counter()
+    keys = {}
+    inverse = []
+    for q in points:
+        key = min(tuple(q.tolist()), tuple((-q).tolist()))
+        inverse.append(keys.setdefault(key, len(keys)))
+    decision = "forced-direct"
+    fingerprint = None
+    hash_s = 0.0
+    if screen is not None:
+        if timing.samples and len(keys) > 1:
+            # Digest cost belongs to screening if needed before the verdict.
+            fingerprint = _identity("spring", units, guard, m, i, j, r, k)
+        screen.update(
+            search_quote(
+                len(m),
+                2 * len(i) + len(m),
+                len(keys),
+                tuple(dict.fromkeys(ts.tolist())),
+                needs_snapshot=True,
+                timing=timing,
+                fingerprint=fingerprint,
+            )
+        )
+        screen["kind"] = "springs"
+        screen["decision_s"] = perf_counter() - tick
+        if screen["action"] == "search":
+            return None
+        decision = "cold-single" if len(keys) == 1 else "screened-direct"
     n = len(m)
     if (
         not 1 <= n <= 512
@@ -185,6 +275,7 @@ def single_spring(model, qs, thresholds, units, guard) -> Scan | None:
         or np.max(abs(r)) > (2**52 - 1) // (2 * n + 1)
     ):
         return None
+    preflight_end = perf_counter()
     # Match the exact summation of all repeated on-site blocks in from_blocks.
     # Parallel off-site contacts, self-loops and reversed edges took the general path.
     ends = np.concatenate((i, j))
@@ -201,15 +292,32 @@ def single_spring(model, qs, thresholds, units, guard) -> Scan | None:
     effective = max(guard, float(sums[:, -1].max() * (3 * n * np.finfo(float).eps)))
     if not np.isfinite(effective):
         raise ValueError("Operator magnitude outside supported numerical range")
-    fingerprint = _identity("spring", units, guard, m, i, j, r, k)
-    q = min(tuple(points[0].tolist()), tuple((-points[0]).tolist()))
+    if fingerprint is None:
+        hash_start = perf_counter()
+        fingerprint = _identity("spring", units, guard, m, i, j, r, k)
+        hash_s = perf_counter() - hash_start
     ready = perf_counter()
-    offsets, inverse = np.unique(r, axis=0, return_inverse=True)
-    phases = _phases(offsets.tolist(), q, None)[inverse.ravel()]
-    blocks[i, j] *= phases[:, None, None]
-    blocks[j, i] = blocks[i, j].conj()
-    matrix = blocks.transpose(0, 2, 1, 3).reshape(3 * n, 3 * n)
-    levels = np.linalg.eigvalsh(_hermitian(matrix, guard))
+    offsets, inverse_edges = np.unique(r, axis=0, return_inverse=True)
+    levels = []
+    for q in keys:
+        phases = _phases(offsets.tolist(), q, None)[inverse_edges.ravel()]
+        blocks[i, j] = cross * phases[:, None, None]
+        blocks[j, i] = blocks[i, j].conj()
+        matrix = blocks.transpose(0, 2, 1, 3).reshape(3 * n, 3 * n)
+        levels.append(np.linalg.eigvalsh(_hermitian(matrix, guard)))
     return _finish(
-        levels[None], [0], ts, fingerprint, units, guard, effective, [], start, ready, 0.0
+        np.stack(levels),
+        inverse,
+        ts,
+        fingerprint,
+        units,
+        guard,
+        effective,
+        None,
+        start,
+        ready,
+        0.0,
+        decision,
+        preflight_end,
+        hash_s,
     )
