@@ -186,9 +186,9 @@ def allEmblems : List Emblem :=
   [strongCorrelation, excitedStates, magnetism, barriers, pesSoftening,
    dispersion, coverage, multiscaleClosure, validationScarcity]
 
-@[simp] theorem allEmblems_length : allEmblems.length = 9 := by native_decide
+@[simp] theorem allEmblems_length : allEmblems.length = 9 := by decide +kernel
 
 theorem everyEmblem_hasTypedClassification :
-    allEmblems.all Emblem.hasTypedClassification = true := by native_decide
+    allEmblems.all Emblem.hasTypedClassification = true := by decide +kernel
 
 end OpenDistillationFactory.ErrorLandscape

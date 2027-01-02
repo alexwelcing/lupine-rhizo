@@ -35,7 +35,7 @@ def contract : ChainContract :=
       { sourceId := 104, evidenceUnitId := 104, locator := "§15.2.1" }]
     asOfDate := "2026-07-17" }
 
-theorem contract_valid : ContractValid contract := by native_decide
+theorem contract_valid : ContractValid contract := by decide +kernel
 
 theorem gate_clearance : ¬ Clears contract.gates := by
   exact one_untested_gate_blocks_clearance contract.gates .synthesis rfl

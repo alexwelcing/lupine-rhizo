@@ -198,21 +198,21 @@ def masterMatrix : List MasterMatrixRow :=
   [batteriesRow, magnetsRow, catalystsRow, heasRow, frameworksRow,
    semiconductorsRow, fusionRow, superconductorsRow, correlatedOxidesRow]
 
-@[simp] theorem masterMatrix_length : masterMatrix.length = 9 := by native_decide
+@[simp] theorem masterMatrix_length : masterMatrix.length = 9 := by decide +kernel
 
 theorem everyMasterRow_hasTypedClassification :
-    masterMatrix.all MasterMatrixRow.hasTypedClassification = true := by native_decide
+    masterMatrix.all MasterMatrixRow.hasTypedClassification = true := by decide +kernel
 
 /-- Row-level lookup theorems make table position part of the checked interface. -/
-theorem batteries_row : masterMatrix[0]? = some batteriesRow := by native_decide
-theorem magnets_row : masterMatrix[1]? = some magnetsRow := by native_decide
-theorem catalysts_row : masterMatrix[2]? = some catalystsRow := by native_decide
-theorem heas_row : masterMatrix[3]? = some heasRow := by native_decide
-theorem frameworks_row : masterMatrix[4]? = some frameworksRow := by native_decide
-theorem semiconductors_row : masterMatrix[5]? = some semiconductorsRow := by native_decide
-theorem fusion_row : masterMatrix[6]? = some fusionRow := by native_decide
-theorem superconductors_row : masterMatrix[7]? = some superconductorsRow := by native_decide
-theorem correlatedOxides_row : masterMatrix[8]? = some correlatedOxidesRow := by native_decide
+theorem batteries_row : masterMatrix[0]? = some batteriesRow := by decide +kernel
+theorem magnets_row : masterMatrix[1]? = some magnetsRow := by decide +kernel
+theorem catalysts_row : masterMatrix[2]? = some catalystsRow := by decide +kernel
+theorem heas_row : masterMatrix[3]? = some heasRow := by decide +kernel
+theorem frameworks_row : masterMatrix[4]? = some frameworksRow := by decide +kernel
+theorem semiconductors_row : masterMatrix[5]? = some semiconductorsRow := by decide +kernel
+theorem fusion_row : masterMatrix[6]? = some fusionRow := by decide +kernel
+theorem superconductors_row : masterMatrix[7]? = some superconductorsRow := by decide +kernel
+theorem correlatedOxides_row : masterMatrix[8]? = some correlatedOxidesRow := by decide +kernel
 
 /-- Chapter 13's honesty constraint: fusion has closure and validation entries,
 but no prediction error that could be compared to an MAE. -/

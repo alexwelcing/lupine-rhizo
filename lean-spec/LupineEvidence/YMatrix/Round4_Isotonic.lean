@@ -31,17 +31,17 @@ theorem knot_refs_increase : 3420 < 4610 ∧ 4610 < 7420 ∧ 7420 < 7730 ∧ 773
 
 /-- THE FLAGSHIP, computed in-kernel: the correction of Pt's prediction.
     interp evaluates inside Lean -- no Python number is trusted here. -/
-theorem pt_corrected_value : interp knots 16695 = 14876 := by native_decide
+theorem pt_corrected_value : interp knots 16695 = 14876 := by decide +kernel
 
 /-- Corrected Pt lands within 1% of the reference 14790 ... -/
-theorem pt_within_one_percent : (interp knots 16695 - 14790).natAbs ≤ 148 := by native_decide
+theorem pt_within_one_percent : (interp knots 16695 - 14790).natAbs ≤ 148 := by decide +kernel
 
 /-- ... while the RAW prediction missed by more than 10%. Correction factor ~22x. -/
-theorem pt_raw_error_exceeds_ten_percent : (1479 : Nat) < ((16695 : Int) - 14790).natAbs := by native_decide
+theorem pt_raw_error_exceeds_ten_percent : (1479 : Nat) < ((16695 : Int) - 14790).natAbs := by decide +kernel
 
 /-- The correction preserves the verified ordinal structure: applying interp to
     all nine predictions yields a strictly increasing chain (computed in-kernel). -/
-theorem order_preserved_under_correction : interp knots 2626 < interp knots 3956 ∧ interp knots 3956 < interp knots 6865 ∧ interp knots 6865 < interp knots 7027 ∧ interp knots 7027 < interp knots 7840 ∧ interp knots 7840 < interp knots 12284 ∧ interp knots 12284 < interp knots 13473 ∧ interp knots 13473 < interp knots 16695 ∧ interp knots 16695 < interp knots 26092 := by native_decide
+theorem order_preserved_under_correction : interp knots 2626 < interp knots 3956 ∧ interp knots 3956 < interp knots 6865 ∧ interp knots 6865 < interp knots 7027 ∧ interp knots 7027 < interp knots 7840 ∧ interp knots 7840 < interp knots 12284 ∧ interp knots 12284 < interp knots 13473 ∧ interp knots 13473 < interp knots 16695 ∧ interp knots 16695 < interp knots 26092 := by decide +kernel
 
 /-- General impossibility lemma: a monotone map cannot swap an order. -/
 theorem no_monotone_fix {f : Int → Int} (hf : ∀ a b : Int, a ≤ b → f a ≤ f b)

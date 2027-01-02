@@ -46,6 +46,7 @@ House rules: zero `sorry`, zero new axioms.
 namespace OpenDistillationFactory.Materials.Theory.AlloyResidualTransfer
 
 open Real InnerProductSpace Submodule
+open scoped Classical
 
 variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
   [FiniteDimensional ℝ E]
@@ -57,53 +58,38 @@ variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
 structure AlloyProblem (k : ℕ) where
   target : E
   sources : Submodule ℝ E
-  finrank_sources : Submodule.finrank ℝ sources = k
+  finrank_sources : Module.finrank ℝ sources = k
 
 namespace AlloyProblem
 
-variable {k : ℕ} (P : AlloyProblem k)
+variable {k : ℕ} (P : AlloyProblem (E := E) k)
 
 /-- The best approximation of the target within the source subspace:
     the orthogonal projection of `t` onto `S`. -/
 noncomputable def projectedTarget : E :=
-  ↑(orthogonalProjection P.sources P.target)
+  (P.sources.orthogonalProjectionOnto P.target : E)
 
 /-- The residual: what remains of the target after projection onto sources. -/
 noncomputable def residual : E :=
   P.target - P.projectedTarget
 
 /-- The residual lies in the orthogonal complement of the source subspace. -/
-theorem residual_orthogonal : P.residual ∈ P.sourcesᗮ := by
-  unfold residual projectedTarget
-  have h := orthogonalProjectionFn_inner_eq_zero P.sources P.target
-  rw [Submodule.mem_orthogonal']
-  intro w hw
-  exact h w hw
+theorem residual_orthogonal : P.residual ∈ P.sourcesᗮ :=
+  P.sources.sub_starProjection_mem_orthogonal P.target
 
 /-- The residual is orthogonal to every source vector. -/
 theorem residual_inner_zero {s : E} (hs : s ∈ P.sources) :
-    inner ℝ P.residual s = 0 := by
-  rw [Submodule.mem_orthogonal'] at residual_orthogonal
-  exact residual_orthogonal _ hs
+    inner ℝ P.residual s = 0 :=
+  (Submodule.mem_orthogonal' _ _).1 P.residual_orthogonal s hs
 
 /-- Pythagorean decomposition: ‖t‖² = ‖proj_S(t)‖² + ‖residual‖². -/
 theorem pythagorean : ‖P.target‖ ^ 2 = ‖P.projectedTarget‖ ^ 2 + ‖P.residual‖ ^ 2 := by
-  unfold projectedTarget residual
-  have horth : P.target - ↑(orthogonalProjection P.sources P.target) ∈ P.sourcesᗮ := by
-    have h := orthogonalProjectionFn_inner_eq_zero P.sources P.target
-    rw [Submodule.mem_orthogonal']
-    intro w hw
-    exact h w hw
-  have hdecomp : P.target = ↑(orthogonalProjection P.sources P.target) + (P.target - ↑(orthogonalProjection P.sources P.target)) := by
-    abel
-  rw [← hdecomp]
-  rw [norm_add_sq_real]
-  have horth' : inner ℝ ↑(orthogonalProjection P.sources P.target) (P.target - ↑(orthogonalProjection P.sources P.target)) = 0 := by
-    have h := orthogonalProjectionFn_inner_eq_zero P.sources P.target
-    apply h
-    exact Subtype.coe_prop (orthogonalProjection P.sources P.target)
-  rw [horth']
-  simp
+  have horth : inner ℝ P.projectedTarget P.residual = 0 := by
+    rw [real_inner_comm]
+    exact P.residual_inner_zero (Submodule.coe_mem _)
+  have h := norm_add_sq_real P.projectedTarget P.residual
+  rw [horth] at h
+  simpa [residual] using h
 
 /-- The residual norm is bounded by the target norm. -/
 theorem residual_le_target_norm : ‖P.residual‖ ≤ ‖P.target‖ := by
@@ -124,85 +110,57 @@ variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     and a subspace `S` is `‖proj_S(t)‖ / ‖t‖`. This is the "alignment"
     between the target and the source subspace. -/
 noncomputable def cosPrincipalAngle (t : E) (S : Submodule ℝ E) : ℝ :=
-  if ht : t = 0 then
+  if t = 0 then
     0
   else
-    ‖↑(orthogonalProjection S t)‖ / ‖t‖
+    ‖(S.orthogonalProjectionOnto t : E)‖ / ‖t‖
 
 /-- The sine of the principal angle is `‖residual‖ / ‖t‖`. -/
 noncomputable def sinPrincipalAngle (t : E) (S : Submodule ℝ E) : ℝ :=
-  if ht : t = 0 then
+  if t = 0 then
     0
   else
-    ‖t - ↑(orthogonalProjection S t)‖ / ‖t‖
+    ‖t - (S.orthogonalProjectionOnto t : E)‖ / ‖t‖
 
 /-- For any nonzero target, `sin² + cos² = 1` (principal-angle identity). -/
 theorem sin_sq_add_cos_sq (t : E) (S : Submodule ℝ E) (ht : t ≠ 0) :
     sinPrincipalAngle t S ^ 2 + cosPrincipalAngle t S ^ 2 = 1 := by
-  unfold sinPrincipalAngle cosPrincipalAngle
-  simp [ht]
-  have horth : t - ↑(orthogonalProjection S t) ∈ Sᗮ := by
-    have h := orthogonalProjectionFn_inner_eq_zero S t
-    rw [Submodule.mem_orthogonal']
-    intro w hw
-    exact h w hw
-  have hdecomp : t = ↑(orthogonalProjection S t) + (t - ↑(orthogonalProjection S t)) := by
-    abel
-  have hpyth : ‖t‖ ^ 2 = ‖↑(orthogonalProjection S t)‖ ^ 2 + ‖t - ↑(orthogonalProjection S t)‖ ^ 2 := by
-    rw [← hdecomp]
-    rw [norm_add_sq_real]
-    have horth' : inner ℝ ↑(orthogonalProjection S t) (t - ↑(orthogonalProjection S t)) = 0 := by
-      have h := orthogonalProjectionFn_inner_eq_zero S t
-      apply h
-      exact Subtype.coe_prop (orthogonalProjection S t)
-    rw [horth']
-    simp
   have htne : ‖t‖ ≠ 0 := norm_ne_zero_iff.mpr ht
-  have htpos : 0 < ‖t‖ ^ 2 := by
-    have hne : ‖t‖ ≠ 0 := norm_ne_zero_iff.mpr ht
-    positivity
-  field_simp
-  nlinarith [hpyth]
+  have horth : inner ℝ (S.orthogonalProjectionOnto t : E) (t - (S.orthogonalProjectionOnto t : E)) = 0 := by
+    rw [real_inner_comm]
+    exact (Submodule.mem_orthogonal' _ _).1 (S.sub_starProjection_mem_orthogonal t) _
+      (Submodule.coe_mem _)
+  have hpyth := norm_add_sq_real (S.orthogonalProjectionOnto t : E) (t - (S.orthogonalProjectionOnto t : E))
+  rw [horth, add_sub_cancel] at hpyth
+  simp only [sinPrincipalAngle, cosPrincipalAngle, ht, ite_false]
+  rw [div_pow, div_pow, ← add_div, div_eq_one_iff_eq (pow_ne_zero 2 htne)]
+  linarith
 
 /-- The sine is non-negative. -/
 theorem sin_nonneg (t : E) (S : Submodule ℝ E) :
     0 ≤ sinPrincipalAngle t S := by
   unfold sinPrincipalAngle
-  by_cases ht : t = 0
-  · simp [ht]
-  · simp [ht]
-    positivity
+  split_ifs <;> positivity
 
 /-- The cosine is non-negative. -/
 theorem cos_nonneg (t : E) (S : Submodule ℝ E) :
     0 ≤ cosPrincipalAngle t S := by
   unfold cosPrincipalAngle
-  by_cases ht : t = 0
-  · simp [ht]
-  · simp [ht]
-    positivity
+  split_ifs <;> positivity
 
 /-- The sine is ≤ 1. -/
 theorem sin_le_one (t : E) (S : Submodule ℝ E) :
     sinPrincipalAngle t S ≤ 1 := by
-  unfold sinPrincipalAngle
   by_cases ht : t = 0
-  · simp [ht]
-  · simp [ht]
-    have h := sin_sq_add_cos_sq t S ht
-    have hcos : 0 ≤ cosPrincipalAngle t S := cos_nonneg t S
-    nlinarith [sq_nonneg (cosPrincipalAngle t S - 1)]
+  · simp [sinPrincipalAngle, ht]
+  · nlinarith [sin_sq_add_cos_sq t S ht, sin_nonneg t S, sq_nonneg (cosPrincipalAngle t S)]
 
 /-- The cosine is ≤ 1. -/
 theorem cos_le_one (t : E) (S : Submodule ℝ E) :
     cosPrincipalAngle t S ≤ 1 := by
-  unfold cosPrincipalAngle
   by_cases ht : t = 0
-  · simp [ht]
-  · simp [ht]
-    have h := sin_sq_add_cos_sq t S ht
-    have hsin : 0 ≤ sinPrincipalAngle t S := sin_nonneg t S
-    nlinarith [sq_nonneg (sinPrincipalAngle t S - 1)]
+  · simp [cosPrincipalAngle, ht]
+  · nlinarith [sin_sq_add_cos_sq t S ht, cos_nonneg t S, sq_nonneg (sinPrincipalAngle t S)]
 
 /-- **The sine-of-principal-angle bound.**
     For any target `t` and source subspace `S`, the residual after projection
@@ -210,51 +168,31 @@ theorem cos_le_one (t : E) (S : Submodule ℝ E) :
     `‖residual‖ / ‖t‖`. This is an equality, not just a bound — the sine
     *is* the ratio of residual to target norm. -/
 theorem sin_principal_angle_bound (t : E) (S : Submodule ℝ E) :
-    ‖t - ↑(orthogonalProjection S t)‖ ≤ sinPrincipalAngle t S * ‖t‖ := by
-  unfold sinPrincipalAngle
+    ‖t - (S.orthogonalProjectionOnto t : E)‖ ≤ sinPrincipalAngle t S * ‖t‖ := by
   by_cases ht : t = 0
   · simp [ht]
-  · simp [ht]
-    have htne : ‖t‖ ≠ 0 := norm_ne_zero_iff.mpr ht
-    field_simp
+  · have htne : ‖t‖ ≠ 0 := norm_ne_zero_iff.mpr ht
+    simp [sinPrincipalAngle, ht, htne]
 
 /-- **Equality case.** The bound is tight: `‖residual‖ = sin(θ) · ‖t‖`. -/
 theorem sin_principal_angle_eq (t : E) (S : Submodule ℝ E) (ht : t ≠ 0) :
-    ‖t - ↑(orthogonalProjection S t)‖ = sinPrincipalAngle t S * ‖t‖ := by
-  unfold sinPrincipalAngle
-  simp [ht]
+    ‖t - (S.orthogonalProjectionOnto t : E)‖ = sinPrincipalAngle t S * ‖t‖ := by
   have htne : ‖t‖ ≠ 0 := norm_ne_zero_iff.mpr ht
-  field_simp
+  simp [sinPrincipalAngle, ht, htne]
 
 /-- If the target lies in the source subspace, the residual is zero
     (perfect transferability). -/
 theorem residual_zero_of_mem (t : E) (S : Submodule ℝ E) (ht : t ∈ S) :
-    t - ↑(orthogonalProjection S t) = 0 := by
-  have heq : orthogonalProjectionFn S t = t := by
-    apply eq_orthogonalProjectionFn_of_mem_of_inner_eq_zero
-    · exact ht
-    · intro w hw
-      have h := orthogonalProjectionFn_inner_eq_zero S t
-      rw [sub_self]
-      exact h w hw
-  rw [heq]
-  simp
+    t - (S.orthogonalProjectionOnto t : E) = 0 := by
+  have h : (S.orthogonalProjectionOnto t : E) = t := Submodule.starProjection_eq_self_iff.2 ht
+  rw [h, sub_self]
 
 /-- If the target is orthogonal to the source subspace, the projection is zero
     and the residual equals the target (zero transfer). -/
 theorem residual_eq_target_of_orthogonal (t : E) (S : Submodule ℝ E)
     (ht : t ∈ Sᗮ) :
-    ↑(orthogonalProjection S t) = (0 : E) := by
-  have heq : orthogonalProjectionFn S t = 0 := by
-    apply eq_orthogonalProjectionFn_of_mem_of_inner_eq_zero
-    · exact zero_mem S
-    · intro w hw
-      have h := orthogonalProjectionFn_inner_eq_zero S t
-      rw [sub_zero]
-      rw [Submodule.mem_orthogonal'] at ht
-      exact ht w hw
-  rw [heq]
-  simp
+    (S.orthogonalProjectionOnto t : E) = (0 : E) := by
+  rw [Submodule.orthogonalProjectionOnto_eq_zero_iff.2 ht, Submodule.coe_zero]
 
 end PrincipalAngle
 
@@ -273,7 +211,7 @@ structure LOOCVProblem (n : ℕ) where
 
 namespace LOOCVProblem
 
-variable {n : ℕ} (L : LOOCVProblem n)
+variable {n : ℕ} (L : LOOCVProblem (E := E) n)
 
 /-- The source subspace: span of all vectors except the holdout. -/
 def sourceSubspace : Submodule ℝ E :=
@@ -284,7 +222,7 @@ def target : E := L.vectors L.holdout
 
 /-- The projected target onto the source subspace. -/
 noncomputable def projectedTarget : E :=
-  ↑(orthogonalProjection L.sourceSubspace L.target)
+  (L.sourceSubspace.orthogonalProjectionOnto L.target : E)
 
 /-- The LOOCV residual. -/
 noncomputable def residual : E :=
@@ -327,8 +265,7 @@ structure PCACorrection where
 
 namespace PCACorrection
 
-variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
-  [FiniteDimensional ℝ E] (C : PCACorrection)
+variable (C : PCACorrection (E := E))
 
 /-- The post-correction residual is the target minus the corrected prediction. -/
 def postCorrectionResidual (target : E) : E :=
@@ -337,17 +274,18 @@ def postCorrectionResidual (target : E) : E :=
 /-- If the raw prediction is the orthogonal projection, then the post-correction
     residual equals the original residual plus the bias. -/
 theorem post_correction_residual_eq (target : E) (S : Submodule ℝ E)
-    (hraw : C.rawPrediction = ↑(orthogonalProjection S target)) :
-    C.postCorrectionResidual target = target - ↑(orthogonalProjection S target) + C.bias := by
+    (hraw : C.rawPrediction = (S.orthogonalProjectionOnto target : E)) :
+    C.postCorrectionResidual target = target - (S.orthogonalProjectionOnto target : E) + C.bias := by
   unfold postCorrectionResidual
   rw [C.hcorr, hraw]
   abel
 
-/-- If the bias is chosen to exactly cancel the residual (ideal case),
-    the post-correction residual is zero. -/
+/-- If the bias is the full error of the raw prediction, prediction minus target,
+    the post-correction residual is zero. (Since the correction subtracts the bias,
+    the opposite sign would double the residual instead.) -/
 theorem post_correction_zero (target : E) (S : Submodule ℝ E)
-    (hraw : C.rawPrediction = ↑(orthogonalProjection S target))
-    (hbias : C.bias = target - ↑(orthogonalProjection S target)) :
+    (hraw : C.rawPrediction = (S.orthogonalProjectionOnto target : E))
+    (hbias : C.bias = (S.orthogonalProjectionOnto target : E) - target) :
     C.postCorrectionResidual target = 0 := by
   rw [post_correction_residual_eq C target S hraw]
   rw [hbias]
