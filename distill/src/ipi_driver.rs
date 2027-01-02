@@ -63,6 +63,10 @@ pub const DEFAULT_KILL_GRACE_SECONDS: u64 = 10;
 /// Default radial neighbor cutoff (`Å`) for built-in pair potentials and `PeriodicCell` MIC perception.
 const BUILTIN_POTENTIAL_RCUT_A: f64 = 6.0;
 
+/// Largest share of the wall time spent refreshing the live trajectory view. Every refresh encodes the whole
+/// run so far, so without a limit the cost of a step would grow with the length of the run.
+const LIVE_VIEW_TIME_SHARE: f64 = 0.1;
+
 /// Largest change that the electrostatic cutoffs may make to the energy of a cell (`eV`).
 const ELECTROSTATIC_TOLERANCE_EV: f64 = 1e-6;
 
@@ -2030,6 +2034,9 @@ pub struct ServeIpiConfig {
     pub rigid_ion_model_path: Option<PathBuf>,
     pub relabel_dir: Option<PathBuf>,
     pub max_steps: Option<usize>,
+    /// Pass a full comparison document to the caller on the first step and then every this many steps.
+    /// `0` builds only the final one. Each costs time in proportion to the length of the run so far.
+    pub snapshot_every_steps: usize,
     pub start_paused: bool,
     pub profile: ByoProblemProfile,
     pub simulator_label: Option<String>,
@@ -2056,6 +2063,7 @@ impl Default for ServeIpiConfig {
             rigid_ion_model_path: None,
             relabel_dir: None,
             max_steps: None,
+            snapshot_every_steps: 1,
             start_paused: false,
             profile: ByoProblemProfile::Auto,
             simulator_label: None,
@@ -2870,7 +2878,7 @@ fn load_rigid_ion_model(path: &Path) -> Result<RigidIonModel> {
 }
 
 /// Execute an in-flight `lupinectl serve-ipi` pre-commit split-routing session, invoking `on_step`
-/// after each committed `POSDATA -> FORCEREADY` evaluation.
+/// after the steps selected by `ServeIpiConfig::snapshot_every_steps`.
 pub fn run_serve_ipi_session<F>(
     cfg: &ServeIpiConfig,
     ws_server: Option<&BidirectionalIpiWsServer>,
@@ -2988,6 +2996,7 @@ where
     let mut last_gamma = 0.0_f64;
     let mut last_rmin = 0.0_f64;
     let mut steps_completed = 0_usize;
+    let mut last_view: Option<(Instant, Duration)> = None;
 
     let publish_current_telemetry = |ws_opt: Option<&BidirectionalIpiWsServer>,
                                      paused_now: bool,
@@ -3485,11 +3494,21 @@ where
                     relabel_snapshots_saved,
                 );
 
-                if capture_on_site {
+                let every = cfg.snapshot_every_steps;
+                let snapshot_due =
+                    every > 0 && (steps_completed == 1 || steps_completed.is_multiple_of(every));
+                // Someone stepping by hand always sees the step they asked for.
+                let view_due = capture_on_site
+                    && (paused
+                        || last_view.is_none_or(|(done, cost): (Instant, Duration)| {
+                            done.elapsed().mul_f64(LIVE_VIEW_TIME_SHARE) >= cost
+                        }));
+                if snapshot_due || view_due {
+                    let started = Instant::now();
                     let (snap_doc, snap_lpt2) = accum.build_outputs(
                         false,
                         t0.elapsed().as_secs_f64() * 1000.0,
-                        true,
+                        view_due,
                         relabel_snapshots_saved,
                     )?;
                     if let Some(ref lpt2_bytes) = snap_lpt2 {
@@ -3499,16 +3518,11 @@ where
                         if let Some(ws) = ws_server {
                             ws.publish_lpt2(lpt2_bytes.clone(), false);
                         }
+                        last_view = Some((Instant::now(), started.elapsed()));
                     }
-                    on_step(steps_completed, &snap_doc, snap_lpt2.as_deref())?;
-                } else {
-                    let (snap_doc, _) = accum.build_outputs(
-                        false,
-                        t0.elapsed().as_secs_f64() * 1000.0,
-                        false,
-                        relabel_snapshots_saved,
-                    )?;
-                    on_step(steps_completed, &snap_doc, None)?;
+                    if snapshot_due {
+                        on_step(steps_completed, &snap_doc, snap_lpt2.as_deref())?;
+                    }
                 }
             }
             IpiMessage::GetForce => {
@@ -3960,6 +3974,39 @@ Atoms # atomic
         integrator.join().unwrap();
         assert_eq!(steps, 2);
         assert!(result.unwrap_err().to_string().contains("coincident atoms"));
+    }
+
+    #[test]
+    fn long_runs_build_reports_only_when_asked() {
+        for (every, expected) in [(0, vec![]), (1, (1..=12).collect()), (5, vec![1, 5, 10])] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let cfg = ServeIpiConfig {
+                integrator: Some(IpiEndpointSpec::Tcp(
+                    listener.local_addr().unwrap().to_string(),
+                )),
+                species_spec: Some("Cu".to_string()),
+                snapshot_every_steps: every,
+                ..ServeIpiConfig::default()
+            };
+            let integrator = thread::spawn(move || {
+                let (mut conn, _) = listener.accept().unwrap();
+                for step in 0..12 {
+                    let r = 2.6 + 0.01 * f64::from(step);
+                    spec_integrator_step(&mut conn, 12., &[[0.; 3], [r, 0., 0.]], "{}");
+                }
+                let _ = spec_send_hdr(&mut conn, "EXIT");
+            });
+            let mut seen: Vec<usize> = Vec::new();
+            let out = run_serve_ipi_session(&cfg, None, None, false, |step, _, _| {
+                seen.push(step);
+                Ok(())
+            })
+            .unwrap();
+            integrator.join().unwrap();
+            assert_eq!(seen, expected);
+            // The final report always covers the whole run.
+            assert_eq!(out.comparison_doc["active_run"]["steps_executed"], 12);
+        }
     }
 
     fn rigid_ion_config(

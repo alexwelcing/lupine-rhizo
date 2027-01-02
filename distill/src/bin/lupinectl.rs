@@ -2806,6 +2806,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                 );
             }
 
+            let stride = stream_every_steps.max(1);
             let serve_cfg = ipi_driver::ServeIpiConfig {
                 integrator,
                 integrator_wait_seconds,
@@ -2821,6 +2822,11 @@ async fn run_async(cli: Cli) -> Result<()> {
                 rigid_ion_model_path: rigid_ion_model,
                 relabel_dir,
                 max_steps,
+                snapshot_every_steps: if stream_live && push_run_id.is_some() {
+                    stride
+                } else {
+                    0
+                },
                 start_paused,
                 profile,
                 simulator_label,
@@ -2830,7 +2836,6 @@ async fn run_async(cli: Cli) -> Result<()> {
                 kill_grace_seconds,
             };
 
-            let stride = stream_every_steps.max(1);
             let mut staged_live_snaps: Vec<(usize, Value)> = Vec::new();
             let session_out = ipi_driver::run_serve_ipi_session(
                 &serve_cfg,
@@ -2838,12 +2843,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                 on_site_traj.as_deref(),
                 capture_on_site,
                 |step_count, snap_doc, _lpt2_opt| {
-                    if stream_live
-                        && push_run_id.is_some()
-                        && (step_count == 1 || step_count.is_multiple_of(stride))
-                    {
-                        staged_live_snaps.push((step_count, snap_doc.clone()));
-                    }
+                    staged_live_snaps.push((step_count, snap_doc.clone()));
                     Ok(())
                 },
             )?;
