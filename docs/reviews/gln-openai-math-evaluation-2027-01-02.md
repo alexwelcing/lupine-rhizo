@@ -7,13 +7,17 @@
 
 ## Verdict
 
-**No, not significantly.** We found nothing in either repository that would make a model more accurate or a simulation faster. The open problems on our [ledger](../conjectures/ledger.md) are how far to correct an elastic constant without seeing the reference, migration barriers, and conformal coverage. Those are problems of data and statistics, and we found no result that addresses them.
+**One result improves the engine, after some building. The rest does not.**
 
-Three things are worth taking, in this order:
+gln proves Poisson summation for a lattice of any shape. That is the mathematics behind periodic electrostatics, which our engine did not have. We added it, and with it:
 
-1. **Their axiom check.** Our Lean gate accepts a proof of `1 = 2`; theirs would reject it. A seven-second script closes the gap.
-2. **An exact floor on interface area** for two-phase simulations in cubic cells, from openai/math.
-3. **Poisson summation for a general lattice,** from gln, if we ever add long-range electrostatics.
+- The engine sums the electrostatics of any periodic cell and reports a bound on its own error. A machine-checked proof shows that the formula it evaluates does not depend on how the sum is split.
+- `lupinectl serve-ipi` can run molecular dynamics of ionic crystals and melts on its own.
+- We could test our own claim that defect energies "collapse" in machine-learned potentials. Most of that gap turned out not to be the models' error. See [the Schottky reference](../../data/defects/schottky_box_size/README.md).
+
+Ewald summation is a century old and does not need gln. What gln added is the proof, for cells of any shape.
+
+Beyond that we found nothing in either repository that would make a model more accurate or a simulation faster. The open problems on our [ledger](../conjectures/ledger.md) are how far to correct an elastic constant without seeing the reference, migration barriers, and conformal coverage. Those are problems of data and statistics.
 
 ## The two sources
 
@@ -30,26 +34,24 @@ These look like separate efforts. Nothing in gln points to OpenAI, and its autho
 
 We did not rebuild either library. We built and checked the parts we rely on below.
 
-## What is worth taking
+## What we took
 
-### 1. The axiom check
+### 1. Poisson summation for a general lattice
 
-Both projects name the axioms a proof may use, which are Lean's three standard ones, and reject everything else. All 504 of openai/math's check files do this.
+**The result.** `ForMathlib/Analysis/Fourier/LatticePoissonSummation.lean` in gln covers any lattice basis and its dual. It compiles on our pinned Lean and Mathlib with its statements and proofs unchanged, and now sits in [`lean-spec/ThirdParty`](../../lean-spec/ThirdParty/LatticePoisson.lean) under its Apache-2.0 licence.
 
-Our gate builds the library and scans the source text for `sorry`. Twenty-four of our modules promise "zero new axioms", but nothing enforces it. We planted bad proofs in a scratch copy of `lean-spec`:
+**What we built on it**
 
-| Planted | `lake build` | `sorry` scan | Axiom audit |
-| --- | --- | --- | --- |
-| A made-up axiom, and a theorem from it that every correction meets every tolerance | passes | passes | **fails** |
-| `theorem hidden : 1 = 2 := sorryAx _ false` | passes with a warning | passes | **fails** |
-| Nothing (the current tree) | passes | passes | passes |
+| Part | Where | How it was checked |
+| --- | --- | --- |
+| Proof that the electrostatic energy is the same for every split, for any cell and any charges | [`EwaldSplit.lean`](../../lean-spec/OpenDistillationFactory/Materials/Theory/EwaldSplit.lean) | Lean, on its three standard axioms |
+| The sum itself: energy, forces, potentials and virial, with a bound on the error of its cutoffs | [`ewald.rs`](../../distill/crates/lupine-atomistic/src/ewald.rs) | Known lattice sums to 12 digits, derivatives, and 24 random cells at four tolerances, where the error always stayed within the bound |
+| Rigid-ion force fields for NaCl and LiF | [`rigid_ion.rs`](../../distill/crates/lupine-atomistic/src/rigid_ion.rs) | LAMMPS on four crystals, two of them sheared: forces within 3·10⁻⁶ eV/Å, pressure within 0.1 bar of up to 73,000. Published lattice constants |
+| Molecular dynamics through `serve-ipi`, and an ASE calculator | [Models and usage](../../distill/crates/lupine-atomistic/models/README.md) | Energy conservation over the socket. Zero pressure, to within 0.005 GPa, at the published 298 K lattice constant |
 
-The current tree is clean: every theorem rests on the three standard axioms, apart from those that use `native_decide`. [`lean-spec/scripts/AxiomAudit.lean`](../../lean-spec/scripts/AxiomAudit.lean) makes the check. It is not in CI yet.
+The proof matters at run time. Two splits of the same sum must agree, so the driver computes the first frame twice and returns no forces if they differ by more than cutoffs and rounding allow.
 
-Two related points:
-
-- The receipt verifier in `distill/crates/lupine-lab/src/lean_receipt.rs` blocks a few known-bad words instead of allowing three axioms, so it accepts a made-up axiom that proves `2 + 2 = 5`. Nothing outside can reach this today, because the Lean source it checks is generated from integers and sanitized names.
-- openai/math does not use `native_decide` at all. More than a third of our proofs that use it compile with `decide +kernel` instead, which needs no trust in the compiler. The rest compute with `Float`, which Lean's kernel cannot evaluate, so they would have to be restated over the rationals.
+**Limits.** The proof is about real numbers, not floating-point ones, and it does not cover the cutoff bounds, which are derived in the source and tested. The direct sum suits cells of up to a few thousand ions. Larger ones need a mesh method.
 
 ### 2. A floor on interface area
 
@@ -79,11 +81,18 @@ Our [coexistence note](../../glim-think/docs/phase-coexistence-evidence.md) appl
 
 **Limits.** It holds for cubic cells only, and many coexistence runs use long boxes. It bounds area, not energy; for a crystal, multiply by the lowest interface energy. It is also a weak test for holes in a mesh, where matching edges across the periodic faces is stricter.
 
-### 3. Poisson summation for a general lattice
+### 3. The axiom check
 
-gln proves Poisson summation for any lattice basis and its dual (`ForMathlib/Analysis/Fourier/LatticePoissonSummation.lean`). From it we derived Ewald's reciprocal-space identity for a general triclinic cell in about 70 lines, using only the standard axioms. Both sides agree numerically on a skewed cell to within 10⁻¹². The module compiles on our pinned Lean and Mathlib with only its import lines changed.
+Both projects name the axioms a proof may use, which are Lean's three standard ones, and reject everything else. Our gate built the library and scanned the source for `sorry`, so it accepted bad proofs. We planted two in a scratch copy of `lean-spec`:
 
-The engine has no periodic electrostatics today. The [molecular fields service](../molecular-fields.md) works on finite molecules, so there is nothing to attach this to yet.
+| Planted | `lake build` | `sorry` scan | Axiom audit |
+| --- | --- | --- | --- |
+| A made-up axiom, and a theorem from it that every correction meets every tolerance | passes | passes | **fails** |
+| `theorem hidden : 1 = 2 := sorryAx _ false` | passes with a warning | passes | **fails** |
+
+[`AxiomAudit.lean`](../../lean-spec/scripts/AxiomAudit.lean) now runs in CI, and the receipt verifier in `lupine-lab` accepts only the three standard axioms.
+
+openai/math also avoids `native_decide`, which trusts Lean's compiler. We moved 22 of our proofs off it. The remaining 44 compute with `Float`, which Lean's kernel cannot evaluate, so they would have to be restated over the rationals.
 
 ## What does not transfer
 
@@ -104,14 +113,14 @@ One of our own open Lean items, `exact_tubular_universality`, needs reach theory
 
 ## Found along the way, in our own tree
 
-- `theorem-count.json` still counts 25 declarations from `AlloyResidualTransfer.lean`, which was quarantined in July because it does not compile. `config/lean_build_evidence.json` marks the same module `built: true`.
+- **Every `serve-ipi` step rebuilt the report of the whole run**, so long simulations slowed to a halt: 5 ms per step at the start, 49 ms after 1,600 steps. It now takes 2 ms throughout.
+- **A false theorem was hidden by a broken file.** `AlloyResidualTransfer.lean` was quarantined in July because it did not compile. Repairing it showed that its last theorem had a sign error: as stated, the correction doubles the residual instead of removing it. It is fixed and back in the build. `config/lean_build_evidence.json`, a historical receipt, still lists the old version as built.
 - CI never compiles four other modules, including `Validation/RankGate`, which the [proof ledger](../formal-proof-ledger.md) lists as checked. All four do compile today.
 
-## Recommended next steps
+## Open
 
-1. Add the axiom audit to `lean-spec.yml`, switch `lean_receipt.rs` to an allowlist, and stop counting the quarantined module. This is a small change.
-2. Use the interface floor as a refusal rule when coexistence evidence comes from a cubic cell.
-3. Leave the rest. Return to the Poisson module if periodic electrostatics enters the engine.
+1. Use the interface floor as a refusal rule if we start to analyse two-phase simulations. We have no code for it to attach to yet.
+2. Score defect energies of new models against DFT in the same supercell, as the Schottky reference now allows.
 
 ## Coverage and reproduction
 
