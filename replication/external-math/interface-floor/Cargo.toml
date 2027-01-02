@@ -1,0 +1,12 @@
+[package]
+name = "interface-floor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Compares interface areas from lupine-atomistic with the least possible area in a cubic periodic cell"
+license = "MIT"
+
+[dependencies]
+lupine-atomistic = { path = "../../../distill/crates/lupine-atomistic" }
+
+[workspace]
