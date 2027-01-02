@@ -3775,7 +3775,14 @@ Atoms # atomic
 
     fn spec_recv_hdr<R: Read>(r: &mut R) -> std::io::Result<Option<String>> {
         let mut buf = [0_u8; 12];
-        match r.read(&mut buf[..1])? {
+        // A signal interrupts a read that has a timeout, such as when another test's child exits.
+        let first = loop {
+            match r.read(&mut buf[..1]) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                done => break done?,
+            }
+        };
+        match first {
             0 => return Ok(None),
             1 => {}
             _ => unreachable!(),
