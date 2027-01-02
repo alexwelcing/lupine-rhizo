@@ -20,7 +20,7 @@ From Python, `lupine_distill.statics.rigid_ion.RigidIonCalculator` wraps this as
 
 The cell must be periodic in all three directions and neutral. Each returned frame reports an upper bound on the error of the electrostatic sum. The first frame, and any that the guard escalates, is computed twice with different splits of that sum. The two must agree, which is proved in `lean-spec/OpenDistillationFactory/Materials/Theory/EwaldSplit.lean`; if they don't, the driver stops instead of returning forces.
 
-The cost per step grows faster than the number of ions. On one CPU core it is about 5 ms for 216 ions, 20 ms for 512 and 100 ms for 1,728.
+The cost per step grows faster than the number of ions. On one CPU core it is about 7 ms for 216 ions, 26 ms for 512 and 150 ms for 1,728.
 
 ## Write a model
 

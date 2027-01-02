@@ -57,7 +57,8 @@
       "formula": "LiBr",
       "a0_angstrom": 5.50672,
       "schottky_pair_ev": {
-        "2": 0.73
+        "2": 0.73,
+        "3": 0.7329
       }
     },
     {
@@ -65,7 +66,17 @@
       "formula": "LiCl",
       "a0_angstrom": 5.12973,
       "schottky_pair_ev": {
-        "2": 0.9184
+        "2": 0.9184,
+        "3": 0.9325
+      }
+    },
+    {
+      "model": "mace-mp-medium",
+      "formula": "LiF",
+      "a0_angstrom": 4.09332,
+      "schottky_pair_ev": {
+        "2": 1.3936,
+        "3": 1.4583
       }
     },
     {
@@ -73,7 +84,17 @@
       "formula": "LiI",
       "a0_angstrom": 6.08003,
       "schottky_pair_ev": {
-        "2": 0.3077
+        "2": 0.3077,
+        "3": 0.2609
+      }
+    },
+    {
+      "model": "mace-mp-medium",
+      "formula": "NaCl",
+      "a0_angstrom": 5.68317,
+      "schottky_pair_ev": {
+        "2": 1.3039,
+        "3": 1.3505
       }
     },
     {
@@ -131,7 +152,8 @@
       "formula": "LiBr",
       "a0_angstrom": 5.52734,
       "schottky_pair_ev": {
-        "2": 0.8711
+        "2": 0.8711,
+        "3": 0.8717
       }
     },
     {
@@ -139,7 +161,17 @@
       "formula": "LiCl",
       "a0_angstrom": 5.18361,
       "schottky_pair_ev": {
-        "2": 0.9212
+        "2": 0.9212,
+        "3": 0.9658
+      }
+    },
+    {
+      "model": "mace-mpa-0-medium",
+      "formula": "LiF",
+      "a0_angstrom": 4.10001,
+      "schottky_pair_ev": {
+        "2": 1.5303,
+        "3": 1.6413
       }
     },
     {
@@ -147,7 +179,17 @@
       "formula": "LiI",
       "a0_angstrom": 6.05122,
       "schottky_pair_ev": {
-        "2": 0.7104
+        "2": 0.7104,
+        "3": 0.6664
+      }
+    },
+    {
+      "model": "mace-mpa-0-medium",
+      "formula": "NaCl",
+      "a0_angstrom": 5.7135,
+      "schottky_pair_ev": {
+        "2": 1.4405,
+        "3": 1.6007
       }
     }
   ]

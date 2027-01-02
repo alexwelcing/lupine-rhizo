@@ -11,8 +11,7 @@ The rest falls off as 1/L^3. For rigid-ion LiF and NaCl it is 0.05-0.1 eV in a 6
 0.02 eV from 216 atoms on (``data/defects/schottky_box_size``).
 
 This holds for a calculation that contains long-range electrostatics, such as DFT or a rigid-ion model. A
-short-ranged potential does not have this size dependence, so a larger cell does not recover the energy
-either; see the same data.
+short-ranged potential follows it only in part, and in some crystals not at all; see the same data.
 """
 
 from __future__ import annotations
