@@ -643,6 +643,10 @@ enum Commands {
             default_value_t = ipi_driver::BuiltinIpiPotential::MorseZbl
         )]
         builtin_potential: ipi_driver::BuiltinIpiPotential,
+        /// Rigid-ion model file for an ionic crystal or melt, used instead of `--builtin-potential`.
+        /// Examples: `distill/crates/lupine-atomistic/models/`.
+        #[arg(long, value_name = "FILE", conflicts_with = "builtin_potential")]
+        rigid_ion_model: Option<PathBuf>,
         /// Optional directory for auto-written `0600` `.extxyz` DFT relabel snapshots on pre-commit escalation.
         #[arg(long)]
         relabel_dir: Option<PathBuf>,
@@ -2732,6 +2736,7 @@ async fn run_async(cli: Cli) -> Result<()> {
             certified_unix,
             certified_tcp,
             builtin_potential,
+            rigid_ion_model,
             relabel_dir,
             max_steps,
             start_paused,
@@ -2813,6 +2818,7 @@ async fn run_async(cli: Cli) -> Result<()> {
                 fast_endpoint,
                 certified_endpoint,
                 builtin_potential,
+                rigid_ion_model_path: rigid_ion_model,
                 relabel_dir,
                 max_steps,
                 start_paused,

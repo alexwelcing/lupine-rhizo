@@ -10,10 +10,12 @@ pub mod calm;
 pub mod cell;
 pub mod elements;
 pub mod ewald;
+mod images;
 pub mod isosurface;
 pub mod metrology;
 pub mod parsers;
 pub mod qualifier;
+pub mod rigid_ion;
 pub mod topology;
 
 pub use calm::{
@@ -26,8 +28,8 @@ pub use cell::{
 pub use elements::{
     atomic_number_by_symbol, atomic_number_from_mass_amu, cordero_covalent_radius_a, element_by_z,
     element_or_fallback, format_hill_formula, infer_lammps_type_map_from_script,
-    zbl_screening_length_a, zbl_universal_screening_phi, ElementSpec, BOHR_RADIUS_A,
-    PERIODIC_TABLE, ZBL_SCREENING_PREFACTOR,
+    zbl_energy_and_deriv, zbl_screening_length_a, zbl_universal_screening_phi, ElementSpec,
+    BOHR_RADIUS_A, PERIODIC_TABLE, ZBL_SCREENING_PREFACTOR,
 };
 pub use ewald::{
     check_split, ewald_sum, ewald_sum_with_split, madelung_potential_v, EwaldError, EwaldSplit,
@@ -58,6 +60,7 @@ pub use qualifier::{
     DEFAULT_CALM_GAMMA_CAUTION_LIMIT, DEFAULT_CALM_GAMMA_HALT_LIMIT, DEFAULT_MIN_PAIR_DISTANCE_A,
     FOUNDATION_INT32_STRIDE_CEILINGS, SIMULATOR_COMPARISON_SCHEMA, STRUCTURE_COMMITMENT_DOMAIN_V2,
 };
+pub use rigid_ion::{PairParameters, RigidIonError, RigidIonModel, RigidIonSum, RIGID_ION_SCHEMA};
 pub use topology::{
     analyze_wigner_seitz, classify_local_crystal_phase, CrystalPhase, DefectRole, VacancySite,
     WignerSeitzResult, WIGNER_SEITZ_DISPLACED_SHELL_FRACTION,

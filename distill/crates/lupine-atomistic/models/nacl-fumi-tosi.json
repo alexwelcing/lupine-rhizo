@@ -1,0 +1,13 @@
+{
+  "schema": "dev.lupine.rigid-ion/v1",
+  "name": "NaCl Fumi-Tosi",
+  "source": "Zykova-Timan, Ceresoli, Tartaglino and Tosatti, J. Chem. Phys. 123, 164701 (2005), Table I, arXiv:cond-mat/0512282. Cutoff and core ranges added here.",
+  "charges_e": { "Na": 1.0, "Cl": -1.0 },
+  "pairs": [
+    { "elements": ["Na", "Na"], "a_ev": 424.097, "b_per_a": 3.1545, "c6_ev_a6": 1.05, "c8_ev_a8": 0.499, "core_a": [0.8, 1.4] },
+    { "elements": ["Na", "Cl"], "a_ev": 1256.31, "b_per_a": 3.1545, "c6_ev_a6": 7.0, "c8_ev_a8": 8.676, "core_a": [1.0, 1.7] },
+    { "elements": ["Cl", "Cl"], "a_ev": 3488.998, "b_per_a": 3.1545, "c6_ev_a6": 72.5, "c8_ev_a8": 145.427, "core_a": [1.4, 2.2] }
+  ],
+  "cutoff_a": 12.0,
+  "switch_width_a": 2.0
+}

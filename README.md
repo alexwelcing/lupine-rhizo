@@ -46,6 +46,9 @@ lupinectl serve-ipi \
   --spawn -- mpirun -np 4 lmp -in in.ipi
 ```
 
+For an ionic crystal or melt, `lupinectl serve-ipi` can also supply the forces itself, with full long-range
+electrostatics: see [rigid-ion models](distill/crates/lupine-atomistic/models/README.md).
+
 ## Architecture Overview (`v1.1.0`)
 
 - **Shared `#![forbid(unsafe_code)]` Rust Core (`distill/crates/lupine-protocol`, `distill/crates/lupine-atomistic`, `distill/crates/lupine-lab`)**: Unified 118-element IUPAC/Cordero/ZBL table, `O(N)` skewed triclinic Minimum-Image Convention (MIC) spatial hash, `FP64`-prewhitened Cholesky `CALM γ` sidecar (`lupinectl fit-calm`), `LPT2` `250,000`-atom binary trajectory codec, and fail-closed coordinate-leak guards (`0` raw atomic coordinates leave the lab).

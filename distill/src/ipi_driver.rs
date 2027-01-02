@@ -33,10 +33,11 @@ use std::time::{Duration, Instant};
 use std::os::unix::net::{UnixListener, UnixStream};
 
 use lupine_atomistic::{
-    atomic_number_by_symbol, atomic_number_from_mass_amu, compute_virial_stress_margin_gpa,
-    cordero_covalent_radius_a, cordero_zbl_contact_ood_proxy, element_or_fallback,
-    format_hill_formula, fp32_ulp_mev_at_energy_ev, parse_atomistic_file, zbl_screening_length_a,
-    PeriodicCell, ProblemProfile, DEFAULT_CALM_GAMMA_HALT_LIMIT, DEFAULT_MIN_PAIR_DISTANCE_A,
+    atomic_number_by_symbol, atomic_number_from_mass_amu, check_split,
+    compute_virial_stress_margin_gpa, cordero_covalent_radius_a, cordero_zbl_contact_ood_proxy,
+    element_or_fallback, format_hill_formula, fp32_ulp_mev_at_energy_ev, parse_atomistic_file,
+    zbl_energy_and_deriv, PeriodicCell, ProblemProfile, RigidIonModel,
+    DEFAULT_CALM_GAMMA_HALT_LIMIT, DEFAULT_MIN_PAIR_DISTANCE_A,
 };
 use lupine_protocol::{
     assert_no_raw_coordinates, canonical_structure_commitment_sha256, encode_lpt2_frames,
@@ -44,8 +45,7 @@ use lupine_protocol::{
     IpiControlAction, IpiControlMessage, IpiForceReady, IpiHeader, IpiInitPacket, IpiMessage,
     IpiPosData, IpiRoutedBackend, IpiTelemetryMessage, OodSourceKind, PtxAttestationKind,
     RawTrajectoryFrame, SimulatorArm, SimulatorComparisonDoc, SimulatorFrame,
-    SimulatorIntervention, SimulatorSummary, BOHR_TO_ANGSTROM, HARTREE_TO_EV,
-    SIMULATOR_COMPARISON_SCHEMA,
+    SimulatorIntervention, SimulatorSummary, SIMULATOR_COMPARISON_SCHEMA,
 };
 
 use crate::byo_trajectory::{
@@ -60,11 +60,11 @@ use crate::lammps_plugin::{
 /// Default grace period (seconds) between `SIGTERM` and `SIGKILL` when tearing down a `-pgid` tree.
 pub const DEFAULT_KILL_GRACE_SECONDS: u64 = 10;
 
-/// Exact Coulomb constant $e^2 / (4\pi\varepsilon_0) = 1\text{ Ha}\cdot 1\text{ Bohr}$ in `eV · Å`.
-const COULOMB_EV_A: f64 = HARTREE_TO_EV * BOHR_TO_ANGSTROM;
-
 /// Default radial neighbor cutoff (`Å`) for built-in pair potentials and `PeriodicCell` MIC perception.
 const BUILTIN_POTENTIAL_RCUT_A: f64 = 6.0;
+
+/// Largest change that the electrostatic cutoffs may make to the energy of a cell (`eV`).
+const ELECTROSTATIC_TOLERANCE_EV: f64 = 1e-6;
 
 #[inline]
 fn round6(v: f64) -> f64 {
@@ -681,31 +681,6 @@ fn round_tf32(val: f64) -> f64 {
     f64::from(f32::from_bits(f.to_bits() & 0xFFFF_E000))
 }
 
-/// Exact ZBL potential $V_{\mathrm{ZBL}}(r)$ (`eV`) and radial derivative $dV_{\mathrm{ZBL}}/dr$ (`eV/Å`).
-#[inline]
-fn zbl_energy_and_deriv(r_a: f64, z1: u8, z2: u8) -> (f64, f64) {
-    let r = r_a.max(1e-4);
-    let a_zbl = zbl_screening_length_a(z1, z2).max(1e-6);
-    let x = r / a_zbl;
-    let terms = [
-        (0.1818_f64, 3.2_f64),
-        (0.5099, 0.9423),
-        (0.2802, 0.4029),
-        (0.02817, 0.2016),
-    ];
-    let mut phi = 0.0_f64;
-    let mut dphi_dx = 0.0_f64;
-    for (c, d) in terms {
-        let e = (-d * x).exp();
-        phi += c * e;
-        dphi_dx -= c * d * e;
-    }
-    let zz_ke = COULOMB_EV_A * f64::from(z1.max(1)) * f64::from(z2.max(1));
-    let v = (zz_ke / r) * phi;
-    let dv_dr = (zz_ke / r) * ((dphi_dx / a_zbl) - (phi / r));
-    (v, dv_dr)
-}
-
 #[inline]
 fn pair_outer_params(pot: BuiltinIpiPotential, z1: u8, z2: u8) -> (f64, f64, f64) {
     let r_cov_sum = f64::from(cordero_covalent_radius_a(z1) + cordero_covalent_radius_a(z2));
@@ -848,6 +823,70 @@ pub fn evaluate_builtin_certified_fp64(
         energy_ev,
         forces_ev_per_a: forces,
         virial_ev: virial,
+    }
+}
+
+/// Evaluate a rigid-ion model and describe the error of its electrostatic sum.
+///
+/// With `verify`, the electrostatic energy is computed twice with different splitting parameters. The exact
+/// energies are equal (`lean-spec`, `EwaldSplit.energy_split_invariant`), so a difference beyond what the
+/// cutoffs and rounding allow is a fault, and no forces are returned.
+fn evaluate_rigid_ion(
+    model: &RigidIonModel,
+    pcell: &PeriodicCell,
+    atomic_numbers: &[u8],
+    positions_a: &[[f64; 3]],
+    verify: bool,
+) -> Result<(PotentialEvalOutput, Value)> {
+    let sum = model.evaluate(
+        pcell,
+        atomic_numbers,
+        positions_a,
+        ELECTROSTATIC_TOLERANCE_EV,
+    )?;
+    let split_check = if verify {
+        let charges = model.charges_for(atomic_numbers)?;
+        let check = check_split(pcell, positions_a, &charges, ELECTROSTATIC_TOLERANCE_EV)?;
+        if !check.passes() {
+            bail!(
+                "electrostatic self-check failed: two equivalent splits differ by {:.3e} eV, more than \
+                 the {:.3e} eV that cutoffs and rounding allow",
+                check.difference_ev,
+                check.allowed_ev
+            );
+        }
+        serde_json::to_value(check)?
+    } else {
+        Value::Null
+    };
+    let e = &sum.electrostatics;
+    let audit = json!({
+        "split": e.split,
+        "truncation_bound_ev": e.truncation_bound_ev,
+        "force_truncation_bound_ev_per_a": e.force_truncation_bound_ev_per_a,
+        "rounding_estimate_ev": e.rounding_estimate_ev,
+        "split_check": split_check,
+    });
+    Ok((
+        PotentialEvalOutput {
+            energy_ev: sum.energy_ev,
+            forces_ev_per_a: sum.forces_ev_per_a,
+            virial_ev: sum.virial_ev,
+        },
+        audit,
+    ))
+}
+
+/// The same result with its energy stored in `FP32` and its forces and virial in `TF32`.
+fn stored_in_tf32(eval: &PotentialEvalOutput) -> PotentialEvalOutput {
+    PotentialEvalOutput {
+        energy_ev: f64::from(eval.energy_ev as f32),
+        forces_ev_per_a: eval
+            .forces_ev_per_a
+            .iter()
+            .map(|f| f.map(round_tf32))
+            .collect(),
+        virial_ev: eval.virial_ev.map(round_tf32),
     }
 }
 
@@ -1987,6 +2026,8 @@ pub struct ServeIpiConfig {
     pub fast_endpoint: Option<IpiEndpointSpec>,
     pub certified_endpoint: Option<IpiEndpointSpec>,
     pub builtin_potential: BuiltinIpiPotential,
+    /// Rigid-ion model file (`dev.lupine.rigid-ion/v1`) to evaluate in place of `builtin_potential`.
+    pub rigid_ion_model_path: Option<PathBuf>,
     pub relabel_dir: Option<PathBuf>,
     pub max_steps: Option<usize>,
     pub start_paused: bool,
@@ -2012,6 +2053,7 @@ impl Default for ServeIpiConfig {
             fast_endpoint: None,
             certified_endpoint: None,
             builtin_potential: BuiltinIpiPotential::MorseZbl,
+            rigid_ion_model_path: None,
             relabel_dir: None,
             max_steps: None,
             start_paused: false,
@@ -2198,6 +2240,8 @@ struct LiveIpiComparisonAccumulator {
     simulator_label: String,
     model_label: String,
     second_opinion_label: String,
+    passive_policy: &'static str,
+    passive_action: &'static str,
     comparison_id: String,
     ood_source: OodSourceKind,
     atomic_numbers: Vec<u8>,
@@ -2228,7 +2272,11 @@ struct LiveIpiComparisonAccumulator {
 }
 
 impl LiveIpiComparisonAccumulator {
-    fn new(cfg: &ServeIpiConfig, has_calm_sidecar: bool) -> Self {
+    fn new(
+        cfg: &ServeIpiConfig,
+        rigid_ion: Option<&RigidIonModel>,
+        has_calm_sidecar: bool,
+    ) -> Self {
         let profile = match cfg.profile.to_problem_profile() {
             ProblemProfile::Auto => ProblemProfile::MdNve,
             explicit => explicit,
@@ -2244,17 +2292,26 @@ impl LiveIpiComparisonAccumulator {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| match &cfg.fast_endpoint {
                 Some(ep) => format!("Fast i-PI engine ({})", ep.display_label()),
-                None => format!(
-                    "{} (FP64 active, TF32/FP32 comparison)",
-                    cfg.builtin_potential.model_label()
-                ),
+                None => match rigid_ion {
+                    Some(model) => format!(
+                        "{} rigid ions (FP64 active, the same result in TF32/FP32 as comparison)",
+                        model.name()
+                    ),
+                    None => format!(
+                        "{} (FP64 active, TF32/FP32 comparison)",
+                        cfg.builtin_potential.model_label()
+                    ),
+                },
             });
         let second_opinion_label = match &cfg.certified_endpoint {
             Some(ep) => format!("Certified i-PI engine ({})", ep.display_label()),
-            None => format!(
-                "Certified FP64 + C2-ZBL Core Shield ({})",
-                cfg.builtin_potential.as_str()
-            ),
+            None => match rigid_ion {
+                Some(model) => format!("FP64 rigid ions with Ewald sums ({})", model.name()),
+                None => format!(
+                    "Certified FP64 + C2-ZBL Core Shield ({})",
+                    cfg.builtin_potential.as_str()
+                ),
+            },
         };
         let comparison_id = cfg
             .comparison_id
@@ -2272,6 +2329,16 @@ impl LiveIpiComparisonAccumulator {
             simulator_label,
             model_label,
             second_opinion_label,
+            passive_policy: if rigid_ion.is_some() && cfg.fast_endpoint.is_none() {
+                "same_model_tf32_fp32_storage"
+            } else {
+                "fast_unshielded_tf32_trial"
+            },
+            passive_action: if rigid_ion.is_some() && cfg.fast_endpoint.is_none() {
+                "reduced_precision_copy"
+            } else {
+                "unshielded_fast_trial"
+            },
             comparison_id,
             ood_source,
             atomic_numbers: Vec::new(),
@@ -2483,7 +2550,7 @@ impl LiveIpiComparisonAccumulator {
             ood_score: round6(calm_max_gamma),
             structure_commitment_sha256: commit_sha.clone(),
             flags: p_flags,
-            action: "unshielded_fast_trial".to_string(),
+            action: self.passive_action.to_string(),
             virial_stress_margin_gpa: virial_margin,
         });
 
@@ -2695,7 +2762,7 @@ impl LiveIpiComparisonAccumulator {
             lower_is_better,
             passive_run: SimulatorArm {
                 mode: "passive".to_string(),
-                precision_policy: "fast_unshielded_tf32_trial".to_string(),
+                precision_policy: self.passive_policy.to_string(),
                 converged_or_stable: self.interventions.is_empty(),
                 termination_reason: if self.interventions.is_empty() {
                     term_reason.clone()
@@ -2795,6 +2862,13 @@ impl LiveIpiComparisonAccumulator {
     }
 }
 
+/// Read and check a rigid-ion model file.
+fn load_rigid_ion_model(path: &Path) -> Result<RigidIonModel> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("failed reading rigid-ion model '{}'", path.display()))?;
+    RigidIonModel::from_json(&text).with_context(|| format!("rigid-ion model '{}'", path.display()))
+}
+
 /// Execute an in-flight `lupinectl serve-ipi` pre-commit split-routing session, invoking `on_step`
 /// after each committed `POSDATA -> FORCEREADY` evaluation.
 pub fn run_serve_ipi_session<F>(
@@ -2831,6 +2905,12 @@ where
         .calm_model_path
         .as_deref()
         .map(load_calm_sidecar_file)
+        .transpose()?;
+
+    let rigid_ion = cfg
+        .rigid_ion_model_path
+        .as_deref()
+        .map(load_rigid_ion_model)
         .transpose()?;
 
     let Some(integrator_spec) = cfg.integrator.clone() else {
@@ -3047,7 +3127,8 @@ where
     let mut init_species_z: Option<Vec<u8>> = None;
     let mut pending_force_ready: Option<IpiForceReady> = None;
     let mut prev_pos_for_proxy: Vec<[f64; 3]> = Vec::new();
-    let mut accum = LiveIpiComparisonAccumulator::new(cfg, calm_sidecar.is_some());
+    let mut accum =
+        LiveIpiComparisonAccumulator::new(cfg, rigid_ion.as_ref(), calm_sidecar.is_some());
 
     loop {
         if let Some(ws) = ws_server {
@@ -3236,10 +3317,12 @@ where
                     cert_engine.as_mut()
                 };
                 let evaluator = match (engine.is_some(), is_fast) {
+                    (false, _) if rigid_ion.is_some() => "rigid_ion_fp64",
                     (false, _) => "builtin_fp64",
                     (true, true) => "external_fast",
                     (true, false) => "external_certified",
                 };
+                let mut electrostatics = Value::Null;
                 let (active_eval, mut force_ready) = if let Some(eng) = engine {
                     eng.ensure_connected(
                         engine_accept_timeout,
@@ -3258,14 +3341,22 @@ where
                         fr,
                     )
                 } else {
-                    let out = evaluate_builtin_certified_fp64(
-                        cfg.builtin_potential,
-                        &pcell,
-                        &atomic_numbers,
-                        &pos_a_f64,
-                        &pos_a_f32,
-                        cfg.min_distance_a,
-                    );
+                    let out = if let Some(ref model) = rigid_ion {
+                        let verify = steps_completed == 0 || !is_fast;
+                        let (out, audit) =
+                            evaluate_rigid_ion(model, &pcell, &atomic_numbers, &pos_a_f64, verify)?;
+                        electrostatics = audit;
+                        out
+                    } else {
+                        evaluate_builtin_certified_fp64(
+                            cfg.builtin_potential,
+                            &pcell,
+                            &atomic_numbers,
+                            &pos_a_f64,
+                            &pos_a_f32,
+                            cfg.min_distance_a,
+                        )
+                    };
                     let fr = IpiForceReady::from_ev_and_angstrom(
                         out.energy_ev,
                         &out.forces_ev_per_a,
@@ -3278,6 +3369,14 @@ where
                 // Never send a rejected geometry to an external fast engine.
                 let passive_eval = if is_fast && fast_engine.is_some() {
                     active_eval.clone()
+                } else if let Some(ref model) = rigid_ion {
+                    if evaluator == "rigid_ion_fp64" {
+                        stored_in_tf32(&active_eval)
+                    } else {
+                        let own =
+                            evaluate_rigid_ion(model, &pcell, &atomic_numbers, &pos_a_f64, false)?;
+                        stored_in_tf32(&own.0)
+                    }
                 } else {
                     evaluate_builtin_fast_tf32(
                         cfg.builtin_potential,
@@ -3314,7 +3413,7 @@ where
                 }
 
                 // Stamp coordinate-free UTF-8 JSON audit metadata into FORCEREADY `extra_bytes`
-                let audit_meta = json!({
+                let mut audit_meta = json!({
                     "schema": "dev.lupine.ipi-step-audit/v1",
                     "step": step_no,
                     "routed_backend": routed_backend,
@@ -3329,6 +3428,9 @@ where
                     "relabel_snapshots_saved": relabel_snapshots_saved,
                     "structure_commitment_sha256": commit_sha,
                 });
+                if !electrostatics.is_null() {
+                    audit_meta["electrostatics"] = electrostatics;
+                }
                 assert_no_raw_coordinates(&audit_meta, "$.forceready_extra")
                     .map_err(|e| anyhow!("{e}"))?;
                 force_ready.extra_bytes = serde_json::to_vec(&audit_meta)?;
@@ -3858,6 +3960,161 @@ Atoms # atomic
         integrator.join().unwrap();
         assert_eq!(steps, 2);
         assert!(result.unwrap_err().to_string().contains("coincident atoms"));
+    }
+
+    fn rigid_ion_config(
+        listener: &TcpListener,
+        species: &str,
+        scratch: &TestDir,
+        model: &str,
+    ) -> ServeIpiConfig {
+        let path = scratch.path.join("model.json");
+        fs::write(&path, model).unwrap();
+        ServeIpiConfig {
+            integrator: Some(IpiEndpointSpec::Tcp(
+                listener.local_addr().unwrap().to_string(),
+            )),
+            species_spec: Some(species.to_string()),
+            rigid_ion_model_path: Some(path),
+            ..ServeIpiConfig::default()
+        }
+    }
+
+    const NACL_MODEL: &str = include_str!("../crates/lupine-atomistic/models/nacl-fumi-tosi.json");
+
+    #[test]
+    fn rigid_ion_molecular_dynamics_over_the_socket_conserves_energy() {
+        let scratch = TestDir::new("lupine-ipi-rigid-ion");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = rigid_ion_config(&listener, "Na,Cl", &scratch, NACL_MODEL);
+
+        // Velocity Verlet for 64 ions of rock salt, started from displaced positions.
+        let integrator = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            conn.set_nodelay(true).unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let (a, steps, dt_fs) = (5.683, 60, 1.0);
+            let mut positions = Vec::new();
+            for site in 0..32 {
+                // Each Na at an fcc site is followed by the Cl half a cell along x.
+                let cell = [site / 16, site / 8 % 2, site / 4 % 2];
+                let base = [[0., 0., 0.], [0., 0.5, 0.5], [0.5, 0., 0.5], [0.5, 0.5, 0.]][site % 4];
+                for ion in 0..2 {
+                    let shake = |c: usize| 0.18 * ((7 * site + 31 * ion + 13 * c) as f64).sin();
+                    let mut r: [f64; 3] =
+                        std::array::from_fn(|c| (cell[c] as f64 + base[c]) * a + shake(c));
+                    r[0] += 0.5 * a * ion as f64;
+                    positions.push(r);
+                }
+            }
+            let mass = |i: usize| if i.is_multiple_of(2) { 22.990 } else { 35.45 };
+            // (eV/Å)/u in Å/fs².
+            let unit = 9.648_533_212e-3;
+            let mut velocity = vec![[0.0_f64; 3]; positions.len()];
+            let mut totals = Vec::new();
+            let mut audits = Vec::new();
+            let mut reply = spec_integrator_step(&mut conn, 2.0 * a, &positions, "{}");
+            for step in 0..=steps {
+                let kinetic: f64 = velocity
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, v)| v.iter().map(move |x| 0.5 * mass(i) * x * x / unit))
+                    .sum();
+                totals.push((kinetic, reply.energy_ev + kinetic));
+                audits.push(reply.extra_json.clone());
+                if step == steps {
+                    break;
+                }
+                let kick = |v: &mut [[f64; 3]], f: &[[f64; 3]]| {
+                    for (i, (v, f)) in v.iter_mut().zip(f).enumerate() {
+                        for (v, f) in v.iter_mut().zip(f) {
+                            *v += 0.5 * dt_fs * unit * f / mass(i);
+                        }
+                    }
+                };
+                kick(&mut velocity, &reply.forces_ev_per_a);
+                for (r, v) in positions.iter_mut().zip(&velocity) {
+                    for (r, v) in r.iter_mut().zip(v) {
+                        *r += dt_fs * v;
+                    }
+                }
+                reply = spec_integrator_step(&mut conn, 2.0 * a, &positions, "{}");
+                kick(&mut velocity, &reply.forces_ev_per_a);
+            }
+            let _ = spec_send_hdr(&mut conn, "EXIT");
+            (totals, audits)
+        });
+
+        let out = run_serve_ipi_session(&cfg, None, None, false, |_, _, _| Ok(())).unwrap();
+        let (totals, audits) = integrator.join().unwrap();
+
+        // Kinetic energy rises to about an eV while the total stays put.
+        let start = totals[0].1;
+        let moved = totals.iter().map(|t| t.0).fold(0.0, f64::max);
+        let drift = totals
+            .iter()
+            .map(|t| (t.1 - start).abs())
+            .fold(0.0, f64::max);
+        assert!(moved > 0.5, "the ions should move, got {moved} eV");
+        assert!(drift < 2e-3 * moved, "energy drifted by {drift} eV");
+
+        // Every frame reports its error bounds. The first one is also computed with a second split.
+        for (step, audit) in audits.iter().enumerate() {
+            assert_eq!(audit["evaluator"], "rigid_ion_fp64");
+            let e = &audit["electrostatics"];
+            assert!(e["truncation_bound_ev"].as_f64().unwrap() <= ELECTROSTATIC_TOLERANCE_EV);
+            assert!(e["split"]["alpha_per_a"].as_f64().unwrap() > 0.0);
+            let checked = e["split_check"]["difference_ev"].as_f64();
+            let escalated = audit["routed_backend"] != "fast";
+            assert_eq!(checked.is_some(), step == 0 || escalated);
+        }
+        let doc = &out.comparison_doc;
+        assert_eq!(doc["system_formula"], "Cl32Na32");
+        assert!(doc["model_label"]
+            .as_str()
+            .unwrap()
+            .starts_with("NaCl Fumi-Tosi rigid ions"));
+        assert_eq!(
+            doc["passive_run"]["precision_policy"],
+            "same_model_tf32_fp32_storage"
+        );
+    }
+
+    #[test]
+    fn rigid_ion_sessions_refuse_what_the_model_does_not_cover() {
+        let cases = [
+            ("Na,F", NACL_MODEL.to_string(), "no parameters for F"),
+            ("Na", NACL_MODEL.to_string(), "net charge of +2"),
+            (
+                "Na,Cl",
+                NACL_MODEL.replace("[1.0, 1.7]", "[0.1, 0.2]"),
+                "attracts",
+            ),
+        ];
+        for (species, model, expected) in cases {
+            let scratch = TestDir::new("lupine-ipi-rigid-ion-refusal");
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let cfg = rigid_ion_config(&listener, species, &scratch, &model);
+            let integrator = thread::spawn(move || {
+                // A bad model is refused before the driver connects.
+                listener.set_nonblocking(true).unwrap();
+                for _ in 0..200 {
+                    if let Ok((mut conn, _)) = listener.accept() {
+                        conn.set_nonblocking(false).unwrap();
+                        let pair = [[0.; 3], [2.8, 0., 0.]];
+                        spec_send_positions(&mut conn, 12., &pair, "{}");
+                        return spec_recv_hdr(&mut conn).unwrap().is_none();
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                true
+            });
+            let error = run_serve_ipi_session(&cfg, None, None, false, |_, _, _| Ok(()));
+            assert!(integrator.join().unwrap(), "no forces may be returned");
+            let error = format!("{:#}", error.unwrap_err());
+            assert!(error.contains(expected), "{error}");
+        }
     }
 
     /// Stock force-engine client loop (the role LAMMPS `fix ipi`, CP2K `&DRIVER`, QE `--ipi`, and

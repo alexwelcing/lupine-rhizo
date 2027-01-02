@@ -1,0 +1,13 @@
+{
+  "schema": "dev.lupine.rigid-ion/v1",
+  "name": "LiF Born-Mayer",
+  "source": "Belonoshko et al. (2000) as tabulated by Jones and Ward, Phys. Rev. B 94, 014309 (2016), arXiv:1604.02084, Table 1. The third row is printed as Li-Li and is read as F-F, which reproduces the paper's lattice constants. Cutoff and core ranges added here.",
+  "charges_e": { "Li": 1.0, "F": -1.0 },
+  "pairs": [
+    { "elements": ["Li", "Li"], "a_ev": 98.933, "b_per_a": 3.3445, "core_a": [0.5, 1.0] },
+    { "elements": ["Li", "F"], "a_ev": 401.319, "b_per_a": 3.69, "core_a": [0.6, 1.2] },
+    { "elements": ["F", "F"], "a_ev": 420.463, "b_per_a": 3.3445, "core_a": [0.9, 1.6] }
+  ],
+  "cutoff_a": 10.0,
+  "switch_width_a": 2.0
+}

@@ -397,6 +397,39 @@ pub fn discover_lean_binary() -> Option<PathBuf> {
     None
 }
 
+/// The axioms of Lean itself. A receipt may not rest on anything else.
+const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
+
+/// Check every `#print axioms` report in Lean's output.
+///
+/// Lean accepts a file that declares `axiom cheat : False` and proves anything from it, so the proof
+/// passing is not enough. At least one report must be present.
+fn audit_axioms(output: &str) -> Result<(), LabError> {
+    let reports: Vec<&str> = output
+        .split("depends on axioms: [")
+        .skip(1)
+        .map(|rest| rest.split(']').next().unwrap_or(rest))
+        .collect();
+    if reports.is_empty() && !output.contains("does not depend on any axioms") {
+        return Err(LabError::new(
+            "lean_missing_axiom_audit",
+            "Lean printed no `#print axioms` report",
+        ));
+    }
+    let extra = reports
+        .iter()
+        .flat_map(|names| names.split(','))
+        .map(str::trim)
+        .find(|name| !STANDARD_AXIOMS.contains(name));
+    match extra {
+        Some(name) => Err(LabError::new(
+            "lean_forbidden_axiom_or_error",
+            format!("a proof rests on the axiom '{name}':\n{output}"),
+        )),
+        None => Ok(()),
+    }
+}
+
 fn run_lean_module(
     lean_bin: &Path,
     cwd: &Path,
@@ -430,12 +463,7 @@ fn run_lean_module(
                 format!("Lean failed on {src_name}:\n{combined}"),
             ));
         }
-        if !combined.contains("axioms") {
-            return Err(LabError::new(
-                "lean_missing_axiom_audit",
-                format!("{src_name} did not emit `#print axioms` verification output"),
-            ));
-        }
+        audit_axioms(&combined)?;
         for forbidden in [
             "sorry",
             "sorryAx",
@@ -566,4 +594,30 @@ pub fn verify_lean_ledgers(
         negative_controls_rejected: 2,
         axiom_trace: format!("{}\n{}", core_trace.trim(), cert_trace.trim()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_receipt_may_rest_only_on_the_axioms_of_lean() {
+        // Output of Lean 4, which breaks long lists over several lines.
+        let clean = "'Receipt.a' does not depend on any axioms\n'Receipt.b' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]\n";
+        assert!(audit_axioms(clean).is_ok());
+        assert!(audit_axioms("'Receipt.a' does not depend on any axioms\n").is_ok());
+
+        let code = |output: &str| audit_axioms(output).unwrap_err().to_string();
+        for axiom in [
+            "cheat",
+            "sorryAx",
+            "Lean.ofReduceBool",
+            "Receipt.b._native.native_decide.ax_1",
+        ] {
+            let made_up = format!("{clean}'Receipt.c' depends on axioms: [propext, {axiom}]\n");
+            assert!(code(&made_up).contains(axiom), "{axiom}");
+        }
+        // No report at all, even if the word appears somewhere.
+        assert!(code("warning: unused axioms option\n").contains("no `#print axioms` report"));
+    }
 }

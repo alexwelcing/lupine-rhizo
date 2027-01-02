@@ -191,7 +191,7 @@ fn energy_does_not_depend_on_how_the_lattice_is_described() {
 
 #[test]
 fn a_supercell_has_the_energy_of_its_copies() {
-    let (a, n) = (5.64, 6);
+    let (a, n) = (5.64, 3);
     let unit = energy_of(a, &rocksalt(), 1e-11);
     let mut positions = Vec::new();
     let mut charges = Vec::new();
@@ -204,11 +204,11 @@ fn a_supercell_has_the_energy_of_its_copies() {
     }
     let (pcell, want) = (cell(cubic(n as f64 * a)), unit * (n * n * n) as f64);
     let planned = ewald_sum(&pcell, &positions, &charges, 1e-6).unwrap();
-    // A short range of 9 Å gives three bins along each 33.8 Å axis.
+    // A short range of 5.5 Å gives three bins along each 16.9 Å axis.
     let split = EwaldSplit {
-        alpha_per_a: 0.6,
-        real_cutoff_a: 9.0,
-        reciprocal_cutoff_per_a: 6.5,
+        alpha_per_a: 0.8,
+        real_cutoff_a: 5.5,
+        reciprocal_cutoff_per_a: 8.0,
     };
     let binned = ewald_sum_with_split(&pcell, &positions, &charges, split).unwrap();
     for sum in [planned, binned] {

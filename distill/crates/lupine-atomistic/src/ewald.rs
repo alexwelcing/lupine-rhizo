@@ -38,6 +38,7 @@
 //! separately.
 
 use crate::cell::PeriodicCell;
+use crate::images::{combine, dot, Wrapped};
 use lupine_protocol::{BOHR_TO_ANGSTROM, HARTREE_TO_EV};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
@@ -167,20 +168,9 @@ impl Sum {
     }
 }
 
-#[inline]
-fn dot(u: [f64; 3], v: [f64; 3]) -> f64 {
-    u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
-}
-
 /// A validated system and the quantities that both bounds need.
 struct System<'a> {
-    cell: &'a PeriodicCell,
-    /// Cell vectors.
-    rows: [[f64; 3]; 3],
-    /// Reciprocal vectors without the factor 2π, so that `rows[i] · dual[j]` is 1 or 0.
-    dual: [[f64; 3]; 3],
-    fractional: Vec<[f64; 3]>,
-    wrapped: Vec<[f64; 3]>,
+    ions: Wrapped<'a>,
     charges: &'a [f64],
     net_charge: f64,
     absolute_charge: f64,
@@ -208,7 +198,7 @@ impl<'a> System<'a> {
         {
             return Err(EwaldError::InvalidInput);
         }
-        let inv = cell.h_inv.ok_or(EwaldError::UnsupportedCell)?;
+        let ions = Wrapped::new(cell, positions).ok_or(EwaldError::UnsupportedCell)?;
         let translation = cell.shortest_lattice_translation_a();
         if !translation.is_finite() || translation <= 0.0 {
             return Err(EwaldError::UnsupportedCell);
@@ -222,19 +212,8 @@ impl<'a> System<'a> {
             return Err(EwaldError::CoincidentIons);
         }
 
-        let rows = std::array::from_fn(|i| std::array::from_fn(|c| cell.h[3 * i + c]));
-        let dual: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|c| inv[3 * c + i]));
-        let fractional: Vec<[f64; 3]> = positions
-            .iter()
-            .map(|&r| dual.map(|g| dot(r, g).rem_euclid(1.0)))
-            .collect();
-        let wrapped = fractional.iter().map(|&s| combine(s, &rows)).collect();
         Ok(Self {
-            cell,
-            rows,
-            dual,
-            fractional,
-            wrapped,
+            ions,
             charges,
             net_charge: charges.iter().sum(),
             absolute_charge: charges.iter().map(|q| q.abs()).sum(),
@@ -296,7 +275,7 @@ impl<'a> System<'a> {
         if !tolerance.is_finite() || tolerance <= 0.0 {
             return Err(EwaldError::InvalidParameters);
         }
-        let (n, v) = (self.charges.len() as f64, self.cell.volume_a3);
+        let (n, v) = (self.charges.len() as f64, self.ions.cell.volume_a3);
         let alpha =
             alpha.unwrap_or_else(|| PI.sqrt() * (PAIR_COST_RATIO * n / (v * v)).powf(1.0 / 6.0));
         let solve = |low: f64, bound: &dyn Fn(f64) -> f64| -> f64 {
@@ -330,15 +309,9 @@ impl<'a> System<'a> {
         if ![alpha, rc, kc].iter().all(|x| x.is_finite() && *x > 0.0) {
             return Err(EwaldError::InvalidParameters);
         }
-        let v = self.cell.volume_a3;
-        let images: f64 = self
-            .cell
-            .perp_widths_a
-            .iter()
-            .map(|w| 2.0 * (rc / w).ceil() + 1.0)
-            .product();
+        let v = self.ions.cell.volume_a3;
         let vectors = v * kc.powi(3) / (12.0 * PI * PI);
-        if images > MAX_LATTICE_TERMS || vectors > MAX_LATTICE_TERMS {
+        if self.ions.image_cells(rc) > MAX_LATTICE_TERMS || vectors > MAX_LATTICE_TERMS {
             return Err(EwaldError::InvalidParameters);
         }
 
@@ -390,84 +363,28 @@ impl<'a> System<'a> {
         })
     }
 
-    /// Short-range pairs over every image within `rc`, by linked bins that carry their own lattice shift.
     fn add_short_range(&self, alpha: f64, rc: f64, out: &mut Accumulator) -> usize {
-        let n = self.charges.len();
-        let most_bins = (n as f64).cbrt().ceil().max(1.0);
-        let widths = self.cell.perp_widths_a;
-        let bins: [i64; 3] = widths.map(|w| (w / rc).floor().clamp(1.0, most_bins) as i64);
-        // Ions within rc lie at most this many bins apart along each axis.
-        let reach: [i64; 3] = std::array::from_fn(|a| {
-            (rc * (1.0 + 1e-12) * bins[a] as f64 / widths[a]).ceil() as i64
-        });
-
-        let index = |b: [i64; 3]| ((b[0] * bins[1] + b[1]) * bins[2] + b[2]) as usize;
-        let mut members = vec![Vec::new(); (bins[0] * bins[1] * bins[2]) as usize];
-        for (i, s) in self.fractional.iter().enumerate() {
-            let b = std::array::from_fn(|a| ((s[a] * bins[a] as f64) as i64).min(bins[a] - 1));
-            members[index(b)].push(i);
-        }
-
-        let (rc2, slope) = (rc * rc, 2.0 * alpha / PI.sqrt());
+        let slope = 2.0 * alpha / PI.sqrt();
         let mut pairs = 0;
-        for bx in 0..bins[0] {
-            for by in 0..bins[1] {
-                for bz in 0..bins[2] {
-                    let here = &members[index([bx, by, bz])];
-                    if here.is_empty() {
-                        continue;
-                    }
-                    // Half of the offsets, so that each pair of images is met once.
-                    for ox in 0..=reach[0] {
-                        for oy in (if ox == 0 { 0 } else { -reach[1] })..=reach[1] {
-                            for oz in (if ox == 0 && oy == 0 { 0 } else { -reach[2] })..=reach[2] {
-                                let target = [bx + ox, by + oy, bz + oz];
-                                let cell_shift: [f64; 3] =
-                                    std::array::from_fn(|a| target[a].div_euclid(bins[a]) as f64);
-                                let shift = combine(cell_shift, &self.rows);
-                                let there = &members
-                                    [index(std::array::from_fn(|a| target[a].rem_euclid(bins[a])))];
-                                let same_bin = ox == 0 && oy == 0 && oz == 0;
-                                for (at, &i) in here.iter().enumerate() {
-                                    let (ri, qi) = (self.wrapped[i], self.charges[i]);
-                                    let (mut phi_i, mut force_i) = (0.0, [0.0; 3]);
-                                    for &j in &there[if same_bin { at + 1 } else { 0 }..] {
-                                        let rj = self.wrapped[j];
-                                        let dr: [f64; 3] =
-                                            std::array::from_fn(|c| rj[c] - ri[c] + shift[c]);
-                                        let r2 = dot(dr, dr);
-                                        if r2 > rc2 {
-                                            continue;
-                                        }
-                                        pairs += 1;
-                                        let (r, qj) = (r2.sqrt(), self.charges[j]);
-                                        let x = alpha * r;
-                                        let phi = libm::erfc(x) / r;
-                                        let pair = qi * qj * phi;
-                                        out.energy.add(pair);
-                                        out.rounding += pair.abs() * (4.0 + 4.0 * x * x);
-                                        phi_i += qj * phi;
-                                        out.potentials[j] += qi * phi;
-                                        let push = qi * qj * (phi + slope * (-x * x).exp()) / r2;
-                                        for c in 0..3 {
-                                            force_i[c] -= push * dr[c];
-                                            out.forces[j][c] += push * dr[c];
-                                            for (e, &component) in dr.iter().enumerate() {
-                                                out.virial[3 * c + e] += dr[c] * push * component;
-                                            }
-                                        }
-                                    }
-                                    out.potentials[i] += phi_i;
-                                    for (f, add) in out.forces[i].iter_mut().zip(force_i) {
-                                        *f += add;
-                                    }
-                                }
-                            }
-                        }
-                    }
+        self.ions.for_each_pair(rc, |i, j, dr, r2| {
+            pairs += 1;
+            let (r, qi, qj) = (r2.sqrt(), self.charges[i], self.charges[j]);
+            let x = alpha * r;
+            let phi = libm::erfc(x) / r;
+            let pair = qi * qj * phi;
+            out.energy.add(pair);
+            out.rounding += pair.abs() * (4.0 + 4.0 * x * x);
+            out.potentials[i] += qj * phi;
+            out.potentials[j] += qi * phi;
+            let push = qi * qj * (phi + slope * (-x * x).exp()) / r2;
+            for a in 0..3 {
+                out.forces[i][a] -= push * dr[a];
+                out.forces[j][a] += push * dr[a];
+                for b in 0..3 {
+                    out.virial[3 * a + b] += dr[a] * push * dr[b];
                 }
             }
-        }
+        });
         pairs
     }
 
@@ -475,6 +392,7 @@ impl<'a> System<'a> {
         let n = self.charges.len();
         // k · (cell vector a) = 2π h_a, so |h_a| ≤ k_c |cell vector a| / 2π.
         let limit: [i64; 3] = self
+            .ions
             .rows
             .map(|a| (kc * dot(a, a).sqrt() / (2.0 * PI) * (1.0 + 1e-12)).floor() as i64);
         // exp(2πi h s) for every ion and every h from 0 to the limit, evaluated directly.
@@ -485,7 +403,7 @@ impl<'a> System<'a> {
                         let (sin, cos) = (2.0 * PI * (h as f64 * s[a]).fract()).sin_cos();
                         (cos, sin)
                     };
-                    self.fractional.iter().map(turn).collect()
+                    self.ions.fractional.iter().map(turn).collect()
                 })
                 .collect()
         });
@@ -497,7 +415,7 @@ impl<'a> System<'a> {
 
         let (kc2, quarter) = (kc * kc, 0.25 / (alpha * alpha));
         // k and -k contribute equally and are visited once.
-        let scale = 4.0 * PI / self.cell.volume_a3;
+        let scale = 4.0 * PI / self.ions.cell.volume_a3;
         let mut plane = vec![(0.0, 0.0); n];
         let mut wave = vec![(0.0, 0.0); n];
         let mut vectors = 0;
@@ -507,8 +425,8 @@ impl<'a> System<'a> {
                     *p = times(phase(0, h, i), phase(1, k, i));
                 }
                 for l in (if h == 0 && k == 0 { 1 } else { -limit[2] })..=limit[2] {
-                    let kv =
-                        combine([h as f64, k as f64, l as f64], &self.dual).map(|x| 2.0 * PI * x);
+                    let kv = combine([h as f64, k as f64, l as f64], &self.ions.dual)
+                        .map(|x| 2.0 * PI * x);
                     let k2 = dot(kv, kv);
                     if k2 > kc2 {
                         continue;
@@ -556,12 +474,6 @@ struct Accumulator {
     virial: [f64; 9],
     /// Sum of term sizes weighted by how many rounding units each may carry.
     rounding: f64,
-}
-
-/// `c[0] v[0] + c[1] v[1] + c[2] v[2]`.
-#[inline]
-fn combine(c: [f64; 3], v: &[[f64; 3]; 3]) -> [f64; 3] {
-    std::array::from_fn(|a| c[0] * v[0][a] + c[1] * v[1][a] + c[2] * v[2][a])
 }
 
 /// Electrostatic energy, forces, potentials and virial of a periodic set of point charges.

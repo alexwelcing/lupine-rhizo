@@ -1,6 +1,7 @@
 //! Unified 118-element IUPAC / Cordero (2008) / Ziegler-Biersack-Littmark (ZBL) periodic table
 //! and chemical species / formula / LAMMPS type-map lookup helpers.
 
+use crate::ewald::COULOMB_EV_A;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -278,6 +279,31 @@ pub fn zbl_universal_screening_phi(reduced_r: f64) -> f64 {
         + 0.5099 * (-0.9423 * x).exp()
         + 0.2802 * (-0.4029 * x).exp()
         + 0.02817 * (-0.2016 * x).exp()
+}
+
+/// Exact ZBL potential $V_{\mathrm{ZBL}}(r)$ (`eV`) and radial derivative $dV_{\mathrm{ZBL}}/dr$ (`eV/Å`).
+#[inline]
+pub fn zbl_energy_and_deriv(r_a: f64, z1: u8, z2: u8) -> (f64, f64) {
+    let r = r_a.max(1e-4);
+    let a_zbl = zbl_screening_length_a(z1, z2).max(1e-6);
+    let x = r / a_zbl;
+    let terms = [
+        (0.1818_f64, 3.2_f64),
+        (0.5099, 0.9423),
+        (0.2802, 0.4029),
+        (0.02817, 0.2016),
+    ];
+    let mut phi = 0.0_f64;
+    let mut dphi_dx = 0.0_f64;
+    for (c, d) in terms {
+        let e = (-d * x).exp();
+        phi += c * e;
+        dphi_dx -= c * d * e;
+    }
+    let zz_ke = COULOMB_EV_A * f64::from(z1.max(1)) * f64::from(z2.max(1));
+    let v = (zz_ke / r) * phi;
+    let dv_dr = (zz_ke / r) * ((dphi_dx / a_zbl) - (phi / r));
+    (v, dv_dr)
 }
 
 /// Format an IUPAC Hill-system chemical formula string from a slice of atomic numbers.
