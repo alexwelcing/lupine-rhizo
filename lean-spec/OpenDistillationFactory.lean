@@ -66,6 +66,10 @@ import OpenDistillationFactory.Materials.Theory.AnchorBracket
 -- deterministic aggregation, and the bridge to coordination fields.
 import OpenDistillationFactory.Materials.Theory.UniversalCorrection
 
+-- Electrostatics: the periodic energy evaluated by `lupine-atomistic::ewald` does
+-- not depend on how it is split (rests on `ThirdParty.LatticePoisson`)
+import OpenDistillationFactory.Materials.Theory.EwaldSplit
+
 -- Proof-carrying contract layer for typed errors, evidence, acceptance,
 -- stage gates, sealed endpoints, error budgets, and rate-response transport.
 import OpenDistillationFactory.HonestErrors

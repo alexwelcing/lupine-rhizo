@@ -23,10 +23,19 @@ python interface_inventory.py runs 128                 # measured interface shar
 `cargo run` uses the splatting and meshing code in `distill/crates/lupine-atomistic`. It computes the
 enclosed volume separately, so area and volume do not share a bug. The Python script needs NumPy.
 
+## Lattice constants
+
+`madelung_reference.py` computes the reference values in `distill/crates/lupine-atomistic/tests/ewald.rs`
+to 22 digits without Ewald summation. It needs mpmath.
+
 ## Lean
 
-Both files need Lean v4.34.1 and Mathlib `d13f23b723b8a846827a245b89c10fc7d3f11612`. Make an empty
-folder with that `lean-toolchain` and this `lakefile.toml`:
+The proof that the Ewald energy does not depend on its split is part of `lean-spec`, in
+`OpenDistillationFactory/Materials/Theory/EwaldSplit.lean`.
+
+`lean/TorusFloor.lean` needs openai/math, which uses Lean v4.34.1 and Mathlib
+`d13f23b723b8a846827a245b89c10fc7d3f11612`. Make an empty folder with that `lean-toolchain` and this
+`lakefile.toml`:
 
 ```toml
 name = "externalmath"
@@ -40,32 +49,24 @@ git = "https://github.com/leanprover-community/mathlib4"
 rev = "d13f23b723b8a846827a245b89c10fc7d3f11612"
 
 [[lean_lib]]
-name = "ForMathlib"
-leanOptions = {maxSynthPendingDepth = 3}
-
-[[lean_lib]]
 name = "OAI"
 
 [[lean_lib]]
 name = "Checks"
 ```
 
-Link `ForMathlib` to the folder of that name in a gln checkout (`9924a35`) and `OAI` to `lean/OAI` in
-an openai/math checkout (`a2bbc6f`). Copy the two `.lean` files into `Checks/`. Then:
+Link `OAI` to `lean/OAI` in an openai/math checkout (`a2bbc6f`), and copy `TorusFloor.lean` into
+`Checks/`. Then:
 
 ```sh
 lake exe cache get
-lake build Checks.EwaldIdentity      # under a minute
 lake build Checks.TorusFloor         # about 40 minutes on four cores
-python ewald_numeric.py              # the same identity, in floating point, on a skewed cell
 ```
 
-Each Lean file ends with `#print axioms`. Both should report only `propext`, `Classical.choice` and
-`Quot.sound`.
+It ends with `#print axioms`, which should report only `propext`, `Classical.choice` and `Quot.sound`.
 
 ## Sources
 
 - openai/math, family 354: *The Isoperimetric Conjecture for the Cubic Flat Three-Torus*. Apache-2.0.
-- constantterm/gln: `ForMathlib/Analysis/Fourier/LatticePoissonSummation.lean`. Apache-2.0.
 
-No source file from either project is copied here.
+No source file from openai/math is copied here.

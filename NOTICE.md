@@ -29,3 +29,7 @@ third-party files keep their own headers; for example,
 Versioned historical records that are pinned byte-for-byte (for example
 `registry/ontology/atlas.v1.json`) may still name the earlier licence; the
 current terms are the ones in this file.
+
+`lean-spec/ThirdParty/LatticePoisson.lean` is copied from
+[constantterm/gln](https://github.com/constantterm/gln), whose authors are anonymous, under the Apache
+License 2.0. The file lists its sources and changes, and the licence text is beside it.

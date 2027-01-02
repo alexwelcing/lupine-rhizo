@@ -30,6 +30,11 @@ rev = "a60759060b5616df0d5775b42da4d337719feb32"
 [[lean_lib]]
 name = "OpenDistillationFactory"
 
+# Source files copied from other projects, each under its own licence. They are
+# built only when imported, and the theorem inventory does not count them.
+[[lean_lib]]
+name = "ThirdParty"
+
 # LupineEvidence — generated evidence corpus (formalization ladder L1).
 #
 # Layout decision: a second lean_lib in THIS package (not a separate lake
