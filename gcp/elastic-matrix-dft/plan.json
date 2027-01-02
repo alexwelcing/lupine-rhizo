@@ -1,0 +1,324 @@
+[
+ {
+  "task": "Au packing, denser real-space grid",
+  "jobs": [
+   {
+    "material": "Au",
+    "pair": {
+     "own": "Au-none-r2SCAN-coarse.json",
+     "rival": "Au-none-rival-r2SCAN-coarse.json"
+    },
+    "settings": [
+     {
+      "name": "denser",
+      "xc": "r2SCAN",
+      "finer": 2.2
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "task": "Al vibration",
+  "jobs": [
+   {
+    "material": "Al",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 150,
+      "grid": [
+       18,
+       18,
+       14
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Pd vibration",
+  "jobs": [
+   {
+    "material": "Pd",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       20,
+       20,
+       14
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Pt vibration",
+  "jobs": [
+   {
+    "material": "Pt",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       20,
+       20,
+       14
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "V vibration",
+  "jobs": [
+   {
+    "material": "V",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       18,
+       18,
+       18
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Ag vibration",
+  "jobs": [
+   {
+    "material": "Ag",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       18,
+       18,
+       14
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Au vibration",
+  "jobs": [
+   {
+    "material": "Au",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       18,
+       18,
+       14
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Cu vibration",
+  "jobs": [
+   {
+    "material": "Cu",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 150,
+      "grid": [
+       20,
+       20,
+       16
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "Ni vibration",
+  "jobs": [
+   {
+    "material": "Ni",
+    "magnetic": "fm",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 100,
+      "grid": [
+       22,
+       22,
+       16
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ],
+    "tag": "zb",
+    "cell": "zone-boundary",
+    "strain": false
+   }
+  ]
+ },
+ {
+  "task": "MgO stiffness and vibration",
+  "jobs": [
+   {
+    "material": "MgO",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-fine",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 150,
+      "grid": [
+       12,
+       12,
+       12
+      ],
+      "degauss": 0.0,
+      "finer": 1.0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "task": "Si stiffness and vibration",
+  "jobs": [
+   {
+    "material": "Si",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-fine",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 150,
+      "grid": [
+       10,
+       10,
+       10
+      ],
+      "degauss": 0.0,
+      "finer": 1.0
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "task": "Ti stiffness and vibration, then packing",
+  "jobs": [
+   {
+    "material": "Ti",
+    "magnetic": "none",
+    "settings": [
+     {
+      "name": "r2SCAN-coarse",
+      "xc": "r2SCAN",
+      "pseudo": "sg15",
+      "ecut": 150,
+      "grid": [
+       16,
+       16,
+       10
+      ],
+      "degauss": 0.02,
+      "finer": 1.0
+     }
+    ]
+   },
+   {
+    "material": "Ti",
+    "magnetic": "none",
+    "pair": {
+     "own": "Ti-none-r2SCAN-coarse.json",
+     "rival": "Ti-none-rival-r2SCAN-coarse.json"
+    },
+    "settings": [
+     {
+      "name": "coarse",
+      "xc": "r2SCAN",
+      "finer": 1.5
+     }
+    ]
+   }
+  ]
+ }
+]
