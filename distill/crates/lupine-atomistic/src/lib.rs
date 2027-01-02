@@ -9,6 +9,7 @@
 pub mod calm;
 pub mod cell;
 pub mod elements;
+pub mod ewald;
 pub mod isosurface;
 pub mod metrology;
 pub mod parsers;
@@ -27,6 +28,10 @@ pub use elements::{
     element_or_fallback, format_hill_formula, infer_lammps_type_map_from_script,
     zbl_screening_length_a, zbl_universal_screening_phi, ElementSpec, BOHR_RADIUS_A,
     PERIODIC_TABLE, ZBL_SCREENING_PREFACTOR,
+};
+pub use ewald::{
+    check_split, ewald_sum, ewald_sum_with_split, madelung_potential_v, EwaldError, EwaldSplit,
+    EwaldSum, SplitCheck, COULOMB_EV_A,
 };
 pub use isosurface::{
     extract_isosurface_marching_tetrahedra, splat_atom_scalar_field, splat_ion_percolation_density,

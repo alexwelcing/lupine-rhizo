@@ -1539,6 +1539,7 @@ dependencies = [
 name = "lupine-atomistic"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "lupine-protocol",
  "serde",
  "serde_json",
