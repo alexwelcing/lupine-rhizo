@@ -1,0 +1,62 @@
+{
+  "schema": "lupine.rigid_ion_schottky.v1",
+  "formula": "LiF",
+  "model": {
+    "name": "LiF Born-Mayer",
+    "source": "Belonoshko et al. (2000) as tabulated by Jones and Ward, Phys. Rev. B 94, 014309 (2016), arXiv:1604.02084, Table 1. The third row is printed as Li-Li and is read as F-F, which reproduces the paper's lattice constants. Cutoff and core ranges added here."
+  },
+  "a0_angstrom": 4.05079,
+  "static_dielectric_constant": 12.5021,
+  "ion_charge": 1.0,
+  "fmax_ev_per_angstrom": 0.002,
+  "cells": [
+    {
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "pair_separation_angstrom": 6.0762,
+      "schottky_pair_ev": 1.5518,
+      "image_energy_ev": -0.3047,
+      "schottky_pair_far_apart_ev": 1.8565
+    },
+    {
+      "supercell": 3,
+      "atoms_perfect": 216,
+      "pair_separation_angstrom": 10.5243,
+      "schottky_pair_ev": 1.58326,
+      "image_energy_ev": -0.19291,
+      "schottky_pair_far_apart_ev": 1.77617
+    },
+    {
+      "supercell": 4,
+      "atoms_perfect": 512,
+      "pair_separation_angstrom": 12.9689,
+      "schottky_pair_ev": 1.61179,
+      "image_energy_ev": -0.1469,
+      "schottky_pair_far_apart_ev": 1.75869
+    },
+    {
+      "supercell": 5,
+      "atoms_perfect": 1000,
+      "pair_separation_angstrom": 17.5404,
+      "schottky_pair_ev": 1.64329,
+      "image_energy_ev": -0.11574,
+      "schottky_pair_far_apart_ev": 1.75903
+    },
+    {
+      "supercell": 6,
+      "atoms_perfect": 1728,
+      "pair_separation_angstrom": 19.9478,
+      "schottky_pair_ev": 1.66287,
+      "image_energy_ev": -0.09713,
+      "schottky_pair_far_apart_ev": 1.76
+    },
+    {
+      "supercell": 8,
+      "atoms_perfect": 4096,
+      "pair_separation_angstrom": 26.9461,
+      "schottky_pair_ev": 1.6887,
+      "image_energy_ev": -0.07263,
+      "schottky_pair_far_apart_ev": 1.76133
+    }
+  ]
+}

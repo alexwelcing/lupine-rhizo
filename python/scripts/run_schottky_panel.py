@@ -13,7 +13,9 @@ Outputs (--out-dir, default data/defects/schottky_panel/):
 * one ``lupine.mlip.calc_evidence.v1`` JSON per (compound, model) cell,
 * ``panel_summary.json`` with per-compound cross-model dispersion of the
   Schottky pair energy (relative (max-min)/|median| plus absolute max-min eV)
-  and wall times.
+  and wall times. Each cell also reports ``image_energy_ev``, the attraction
+  between the two vacancies and their periodic images, and the pair energy
+  without it, ``schottky_pair_far_apart_ev``.
 
 Run (Python 3.12 GPU venv):
     .venv-mlip312/Scripts/python python/scripts/run_schottky_panel.py \
@@ -59,6 +61,7 @@ from lupine_distill.statics import (  # noqa: E402
     StaticsError,
     compute_schottky_formation,
     relative_dispersion,
+    schottky_image_energy_ev,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
@@ -77,21 +80,37 @@ PANEL_COMPOUNDS: Final[tuple[tuple[str, str], ...]] = (
     ("MgO", "rocksalt"),
 )
 
+#: Charge number of the cation and measured static dielectric constant, from
+#: Young and Frederikse, J. Phys. Chem. Ref. Data 2, 313 (1973), pp. 333-339.
+#: Where that table lists several values the largest is used, which gives the
+#: smallest correction.
+SCREENING: Final[dict[str, tuple[int, float]]] = {
+    "LiF": (1, 9.01),
+    "LiCl": (1, 11.95),
+    "LiBr": (1, 13.25),
+    "LiI": (1, 11.03),
+    "NaCl": (1, 5.92),
+    "MgO": (2, 9.8),
+}
+
 #: Honesty notes carried verbatim into panel_summary.json.
 PANEL_NOTES: Final[tuple[str, ...]] = (
     "Charge-balanced (neutral) Schottky pair: one atom of each species "
     "removed, maximally separated under PBC, positions relaxed at fixed "
     "cell; E_pair = E_defect - (N-2)/N * E_bulk. No chemical potentials "
-    "enter (stoichiometry preserved); alignment/charging corrections are "
-    "out of Tier-1 scope.",
+    "enter (stoichiometry preserved).",
+    "Reference: compare these energies with DFT in the same supercell, not "
+    "with experiment. PBE itself is 0.6-1.1 eV below the measured values in "
+    "a 64-atom cell (data/defects/schottky_box_size).",
     "a0 reuse: each (compound, model) cell uses THAT model's relaxed a0 "
     "from the halide-panel report rather than re-relaxing, so the defect "
     "cell sits at the same lattice the concordance gates were measured at; "
     "the source report path + generated_at are recorded per cell.",
-    "Finite-size: a 2x2x2 rocksalt supercell (64 atoms) leaves the vacancy "
-    "pair within interaction range of its images; pair energies carry an "
-    "uncorrected finite-size offset that partially cancels in cross-model "
-    "comparisons at fixed cell size.",
+    "Finite-size: the vacancies carry opposite charges and attract each other "
+    "and their periodic images. image_energy_ev is the leading term of that "
+    "attraction for the measured static dielectric constant. "
+    "schottky_pair_far_apart_ev has it removed, which leaves 0.05-0.1 eV in a "
+    "64-atom cell.",
     "Model non-independence: the MACE variants share architecture and "
     "training data; cross-model dispersion is ensemble spread, not "
     "independent-error spread.",
@@ -359,9 +378,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             evidence_path = out_dir / f"{cell_key}.evidence.json"
             evidence_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            ion_charge, dielectric_constant = SCREENING[formula]
+            image_ev = schottky_image_energy_ev(
+                result, ion_charge=ion_charge, dielectric_constant=dielectric_constant
+            )
             cells[cell_key] = {
                 "a0_angstrom": a0,
                 "schottky_pair_ev": result.schottky_pair_ev,
+                "image_energy_ev": image_ev,
+                "schottky_pair_far_apart_ev": result.schottky_pair_ev - image_ev,
                 "schottky_per_vacancy_ev": result.schottky_per_vacancy_ev,
                 "pair_separation_angstrom": result.pair_separation_angstrom,
                 "n_relax_steps": result.n_relax_steps,
@@ -378,7 +403,10 @@ def main(argv: list[str] | None = None) -> int:
         "models": models,
         "calculator_versions": calculator_versions,
         "compounds": [f"{f}_{s}" for f, s in compounds],
-        "parameters": {"supercell": list(repeat)},
+        "parameters": {
+            "supercell": list(repeat),
+            "static_dielectric_constants": {f: SCREENING[f][1] for f, _ in compounds},
+        },
         "a0_source": dict(a0_provenance),
         "n_cells_ok": n_ok,
         "n_cells_failed": n_failed,

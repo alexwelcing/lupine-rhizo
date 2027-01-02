@@ -50,6 +50,10 @@ from lupine_distill.statics.eos import (
     scan_energy_volume,
     validate_scan_parameters,
 )
+from lupine_distill.statics.finite_size import (
+    point_charge_energy_ev,
+    schottky_image_energy_ev,
+)
 from lupine_distill.statics.gates import (
     BORN_PROVENANCE,
     DEFAULT_DISPERSION_FLOOR_FRACTION,
@@ -210,10 +214,12 @@ __all__ = [
     "load_property_by_material",
     "normalize_structure_type",
     "parse_formula",
+    "point_charge_energy_ev",
     "registry_program_note",
     "relative_dispersion",
     "relax_positions",
     "scan_energy_volume",
+    "schottky_image_energy_ev",
     "single_point_energy",
     "site_counts_for_supercell",
     "validate_lattice_constant",

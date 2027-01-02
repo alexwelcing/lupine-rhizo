@@ -1,0 +1,62 @@
+{
+  "schema": "lupine.rigid_ion_schottky.v1",
+  "formula": "NaCl",
+  "model": {
+    "name": "NaCl Fumi-Tosi",
+    "source": "Zykova-Timan, Ceresoli, Tartaglino and Tosatti, J. Chem. Phys. 123, 164701 (2005), Table I, arXiv:cond-mat/0512282. Cutoff and core ranges added here."
+  },
+  "a0_angstrom": 5.61955,
+  "static_dielectric_constant": 4.2807,
+  "ion_charge": 1.0,
+  "fmax_ev_per_angstrom": 0.002,
+  "cells": [
+    {
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "pair_separation_angstrom": 8.4293,
+      "schottky_pair_ev": 1.98384,
+      "image_energy_ev": -0.64146,
+      "schottky_pair_far_apart_ev": 2.6253
+    },
+    {
+      "supercell": 3,
+      "atoms_perfect": 216,
+      "pair_separation_angstrom": 14.6,
+      "schottky_pair_ev": 2.15803,
+      "image_energy_ev": -0.40612,
+      "schottky_pair_far_apart_ev": 2.56415
+    },
+    {
+      "supercell": 4,
+      "atoms_perfect": 512,
+      "pair_separation_angstrom": 17.9913,
+      "schottky_pair_ev": 2.25723,
+      "image_energy_ev": -0.30926,
+      "schottky_pair_far_apart_ev": 2.5665
+    },
+    {
+      "supercell": 5,
+      "atoms_perfect": 1000,
+      "pair_separation_angstrom": 24.3334,
+      "schottky_pair_ev": 2.32738,
+      "image_energy_ev": -0.24367,
+      "schottky_pair_far_apart_ev": 2.57105
+    },
+    {
+      "supercell": 6,
+      "atoms_perfect": 1728,
+      "pair_separation_angstrom": 27.6731,
+      "schottky_pair_ev": 2.36951,
+      "image_energy_ev": -0.20448,
+      "schottky_pair_far_apart_ev": 2.57399
+    },
+    {
+      "supercell": 8,
+      "atoms_perfect": 4096,
+      "pair_separation_angstrom": 37.3816,
+      "schottky_pair_ev": 2.42418,
+      "image_energy_ev": -0.1529,
+      "schottky_pair_far_apart_ev": 2.57708
+    }
+  ]
+}

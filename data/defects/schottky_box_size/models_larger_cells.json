@@ -1,0 +1,154 @@
+{
+  "schema": "lupine.schottky_larger_cells.v1",
+  "method": "compute_schottky_formation as in run_schottky_panel.py, with the same lattice constants, on a CPU. Keys of schottky_pair_ev are supercell repeats. The 2x2x2 values are those of data/defects/schottky_panel, which this setup reproduces to 1e-4 eV.",
+  "calculator_versions": {
+    "chgnet": "0.4.2",
+    "mace-torch": "0.3.16"
+  },
+  "cells": [
+    {
+      "model": "chgnet",
+      "formula": "LiBr",
+      "a0_angstrom": 5.50769,
+      "schottky_pair_ev": {
+        "2": 0.2187,
+        "3": 0.169
+      }
+    },
+    {
+      "model": "chgnet",
+      "formula": "LiCl",
+      "a0_angstrom": 5.1484,
+      "schottky_pair_ev": {
+        "2": 0.6248,
+        "3": 0.6511
+      }
+    },
+    {
+      "model": "chgnet",
+      "formula": "LiF",
+      "a0_angstrom": 4.09076,
+      "schottky_pair_ev": {
+        "2": 0.9768,
+        "3": 1.0463
+      }
+    },
+    {
+      "model": "chgnet",
+      "formula": "LiI",
+      "a0_angstrom": 6.01453,
+      "schottky_pair_ev": {
+        "2": -0.0832,
+        "3": -0.1838
+      }
+    },
+    {
+      "model": "chgnet",
+      "formula": "NaCl",
+      "a0_angstrom": 5.69548,
+      "schottky_pair_ev": {
+        "2": 0.8872,
+        "3": 0.9512,
+        "4": 0.9603
+      }
+    },
+    {
+      "model": "mace-mp-medium",
+      "formula": "LiBr",
+      "a0_angstrom": 5.50672,
+      "schottky_pair_ev": {
+        "2": 0.73
+      }
+    },
+    {
+      "model": "mace-mp-medium",
+      "formula": "LiCl",
+      "a0_angstrom": 5.12973,
+      "schottky_pair_ev": {
+        "2": 0.9184
+      }
+    },
+    {
+      "model": "mace-mp-medium",
+      "formula": "LiI",
+      "a0_angstrom": 6.08003,
+      "schottky_pair_ev": {
+        "2": 0.3077
+      }
+    },
+    {
+      "model": "mace-mp-small",
+      "formula": "LiBr",
+      "a0_angstrom": 5.49854,
+      "schottky_pair_ev": {
+        "2": 0.7818,
+        "3": 0.7542,
+        "4": 0.7512
+      }
+    },
+    {
+      "model": "mace-mp-small",
+      "formula": "LiCl",
+      "a0_angstrom": 5.14066,
+      "schottky_pair_ev": {
+        "2": 0.8242,
+        "3": 0.802,
+        "4": 0.8
+      }
+    },
+    {
+      "model": "mace-mp-small",
+      "formula": "LiF",
+      "a0_angstrom": 4.07932,
+      "schottky_pair_ev": {
+        "2": 1.4037,
+        "3": 1.522,
+        "4": 1.5695
+      }
+    },
+    {
+      "model": "mace-mp-small",
+      "formula": "LiI",
+      "a0_angstrom": 6.06385,
+      "schottky_pair_ev": {
+        "2": 0.548,
+        "3": 0.5055,
+        "4": 0.4947
+      }
+    },
+    {
+      "model": "mace-mp-small",
+      "formula": "NaCl",
+      "a0_angstrom": 5.69003,
+      "schottky_pair_ev": {
+        "2": 1.2994,
+        "3": 1.3777,
+        "4": 1.3937
+      }
+    },
+    {
+      "model": "mace-mpa-0-medium",
+      "formula": "LiBr",
+      "a0_angstrom": 5.52734,
+      "schottky_pair_ev": {
+        "2": 0.8711
+      }
+    },
+    {
+      "model": "mace-mpa-0-medium",
+      "formula": "LiCl",
+      "a0_angstrom": 5.18361,
+      "schottky_pair_ev": {
+        "2": 0.9212
+      }
+    },
+    {
+      "model": "mace-mpa-0-medium",
+      "formula": "LiI",
+      "a0_angstrom": 6.05122,
+      "schottky_pair_ev": {
+        "2": 0.7104
+      }
+    }
+  ]
+}

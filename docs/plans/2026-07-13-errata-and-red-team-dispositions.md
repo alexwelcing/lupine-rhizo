@@ -144,3 +144,29 @@ licenses; the licenses, not the claims, are what Round 3 fixes.*
     conflicts with D&N 0.796+-0.02 — recorded as an open convention
     question for the kinetics file, barrier claims in the manuscript cite
     LiF only. AUDIT.md in data/verification/reference_audit/.
+
+## Addendum — the Schottky panel had the wrong reference (2027-01-02)
+
+15. **Most of the Schottky "collapse" is not the models' error.** The
+    manuscript compares the models' vacancy-pair energies in a 64-atom cell
+    with measured energies of vacancies far apart, and reads the whole gap as
+    softening. Neither the red team nor the blind re-derivation tested what
+    the models' own training reference, PBE, gives in that cell. It falls
+    32-53% below experiment there. Measured against PBE, the mean
+    absolute difference is 0.02 eV for MACE-MPA-0, 0.14 for MACE-MP small,
+    0.18 for MACE-MP medium (0.42 on LiI) and 0.58 for CHGNet.
+    What follows:
+    (a) "underestimated by 32-105%" stands as a comparison with experiment,
+        but it is not evidence of softening, except for CHGNet;
+    (b) the contrast "barriers survive, defect energies collapse" came from
+        the references: barriers were compared with PBE as well as
+        experiment, defect energies with experiment only;
+    (c) "softening is coordination loss" is not supported by this panel;
+    (d) the ordering LiF > LiCl > LiBr > LiI stands, and PBE has it too.
+    Part of PBE's own gap is the cell: the vacancies carry opposite charges
+    and attract each other and their images, worth 0.2-0.5 eV to leading
+    order. This supersedes the "survives untouched" entry for the Schottky
+    panel above. Disposition: the withdrawn manuscript is left as it stands;
+    run_schottky_panel.py now reports the image term and names the right
+    reference; data, method and limits in
+    data/defects/schottky_box_size/README.md.

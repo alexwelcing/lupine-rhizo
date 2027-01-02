@@ -1,0 +1,62 @@
+{
+  "schema": "lupine.schottky_pbe_reference.v1",
+  "method": {
+    "functional": "PBE",
+    "code": "Quantum ESPRESSO 7.6",
+    "pseudopotentials": "GBRV v1.5",
+    "cutoffs_ry": {
+      "wavefunctions": 40,
+      "density": 200
+    },
+    "geometry": "one cation and the anion farthest from it removed; ions relaxed at fixed cell, sampling the zone centre, until forces are below 0.01 eV/Angstrom",
+    "energies": "recomputed at that geometry on the sampling given for each cell",
+    "script": "replication/schottky-pbe/pbe.py"
+  },
+  "cells": [
+    {
+      "formula": "LiF",
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "a0_angstrom": 4.0658,
+      "schottky_pair_ev": 1.5087,
+      "sampling": "shifted 2x2x2 grid",
+      "schottky_pair_zone_centre_ev": 1.4644
+    },
+    {
+      "formula": "LiCl",
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "a0_angstrom": 5.1495,
+      "schottky_pair_ev": 0.9875,
+      "sampling": "shifted 2x2x2 grid",
+      "schottky_pair_zone_centre_ev": 0.9256
+    },
+    {
+      "formula": "LiBr",
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "a0_angstrom": 5.511,
+      "schottky_pair_ev": 0.8662,
+      "sampling": "shifted 2x2x2 grid",
+      "schottky_pair_zone_centre_ev": 0.787
+    },
+    {
+      "formula": "LiI",
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "a0_angstrom": 6.0196,
+      "schottky_pair_ev": 0.7313,
+      "sampling": "shifted 2x2x2 grid",
+      "schottky_pair_zone_centre_ev": 0.6267
+    },
+    {
+      "formula": "NaCl",
+      "supercell": 2,
+      "atoms_perfect": 64,
+      "a0_angstrom": 5.7046,
+      "schottky_pair_ev": 1.4468,
+      "sampling": "shifted 2x2x2 grid",
+      "schottky_pair_zone_centre_ev": 1.4413
+    }
+  ]
+}

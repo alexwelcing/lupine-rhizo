@@ -250,6 +250,17 @@ def test_main_smoke_with_stubbed_compute(
     # pair_ev = a0/2 so the spread mirrors the a0 spread in the report
     assert dispersion["LiF"]["absolute_spread_ev"] == pytest.approx((4.12 - 4.09) / 2)
     assert summary["notes"]
+    # The attraction to the periodic images is negative, and removing it raises the energy.
+    for cell in summary["cells"].values():
+        assert cell["image_energy_ev"] < 0.0
+        assert cell["schottky_pair_far_apart_ev"] == pytest.approx(
+            cell["schottky_pair_ev"] - cell["image_energy_ev"]
+        )
+    assert set(summary["parameters"]["static_dielectric_constants"]) == {"LiF", "NaCl"}
+
+
+def test_every_panel_compound_has_a_measured_dielectric_constant() -> None:
+    assert {formula for formula, _ in rsp.PANEL_COMPOUNDS} == set(rsp.SCREENING)
 
 
 def test_main_records_missing_a0_as_failed_cell(

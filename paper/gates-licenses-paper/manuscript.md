@@ -1,7 +1,7 @@
 # Softening Is Coordination Loss: Where Foundation Interatomic Potentials Fail, What Can Be Corrected, and What Must Be Refused
 
 > <!-- ClaimStatus: withdrawn -->
-> **Status (2026-11-12):** internal draft dated 2026-07-13, not submitted and not peer-reviewed. Its statement that same-class lattice constants are the correction layer's validated public scope is superseded: under the Round-4 rule that correction did not replicate (see docs/conjectures/ledger.md and https://lupine.science/corrections/). Kept as a record.
+> **Status (2026-11-12):** internal draft dated 2026-07-13, not submitted and not peer-reviewed. Its statement that same-class lattice constants are the correction layer's validated public scope is superseded: under the Round-4 rule that correction did not replicate (see docs/conjectures/ledger.md and https://lupine.science/corrections/). Kept as a record. Its reading of the Schottky energies as softening is also superseded (2027-01-02): PBE, which those models were trained to reproduce, is nearly as low in the same cell (see docs/plans/2026-07-13-errata-and-red-team-dispositions.md, item 15).
 
 > <!-- ClaimContract: correction.same_class.a0.v1 -->
 > **Date:** 2026-07-13
